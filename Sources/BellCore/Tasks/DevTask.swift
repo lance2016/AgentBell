@@ -1,0 +1,203 @@
+import Foundation
+
+/// A piece of development work, kept so it can be picked up again: what it is, what to
+/// do next, and the sessions (directory, branch, session) it is spread over.
+public struct DevTask: Sendable, Equatable, Identifiable {
+    public enum Status: String, Sendable, Codable, CaseIterable {
+        case todo, inProgress, done
+    }
+
+    public let id: UUID
+    public var title: String
+    public var note: String
+    public var nextStep: String
+    public var status: Status
+    /// Every session ever linked, in the order they were linked. Kept even after a later
+    /// session in the same directory, so the task remembers all the work done for it.
+    public private(set) var sessions: [TaskWorkspace]
+    /// In the order they were recorded.
+    public private(set) var issues: [TaskIssue]
+    public let createdAt: Date
+
+    public init(
+        id: UUID = UUID(),
+        title: String,
+        note: String = "",
+        nextStep: String = "",
+        status: Status = .todo,
+        sessions: [TaskWorkspace] = [],
+        issues: [TaskIssue] = [],
+        createdAt: Date
+    ) {
+        self.id = id
+        self.title = title
+        self.note = note
+        self.nextStep = nextStep
+        self.status = status
+        self.sessions = sessions
+        self.issues = issues
+        self.createdAt = createdAt
+    }
+
+    // MARK: - Issues
+
+    public var openIssues: [TaskIssue] { issues.filter { $0.status == .open } }
+
+    /// The number the next issue gets.
+    public var nextIssueNumber: Int { (issues.map(\.number).max() ?? 0) + 1 }
+
+    /// Numbered after the others. A done task with something new to deal with is in
+    /// progress again.
+    public func addingIssue(_ issue: TaskIssue) -> DevTask {
+        var added = issue
+        added.number = nextIssueNumber
+        var copy = self
+        copy.issues.append(added)
+        return copy.reopened(for: added)
+    }
+
+    public func updatingIssue(_ number: Int, _ change: (TaskIssue) -> TaskIssue) -> DevTask {
+        guard let index = issues.firstIndex(where: { $0.number == number }) else { return self }
+        var copy = self
+        var changed = change(issues[index])
+        changed.number = number
+        copy.issues[index] = changed
+        return copy.reopened(for: changed)
+    }
+
+    public func removingIssue(_ number: Int) -> DevTask {
+        var copy = self
+        copy.issues.removeAll { $0.number == number }
+        return copy
+    }
+
+    private func reopened(for issue: TaskIssue) -> DevTask {
+        guard status == .done, issue.status == .open else { return self }
+        var copy = self
+        copy.status = .inProgress
+        return copy
+    }
+
+    // MARK: - Sessions
+
+    /// One per directory, with the latest session there, so resuming picks up the latest.
+    /// In the order each directory was first linked.
+    public var workspaces: [TaskWorkspace] {
+        var latest: [String: TaskWorkspace] = [:]
+        var order: [String] = []
+        for session in sessions {
+            if latest[session.cwd] == nil { order.append(session.cwd) }
+            if latest[session.cwd] == nil || session.sessionID != nil { latest[session.cwd] = session }
+        }
+        return order.compactMap { latest[$0] }
+    }
+
+    /// The sessions before the latest one in a directory, newest first.
+    public func earlierSessions(in cwd: String) -> [TaskWorkspace] {
+        Array(sessions.filter { $0.cwd == cwd && $0.sessionID != nil }.dropLast().reversed())
+    }
+
+    /// Adds the session; linking a session already here only refreshes what it records.
+    /// A directory with no session is added once.
+    public func linking(_ workspace: TaskWorkspace) -> DevTask {
+        var copy = self
+        let same: (TaskWorkspace) -> Bool = workspace.sessionID == nil
+            ? { $0.sessionID == nil && $0.cwd == workspace.cwd }
+            : { $0.sessionID == workspace.sessionID }
+        if let index = copy.sessions.firstIndex(where: same) {
+            copy.sessions[index] = workspace
+        } else {
+            copy.sessions.append(workspace)
+        }
+        return copy
+    }
+
+    /// Removes the directory with every session linked in it.
+    public func unlinking(workspace cwd: String) -> DevTask {
+        var copy = self
+        copy.sessions.removeAll { $0.cwd == cwd }
+        return copy
+    }
+
+    public func contains(sessionID: String) -> Bool {
+        sessions.contains { $0.sessionID == sessionID }
+    }
+
+    /// By task name, project, branch, or anything written in the task or its issues.
+    public func matches(_ query: String) -> Bool {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return true }
+        let fields = [title, nextStep, note] + sessions.flatMap { [$0.projectName, $0.branch].compactMap { $0 } }
+        return fields.contains { $0.localizedStandardContains(term) } || matchingIssue(query) != nil
+    }
+
+    /// The first issue the search finds, to say why a task matched.
+    public func matchingIssue(_ query: String) -> TaskIssue? {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return nil }
+        return issues.first { $0.matches(term) }
+    }
+
+    /// Work in progress first, then to do, then done; newest first within each. Editing
+    /// never moves a task, so the list stays put while you type.
+    public static func listOrder(_ tasks: [DevTask]) -> [DevTask] {
+        tasks.sorted {
+            let (left, right) = (rank($0.status), rank($1.status))
+            return left != right ? left < right : $0.createdAt > $1.createdAt
+        }
+    }
+
+    private static func rank(_ status: Status) -> Int {
+        switch status {
+        case .inProgress: 0
+        case .todo: 1
+        case .done: 2
+        }
+    }
+}
+
+/// Where part of a task lives, as it stood when a session was linked. Kept on its own,
+/// so it outlives the session list, which forgets closed sessions after a day. A task
+/// made for a project, before any session, has a directory with no session.
+public struct TaskWorkspace: Sendable, Equatable, Codable, Identifiable {
+    public var id: String { cwd }
+    /// The repository root; for a linked worktree, the main repository.
+    public let projectRoot: String
+    public let cwd: String
+    public let branch: String?
+    public let sessionID: String?
+    public let linkedAt: Date
+
+    public init(session: Session, at date: Date) {
+        projectRoot = session.project.root
+        cwd = session.cwd
+        branch = session.project.branch
+        sessionID = session.id
+        linkedAt = date
+    }
+
+    /// A session started by AgentBell, linked before Claude lists it.
+    public init(sessionID: String, directory: String, project: ProjectInfo, at date: Date) {
+        projectRoot = project.root
+        cwd = directory
+        branch = project.branch
+        self.sessionID = sessionID
+        linkedAt = date
+    }
+
+    /// A directory with no session yet.
+    public init(directory: String, project: ProjectInfo, at date: Date) {
+        projectRoot = project.root
+        cwd = directory
+        branch = project.branch
+        sessionID = nil
+        linkedAt = date
+    }
+
+    public var projectName: String { (projectRoot as NSString).lastPathComponent }
+
+    /// Works from any terminal: it goes to the directory first. Nil without a session.
+    public var resumeCommand: String? {
+        sessionID.map { Session.resumeInDirectoryCommand(id: $0, cwd: cwd) }
+    }
+}

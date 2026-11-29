@@ -1,0 +1,77 @@
+import AppKit
+import BellCore
+
+/// The context menu of both ways in, the menu bar icon and the desktop icon, so a right
+/// click on either offers the same things in the same order. It shows no key equivalents
+/// (HIG): AgentBell is rarely the active app, and ⌘Q there would quit the terminal.
+@MainActor
+enum EntryMenu {
+    struct Actions {
+        let open: () -> Void
+        let openSession: (String) -> Void
+        let openSettings: () -> Void
+        let checkForUpdates: () -> Void
+    }
+
+    /// `mascot` holds what only the desktop icon has; `hide` takes the icon away. A context
+    /// menu leaves out what cannot be done now instead of showing it dimmed.
+    static func make(store: SessionStore, actions: Actions, mascot: [NSMenuItem] = [], hide: NSMenuItem? = nil) -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(ActionItem("打开面板", run: actions.open))
+        if PanelLayout.nextAttention(store.liveSessions) != nil {
+            menu.addItem(ActionItem("回到等你的会话") { [weak store] in
+                guard let store, let session = PanelLayout.nextAttention(store.liveSessions) else { return }
+                actions.openSession(session.id)
+            })
+        }
+        menu.addItem(choices("排列方式", PanelStyle.allCases, selected: PanelStyle.current, title: \.title, key: PanelStyle.key))
+        menu.addItem(.separator())
+
+        if !mascot.isEmpty {
+            mascot.forEach(menu.addItem)
+            menu.addItem(.separator())
+        }
+
+        menu.addItem(ActionItem("设置…", run: actions.openSettings))
+        menu.addItem(ActionItem("检查更新…", run: actions.checkForUpdates))
+        menu.addItem(.separator())
+
+        if let hide { menu.addItem(hide) }
+        menu.addItem(withTitle: "退出 AgentBell", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        return menu
+    }
+
+    /// A submenu of mutually exclusive choices, the current one checked; picking one
+    /// stores its raw value under `key`.
+    static func choices<Choice: RawRepresentable & Equatable>(
+        _ title: String, _ options: [Choice], selected: Choice, title name: (Choice) -> String, key: String
+    ) -> NSMenuItem {
+        let submenu = NSMenu()
+        for option in options {
+            let item = ActionItem(name(option)) { UserDefaults.standard.set(option.rawValue, forKey: key) }
+            item.state = option == selected ? .on : .off
+            submenu.addItem(item)
+        }
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.submenu = submenu
+        return item
+    }
+}
+
+/// A menu item that runs a closure, so one menu can serve both controllers.
+final class ActionItem: NSMenuItem {
+    private let run: () -> Void
+
+    init(_ title: String, run: @escaping () -> Void) {
+        self.run = run
+        super.init(title: title, action: #selector(fire), keyEquivalent: "")
+        target = self
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    @objc private func fire() { run() }
+}

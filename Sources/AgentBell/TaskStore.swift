@@ -1,0 +1,321 @@
+import BellCore
+import Foundation
+import Observation
+import os
+
+enum TaskPreference {
+    /// Where task folders are kept; empty for `TaskArchive.defaultRoot`.
+    static let folder = "tasks.folder"
+
+    static var root: URL {
+        let path = UserDefaults.standard.string(forKey: folder) ?? ""
+        return path.isEmpty ? TaskArchive.defaultRoot : URL(fileURLWithPath: path, isDirectory: true)
+    }
+}
+
+/// The development tasks, one folder each (see `TaskArchive`). Edits land at once; writes
+/// wait a moment so typing in a field saves once, and quitting writes what is left.
+/// Changes made to the folders outside the app, in Finder or an editor, are read back.
+@MainActor
+@Observable
+final class TaskStore {
+    private(set) var tasks: [DevTask] = []
+
+    @ObservationIgnored private var archive = TaskArchive(root: TaskPreference.root)
+    /// Each task as last read or written, by id.
+    @ObservationIgnored private var stored: [UUID: StoredTask] = [:]
+    /// Tasks changed in the app and not yet written.
+    @ObservationIgnored private var unsaved: Set<UUID> = []
+    @ObservationIgnored private var reportedUnreadable: Set<URL> = []
+    @ObservationIgnored private var pendingSave: Task<Void, Never>?
+    @ObservationIgnored private var watcher: FolderWatcher?
+    @ObservationIgnored private let log = Logger(subsystem: "com.agentbell.AgentBell", category: "tasks")
+    private static let saveDelay: Duration = .milliseconds(500)
+
+    var root: URL { archive.root }
+
+    /// Moves 1.x's `tasks.json` into folders first, once.
+    func load() {
+        do {
+            if let count = try archive.migrate(legacy: TaskArchive.legacyFile) {
+                log.notice("moved \(count) tasks from tasks.json into folders")
+            }
+        } catch {
+            log.error("moving tasks.json into folders failed: \(String(describing: error), privacy: .public)")
+        }
+        reload()
+        watch()
+    }
+
+    func task(_ id: UUID) -> DevTask? {
+        tasks.first { $0.id == id }
+    }
+
+    func tasks(containing sessionID: String) -> [DevTask] {
+        tasks.filter { $0.contains(sessionID: sessionID) }
+    }
+
+    func folder(of id: UUID) -> URL? {
+        stored[id]?.folder
+    }
+
+    /// Nil when the title is blank.
+    @discardableResult
+    func add(title: String) -> DevTask? {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return nil }
+        let task = DevTask(title: title, createdAt: Date())
+        tasks.append(task)
+        markUnsaved(task.id)
+        return task
+    }
+
+    /// Named after the session, already in progress, with its workspace linked.
+    func add(from session: Session) -> DevTask {
+        let now = Date()
+        let task = DevTask(title: session.title, status: .inProgress, createdAt: now)
+            .linking(TaskWorkspace(session: session, at: now))
+        tasks.append(task)
+        markUnsaved(task.id)
+        return task
+    }
+
+    func link(_ session: Session, to id: UUID) {
+        update(id) { $0.linking(TaskWorkspace(session: session, at: Date())) }
+    }
+
+    func unlink(workspace cwd: String, from id: UUID) {
+        update(id) { $0.unlinking(workspace: cwd) }
+    }
+
+    func update(_ id: UUID, _ change: (DevTask) -> DevTask) {
+        guard let index = tasks.firstIndex(where: { $0.id == id }) else { return }
+        let next = change(tasks[index])
+        guard next != tasks[index] else { return }
+        tasks[index] = next
+        markUnsaved(id)
+    }
+
+    // MARK: - Issues
+
+    /// Records the issue on the task and copies its attachments in. Returns its number.
+    @discardableResult
+    func addIssue(_ issue: TaskIssue, attachments: [IssueAttachment] = [], to id: UUID) -> Int? {
+        guard let number = task(id)?.nextIssueNumber else { return nil }
+        update(id) { $0.addingIssue(issue) }
+        attach(attachments, toIssue: number, of: id)
+        return number
+    }
+
+    /// A task of its own for an issue that belongs to none, named after it. Made from a
+    /// project, it holds that project's directory, ready for a session.
+    func addTask(for issue: TaskIssue, attachments: [IssueAttachment] = [], project: String?) -> DevTask {
+        let now = Date()
+        var task = DevTask(title: issue.title, status: .inProgress, createdAt: now)
+        if let project {
+            task = task.linking(TaskWorkspace(directory: project, project: ProjectInfo.lookup(cwd: project), at: now))
+        }
+        tasks.append(task)
+        markUnsaved(task.id)
+        addIssue(issue, attachments: attachments, to: task.id)
+        return self.task(task.id) ?? task
+    }
+
+    func updateIssue(_ number: Int, of id: UUID, _ change: (TaskIssue) -> TaskIssue) {
+        update(id) { $0.updatingIssue(number, change) }
+    }
+
+    /// The issue's file and attachments go to the Trash on the next save.
+    func removeIssue(_ number: Int, of id: UUID) {
+        update(id) { $0.removingIssue(number) }
+    }
+
+    /// Copied beside the issue's Markdown at once; the task is written first when new.
+    func attach(_ attachments: [IssueAttachment], toIssue number: Int, of id: UUID) {
+        guard !attachments.isEmpty else { return }
+        if stored[id] == nil { saveNow() }
+        guard let folder = stored[id]?.folder else { return }
+        var names: [String] = []
+        for attachment in attachments {
+            do {
+                switch attachment {
+                case .file(let url):
+                    names.append(try archive.attach(file: url, toIssue: number, in: folder))
+                case .image(let data, let name):
+                    names.append(try archive.attach(data: data, named: name, toIssue: number, in: folder))
+                }
+            } catch {
+                log.error("attaching a file failed: \(String(describing: error), privacy: .public)")
+            }
+        }
+        updateIssue(number, of: id) { issue in
+            var next = issue
+            next.attachments += names
+            return next
+        }
+    }
+
+    func removeAttachment(_ name: String, fromIssue number: Int, of id: UUID) {
+        if let folder = stored[id]?.folder {
+            do {
+                try archive.discardAttachment(name, in: folder)
+            } catch {
+                log.error("moving an attachment to the Trash failed: \(String(describing: error), privacy: .public)")
+            }
+        }
+        updateIssue(number, of: id) { issue in
+            var next = issue
+            next.attachments.removeAll { $0 == name }
+            return next
+        }
+    }
+
+    func attachmentURL(_ name: String, of id: UUID) -> URL? {
+        stored[id].map { TaskArchive.issuesFolder(in: $0.folder).appendingPathComponent(name) }
+    }
+
+    // MARK: - Sessions for issues
+
+    /// Writes what a new session is handed for these issues into the task's folder.
+    /// Returns the brief and the task folder, which the session is given access to.
+    func writeBrief(for id: UUID, issues numbers: [Int], directory: String,
+                    branch: String?) throws -> (brief: URL, folder: URL)? {
+        if stored[id] == nil || unsaved.contains(id) { saveNow() }
+        guard let task = task(id), let folder = stored[id]?.folder else { return nil }
+        let issues = task.issues.filter { numbers.contains($0.number) }
+        let text = IssueBrief.render(task: task, issues: issues, taskFolder: folder,
+                                     directory: directory, branch: branch)
+        return (try archive.writeBrief(text, numbers: numbers, in: folder, at: Date()), folder)
+    }
+
+    /// The session started for the issues: on the task as a workspace, on each issue as
+    /// the session that handles it.
+    func recordStart(of sessionID: String, in directory: String, for numbers: [Int], of id: UUID) {
+        let workspace = TaskWorkspace(sessionID: sessionID, directory: directory,
+                                      project: ProjectInfo.lookup(cwd: directory), at: Date())
+        update(id) { task in
+            numbers.reduce(task.linking(workspace)) { task, number in
+                task.updatingIssue(number) { $0.handled(by: sessionID) }
+            }
+        }
+    }
+
+    /// The last reply of the latest session that handled the issue, or nil when it has
+    /// not answered yet or its transcript is gone.
+    func lastReply(forIssue number: Int, of id: UUID) -> String? {
+        guard let task = task(id),
+              let sessionID = task.issues.first(where: { $0.number == number })?.sessionIDs.last,
+              let cwd = task.sessions.first(where: { $0.sessionID == sessionID })?.cwd,
+              let url = Transcript.locate(sessionID: sessionID, cwd: cwd) else { return nil }
+        let reply = Transcript.conversation(url).last { !$0.reply.isEmpty }?.reply
+        return reply.map { IssueBrief.outcome(for: number, in: $0) }
+    }
+
+    func resolveIssue(_ number: Int, of id: UUID, with resolution: String) {
+        updateIssue(number, of: id) { $0.resolved(with: resolution, at: Date()) }
+    }
+
+    // MARK: - Removing
+
+    /// The folder goes to the Trash.
+    func remove(_ id: UUID) {
+        tasks.removeAll { $0.id == id }
+        unsaved.remove(id)
+        guard let previous = stored.removeValue(forKey: id) else { return }
+        do {
+            try archive.remove(previous)
+        } catch {
+            log.error("moving a task folder to the Trash failed: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    func saveNow() {
+        pendingSave?.cancel()
+        pendingSave = nil
+        for id in unsaved {
+            guard let task = task(id) else {
+                unsaved.remove(id)
+                continue
+            }
+            do {
+                stored[id] = try archive.save(task, over: stored[id])
+                unsaved.remove(id)
+            } catch {
+                log.error("saving a task failed: \(String(describing: error), privacy: .public)")
+            }
+        }
+    }
+
+    /// Moves every task folder to `folder` and keeps tasks there from now on. On failure
+    /// the tasks stay where they were, except any already moved.
+    func relocate(to folder: URL) throws {
+        saveNow()
+        try archive.moveAll(to: folder)
+        archive = TaskArchive(root: folder)
+        stored = [:]
+        reload()
+        watch()
+    }
+
+    // MARK: - Reading back
+
+    /// Takes what is on disk, except tasks with edits not yet written and tasks whose
+    /// files hold just what the app last wrote: reading those back could undo typing
+    /// (the Markdown is read leniently, so text does not always come back byte for byte).
+    private func reload() {
+        let contents = archive.load()
+        for folder in contents.unreadable where reportedUnreadable.insert(folder).inserted {
+            log.error("a task folder cannot be read and is left as it is: \(folder.lastPathComponent, privacy: .private)")
+        }
+
+        var next: [DevTask] = []
+        var nextStored: [UUID: StoredTask] = [:]
+        for entry in contents.tasks where nextStored[entry.task.id] == nil {
+            let id = entry.task.id
+            let current = task(id)
+            let unchanged = stored[id].map(entry.hasSameFiles) ?? false
+            if let current, unsaved.contains(id) || unchanged {
+                next.append(current)
+            } else {
+                next.append(entry.task)
+            }
+            nextStored[id] = entry
+        }
+        // New, or deleted outside the app while being edited: written again on save.
+        next += tasks.filter { nextStored[$0.id] == nil && unsaved.contains($0.id) }
+
+        stored = nextStored
+        next.sort { $0.createdAt == $1.createdAt ? $0.id.uuidString < $1.id.uuidString : $0.createdAt < $1.createdAt }
+        if next != tasks { tasks = next }
+    }
+
+    private func watch() {
+        watcher?.stop()
+        try? FileManager.default.createDirectory(at: archive.root, withIntermediateDirectories: true)
+        watcher = FolderWatcher(folder: archive.root) { [weak self] in self?.reload() }
+    }
+
+    private func markUnsaved(_ id: UUID) {
+        unsaved.insert(id)
+        guard pendingSave == nil else { return }
+        pendingSave = Task {
+            try? await Task.sleep(for: Self.saveDelay)
+            guard !Task.isCancelled else { return }
+            pendingSave = nil
+            saveNow()
+        }
+    }
+}
+
+/// A file to put beside an issue: one picked or dropped, or a pasted image.
+enum IssueAttachment: Equatable {
+    case file(URL)
+    case image(Data, name: String)
+
+    var name: String {
+        switch self {
+        case .file(let url): url.lastPathComponent
+        case .image(_, let name): name
+        }
+    }
+}
