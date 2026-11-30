@@ -1,41 +1,79 @@
 import CoreGraphics
 import Foundation
 
+/// How a bubble behaves follows from what it says. A new kind of notice is one case in
+/// each of these; the queue and the bubbles read nothing else.
+extension Notice.Kind {
+    /// Seconds of attention before the bubble fades on its own; nil stays until the
+    /// session moves on or the bubble is put away. Only news that asks nothing fades.
+    public var bubbleLifetime: TimeInterval? {
+        switch self {
+        case .done: 12
+        case .lightReminder: 30
+        case .waiting, .failed, .reminder: nil
+        }
+    }
+
+    /// The higher stays when the stack is full, and leads it while folded. A reminder
+    /// never fades, yet a question a session is stuck on matters more; one said in
+    /// passing gives way to anything.
+    public var bubbleRank: Int {
+        switch self {
+        case .lightReminder: 0
+        case .done: 1
+        case .reminder: 2
+        case .waiting, .failed: 3
+        }
+    }
+
+    /// Can be put off for `BubbleQueue.snooze` and come back.
+    public var snoozes: Bool { self == .reminder }
+}
+
 /// The bubbles beside the desktop icon: what the system notifications say, newest on top.
 public struct BubbleQueue: Equatable, Sendable {
     public static let limit = 3
-    /// How long a bubble that needs nothing from you stays, counting only while you are
-    /// at the computer: long enough to read its three lines.
-    public static let lifetime: TimeInterval = 12
-    /// What is left once the pointer leaves a bubble it rested on.
+    /// What is left once the pointer leaves a fading bubble it rested on.
     public static let lingerAfterHover: TimeInterval = 4
+    /// How long 稍后提醒 puts a reminder off.
+    public static let snooze: TimeInterval = 10 * 60
 
     public private(set) var items: [Notice] = []
 
     public init() {}
 
-    public mutating func apply(_ changes: Notices.Changes) {
+    /// What no longer fits, for the caller to say another way.
+    @discardableResult
+    public mutating func apply(_ changes: Notices.Changes) -> [Notice] {
+        var dropped: [Notice] = []
         items.removeAll { changes.withdraw.contains($0.id) }
         for notice in changes.post {
             // One bubble per session: its latest news.
             items.removeAll { $0.session == notice.session }
             items.insert(notice, at: 0)
         }
-        while items.count > Self.limit {
-            // A question left unanswered matters more than news that would fade anyway.
-            let index = items.lastIndex(where: Self.expires) ?? items.count - 1
-            items.remove(at: index)
+        while items.count > Self.limit, let lowest = items.map(\.kind.bubbleRank).min(),
+              let index = items.lastIndex(where: { $0.kind.bubbleRank == lowest }) {
+            // The oldest of what matters least.
+            dropped.append(items.remove(at: index))
         }
+        return dropped
     }
 
     public mutating func remove(_ id: String) {
         items.removeAll { $0.id == id }
     }
 
-    /// A question stays until it is answered and a failure until it is seen to; only
-    /// news that asks nothing of you fades after `lifetime`.
-    public static func expires(_ notice: Notice) -> Bool {
-        notice.kind == .done
+    /// The one bubble shown while the stack is folded: the newest of the highest rank.
+    public var lead: Notice? {
+        guard let top = items.map(\.kind.bubbleRank).max() else { return nil }
+        return items.first { $0.kind.bubbleRank == top }
+    }
+
+    /// What is on screen: every bubble when opened out, otherwise only the lead. One
+    /// folded away behind it has not been seen yet.
+    public func shown(all: Bool) -> [Notice] {
+        all ? items : lead.map { [$0] } ?? []
     }
 }
 
@@ -107,8 +145,8 @@ public enum DesktopPlacement {
     /// Eyes look towards nearby points and gradually return to center at the edge of range.
     /// Converts the vertical direction from screen coordinates to SwiftUI offsets.
     public static func mascotGaze(pointer: CGPoint, icon: CGRect) -> CGSize {
-        let dx = pointer.x - (icon.minX + icon.width * 0.615)
-        let dy = pointer.y - (icon.minY + icon.height * 0.415)
+        let dx = pointer.x - icon.midX
+        let dy = pointer.y - (icon.minY + icon.height * 0.40)
         let distance = hypot(dx, dy)
         let strength = min(1, max(0, (92 - distance) / 44))
         let distanceForFullTurn = max(distance, 25)
@@ -116,11 +154,15 @@ public enum DesktopPlacement {
                       height: -1.7 * dy / distanceForFullTurn * strength)
     }
 
+    /// The bubbles sit on the side of the icon facing the middle of the screen.
+    public static func bubblesGoLeft(icon: CGRect, visible: CGRect) -> Bool {
+        icon.midX > visible.midX
+    }
+
     /// Beside the icon on the side facing the middle of the screen, tops aligned, kept
     /// on screen.
     public static func bubbleFrame(size: CGSize, icon: CGRect, visible: CGRect) -> CGRect {
-        let towardsLeft = icon.midX > visible.midX
-        let x = towardsLeft ? icon.minX - gap - size.width : icon.maxX + gap
+        let x = bubblesGoLeft(icon: icon, visible: visible) ? icon.minX - gap - size.width : icon.maxX + gap
         let y = icon.maxY - size.height
         return CGRect(
             x: min(max(x, visible.minX), visible.maxX - size.width),

@@ -212,6 +212,12 @@ final class PanelController {
         activate(session)
     }
 
+    /// A notification about a task was clicked: the panel opens on it.
+    func openTask(_ id: UUID) {
+        if !isShown { showUnprompted() }
+        state.openTask(id)
+    }
+
     func hide() {
         guard panel.isVisible else { return }
         panel.orderOut(nil)
@@ -315,6 +321,7 @@ final class PanelController {
                 self?.openSettings?()
                 self?.dismiss()
             },
+            askRecords: { [weak self] in self?.askRecords($0) },
             tasks: TaskActions(
                 newTask: { [weak self] session in
                     guard let self else { return }
@@ -331,6 +338,15 @@ final class PanelController {
                 activate: { [weak self] in self?.activate($0) },
                 resume: { [weak self] in self?.resume($0) },
                 startIssues: { [weak self] in self?.startIssues($0, numbers: $1) },
+                startReview: { [weak self] in self?.startReview($0, number: $1) },
+                summarize: { [weak self] session in
+                    guard let self else { return }
+                    let tasks = self.store.tasks
+                    let id = tasks.tasks(containing: session.id).first?.id ?? tasks.add(from: session).id
+                    self.state.openTask(id)
+                    self.store.summaries.start(id)
+                },
+                continueSummary: { [weak self] in self?.continueSummary($0) },
                 reveal: { [weak self] in self?.revealDirectory($0) }
             )
         )
@@ -449,12 +465,77 @@ final class PanelController {
         }
     }
 
+    /// A session in the tasks folder, with the weekly and review reports added, asked the
+    /// question typed in the search.
+    private func askRecords(_ question: String) {
+        guard launchTask == nil else { return }
+        store.tasks.saveNow()
+        launchTask = Task {
+            defer { launchTask = nil }
+            guard case .ready(let executable) = store.claude,
+                  FileManager.default.isExecutableFile(atPath: executable.path) else {
+                launchAlert("请在 AgentBell 设置中选择可用的 Claude Code 可执行文件。")
+                return
+            }
+            let root = store.tasks.root
+            try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            let others = [WeeklyArchive.defaultRoot, ReviewPreference.reportsRoot]
+                .filter { FileManager.default.fileExists(atPath: $0.path) }
+            await launchClaude(executable: executable, directory: root.path,
+                               extraArguments: RecordQuestion.arguments(question: question, taskRoot: root, others: others))
+        }
+    }
+
+    /// The session that wrote a summary, in the folder it ran in.
+    private func continueSummary(_ run: SummaryRun) {
+        guard launchTask == nil, let sessionID = run.sessionID else { return }
+        launchTask = Task {
+            defer { launchTask = nil }
+            guard case .ready(let executable) = store.claude,
+                  FileManager.default.isExecutableFile(atPath: executable.path) else {
+                launchAlert("请在 AgentBell 设置中选择可用的 Claude Code 可执行文件。")
+                return
+            }
+            guard Self.isDirectory(run.workspace) else {
+                launchAlert("写这份小结的会话已经清理了。可以重新生成小结。")
+                return
+            }
+            await launchClaude(executable: executable, directory: run.workspace, resumeSessionID: sessionID)
+        }
+    }
+
     // MARK: - Sessions for issues
 
-    /// A new session in the task's workspace, handed a brief with the task and the issues.
-    /// The session id is chosen here, so the task and the issues know it at once.
+    /// A new session for these issues, handed a brief with the task and the issues.
     private func startIssues(_ id: UUID, numbers: [Int]) {
-        guard launchTask == nil, !numbers.isEmpty, let task = store.tasks.task(id) else { return }
+        guard !numbers.isEmpty else { return }
+        let tasks = store.tasks
+        startSession(on: id) { directory, branch in
+            try tasks.writeBrief(for: id, issues: numbers, directory: directory, branch: branch)
+        } record: { sessionID, directory in
+            tasks.recordStart(of: sessionID, in: directory, for: numbers, of: id)
+        }
+    }
+
+    /// A new session to work through a review report, handed the report, the commit it
+    /// was written against, the summary and the earlier rounds.
+    private func startReview(_ id: UUID, number: Int) {
+        let tasks = store.tasks
+        startSession(on: id) { directory, branch in
+            try tasks.writeReviewBrief(for: id, review: number, directory: directory, branch: branch)
+        } record: { sessionID, directory in
+            tasks.recordReviewStart(of: sessionID, in: directory, for: number, of: id)
+        }
+    }
+
+    /// A new session in the task's workspace, handed a brief written into the task's
+    /// folder. The session id is chosen here, so the task knows it at once.
+    private func startSession(
+        on id: UUID,
+        brief: @escaping (_ directory: String, _ branch: String?) throws -> (brief: URL, folder: URL)?,
+        record: @escaping (_ sessionID: String, _ directory: String) -> Void
+    ) {
+        guard launchTask == nil, let task = store.tasks.task(id) else { return }
         // The alerts below hold the main actor, and with it the delayed save.
         store.tasks.saveNow()
         launchTask = Task {
@@ -471,21 +552,20 @@ final class PanelController {
                                                changedFiles: changes)
             guard warnings.isEmpty || confirmStart(warnings) else { return }
 
-            let brief: (brief: URL, folder: URL)
+            let written: (brief: URL, folder: URL)
             do {
-                guard let written = try store.tasks.writeBrief(for: id, issues: numbers, directory: workspace.directory,
-                                                               branch: current) else { return }
-                brief = written
+                guard let result = try brief(workspace.directory, current) else { return }
+                written = result
             } catch {
                 launchAlert("没能写出处理说明：\(error.localizedDescription)")
                 return
             }
             let sessionID = UUID().uuidString.lowercased()
-            let arguments = IssueBrief.arguments(prompt: IssueBrief.prompt(briefPath: brief.brief.path),
-                                                 sessionID: sessionID, taskFolder: brief.folder)
+            let arguments = IssueBrief.arguments(prompt: IssueBrief.prompt(briefPath: written.brief.path),
+                                                 sessionID: sessionID, taskFolder: written.folder)
             guard await launchClaude(executable: executable, directory: workspace.directory,
                                      extraArguments: arguments) else { return }
-            store.tasks.recordStart(of: sessionID, in: workspace.directory, for: numbers, of: id)
+            record(sessionID, workspace.directory)
         }
     }
 
@@ -585,11 +665,11 @@ final class PanelController {
         alert.runModal()
     }
 
-    /// Back to the session's terminal. An ended session has none, so its row copies
-    /// `claude --resume <id>` instead.
+    /// Back to the session's terminal. An ended session has none, so it opens again in a
+    /// new one with `claude --resume <id>`, in the folder it ran in.
     private func activate(_ session: Session) {
         guard !session.isEnded else {
-            copyResume(session, message: "已复制恢复命令")
+            resumeEnded(session)
             return
         }
         guard jumpTask == nil else { return }
@@ -607,6 +687,19 @@ final class PanelController {
             case .notFound:
                 self.showTerminalFallback(for: session, pid: nil)
             }
+        }
+    }
+
+    private func resumeEnded(_ session: Session) {
+        guard launchTask == nil else { return }
+        launchTask = Task {
+            defer { launchTask = nil }
+            guard case .ready(let executable) = store.claude,
+                  FileManager.default.isExecutableFile(atPath: executable.path) else {
+                launchAlert("请在 AgentBell 设置中选择可用的 Claude Code 可执行文件。")
+                return
+            }
+            await launchClaude(executable: executable, directory: session.cwd, resumeSessionID: session.id)
         }
     }
 
@@ -703,7 +796,7 @@ final class PanelController {
         let editingText = editor?.isFieldEditor == true || editor?.isEditable == true
         if key.keyCode == 53 && (!key.modifiers.isEmpty || editor?.hasMarkedText() == true) { return false }
         let listNavigation = !inDetail && !editingText && key.modifiers.isEmpty
-        let sidebar = PanelStyle.current == .sidebar && !state.searchVisible && !state.needsAttentionOnly
+        let sidebar = PanelStyle.current == .sidebar && !state.showsResults && !state.needsAttentionOnly
             && !state.tasksVisible && state.reportPage == nil && listNavigation
         switch (key.keyCode, key.command, key.characters) {
         case (125, false, _) where listNavigation: state.moveSelection(by: 1, store)
@@ -721,6 +814,10 @@ final class PanelController {
         case (53, _, _) where state.addingTask: state.addingTask = false
         case (53, _, _) where state.issueCapture != nil: state.issueCapture = nil
         case (53, _, _) where state.addingIssueTo != nil: state.addingIssueTo = nil
+        case (53, _, _) where state.addingReviewTo != nil: state.addingReviewTo = nil
+        // In a field on the tasks page, such as a task's title or next step, Esc ends the
+        // editing; what was typed is already kept. A second Esc then leaves as before.
+        case (53, _, _) where state.tasksVisible && editingText: panel.makeFirstResponder(nil)
         case (53, _, _) where state.tasksVisible && state.tasksNarrow && state.taskID != nil: state.taskID = nil
         case (53, _, _) where state.tasksVisible: state.showTasks(false)
         case (53, _, _) where state.reportPage != nil: state.showReportPage(nil)

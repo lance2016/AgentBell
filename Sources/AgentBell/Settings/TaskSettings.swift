@@ -7,9 +7,18 @@ struct TaskSettings: View {
     let store: SessionStore
 
     @AppStorage(TaskPreference.folder) private var folder = ""
+    @AppStorage(SummaryPreference.template) private var template = TaskSummary.defaultTemplate
+    @AppStorage(SummaryPreference.model) private var model = ReviewModel.recommended
 
     var body: some View {
         Section("开发任务") {
+            Picker("模型", selection: $model) {
+                ForEach(ReviewModel.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            TemplateRow(
+                title: "小结模板", text: $template, defaultText: TaskSummary.defaultTemplate,
+                variables: "没有变量。任务的下一步、说明、已记录的问题和每个会话的提问与回答会附在模板后面。「开发中遇到的问题」一节会单独拿出来，确认后记成问题。"
+            )
             LabeledContent {
                 FolderMenu(
                     folder: TaskPreference.root,
@@ -19,9 +28,8 @@ struct TaskSettings: View {
                 )
             } label: {
                 Text("保存位置")
-                Text((TaskPreference.root.path as NSString).abbreviatingWithTildeInPath)
-                    .textSelection(.enabled)
-                    .help("每个任务保存为一个文件夹，内含 task.md，可以直接编辑。更改位置时，已有任务会一起移过去。")
+                FolderPath(folder: TaskPreference.root,
+                           note: "每个任务保存为一个文件夹，内含 task.md，可以直接编辑。更改位置时，已有任务会一起移过去。")
             }
         }
     }

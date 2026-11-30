@@ -38,10 +38,62 @@ struct BubbleQueueTests {
         #expect(queue.items.map(\.id) == ["e.waiting", "d.waiting", "c.waiting"])
     }
 
+    @Test func remindersOutlastNewsButGiveWayToQuestions() {
+        var queue = BubbleQueue()
+        queue.apply(Notices.Changes(post: [notice("r1", .reminder)]))
+        queue.apply(Notices.Changes(post: [notice("b", .done)]))
+        queue.apply(Notices.Changes(post: [notice("a", .waiting)]))
+        queue.apply(Notices.Changes(post: [notice("r2", .reminder)]))
+        #expect(queue.items.map(\.id) == ["r2.reminder", "a.waiting", "r1.reminder"])
+        queue.apply(Notices.Changes(post: [notice("c", .failed)]))
+        #expect(queue.items.map(\.id) == ["c.failed", "r2.reminder", "a.waiting"])
+    }
+
+    @Test func foldedStackLeadsWithWhatMattersMost() {
+        var queue = BubbleQueue()
+        #expect(queue.lead == nil)
+        queue.apply(Notices.Changes(post: [notice("r", .reminder)]))
+        queue.apply(Notices.Changes(post: [notice("b", .done)]))
+        #expect(queue.lead?.id == "r.reminder")
+        queue.apply(Notices.Changes(post: [notice("a", .waiting)]))
+        #expect(queue.lead?.id == "a.waiting")
+    }
+
+    @Test func foldedAwayIsNotShown() {
+        var queue = BubbleQueue()
+        #expect(queue.shown(all: false).isEmpty)
+        queue.apply(Notices.Changes(post: [notice("b", .done), notice("r", .reminder)]))
+        #expect(queue.shown(all: false).map(\.id) == ["r.reminder"])
+        #expect(queue.shown(all: true).map(\.id) == ["r.reminder", "b.done"])
+        // Put away, the one behind comes up.
+        queue.remove("r.reminder")
+        #expect(queue.shown(all: false).map(\.id) == ["b.done"])
+    }
+
     @Test func onlyNewsThatAsksNothingFades() {
-        #expect(!BubbleQueue.expires(notice("a", .waiting)))
-        #expect(!BubbleQueue.expires(notice("a", .failed)))
-        #expect(BubbleQueue.expires(notice("a", .done)))
+        #expect(Notice.Kind.waiting.bubbleLifetime == nil)
+        #expect(Notice.Kind.failed.bubbleLifetime == nil)
+        #expect(Notice.Kind.reminder.bubbleLifetime == nil)
+        #expect(Notice.Kind.done.bubbleLifetime != nil)
+    }
+
+    @Test func onlyRemindersCanBePutOff() {
+        #expect(Notice.Kind.reminder.snoozes)
+        #expect(!Notice.Kind.waiting.snoozes && !Notice.Kind.failed.snoozes && !Notice.Kind.done.snoozes)
+        // A light one fades instead.
+        #expect(!Notice.Kind.lightReminder.snoozes && Notice.Kind.lightReminder.bubbleLifetime != nil)
+    }
+
+    @Test func whatIsPushedOutIsHandedBack() {
+        var queue = BubbleQueue()
+        queue.apply(Notices.Changes(post: [notice("r", .reminder), notice("x", .waiting)]))
+        queue.apply(Notices.Changes(post: [notice("a", .waiting)]))
+        let dropped = queue.apply(Notices.Changes(post: [notice("b", .failed)]))
+        #expect(dropped.map(\.id) == ["r.reminder"])
+        // A light one gives way first, even to good news.
+        var light = BubbleQueue()
+        light.apply(Notices.Changes(post: [notice("l", .lightReminder), notice("x", .waiting), notice("y", .waiting)]))
+        #expect(light.apply(Notices.Changes(post: [notice("d", .done)])).map(\.id) == ["l.lightReminder"])
     }
 }
 

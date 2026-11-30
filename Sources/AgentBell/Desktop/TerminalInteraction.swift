@@ -1,10 +1,8 @@
 import SwiftUI
 
-/// The terminal mascot's interactions, as the settings guide lists them. Each one has a
-/// cause the user already does (drag, leave, come back) and at most one face on the
-/// screen. Pressing is not listed: every click squashes it.
-enum TerminalInteraction: String, CaseIterable, Identifiable {
-    case peek, drag, sleep
+/// The gestures and modes available in the desktop mascot guide.
+enum MascotInteraction: String, CaseIterable, Identifiable {
+    case peek, drag, sleep, meeting
 
     var id: Self { self }
 
@@ -13,6 +11,7 @@ enum TerminalInteraction: String, CaseIterable, Identifiable {
         case .peek: "贴边探头"
         case .drag: "拖一拖"
         case .sleep: "打盹"
+        case .meeting: "开会"
         }
     }
 
@@ -21,23 +20,42 @@ enum TerminalInteraction: String, CaseIterable, Identifiable {
         case .peek: "rectangle.righthalf.filled"
         case .drag: "hand.draw"
         case .sleep: "moon.zzz"
+        case .meeting: "person.2"
         }
     }
 
-    var explanation: String {
+    static func available(for role: DesktopMascotRole) -> [Self] {
+        role == .terminal ? allCases : [.peek, .drag, .meeting]
+    }
+
+    func explanation(for role: DesktopMascotRole) -> String {
         switch self {
-        case .peek: "拖到屏幕左右边缘松手，小终端会收起，只露出一只眼。鼠标停在边缘时探出来，移开后再躲回去。"
-        case .drag: "拖动时天线反向摆，松手后轻轻回弹。拖着它左右猛晃几下再松手，它会晕一会儿。"
-        case .sleep: "待机 45 秒没人理它，就打起盹来，屏幕上冒出 Zz。鼠标一靠近，屏幕像老电视一样亮起来，它蹦一下醒过来。"
+        case .peek:
+            role == .terminal
+                ? "拖到屏幕边缘收起，只露出一只眼。鼠标停在边缘时探出来，移开后再躲回去。"
+                : "拖到屏幕边缘收起。鼠标停在边缘时探出来，移开后再躲回去。"
+        case .drag:
+            role == .terminal
+                ? "拖着它走会微微歪着身子。左右猛晃几下再松手，它会晕一会儿。"
+                : "拖着角色移动时，身子会跟着微微倾斜，松手后回正。"
+        case .sleep: "待机 45 秒没人理它，就顶着水蜜桃闭眼打盹。鼠标一靠近，屏幕像老电视一样亮起来，它蹦一下醒过来。"
+        case .meeting:
+            switch role {
+            case .terminal: "右键选「会议模式」，小终端戴上葡萄，亮起紫色耳机，偶尔点点头。提醒会等散会后再显示。"
+            case .fourFiveSix: "右键选「会议模式」，四五六会打开笔记本，抬眼听会，偶尔点点头。提醒会等散会后再显示。"
+            case .nightOwl: "右键选「会议模式」，夜猫子盘腿听会，膝上摊着本子，偶尔点点头。提醒会等散会后再显示。"
+            case .longAotian: "右键选「会议模式」，龙傲天会盘起尾巴，抱着本子听会，偶尔点点头。提醒会等散会后再显示。"
+            }
         }
     }
 }
 
 enum TerminalScreen {
-    /// `waking` is the old-TV power-on line; `dizzy` follows a drag shaken back and forth.
-    case normal, pressed, sleeping, waking, dizzy
+    /// `waking` is the old-TV power-on line; `dizzy` follows a drag shaken back and forth;
+    /// `meeting` is a headset, for 会议模式.
+    case normal, pressed, sleeping, waking, dizzy, meeting
 
-    /// How far the antenna hangs while asleep, in degrees, leaning away from the screen.
+    /// How far the fruit leans while asleep, in degrees.
     static let sleepingDroop = 6.0
     /// How long the spiral eyes stay after a shaken drag.
     static let dizzyDuration = Duration.milliseconds(1200)
@@ -45,25 +63,26 @@ enum TerminalScreen {
 
 struct TerminalInteractionScreen: View {
     let screen: TerminalScreen
-
-    /// A big Z and a small one: a symbol, so in the pixel type of ? ✓ and !. The small z
-    /// needs four pixels a side; at three it reads as an I.
-    private static let snore = [
-        "0000001111",
-        "0000000010",
-        "1111100100",
-        "0001001111",
-        "0010000000",
-        "0100000000",
-        "1111100000",
-    ]
+    let ink: Color
 
     var body: some View {
         Canvas { context, size in
-            let ink = Color.phosphor
             switch screen {
             case .sleeping:
-                context.fill(PixelGlyph.path(Self.snore, in: size), with: .color(ink.opacity(0.6)))
+                var lids = Path()
+                for center in [0.30, 0.70] {
+                    let x = size.width * center
+                    let dx = size.height * 0.20
+                    lids.move(to: CGPoint(x: x - dx, y: size.height * 0.42))
+                    lids.addQuadCurve(to: CGPoint(x: x + dx, y: size.height * 0.42),
+                                      control: CGPoint(x: x, y: size.height * 0.75))
+                }
+                lids.move(to: CGPoint(x: size.width / 2 - size.height * 0.06, y: size.height * 0.73))
+                lids.addLine(to: CGPoint(x: size.width / 2 + size.height * 0.06, y: size.height * 0.73))
+                context.stroke(lids, with: .color(ink),
+                               style: StrokeStyle(lineWidth: size.height * 0.095, lineCap: .round))
+            case .meeting:
+                Self.drawHeadset(in: context, size: size, ink: ink)
             case .dizzy:
                 // Eyes, so drawn in strokes like the others; square pixel spirals read as letters.
                 context.stroke(Self.spirals(in: size), with: .color(ink),
@@ -94,6 +113,26 @@ struct TerminalInteractionScreen: View {
 }
 
 extension TerminalInteractionScreen {
+    private static func drawHeadset(in context: GraphicsContext, size: CGSize, ink: Color) {
+        let height = size.height
+        let center = size.width / 2
+        let left = center - height * 0.30
+        let right = center + height * 0.30
+        var band = Path()
+        band.move(to: CGPoint(x: left, y: height * 0.54))
+        band.addQuadCurve(to: CGPoint(x: right, y: height * 0.54),
+                          control: CGPoint(x: center, y: height * -0.19))
+        band.move(to: CGPoint(x: right, y: height * 0.62))
+        band.addQuadCurve(to: CGPoint(x: center + height * 0.04, y: height * 0.89),
+                          control: CGPoint(x: right, y: height * 0.89))
+        context.stroke(band, with: .color(ink),
+                       style: StrokeStyle(lineWidth: height * 0.07, lineCap: .round))
+        for x in [left, right] {
+            let rect = CGRect(x: x - height * 0.08, y: height * 0.47, width: height * 0.16, height: height * 0.30)
+            context.fill(Capsule().path(in: rect), with: .color(ink))
+        }
+    }
+
     /// Two round spirals winding out from the eyes' centres, the right one the other way.
     static func spirals(in size: CGSize) -> Path {
         let radius = min(size.width * 0.15, size.height * 0.40)
@@ -128,6 +167,51 @@ struct TerminalDizzySway: ViewModifier {
             CubicKeyframe(-1.2, duration: 0.24)
             CubicKeyframe(0, duration: 0.28)
         }
+    }
+}
+
+/// 会议模式: every several seconds a small double nod, like someone listening. Every
+/// mascot does it; it is the one motion that says "in a meeting" without a word.
+struct MeetingNod: ViewModifier {
+    let enabled: Bool
+    let size: CGFloat
+
+    @ViewState private var nods = 0
+
+    func body(content: Content) -> some View {
+        content
+            .keyframeAnimator(initialValue: 0.0, trigger: nods) { view, dip in
+                view.offset(y: enabled ? dip * size : 0)
+            } keyframes: { _ in
+                CubicKeyframe(0.025, duration: 0.18)
+                CubicKeyframe(0, duration: 0.22)
+                CubicKeyframe(0.018, duration: 0.16)
+                CubicKeyframe(0, duration: 0.26)
+            }
+            .task(id: enabled) {
+                guard enabled else { return }
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled else { return }
+                nods += 1
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(Double.random(in: 6...10)))
+                    guard !Task.isCancelled else { return }
+                    nods += 1
+                }
+            }
+    }
+}
+
+/// Used while a task pose is on screen and the meeting still holds notifications.
+struct MeetingBadge: View {
+    let size: CGFloat
+
+    var body: some View {
+        Image(systemName: "bell.slash")
+            .font(.system(size: max(9, size * 0.075), weight: .semibold))
+            .foregroundStyle(Color(red: 0.79, green: 0.80, blue: 1))
+            .shadow(color: .black.opacity(0.85), radius: 0.8, y: 0.5)
+            .accessibilityHidden(true)
     }
 }
 

@@ -12,6 +12,12 @@ struct TaskActions {
     let resume: (TaskWorkspace) -> Void
     /// A new session in the task's workspace to deal with these issues.
     let startIssues: (UUID, [Int]) -> Void
+    /// A new session in the task's workspace to work through a review report.
+    let startReview: (UUID, Int) -> Void
+    /// A summary of the session's task, made from the session when it is in none.
+    let summarize: (Session) -> Void
+    /// The session that wrote a summary, resumed in a terminal.
+    let continueSummary: (SummaryRun) -> Void
     let reveal: (String) -> Void
 }
 
@@ -163,30 +169,62 @@ struct TasksPage: View {
                 ?? "建成一个新任务，以问题标题命名。"
         return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text(capture.startsSession ? "带着一段文字开会话" : "记一条问题")
+                Text(capture.review ? "处理评审意见" : capture.startsSession ? "带着一段文字开会话" : "记一条问题")
                     .font(.panelHeader)
                     .accessibilityAddTraits(.isHeader)
                 if capture.startsSession { folderPicker(folder) }
-                IssueComposer(context: context, saveTitle: capture.startsSession ? "开始处理" : "记下",
-                              blocked: capture.startsSession && folder == nil,
-                              onSave: { issue, attachments in
-                    let task = tasks.addTask(for: issue, attachments: attachments, project: folder)
-                    state.openTask(task.id)
-                    if capture.startsSession, let number = task.issues.first?.number {
-                        actions.startIssues(task.id, [number])
-                    }
-                    captureFolder = nil
-                }, onCancel: {
-                    state.issueCapture = nil
-                    captureFolder = nil
-                })
-                .padding(12)
-                .modifier(SessionGroupSurface())
+                if capture.review {
+                    ReviewComposer(context: "贴进报告。报告的分支对得上一个进行中的任务时挂到它下面，否则建一个新任务；然后在所选目录开会话处理。",
+                                   saveTitle: "开始处理", blocked: folder == nil, onSave: { text in
+                        startReview(text, in: folder)
+                    }, onCancel: {
+                        state.issueCapture = nil
+                        captureFolder = nil
+                    })
+                    .padding(12)
+                    .modifier(SessionGroupSurface())
+                } else {
+                    IssueComposer(context: context, saveTitle: capture.startsSession ? "开始处理" : "记下",
+                                  blocked: capture.startsSession && folder == nil,
+                                  onSave: { issue, attachments in
+                        let task = tasks.addTask(for: issue, attachments: attachments, project: folder)
+                        state.openTask(task.id)
+                        if capture.startsSession, let number = task.issues.first?.number {
+                            actions.startIssues(task.id, [number])
+                        }
+                        captureFolder = nil
+                    }, onCancel: {
+                        state.issueCapture = nil
+                        captureFolder = nil
+                    })
+                    .padding(12)
+                    .modifier(SessionGroupSurface())
+                }
             }
             .padding(.horizontal, BellLayout.inset + 6)
             .padding(.vertical, BellLayout.inset)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// Hung on the open task on the report's branch when there is exactly one, else on a
+    /// new task; then a session starts on it.
+    private func startReview(_ text: String, in folder: String?) {
+        let review = TaskReview(report: text, createdAt: Date())
+        let matches = ReviewHeader(text)?.matchingTasks(tasks.tasks, repository: folder) ?? []
+        let id: UUID
+        let number: Int?
+        if matches.count == 1 {
+            id = matches[0].id
+            number = tasks.addReview(review, to: id)
+        } else {
+            let task = tasks.addTask(forReview: review, project: folder)
+            id = task.id
+            number = task.reviews.last?.number
+        }
+        state.openTask(id)
+        captureFolder = nil
+        if let number { actions.startReview(id, number) }
     }
 
     /// Where the session starts: a known project, or any folder.
@@ -276,9 +314,15 @@ private struct TaskRow: View {
     let picked: Bool
     let onPick: () -> Void
 
+    private var matchedIssue: TaskIssue? {
+        guard let issue = task.matchingIssue(query),
+              !task.title.localizedStandardContains(query.trimmingCharacters(in: .whitespaces)) else { return nil }
+        return issue
+    }
+
     /// Where it stands, or the issue a search found it by.
     private var caption: String {
-        if let issue = task.matchingIssue(query), !task.title.localizedStandardContains(query.trimmingCharacters(in: .whitespaces)) {
+        if let issue = matchedIssue {
             return "问题：\(issue.title)"
         }
         let count = task.workspaces.count
@@ -289,6 +333,16 @@ private struct TaskRow: View {
         return parts.joined(separator: " · ")
     }
 
+    /// The coming milestone first, red once it has passed.
+    private var captionLine: Text {
+        let rest = Text(caption).foregroundStyle(.secondary)
+        guard matchedIssue == nil, let milestone = task.headlineMilestone(now: Date()) else { return rest }
+        let overdue = milestone.daysLeft(from: Date()) < 0
+        let lead = Text("\(milestone.name) · \(milestone.countdown(from: Date()))")
+            .foregroundStyle(overdue ? Color.bellRed : .secondary)
+        return lead + Text(" · ").foregroundStyle(.secondary) + rest
+    }
+
     var body: some View {
         Button(action: onPick) {
             VStack(alignment: .leading, spacing: 2) {
@@ -297,9 +351,8 @@ private struct TaskRow: View {
                     .foregroundStyle(task.status == .done ? .secondary : .primary)
                     .strikethrough(task.status == .done)
                     .lineLimit(1)
-                Text(caption)
+                captionLine
                     .font(.rowDetail)
-                    .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
             .padding(.horizontal, 10)

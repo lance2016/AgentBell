@@ -38,24 +38,15 @@ public enum ReviewRunner {
         let sha: String
     }
 
-    private struct ClaudeResult: Decodable {
-        let result: String?
-        let is_error: Bool
-        let session_id: String?
-    }
-
     /// Review checkouts live here, one folder per review, until they are this old.
     public static var checkoutsRoot: URL {
         BellPaths.supportDirectory.appendingPathComponent("Reviews", isDirectory: true)
     }
     static let checkoutRetention: TimeInterval = 3 * 24 * 3600
 
-    /// The checkout holds the code under review: its own `.claude/` settings, hooks and
-    /// `.mcp.json` are not the user's and must not load. Used for the review and again
-    /// when it is resumed in a terminal.
-    public static let isolationArguments = [
-        "--setting-sources", "user", "--strict-mcp-config", "--mcp-config", #"{"mcpServers":{}}"#,
-    ]
+    /// The checkout holds the code under review: its own settings must not load, for the
+    /// review and when it is resumed in a terminal.
+    public static let isolationArguments = BackgroundClaude.isolationArguments
 
     /// Review checkouts are not projects of their own: keep them out of repository choices.
     public static func isReviewCheckout(_ path: String) -> Bool {
@@ -213,7 +204,6 @@ public enum ReviewRunner {
         let input = folder.appendingPathComponent("review-input.txt")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
-        defer { try? FileManager.default.removeItem(at: input) }
         let prompt = prompt(for: plan, template: template, focus: focus)
         let firstLine = prompt.split(separator: "\n").first.map { $0.trimmingCharacters(in: .whitespaces) }
         try ReviewCheckout(sourceBranch: plan.sourceBranch, targetBranch: plan.targetBranch, prompt: firstLine)
@@ -229,7 +219,6 @@ public enum ReviewRunner {
         """
         var data = Data((prompt + "\n\n" + context + "\n\n").utf8)
         data.append(plan.diff)
-        try data.write(to: input)
         do {
             // Worktree bookkeeping is shared by the repository's reviews: one at a time.
             try await RepositoryQueue.shared.run(plan.directory) {
@@ -240,18 +229,11 @@ public enum ReviewRunner {
                     failure: "无法创建 Review worktree。请检查仓库是否还能读取本次审查的提交。", timeout: 60
                 )
             }
-            // dontAsk refuses anything not allowed up front; reads inside the checkout are.
-            let output = try await ProcessRunner.run(
-                claude,
-                arguments: ["-p", "--output-format", "json", "--permission-mode", "dontAsk"] + isolationArguments
-                    + ["--tools", "Read,Grep,Glob", "--disallowedTools", "mcp__*"] + model.arguments,
-                environment: ClaudeCLI.environment(for: claude), timeout: 900, currentDirectory: checkout, inputFile: input
+            // Reads inside the checkout are allowed; nothing else.
+            let answer = try await BackgroundClaude.run(
+                claude: claude, input: data, inputFile: input, in: checkout, tools: ["Read", "Grep", "Glob"],
+                model: model, timeoutMessage: "Claude Code 审查超时，请缩小改动范围后重试。"
             )
-            guard output.exitCode == 0, let response = try? JSONDecoder().decode(ClaudeResult.self, from: output.standardOutput),
-                  !response.is_error, let result = response.result?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !result.isEmpty else {
-                throw ReviewFailure("Claude Code 未返回有效结果。请检查登录、模型配置及 CLI 版本。")
-            }
             let metadata = [
                 "## Review",
                 plan.mergeRequest.map { "- MR " + $0 },
@@ -260,13 +242,10 @@ public enum ReviewRunner {
                 "- 目标提交 \(plan.target)",
                 "- 模型 \(model.title)"
             ].compactMap { $0 }.joined(separator: "\n")
-            return ReviewOutcome(report: metadata + "\n\n" + result, sessionID: response.session_id, checkout: checkout)
+            return ReviewOutcome(report: metadata + "\n\n" + answer.text, sessionID: answer.sessionID, checkout: checkout)
         } catch {
             await RepositoryQueue.shared.run(plan.directory) { await removeWorktree(git, plan.directory, checkout) }
             try? FileManager.default.removeItem(at: folder)
-            if let error = error as? ProcessRunnerError, error == .timedOut {
-                throw ReviewFailure("Claude Code 审查超时，请缩小改动范围后重试。")
-            }
             throw error
         }
     }

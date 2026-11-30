@@ -9,10 +9,15 @@ public struct StoredTask: Sendable, Equatable {
     let record: Data
     /// Each issue's Markdown, by file name in `issues/`.
     let issueFiles: [String: String]
+    /// `summary.md`, empty when there is none.
+    let summaryFile: String
+    /// Each review's Markdown, by file name in `reviews/`.
+    let reviewFiles: [String: String]
 
     /// True when the files hold the same text as `other`'s.
     public func hasSameFiles(as other: StoredTask) -> Bool {
         document == other.document && record == other.record && issueFiles == other.issueFiles
+            && summaryFile == other.summaryFile && reviewFiles == other.reviewFiles
     }
 }
 
@@ -85,17 +90,25 @@ public struct TaskArchive: Sendable {
                                     encoding: .utf8)) ?? ""
         let parts = TaskDocument.parse(document)
         let (issues, issueFiles) = readIssues(in: folder)
+        let (reviews, reviewFiles) = readReviews(in: folder)
+        let summaryFile = (try? String(contentsOf: folder.appendingPathComponent(TaskSummary.fileName),
+                                       encoding: .utf8)) ?? ""
         let task = DevTask(
             id: fields.id,
             title: parts.title ?? Self.titleFromFolderName(folder.lastPathComponent),
             note: parts.note,
             nextStep: parts.nextStep,
             status: fields.status,
+            milestones: parts.milestones,
             sessions: fields.sessions,
             issues: issues,
+            reviews: reviews,
+            summary: summaryFile.trimmingCharacters(in: .whitespacesAndNewlines),
+            summaryRun: fields.summary,
             createdAt: fields.createdAt
         )
-        return StoredTask(task: task, folder: folder, document: document, record: record, issueFiles: issueFiles)
+        return StoredTask(task: task, folder: folder, document: document, record: record, issueFiles: issueFiles,
+                          summaryFile: summaryFile, reviewFiles: reviewFiles)
     }
 
     // MARK: - Writing
@@ -116,12 +129,31 @@ public struct TaskArchive: Sendable {
         }
 
         let document = TaskDocument.render(task)
-        let fields = TaskRecord(id: task.id, status: task.status, createdAt: task.createdAt, sessions: task.sessions)
+        let fields = TaskRecord(id: task.id, status: task.status, createdAt: task.createdAt, sessions: task.sessions,
+                                summary: task.summaryRun)
         let record = try Self.encoder.encode(fields)
         try Data(document.utf8).write(to: folder.appendingPathComponent(Self.documentName), options: .atomic)
         try record.write(to: folder.appendingPathComponent(Self.recordName), options: .atomic)
         let issueFiles = try writeIssues(task.issues, in: folder, previous: previous)
-        return StoredTask(task: task, folder: folder, document: document, record: record, issueFiles: issueFiles)
+        let summaryFile = try writeSummary(task.summary, in: folder, previous: previous)
+        let reviewFiles = try writeReviews(task.reviews, in: folder, previous: previous)
+        return StoredTask(task: task, folder: folder, document: document, record: record, issueFiles: issueFiles,
+                          summaryFile: summaryFile, reviewFiles: reviewFiles)
+    }
+
+    /// Written while there is one, and only when it changed. Emptied in the app, the file
+    /// goes to the Trash.
+    private func writeSummary(_ summary: String, in folder: URL, previous: StoredTask?) throws -> String {
+        let url = folder.appendingPathComponent(TaskSummary.fileName)
+        if summary.isEmpty {
+            if FileManager.default.fileExists(atPath: url.path) { try discard(url) }
+            return ""
+        }
+        let text = summary + "\n"
+        if text != previous?.summaryFile {
+            try Data(text.utf8).write(to: url, options: .atomic)
+        }
+        return text
     }
 
     /// Moved to the Trash, not deleted: the folder may hold files people put there.
@@ -272,6 +304,26 @@ private struct TaskRecord: Codable {
     let status: DevTask.Status
     let createdAt: Date
     let sessions: [TaskWorkspace]
+    let summary: SummaryRun?
+
+    init(id: UUID, status: DevTask.Status, createdAt: Date, sessions: [TaskWorkspace], summary: SummaryRun?) {
+        self.id = id
+        self.status = status
+        self.createdAt = createdAt
+        self.sessions = sessions
+        self.summary = summary
+    }
+
+    /// Where the summary came from only helps to go on in a terminal: a value that does
+    /// not read must not make the whole task unreadable.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        status = try container.decode(DevTask.Status.self, forKey: .status)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        sessions = try container.decode([TaskWorkspace].self, forKey: .sessions)
+        summary = try? container.decodeIfPresent(SummaryRun.self, forKey: .summary)
+    }
 }
 
 /// A task as 1.x saved it in `tasks.json`, with one session per directory.

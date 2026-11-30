@@ -9,7 +9,7 @@ struct DesktopSettings: View {
     @AppStorage(Entry.desktopRoleKey) private var desktopRole = Entry.defaultDesktopRole
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selectedStatus = DesktopMascotAppearance.idle
-    @State private var selectedInteraction = TerminalInteraction.peek
+    @State private var selectedInteraction = MascotInteraction.meeting
     @State private var showsInteractions = false
 
     var body: some View {
@@ -60,15 +60,13 @@ struct DesktopSettings: View {
             if let artwork = DesktopMascotArtwork.bundled(for: desktopRole) {
                 Section("角色图鉴") {
                     VStack(alignment: .leading, spacing: 12) {
-                        if desktopRole == .terminal {
-                            Picker("预览类型", selection: $showsInteractions) {
-                                Text("任务状态").tag(false)
-                                Text("小互动").tag(true)
-                            }
-                            .pickerStyle(.segmented)
-                            .labelsHidden()
+                        Picker("预览类型", selection: $showsInteractions) {
+                            Text("任务状态").tag(false)
+                            Text("小互动").tag(true)
                         }
-                        if desktopRole == .terminal && showsInteractions {
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        if showsInteractions {
                             interactionGuide(artwork)
                         } else {
                             statusGuide(artwork)
@@ -101,12 +99,15 @@ struct DesktopSettings: View {
     }
 
     private func interactionGuide(_ artwork: DesktopMascotArtwork) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            TerminalInteractionPreview(artwork: artwork, interaction: selectedInteraction)
-                .id(selectedInteraction)
+        let interactions = MascotInteraction.available(for: desktopRole)
+        let selection = interactions.contains(selectedInteraction) ? selectedInteraction : .meeting
+        return VStack(alignment: .leading, spacing: 12) {
+            MascotInteractionPreview(artwork: artwork, role: desktopRole, interaction: selection)
+                .id(selection)
+                .id(desktopRole)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 74), spacing: 8)], spacing: 8) {
-                ForEach(TerminalInteraction.allCases) { interaction in
-                    guideTile(interaction.title, selected: selectedInteraction == interaction) {
+                ForEach(interactions) { interaction in
+                    guideTile(interaction.title, selected: selection == interaction) {
                         selectedInteraction = interaction
                     } icon: {
                         Image(systemName: interaction.symbol).font(.system(size: 17)).frame(height: tileIconHeight)
@@ -163,9 +164,10 @@ private func guideDescription(_ title: String, _ explanation: String) -> some Vi
     .frame(maxWidth: .infinity, alignment: .leading)
 }
 
-private struct TerminalInteractionPreview: View {
+private struct MascotInteractionPreview: View {
     let artwork: DesktopMascotArtwork
-    let interaction: TerminalInteraction
+    let role: DesktopMascotRole
+    let interaction: MascotInteraction
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var replay = 0
     @State private var landings = 0
@@ -179,7 +181,7 @@ private struct TerminalInteractionPreview: View {
             if interaction == .peek {
                 ZStack(alignment: .leading) {
                     Color.primary.opacity(0.035)
-                    terminal.offset(x: tucked ? -60 : 0)
+                    mascot.offset(x: tucked ? -60 : 0)
                     Rectangle()
                         .fill(Color.primary.opacity(0.20))
                         .frame(width: 1)
@@ -193,11 +195,11 @@ private struct TerminalInteractionPreview: View {
                 }
                 .accessibilityHidden(true)
             } else {
-                terminal
+                mascot
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                guideDescription(interaction.title, interaction.explanation)
+                guideDescription(interaction.title, interaction.explanation(for: role))
                 if interaction == .peek {
                     Button(tucked ? "试试探头" : "收回去") {
                         if reduceMotion { tucked.toggle() }
@@ -205,7 +207,7 @@ private struct TerminalInteractionPreview: View {
                     }
                     .controlSize(.small)
                 } else if !reduceMotion {
-                    Button("重播", systemImage: "play") { replay += 1 }
+                    Button(interaction == .meeting ? "点点头" : "重播", systemImage: "play") { replay += 1 }
                         .controlSize(.small)
                 }
             }
@@ -215,7 +217,12 @@ private struct TerminalInteractionPreview: View {
             tilt = 0
             screen = .normal
             guard !reduceMotion else {
-                screen = interaction == .sleep ? .sleeping : .dizzy
+                screen = switch interaction {
+                case .sleep: .sleeping
+                case .meeting: .meeting
+                case .drag: role == .terminal ? .dizzy : .normal
+                case .peek: .normal
+                }
                 return
             }
             do {
@@ -224,12 +231,13 @@ private struct TerminalInteractionPreview: View {
                 case .peek:
                     return
                 case .drag:
-                    // Shaken left and right, dropped, and dizzy.
-                    for angle in [6.0, -6, 6, -6] {
+                    let angles = role == .terminal ? [6.0, -6, 6, -6] : [5.0, 3.0]
+                    for angle in angles {
                         withAnimation(.easeOut(duration: 0.1)) { tilt = angle }
                         try await Task.sleep(for: .milliseconds(110))
                     }
                     withAnimation(MascotMotion.settle) { tilt = 0 }
+                    guard role == .terminal else { return }
                     landings += 1
                     dizzies += 1
                     screen = .dizzy
@@ -242,20 +250,25 @@ private struct TerminalInteractionPreview: View {
                     screen = .waking
                     try await Task.sleep(for: .milliseconds(180))
                     screen = .normal
+                case .meeting:
+                    screen = .meeting
                 }
             } catch { }
         }
     }
 
-    private var terminal: some View {
+    private var mascot: some View {
         DesktopMascotDrawing(
             artwork: artwork, appearance: .idle, size: 116, openEyes: screen == .normal,
             terminalScreen: screen, terminalTucked: interaction == .peek && tucked,
-            antennaAngle: -tilt * 0.75 + (screen == .sleeping && !reduceMotion ? TerminalScreen.sleepingDroop : 0)
+            fruitTilt: -tilt * 0.75 + (screen == .sleeping && !reduceMotion ? TerminalScreen.sleepingDroop : 0),
+            inMeeting: interaction == .meeting
         )
         .rotationEffect(.degrees(tilt))
         .modifier(TerminalLanding(trigger: landings, enabled: !reduceMotion))
         .modifier(TerminalDizzySway(trigger: dizzies, enabled: !reduceMotion))
+        .modifier(MeetingNod(enabled: screen == .meeting && !reduceMotion, size: 116))
+        .id(interaction == .meeting ? replay : 0)
     }
 
     private struct PreviewPlayback: Equatable {

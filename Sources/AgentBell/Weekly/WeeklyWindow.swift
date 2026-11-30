@@ -61,7 +61,7 @@ final class WeeklyWindowController {
     /// Say when a report is done, unless the user is looking at it.
     private func finished(id: String, title: String, body: String, failed: Bool) {
         guard !(NSApp.isActive && window.isKeyWindow && state.selection == [id]) else { return }
-        store.notifier.postBackground(.weekly, id: id, title: title, body: body, failed: failed)
+        store.notifier.postBackground(.weekly, id: id, title: title, body: body, kind: failed ? .failed : .done)
     }
 }
 

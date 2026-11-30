@@ -27,12 +27,19 @@ struct SessionRowView: View {
     let onRename: (String) throws -> Void
     let tasks: TaskStore
     let taskActions: TaskActions
+    /// The row is its card's only content: its fill runs to the card's edge in the card's
+    /// corners, with no inset ring left around it. The inset moves inside, so the text
+    /// stays where it is in a list of rows.
+    var fillsCard = false
 
     @ViewState private var hovered = false
 
+    /// What the row keeps clear inside its fill where the card has no inset around it.
+    private var innerInset: CGFloat { fillsCard ? BellLayout.rowInset : 0 }
+
     private var kind: LampKind { LampKind(session) }
 
-    private var primaryTitle: String { session.isEnded ? "复制恢复命令" : "回到终端" }
+    private var primaryTitle: String { session.isEnded ? "在终端恢复" : "回到终端" }
 
     /// The unfinished task this session was added to, if any: the row's one real tag.
     private var task: DevTask? {
@@ -83,7 +90,8 @@ struct SessionRowView: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: BellLayout.rowRadius + 2, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: fillsCard ? BellLayout.groupRadius : BellLayout.rowRadius + 2,
+                                     style: .continuous)
         HStack(alignment: .top, spacing: 0) {
             if renaming {
                 // Not inside the row's button: clicks in the field must not go to the terminal.
@@ -92,7 +100,7 @@ struct SessionRowView: View {
                                 onSave: { try onRename($0); renaming = false },
                                 onCancel: { renaming = false })
                 }
-                .padding(.trailing, 6)
+                .padding(.trailing, 6 + innerInset)
             } else {
                 Button(action: onActivate) {
                     rowContent {
@@ -132,12 +140,12 @@ struct SessionRowView: View {
                 // Level with the title, however many lines stand under it.
                 moreMenu
                     .padding(.leading, 4)
-                    .padding(.trailing, 6)
-                    .padding(.top, compact ? 4 : 6)
+                    .padding(.trailing, 6 + innerInset)
+                    .padding(.top, (compact ? 4 : 6) + innerInset)
             }
         }
         .background(selected ? BellLayout.selectionFill : hovered ? BellLayout.controlFill : .clear, in: shape)
-        .padding(.horizontal, BellLayout.rowInset)
+        .padding(.horizontal, BellLayout.rowInset - innerInset)
         .onHover { hovered = $0 }
         .contextMenu { commands }
     }
@@ -153,11 +161,10 @@ struct SessionRowView: View {
         Menu("加入任务", systemImage: "checklist") {
             TaskMenuItems(session: session, tasks: tasks, actions: taskActions)
         }
+        Button("生成小结", systemImage: "sparkles") { taskActions.summarize(session) }
         Divider()
-        if !session.isEnded {
-            Button("回到终端", systemImage: "terminal", action: onActivate)
-                .keyboardShortcut(.return, modifiers: [])
-        }
+        Button(primaryTitle, systemImage: session.isEnded ? "arrow.uturn.forward" : "terminal", action: onActivate)
+            .keyboardShortcut(.return, modifiers: [])
         Button("复制恢复命令", systemImage: "doc.on.doc", action: onCopy)
             .keyboardShortcut("c", modifiers: .command)
         Button("在访达中显示", systemImage: "folder", action: onReveal)
@@ -206,14 +213,14 @@ struct SessionRowView: View {
         return HStack(alignment: .top, spacing: BellLayout.rowGap) {
             // Centred on the title's line, whatever stands under it.
             LampView(kind: kind).padding(.top, renaming ? 5 : 2)
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
                 title()
                 summary
                 meta
             }
         }
-        .padding(.leading, BellLayout.rowLeading)
-        .padding(.vertical, padding)
+        .padding(.leading, BellLayout.rowLeading + innerInset)
+        .padding(.vertical, padding + innerInset)
         .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
         .contentShape(Rectangle())
     }
@@ -233,22 +240,31 @@ struct SessionRowView: View {
                 .foregroundStyle(.secondary)
         } else if !compact {
             let lines = wide ? Copy.summaryLines(session) : [Copy.summary(session)]
-            ForEach(lines.indices, id: \.self) { index in
-                let line = lines[index]
-                Group {
-                    if line.asked {
-                        Text("你：").foregroundStyle(.tertiary) + Text(line.text)
-                    } else {
-                        Text(line.text)
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(lines.indices, id: \.self) { index in
+                    let line = lines[index]
+                    Group {
+                        if line.asked {
+                            Text("你：").fontWeight(.medium) + Text(line.text)
+                        } else {
+                            Text(line.text)
+                        }
                     }
+                    .font(.rowDetail)
+                    .foregroundStyle(summaryColor(line, answersQuestion: lines.count > 1))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                 }
-                .font(.rowDetail)
-                // The question stays quiet; only what it waits for takes the amber.
-                .foregroundStyle(kind == .waiting && !line.asked ? Color.amberText : .secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
             }
         }
+    }
+
+    /// The question stays quiet. Under it, the answer is one step darker so the two
+    /// lines never read as one wrapped sentence; only what it waits for takes the amber.
+    private func summaryColor(_ line: Copy.Summary, answersQuestion: Bool) -> Color {
+        if line.asked { return .secondary }
+        if kind == .waiting { return .amberText }
+        return answersQuestion ? .primary : .secondary
     }
 
     /// Project, branch and worktree, each only when there is one; no line at all otherwise.
@@ -263,25 +279,28 @@ struct SessionRowView: View {
                     MetaChip(text: project, symbol: "folder", highlight: highlight)
                 }
                 if let branch {
-                    MetaChip(text: branch, symbol: "arrow.triangle.branch", monospaced: true, highlight: highlight)
+                    MetaChip(text: branch, symbol: "arrow.triangle.branch", monospaced: true,
+                             color: .branchText, highlight: highlight)
                         .layoutPriority(1)
                 }
                 if let worktreeName {
                     MetaChip(text: "worktree \(worktreeName)", symbol: "rectangle.stack")
                 }
             }
-            .padding(.top, 2)
+            // 8 under the summary: the meta is its own group, not a third summary line.
+            .padding(.top, 4)
             .accessibilityHidden(true)
         }
     }
 }
 
-/// An item in the row's meta line: quiet text with its icon, so it never reads as a
-/// button and never takes the lamps' colours.
+/// An item in the row's meta line: text with its icon, so it never reads as a button
+/// and never takes the lamps' colours. Quiet, except the branch in its own colour.
 private struct MetaChip: View {
     let text: String
     let symbol: String
     var monospaced = false
+    var color: Color = .secondary
     var highlight: String?
 
     var body: some View {
@@ -292,7 +311,7 @@ private struct MetaChip: View {
         }
         .labelStyle(TightLabelStyle())
         .font(monospaced ? .system(size: 11, design: .monospaced) : .rowMeta)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(color)
         .frame(height: 18)
         .help(text)
     }

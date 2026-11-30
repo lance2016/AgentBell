@@ -469,7 +469,7 @@ private struct IssueEditor: View {
 
 /// A plain field on a light fill. The rounded-border style stays one line high on macOS,
 /// so a multi-line field would hide all but its first line.
-private struct IssueFieldStyle: ViewModifier {
+struct IssueFieldStyle: ViewModifier {
     func body(content: Content) -> some View {
         content
             .textFieldStyle(.plain)

@@ -26,7 +26,9 @@ struct TaskDetailView: View {
             heading
             nextStep
             note
+            TaskSummaryView(task: task, store: store, actions: actions)
             TaskIssuesView(task: task, store: store, state: state, actions: actions)
+            TaskReviewsView(task: task, tasks: tasks, actions: actions, state: state)
             workspaces
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -85,7 +87,11 @@ struct TaskDetailView: View {
                     .accessibilityLabel("任务标题")
                 moreMenu
             }
-            statusMenu
+            HStack(spacing: 8) {
+                statusMenu
+                AddMilestoneMenu(task: task, tasks: tasks)
+            }
+            TaskMilestonesView(task: task, tasks: tasks)
         }
     }
 

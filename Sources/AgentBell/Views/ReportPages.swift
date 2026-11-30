@@ -42,7 +42,7 @@ struct WeeklyPage: View {
             }
         } empty: {
             ContentUnavailableView("还没有周报", systemImage: "calendar",
-                                   description: Text("用「生成周报」整理本周或上周的会话，写好的周报会列在这里。"))
+                                   description: Text("用「生成周报」整理本周、上周或一个月的工作，写好的周报和月报会列在这里。"))
         }
         .onAppear { weekly.reload() }
     }

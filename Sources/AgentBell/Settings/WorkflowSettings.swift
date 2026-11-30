@@ -2,8 +2,9 @@ import AppKit
 import SwiftUI
 
 /// Settings › 工作流: the things Claude runs for you and writes up, one section each.
-/// Every workflow has the same shape (its inputs, 默认模型, 保存位置, a template), so a new
-/// one is one more section built from `FolderMenu` and `TemplateRow`, not one more tab.
+/// Every workflow has the same shape, in the same order: its inputs, 模型, its templates, then
+/// 保存位置 last, since it is set once. A new one is one more section built from `FolderMenu`,
+/// `FolderPath` and `TemplateRow`, not one more tab.
 struct WorkflowSettings: View {
     let store: SessionStore
 
@@ -39,8 +40,24 @@ struct FolderMenu: View {
     }
 }
 
+/// The folder's path under 保存位置: one line, shortened in the middle so rows keep one
+/// height; the whole path is in the tooltip.
+struct FolderPath: View {
+    let folder: URL
+    let note: String
+
+    var body: some View {
+        let path = (folder.path as NSString).abbreviatingWithTildeInPath
+        Text(path)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .textSelection(.enabled)
+            .help("\(path)\n\n\(note)")
+    }
+}
+
 /// A workflow's prompt template: one row on the page, edited in a sheet so the page
-/// stays as short as its other rows.
+/// stays as short as its other rows. Only a changed template says so; the default needs no note.
 struct TemplateRow: View {
     let title: String
     @Binding var text: String
@@ -54,7 +71,9 @@ struct TemplateRow: View {
             Button("编辑…") { editing = true }
         } label: {
             Text(title)
-            Text(text == defaultText ? "默认模板" : "已修改")
+            if text != defaultText {
+                Text("已修改")
+            }
         }
         .sheet(isPresented: $editing) {
             TemplateEditor(title: title, text: $text, defaultText: defaultText, variables: variables)

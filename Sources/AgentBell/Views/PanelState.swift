@@ -21,6 +21,11 @@ final class PanelState {
     private(set) var searchFocusRequest = 0
     private var selectionBeforeSearch: String?
     private var expandedSidebarHistory: Set<String> = []
+    /// The sidebar's 更早的项目 fold.
+    var olderProjectsExpanded = false
+    /// How many closed sessions each project's 已关闭 card shows.
+    private var closedLimits: [String: Int] = [:]
+    static let closedPageSize = 30
     var query = ""
     /// The 开发任务 page shows instead of sessions.
     private(set) var tasksVisible = false
@@ -34,6 +39,8 @@ final class PanelState {
     var issueCapture: IssueCapture?
     /// The task whose detail shows the box for a new issue.
     var addingIssueTo: UUID?
+    /// The task whose detail shows the box for a review report.
+    var addingReviewTo: UUID?
     /// Set by the page: one column, the list or a detail.
     var tasksNarrow = false
     /// Its title takes the focus when its detail shows.
@@ -42,6 +49,12 @@ final class PanelState {
     private(set) var reportPage: ReportPage?
 
     var isFiltering: Bool { !searchTerm.isEmpty }
+
+    /// Results take the page's place while a search shows. Beside the sidebar only once
+    /// something is typed: an empty field leaves the page as it was.
+    var showsResults: Bool {
+        searchVisible && (PanelStyle.current == .list || isFiltering)
+    }
 
     /// What the rows mark as matching, while a search shows.
     var highlightTerm: String? {
@@ -92,7 +105,7 @@ final class PanelState {
 
     func canBrowse(_ store: SessionStore) -> Bool {
         guard case .ready = store.claude else { return false }
-        return !store.liveSessions.isEmpty || !store.tracker.recent.isEmpty
+        return !store.liveSessions.isEmpty || !store.tracker.recent.isEmpty || !store.history.projects.isEmpty
             || (!store.listFailed && store.hooks.connection != .notConnected)
     }
     /// The session whose detail is showing instead of the list.
@@ -115,6 +128,7 @@ final class PanelState {
     func detailSession(_ store: SessionStore) -> Session? {
         guard let detailID else { return nil }
         return store.tracker.live[detailID] ?? store.tracker.recent.first { $0.id == detailID }
+            ?? store.history.sessions[detailID]
     }
 
     func attentionSessions(_ store: SessionStore) -> [Session] {
@@ -140,14 +154,16 @@ final class PanelState {
         addingTask = false
         issueCapture = nil
         addingIssueTo = nil
+        addingReviewTo = nil
     }
 
     /// The tasks page with the box for a new issue open, for a project when given. With
     /// `startsSession`, a session starts on it once it is recorded.
-    func captureIssue(project: String?, startsSession: Bool = false) {
+    /// With `review`, it takes a review report instead and always starts a session on it.
+    func captureIssue(project: String?, startsSession: Bool = false, review: Bool = false) {
         showTasks(true)
         taskQuery = ""
-        issueCapture = IssueCapture(project: project, startsSession: startsSession)
+        issueCapture = IssueCapture(project: project, startsSession: startsSession || review, review: review)
     }
 
     /// Opens 代码审查 or 周报, or with nil goes back to the sessions.
@@ -173,7 +189,52 @@ final class PanelState {
 
     func pickedEntry(_ store: SessionStore) -> ProjectEntry? {
         let projects = projects(store)
-        return projects.first { $0.id == pickedProject } ?? projects.first
+        return projects.first { $0.id == pickedProject }
+            ?? olderProjects(store).first { $0.id == pickedProject }
+            ?? projects.first
+    }
+
+    /// Projects with sessions saved on disk but none open or closed lately, the latest
+    /// first. One taken off the list stays off until it has a newer session.
+    func olderProjects(_ store: SessionStore) -> [ProjectEntry] {
+        let listed = Set(projects(store).map(\.id))
+        return store.history.projects.values
+            .filter { !listed.contains($0.id) && $0.latest > (store.hiddenProjects[$0.id] ?? .distantPast) }
+            .sorted { $0.latest > $1.latest }
+            .map { ProjectEntry(id: $0.id, name: $0.name, live: [], closed: []) }
+    }
+
+    /// A project's closed sessions, newest first: the ones AgentBell saw close and the
+    /// ones only Claude Code's files hold, so they stay until Claude Code deletes them.
+    func closedItems(_ entry: ProjectEntry, _ store: SessionStore) -> [SessionHistory.Closed] {
+        let saved = store.history.entries(entry.id, excluding: Set(entry.live.map(\.id)))
+        return SessionHistory.closed(seen: entry.closed, saved: saved)
+    }
+
+    /// What the 已关闭 card lists: a page at a time, and nothing while it is folded.
+    func closedPage(_ items: [SessionHistory.Closed], of entry: ProjectEntry) -> [SessionHistory.Closed] {
+        showsClosed(entry) ? Array(items.prefix(closedLimit(entry.id))) : []
+    }
+
+    /// The page's sessions read so far, with the names given in AgentBell, which a saved
+    /// file does not know.
+    func closedSessions(_ page: [SessionHistory.Closed], _ store: SessionStore) -> [Session] {
+        page.compactMap { item in
+            switch item {
+            case .seen(let session):
+                return session
+            case .saved(let entry):
+                guard var session = store.history.session(entry) else { return nil }
+                session.alias = store.tracker.titles[session.id]
+                return session
+            }
+        }
+    }
+
+    func closedLimit(_ project: String) -> Int { closedLimits[project] ?? Self.closedPageSize }
+
+    func showMoreClosed(_ project: String) {
+        closedLimits[project] = closedLimit(project) + Self.closedPageSize
     }
 
     /// A project with nothing open shows its closed sessions without a click.
@@ -207,7 +268,7 @@ final class PanelState {
     /// Rows in display order, which is also keyboard order.
     func selectableSessions(_ store: SessionStore) -> [Session] {
         if tasksVisible || reportPage != nil { return [] }
-        if searchVisible {
+        if showsResults {
             return PanelLayout.groups(store.liveSessions.filter { matches($0) }, pinned: store.pinnedProjects).flatMap(\.sessions)
                 + PanelLayout.listed(store.tracker.recent).filter { matches($0) }
         }
@@ -218,7 +279,7 @@ final class PanelState {
             return recentExpanded ? live + PanelLayout.listed(store.tracker.recent) : live
         case .sidebar:
             guard let entry = pickedEntry(store) else { return [] }
-            return showsClosed(entry) ? entry.live + entry.closed : entry.live
+            return entry.live + closedSessions(closedPage(closedItems(entry, store), of: entry), store)
         }
     }
 
@@ -235,6 +296,7 @@ final class PanelState {
         addingTask = false
         issueCapture = nil
         addingIssueTo = nil
+        addingReviewTo = nil
         let target = focusOnShow.flatMap { id in
             store.tracker.live[id] ?? store.tracker.recent.first { $0.id == id }
         }
@@ -342,7 +404,7 @@ enum ReportPage {
     var note: String {
         switch self {
         case .reviews: "代码审查：进行中的审查和已保存的报告"
-        case .weekly: "周报：整理本周或上周的会话，写好的周报可以修改"
+        case .weekly: "周报：整理本周、上周或一个月的工作，写好的报告可以修改"
         }
     }
 }
@@ -353,4 +415,7 @@ struct IssueCapture: Equatable {
     let project: String?
     /// From 新建会话: a session starts on the issue right away.
     var startsSession = false
+    /// A review report, not an issue: it is hung on the task its branch belongs to, or a
+    /// new one, and a session starts on it.
+    var review = false
 }

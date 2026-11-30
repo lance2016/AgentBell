@@ -6,6 +6,7 @@ struct NightOwlArtwork {
     let opening: [NSImage]
     let alternateTypingPose: NSImage?
     let gestureStarts: [DesktopMascotAppearance: NSImage]
+    let meetingPose: NSImage?
 
     init?(load: (String) -> NSImage?) {
         var poses: [DesktopMascotAppearance: NSImage] = [:]
@@ -22,6 +23,7 @@ struct NightOwlArtwork {
         gestures[.waiting] = load("waiting-start")
         gestures[.completed] = load("completed-start")
         gestureStarts = gestures
+        meetingPose = load("meeting")
     }
 }
 

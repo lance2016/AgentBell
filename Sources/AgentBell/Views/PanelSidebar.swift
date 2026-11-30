@@ -6,10 +6,10 @@ extension PanelView {
     /// button. Search is in the content header.
     var sidebar: some View {
         let projects = state.projects(store)
-        let attentionPicked = state.needsAttentionOnly && !state.searchVisible
+        let attentionPicked = state.needsAttentionOnly && !state.showsResults
         let tasksPicked = state.tasksVisible && state.detailID == nil
         let reportPicked = state.detailID == nil ? state.reportPage : nil
-        let picked = attentionPicked || tasksPicked || reportPicked != nil || (state.searchVisible && state.detailID == nil)
+        let picked = attentionPicked || tasksPicked || reportPicked != nil || (state.showsResults && state.detailID == nil)
             ? nil : state.detailSession(store)?.project.root ?? state.pickedEntry(store)?.id
 
         return VStack(alignment: .leading, spacing: 0) {
@@ -45,8 +45,10 @@ extension PanelView {
                                           newSession: { actions.launchInProject(project.id) },
                                           newReview: reviewAction(for: project.id),
                                           newIssue: { state.captureIssue(project: project.id) },
-                                          reveal: { actions.revealProject(project.id) }) { hovering in
-                                ProjectItem(project: project, picked: isPicked, showCount: !hovering) {
+                                          handleReview: { state.captureIssue(project: project.id, review: true) },
+                                          reveal: { actions.revealProject(project.id) },
+                                          remove: project.live.isEmpty ? { store.forgetProject(project.id) } : nil) { hovering, pinRoom in
+                                ProjectItem(project: project, picked: isPicked, showCount: !hovering, trailingRoom: pinRoom) {
                                     state.pick(project: project.id, store)
                                 }
                             }
@@ -54,6 +56,7 @@ extension PanelView {
                                         in: RoundedRectangle(cornerRadius: BellLayout.rowRadius + 2, style: .continuous))
                             .id(project.id)
                         }
+                        olderProjects(picked: picked)
                     }
                     .padding(.horizontal, 10)
                 }
@@ -80,6 +83,51 @@ extension PanelView {
         }
     }
 
+    /// Projects with only older sessions, folded under the rest; open while one is picked.
+    @ViewBuilder private func olderProjects(picked: String?) -> some View {
+        let older = state.olderProjects(store)
+        if !older.isEmpty {
+            let expanded = state.olderProjectsExpanded || older.contains { $0.id == picked }
+            Button { state.olderProjectsExpanded.toggle() } label: {
+                HStack(spacing: 8) {
+                    Text("更早的项目")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    Text("\(older.count)")
+                        .font(.rowTime)
+                        .foregroundStyle(.secondary)
+                    disclosure(expanded)
+                }
+                .padding(.horizontal, 8)
+                .frame(height: 30)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(BellButtonStyle(radius: BellLayout.rowRadius + 2))
+            .padding(.top, 10)
+            .help("30 天内有会话、但最近没打开过的项目")
+            .accessibilityValue(expanded ? "已展开" : "已折叠")
+            if expanded {
+                ForEach(older) { project in
+                    ProjectItem(project: project, picked: project.id == picked, showCount: false, hovers: true) {
+                        state.pick(project: project.id, store)
+                    }
+                    .background(project.id == picked ? BellLayout.selectionFill : .clear,
+                                in: RoundedRectangle(cornerRadius: BellLayout.rowRadius + 2, style: .continuous))
+                    .contextMenu {
+                        Button("新建会话", systemImage: "plus") { actions.launchInProject(project.id) }
+                        Button("在访达中显示", systemImage: "folder") { actions.revealProject(project.id) }
+                        Divider()
+                        Button("从列表中移除", systemImage: "minus.circle", role: .destructive) {
+                            store.forgetProject(project.id)
+                        }
+                    }
+                    .id(project.id)
+                }
+            }
+        }
+    }
+
     private func sidebarAttention(picked: Bool) -> some View {
         let count = state.attentionSessions(store).count
         return sidebarPage("待处理", symbol: "tray", count: count, picked: picked,
@@ -88,6 +136,11 @@ extension PanelView {
         }
         .accessibilityValue("\(count) 个待处理会话")
         .help("查看所有项目中待确认或出错的会话")
+    }
+
+    /// Nothing to ask about without tasks, weekly reports or reviews.
+    var hasRecords: Bool {
+        !store.tasks.tasks.isEmpty || !weekly.records.isEmpty || !reviews.records.isEmpty
     }
 
     /// The count is what is not done yet.
@@ -147,12 +200,7 @@ extension PanelView {
             if !project.live.isEmpty {
                 sessionCards(project.live, now: now)
             }
-            if !project.closed.isEmpty {
-                // A fold while something is open; with nothing open, the closed ones are the page.
-                historySection(project.closed, now: now, expanded: state.showsClosed(project),
-                               onToggle: project.live.isEmpty ? nil : { state.toggleHistory(for: project.id) })
-                    .modifier(SessionGroupSurface())
-            }
+            closedCard(project, now: now)
         }
         .frame(maxWidth: .infinity)
     }
@@ -162,6 +210,10 @@ private struct ProjectItem: View {
     let project: ProjectEntry
     let picked: Bool
     let showCount: Bool
+    /// On where no surrounding row draws the hover, as under 更早的项目.
+    var hovers = false
+    /// Room kept clear at the end of the row for the pin laid over it.
+    var trailingRoom: CGFloat = 0
     let onPick: () -> Void
 
     /// What wants you most: an answer, a failure, a finished round to read, then work
@@ -193,10 +245,11 @@ private struct ProjectItem: View {
                 }
             }
             .padding(.horizontal, 8)
+            .padding(.trailing, trailingRoom)
             .frame(height: 34)
             .contentShape(Rectangle())
         }
-        .buttonStyle(BellButtonStyle(radius: BellLayout.rowRadius + 2, hovers: false))
+        .buttonStyle(BellButtonStyle(radius: BellLayout.rowRadius + 2, hovers: hovers))
         .help(project.id)
         .accessibilityLabel(project.name)
         .accessibilityValue(Copy.header(project.live) ?? "\(project.live.count) 个打开的会话")
@@ -229,7 +282,9 @@ private struct SidebarCount: View {
 
 /// The pin sits at the end of the row: always there once pinned, on hover otherwise.
 /// Every project action is also in the context menu. The row draws the hover itself so
-/// the fill runs under the pin too.
+/// the fill runs under the pin too. The pin is laid over the row's own button, which keeps
+/// `pinRoom` clear inside its label: the button spans the whole row, so its pressed fill
+/// runs under the pin as well.
 struct ProjectPinRow<Content: View>: View {
     let name: String
     let pinned: Bool
@@ -240,49 +295,70 @@ struct ProjectPinRow<Content: View>: View {
     let newReview: (() -> Void)?
     /// Records an issue as a new task for this project.
     let newIssue: () -> Void
+    /// Takes a review report in, then starts a session on it in this project.
+    let handleReview: () -> Void
     let reveal: () -> Void
-    @ViewBuilder let content: (Bool) -> Content
+    /// Takes the project off the list; nil while it has open sessions.
+    var remove: (() -> Void)? = nil
+    /// Whether the pointer is in the row, and the room to keep clear at the label's end.
+    @ViewBuilder let content: (_ hovering: Bool, _ pinRoom: CGFloat) -> Content
     @ViewState private var hovering = false
 
     private var title: String { pinned ? "取消置顶" : "置顶项目" }
     private var symbol: String { pinned ? "pin.fill" : "pin" }
 
+    /// The pin and the 4 pt it keeps from the row's end; that 4 pt stays clear without it.
+    private static var edge: CGFloat { 4 }
+
     var body: some View {
-        HStack(spacing: 0) {
-            content(hovering)
-            if hovering || pinned {
-                Button(action: toggle) {
-                    Image(systemName: symbol)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .frame(width: BellLayout.inlineControlSize, height: BellLayout.inlineControlSize)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
-                .accessibilityLabel("\(title)：\(name)")
-                .help(title)
+        let showsPin = hovering || pinned
+        content(hovering, Self.edge + (showsPin ? BellLayout.inlineControlSize : 0))
+            .overlay(alignment: .trailing) {
+                if showsPin { pin.padding(.trailing, Self.edge) }
             }
-        }
-        .padding(.trailing, 4)
-        .background(Color.primary.opacity(hovering ? BellLayout.hoverOpacity : 0),
-                    in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-        .contentShape(Rectangle())
-        .onHover { hovering = $0 }
-        .contextMenu {
-            Button("新建会话", systemImage: "plus", action: newSession)
-            if let newReview {
-                Button("新建审查", systemImage: "text.magnifyingglass", action: newReview)
+            .background(Color.primary.opacity(hovering ? BellLayout.hoverOpacity : 0),
+                        in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+            .contextMenu { menu }
+            .accessibilityAction(named: Text(title), toggle)
+            .accessibilityAction(named: Text("新建会话"), newSession)
+            .accessibilityAction(named: Text("记一条问题"), newIssue)
+            .accessibilityAction(named: Text("处理评审意见"), handleReview)
+            .accessibilityActions {
+                if let newReview { Button("新建审查", action: newReview) }
             }
-            Button("记一条问题…", systemImage: "exclamationmark.bubble", action: newIssue)
-            Button(title, systemImage: symbol, action: toggle)
-            Button("在访达中显示", systemImage: "folder", action: reveal)
+            .accessibilityAction(named: Text("在访达中显示"), reveal)
+            .accessibilityActions {
+                if let remove { Button("从列表中移除", action: remove) }
+            }
+    }
+
+    private var pin: some View {
+        Button(action: toggle) {
+            Image(systemName: symbol)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .frame(width: BellLayout.inlineControlSize, height: BellLayout.inlineControlSize)
+                .contentShape(Rectangle())
         }
-        .accessibilityAction(named: Text(title), toggle)
-        .accessibilityAction(named: Text("新建会话"), newSession)
-        .accessibilityAction(named: Text("记一条问题"), newIssue)
-        .accessibilityActions {
-            if let newReview { Button("新建审查", action: newReview) }
+        .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
+        .accessibilityLabel("\(title)：\(name)")
+        .help(title)
+    }
+
+    @ViewBuilder private var menu: some View {
+        Button("新建会话", systemImage: "plus", action: newSession)
+        if let newReview {
+            Button("新建审查", systemImage: "text.magnifyingglass", action: newReview)
         }
-        .accessibilityAction(named: Text("在访达中显示"), reveal)
+        Button("记一条问题…", systemImage: "exclamationmark.bubble", action: newIssue)
+        Button("处理评审意见…", systemImage: "text.badge.checkmark", action: handleReview)
+        Button(title, systemImage: symbol, action: toggle)
+        Button("在访达中显示", systemImage: "folder", action: reveal)
+        if let remove {
+            Divider()
+            Button("从列表中移除", systemImage: "minus.circle", role: .destructive, action: remove)
+        }
     }
 }

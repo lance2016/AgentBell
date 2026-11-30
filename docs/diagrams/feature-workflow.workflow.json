@@ -1,0 +1,263 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "AgentBell：一个功能从开工到沉淀",
+    "locale": "zh-CN",
+    "quality_profile": "showcase",
+    "output": "docs/diagrams/feature-workflow.html",
+    "legend": {
+      "mode": "hidden"
+    }
+  },
+  "lanes": [
+    {
+      "id": "you",
+      "label": "你点的入口"
+    },
+    {
+      "id": "records",
+      "label": "任务记录（任务文件夹）"
+    },
+    {
+      "id": "claude",
+      "label": "Claude 会话"
+    }
+  ],
+  "phases": [
+    {
+      "id": "start",
+      "label": "开工",
+      "fromCol": 0,
+      "toCol": 1
+    },
+    {
+      "id": "build",
+      "label": "开发和修问题",
+      "fromCol": 2,
+      "toCol": 3,
+      "variant": "emphasis"
+    },
+    {
+      "id": "review",
+      "label": "评审",
+      "fromCol": 4,
+      "toCol": 4
+    },
+    {
+      "id": "output",
+      "label": "沉淀",
+      "fromCol": 5,
+      "toCol": 5,
+      "variant": "dashed"
+    }
+  ],
+  "mainPath": [
+    "sessions",
+    "task",
+    "issues",
+    "summary",
+    "reviews",
+    "weekly"
+  ],
+  "nodes": [
+    {
+      "id": "sessions",
+      "lane": "you",
+      "col": 0,
+      "type": "frontend",
+      "label": "会话面板",
+      "sublabel": "等你时灯亮"
+    },
+    {
+      "id": "milestone",
+      "lane": "you",
+      "col": 1,
+      "type": "frontend",
+      "label": "时间节点",
+      "sublabel": "提测、上线前提醒"
+    },
+    {
+      "id": "log_issue",
+      "lane": "you",
+      "col": 2,
+      "type": "frontend",
+      "label": "记问题",
+      "sublabel": "文字、截图、Jira 链接"
+    },
+    {
+      "id": "attach_review",
+      "lane": "you",
+      "col": 4,
+      "type": "frontend",
+      "label": "挂评审报告",
+      "sublabel": "审查窗口或贴文字"
+    },
+    {
+      "id": "ask",
+      "lane": "you",
+      "col": 5,
+      "type": "frontend",
+      "label": "在记录里提问",
+      "sublabel": "问当时怎么修的"
+    },
+    {
+      "id": "task",
+      "lane": "records",
+      "col": 1,
+      "type": "database",
+      "label": "开发任务",
+      "sublabel": "task.md：下一步、说明"
+    },
+    {
+      "id": "issues",
+      "lane": "records",
+      "col": 2,
+      "type": "database",
+      "label": "问题",
+      "sublabel": "issues/：bug、需求补充"
+    },
+    {
+      "id": "summary",
+      "lane": "records",
+      "col": 3,
+      "type": "database",
+      "label": "小结",
+      "sublabel": "summary.md"
+    },
+    {
+      "id": "reviews",
+      "lane": "records",
+      "col": 4,
+      "type": "database",
+      "label": "评审",
+      "sublabel": "reviews/：每轮一份"
+    },
+    {
+      "id": "weekly",
+      "lane": "records",
+      "col": 5,
+      "type": "database",
+      "label": "周报、月报",
+      "sublabel": "按任务写"
+    },
+    {
+      "id": "fix_session",
+      "lane": "claude",
+      "col": 3,
+      "type": "external",
+      "label": "开始处理",
+      "sublabel": "新会话读 briefs/"
+    },
+    {
+      "id": "review_session",
+      "lane": "claude",
+      "col": 4,
+      "type": "external",
+      "label": "处理评审意见",
+      "sublabel": "带报告和分支开新会话"
+    }
+  ],
+  "edges": [
+    {
+      "from": "sessions",
+      "to": "task",
+      "label": "加入任务",
+      "fromSide": "bottom",
+      "toSide": "left"
+    },
+    {
+      "from": "milestone",
+      "to": "task",
+      "role": "branch",
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "from": "log_issue",
+      "to": "issues",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "from": "task",
+      "to": "issues",
+      "fromSide": "right",
+      "toSide": "left"
+    },
+    {
+      "from": "issues",
+      "to": "fix_session",
+      "label": "处理后回填"
+    },
+    {
+      "from": "issues",
+      "to": "summary",
+      "label": "开发完成",
+      "fromSide": "right",
+      "toSide": "left"
+    },
+    {
+      "from": "summary",
+      "to": "reviews",
+      "label": "提 MR",
+      "fromSide": "right",
+      "toSide": "left"
+    },
+    {
+      "from": "attach_review",
+      "to": "reviews",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "from": "reviews",
+      "to": "review_session",
+      "label": "处置回填"
+    },
+    {
+      "from": "reviews",
+      "to": "weekly",
+      "fromSide": "right",
+      "toSide": "left"
+    },
+    {
+      "from": "weekly",
+      "to": "ask",
+      "role": "branch",
+      "variant": "dashed",
+      "fromSide": "top",
+      "toSide": "bottom"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "从哪一步开始都行",
+      "items": [
+        "「带着一段文字开会话」：没有任务也能开，任务和问题顺带建好",
+        "记问题、处理评审意见、生成小结：缺任务就自动建一个",
+        "周报不依赖任务，没有开发记录就只读会话记录"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "记录就是普通文件夹",
+      "items": [
+        "每个任务一个文件夹，Obsidian 能直接打开、直接改",
+        "会话记录被清理后，问题和解决办法还在",
+        "小结由 Claude 从任务的会话整理，可以复制成 MR 描述"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "平时只用面板也够",
+      "items": [
+        "等你确认、出错、长回合做完时通知你",
+        "快捷键直接跳回等你的会话，桌面角色也能看状态",
+        "开发记录是加在上面的一层，用不用都行"
+      ]
+    }
+  ]
+}

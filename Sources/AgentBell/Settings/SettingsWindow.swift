@@ -128,6 +128,7 @@ private struct SettingsPage: View {
             switch tab {
             case .general: GeneralSettings(model: model, store: store)
             case .notifications: NotificationSettings(store: store)
+            case .reminders: ReminderSettings(holidays: store.holidays)
             case .appearance: DesktopSettings()
             case .permissions: PermissionSettings(model: model, store: store)
             case .workflows: WorkflowSettings(store: store)
@@ -142,7 +143,7 @@ private struct SettingsPage: View {
 }
 
 private enum SettingsTab: CaseIterable, Identifiable {
-    case general, notifications, appearance, permissions, workflows, about
+    case general, notifications, reminders, appearance, permissions, workflows, about
 
     var id: Self { self }
 
@@ -150,6 +151,7 @@ private enum SettingsTab: CaseIterable, Identifiable {
         switch self {
         case .general: "通用"
         case .notifications: "通知"
+        case .reminders: "提醒"
         case .appearance: "外观"
         case .permissions: "权限"
         case .workflows: "工作流"
@@ -161,6 +163,7 @@ private enum SettingsTab: CaseIterable, Identifiable {
         switch self {
         case .general: "gearshape"
         case .notifications: "bell"
+        case .reminders: "alarm"
         case .appearance: "menubar.dock.rectangle"
         case .permissions: "hand.raised"
         case .workflows: "flowchart"
@@ -267,10 +270,10 @@ struct GeneralSettings: View {
                     }
                 }
             }
-            // Only Ghostty's jump script can zoom a split.
-            if model.installedTerminals.contains(.ghostty) {
+            // Only Ghostty's jump script can zoom a split, so the toggle belongs to it.
+            if terminal == .ghostty {
                 Toggle(isOn: $zoomSplit) {
-                    Text("Ghostty：跳回后放大分屏")
+                    Text("跳回后放大分屏")
                     Text("再按一次放大分屏的快捷键可还原")
                 }
             }
@@ -363,6 +366,7 @@ struct NotificationSettings: View {
     @AppStorage(Notifier.Key.waiting) private var notifyWaiting = true
     @AppStorage(Notifier.Key.failed) private var notifyFailed = true
     @AppStorage(Notifier.Key.done) private var notifyDone = true
+    @AppStorage(Notifier.Key.milestone) private var notifyMilestone = true
     @AppStorage(Notifier.Key.showContent) private var showContent = true
     @AppStorage(Notifier.Key.longRound) private var longRound = NoticePrefs.longRoundChoices[0]
     @AppStorage(Notifier.Key.system) private var systemNotices = true
@@ -413,6 +417,10 @@ struct NotificationSettings: View {
                     }
                 }
                 .disabled(!notifyDone)
+                Toggle(isOn: $notifyMilestone) {
+                    Text("时间节点快到时")
+                    Text("开发任务的节点前一天和当天各提醒一次，已完成的任务不提醒")
+                }
             }
             Section {
                 Toggle(isOn: $showContent) {

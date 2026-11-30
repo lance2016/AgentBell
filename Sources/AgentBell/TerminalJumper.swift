@@ -92,6 +92,13 @@ enum TerminalJumper {
     /// Settings › 通用: zoom the session's split to fill its tab after a jump (Ghostty).
     static let zoomSplitKey = "terminal.zoomSplit"
 
+    /// The toggle shows only while Ghostty is the terminal picked in Settings, so it holds
+    /// only then: picking another terminal turns it off without forgetting it.
+    private static func zoomsSplit(_ terminal: TerminalApp) -> Bool {
+        terminal == .ghostty && TerminalApp.current == .ghostty
+            && UserDefaults.standard.bool(forKey: zoomSplitKey)
+    }
+
     private static let log = Logger(subsystem: "com.agentbell.AgentBell", category: "jump")
     private static var resuming: Set<String> = []
 
@@ -205,8 +212,7 @@ enum TerminalJumper {
         do {
             let output = try await ProcessRunner.run(
                 URL(fileURLWithPath: "/usr/bin/osascript"),
-                arguments: ["-e", terminal.focusScript, tty]
-                    + (UserDefaults.standard.bool(forKey: zoomSplitKey) ? ["zoom"] : []),
+                arguments: ["-e", terminal.focusScript, tty] + (zoomsSplit(terminal) ? ["zoom"] : []),
                 timeout: 60
             )
             let outcome = GhosttyScript.outcome(

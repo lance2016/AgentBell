@@ -24,6 +24,8 @@ struct PanelActions {
     let connectHooks: () -> Void
     let explainHooks: () -> Void
     let openSettings: () -> Void
+    /// A Claude session in the records folder, asked this question about past work.
+    let askRecords: (String) -> Void
     let tasks: TaskActions
 }
 
@@ -144,7 +146,7 @@ struct PanelView: View {
                 pageTitle("开发任务")
             } else if let page = state.reportPage {
                 pageTitle(page.title)
-            } else if state.searchVisible {
+            } else if state.showsResults {
                 pageTitle("搜索")
             } else if state.needsAttentionOnly {
                 pageTitle("待处理")
@@ -164,7 +166,7 @@ struct PanelView: View {
                 Spacer(minLength: 0)
             }
             if detail == nil {
-                if state.searchVisible || state.needsAttentionOnly || state.tasksVisible || state.reportPage != nil {
+                if state.showsResults || state.needsAttentionOnly || state.tasksVisible || state.reportPage != nil {
                     Spacer(minLength: 0)
                 }
                 if sessionPage {
@@ -230,7 +232,7 @@ struct PanelView: View {
     private func newReportButton(_ page: ReportPage) -> some View {
         let (title, note, action) = switch page {
         case .reviews: ("新建审查", "在审查窗口填写要审查的 MR 或分支", { actions.newReview(nil) })
-        case .weekly: ("生成周报", "在周报窗口选本周或上周，整理这段时间的会话", actions.newWeekly)
+        case .weekly: ("生成周报", "在周报窗口选本周、上周或一个月，整理这段时间的工作", actions.newWeekly)
         }
         return Button(action: action) {
             Label(title, systemImage: "plus")
@@ -318,6 +320,9 @@ struct PanelView: View {
             Button("选择文件夹…", systemImage: "folder", action: actions.launchInFolder)
             Button("带着一段文字开会话…", systemImage: "text.bubble") {
                 state.captureIssue(project: nil, startsSession: true)
+            }
+            Button("处理评审意见…", systemImage: "text.badge.checkmark") {
+                state.captureIssue(project: nil, review: true)
             }
             Divider()
             Button("新建代码审查…", systemImage: "text.magnifyingglass") { actions.newReview(nil) }
@@ -425,7 +430,7 @@ struct PanelView: View {
     }
 
     private var browserID: String? {
-        if state.searchVisible { return nil }
+        if state.showsResults { return nil }
         if state.needsAttentionOnly { return "attention" }
         return showsSidebar ? state.pickedEntry(store)?.id : nil
     }
@@ -457,9 +462,9 @@ struct PanelView: View {
         }
         sessionScroll {
             TimelineView(.periodic(from: .now, by: 15)) { context in
-                if state.needsAttentionOnly && !state.searchVisible {
+                if state.needsAttentionOnly && !state.showsResults {
                     attentionPage(now: context.date)
-                } else if showsSidebar && !state.searchVisible {
+                } else if showsSidebar && !state.showsResults {
                     if let picked = state.pickedEntry(store) {
                         projectPage(picked, now: context.date)
                     } else {
@@ -632,7 +637,7 @@ struct PanelView: View {
                     if let id { proxy.scrollTo(id) }
                 }
                 .onChange(of: store.pinnedProjects) { previous, current in
-                    guard (!showsSidebar || state.searchVisible),
+                    guard (!showsSidebar || state.showsResults),
                           let id = current.first, !previous.contains(id) else { return }
                     proxy.scrollTo(id, anchor: .top)
                 }
@@ -656,10 +661,12 @@ struct PanelView: View {
                                   newSession: { actions.launchInProject(group.id) },
                                   newReview: reviewAction(for: group.id),
                                   newIssue: { state.captureIssue(project: group.id) },
-                                  reveal: { actions.revealProject(group.id) }) { hovering in
+                                  handleReview: { state.captureIssue(project: group.id, review: true) },
+                                  reveal: { actions.revealProject(group.id) }) { hovering, pinRoom in
                         let heading = projectHeading(group.name,
                                                      count: hovering ? nil : group.sessions.count,
                                                      expanded: state.searchVisible ? nil : expanded)
+                            .padding(.trailing, pinRoom)
                         if state.searchVisible {
                             heading
                         } else {
@@ -681,8 +688,40 @@ struct PanelView: View {
                                onToggle: state.searchVisible ? nil : { state.recentExpanded.toggle() })
                     .modifier(SessionGroupSurface())
             }
+            if let question = state.highlightTerm, hasRecords {
+                askRecordsRow(question)
+            }
         }
         .frame(maxWidth: .infinity)
+    }
+
+    /// Below the results, found or not: the same words asked of Claude over the task,
+    /// weekly and review records, for what a session title cannot answer.
+    private func askRecordsRow(_ question: String) -> some View {
+        Button { actions.askRecords(question) } label: {
+            HStack(spacing: BellLayout.rowGap) {
+                Image(systemName: "arrow.up.forward.app")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 12)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("在开发记录里问 Claude")
+                        .font(.rowTitle)
+                    Text("「\(question)」")
+                        .font(.rowDetail)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, BellLayout.rowInset + BellLayout.rowLeading)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(BellButtonStyle(radius: BellLayout.groupRadius))
+        .modifier(SessionGroupSurface())
+        .help("在终端开一个 Claude 会话，查开发任务、周报和审查记录来回答")
     }
 
     var emptySessions: some View {
@@ -727,7 +766,7 @@ struct PanelView: View {
         .contentShape(Rectangle())
     }
 
-    @ViewBuilder private func disclosure(_ expanded: Bool?) -> some View {
+    @ViewBuilder func disclosure(_ expanded: Bool?) -> some View {
         if let expanded {
             Image(systemName: "chevron.right")
                 .font(.system(size: 10, weight: .semibold))
@@ -776,15 +815,16 @@ struct PanelView: View {
     func sessionCards(_ sessions: [Session], now: Date, showProject: Bool = false) -> some View {
         LazyVStack(spacing: BellLayout.cardGap) {
             ForEach(sessions) { session in
-                row(session, now: now, compact: false, showProject: showProject)
-                    .padding(.vertical, BellLayout.rowInset)
+                // Alone on its card, the row's fill is the card's: no inset ring.
+                row(session, now: now, compact: false, showProject: showProject, fillsCard: true)
                     .modifier(SessionGroupSurface())
             }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: sessions.map(\.id))
     }
 
-    private func row(_ session: Session, now: Date, compact: Bool, showProject: Bool) -> some View {
+    private func row(_ session: Session, now: Date, compact: Bool, showProject: Bool,
+                     fillsCard: Bool = false) -> some View {
         SessionRowView(
             session: session,
             now: now,
@@ -816,7 +856,8 @@ struct PanelView: View {
             ),
             onRename: { try store.rename(session, to: $0) },
             tasks: store.tasks,
-            taskActions: actions.tasks
+            taskActions: actions.tasks,
+            fillsCard: fillsCard
         )
         .id(session.id)
     }

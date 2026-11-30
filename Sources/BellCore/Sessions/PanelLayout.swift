@@ -13,6 +13,13 @@ public struct ProjectEntry: Sendable, Equatable, Identifiable {
     public let live: [Session]
     /// Most recently ended first.
     public let closed: [Session]
+
+    public init(id: String, name: String, live: [Session], closed: [Session]) {
+        self.id = id
+        self.name = name
+        self.live = live
+        self.closed = closed
+    }
 }
 
 /// What the menu bar icon shows.

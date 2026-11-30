@@ -15,6 +15,8 @@ final class ReviewWindowState {
     var model: ReviewModel?
     /// The repository picked for the next review; nil matches one from what is reviewed.
     var repository: String?
+    /// Shows a development task in the panel, after a report was hung on it.
+    @ObservationIgnored var openTask: ((UUID) -> Void)?
 }
 
 @MainActor
@@ -54,6 +56,12 @@ final class ReviewWindowController {
         }
     }
 
+    /// Where a report hung on a task takes you to see it.
+    var openTask: ((UUID) -> Void)? {
+        get { state.openTask }
+        set { state.openTask = newValue }
+    }
+
     /// Opens the window on a review, or on the form for a new one when `id` is nil.
     func show(selecting id: String?) {
         reviews.reload()
@@ -72,7 +80,7 @@ final class ReviewWindowController {
     /// Reviews run for minutes: say when one ends, unless the user is looking at it.
     private func finished(id: String, title: String, body: String, failed: Bool) {
         guard !(NSApp.isActive && window.isKeyWindow && state.selection == [id]) else { return }
-        store.notifier.postBackground(.review, id: id, title: title, body: body, failed: failed)
+        store.notifier.postBackground(.review, id: id, title: title, body: body, kind: failed ? .failed : .done)
     }
 }
 
@@ -143,6 +151,7 @@ private struct ReviewView: View {
             JobDetail(job: job, reviews: reviews, stop: { pendingStop = job.id })
         } else if let id = state.selection.first, let record = reviews.record(id) {
             ReportDetail(record: record, archive: reviews.archive, store: store,
+                         openTask: { state.openTask?($0) },
                          delete: { pendingDeletion = [record.id] })
         } else {
             NewReviewForm(store: store, reviews: reviews, state: state, openSettings: openSettings)

@@ -82,7 +82,9 @@ final class DesktopIconController: NSObject {
         let display: UInt32
     }
     private var positionReference = CGRect.zero
+    /// The 完成 look's own clock, for a round no 做完 bubble shows.
     private var celebration: Task<Void, Never>?
+    private var showedDone = false
     private var terminalReaction: Task<Void, Never>?
     private var previousRoundStates: [String: RoundState] = [:]
     private var globalPointerMonitor: Any?
@@ -121,6 +123,7 @@ final class DesktopIconController: NSObject {
         mouse.addSubview(hosting)
         mouse.onClick = { [weak self] in self?.onClick?() }
         mouse.onMoved = { [weak self] in self?.bubbles.reposition() }
+        bubbles.onChange = { [weak self] in self?.bubblesChanged() }
         mouse.onDragStarted = { [weak self] in self?.undockForDrag() }
         mouse.onDropped = { [weak self] shaken in
             guard let self else { return }
@@ -154,6 +157,19 @@ final class DesktopIconController: NSObject {
             name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil
         )
         observe(store)
+        observeMeeting()
+    }
+
+    /// 会议模式 shows on the mascot, and keeps the bubbles out of sight.
+    private func observeMeeting() {
+        let on = withObservationTracking {
+            MeetingMode.shared.isOn
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observeMeeting() }
+        }
+        mascot.inMeeting = on
+        bubbles.paused = on
+        updatePresentation()
     }
 
     func setVisible(_ visible: Bool) {
@@ -192,26 +208,44 @@ final class DesktopIconController: NSObject {
         updatePointerMonitoring()
     }
 
+    /// The mascot looks 完成 while a 做完 bubble is on screen. With none to show, as
+    /// with the bubbles off or the terminal already in front, as long as one would last.
     private func startCelebration() {
-        stopCelebration()
-        mascot.celebrating = true
-        updatePresentation()
+        celebration?.cancel()
         celebration = Task { [weak self] in
             do {
-                try await Task.sleep(for: .seconds(1))
-                self?.mascot.celebrating = false
-                self?.celebration = nil
-                self?.updatePresentation()
+                try await Task.sleep(for: .seconds(Notice.Kind.done.bubbleLifetime ?? 12))
             } catch {
-                // A new outcome replaced this one, or the icon was hidden.
+                return // A new round replaced this one, or the icon was hidden.
             }
+            self?.celebration = nil
+            self?.updateCelebrating()
         }
+        updateCelebrating()
     }
 
     private func stopCelebration() {
         celebration?.cancel()
         celebration = nil
         mascot.celebrating = false
+    }
+
+    /// A 做完 bubble put away, opened or faded ends the look with it, clock or not.
+    private func bubblesChanged() {
+        let showsDone = bubbles.showsDone
+        if showedDone && !showsDone {
+            celebration?.cancel()
+            celebration = nil
+        }
+        showedDone = showsDone
+        updateCelebrating()
+    }
+
+    private func updateCelebrating() {
+        let on = mascot.isVisible && (celebration != nil || bubbles.showsDone)
+        guard on != mascot.celebrating else { return }
+        mascot.celebrating = on
+        updatePresentation()
     }
 
     /// The pointer is watched everywhere only while something follows it: the terminal's
@@ -513,8 +547,8 @@ final class DesktopIconController: NSObject {
             }
         }
         updateStatus(PanelLayout.overallStatus(sessions))
-        // A restored completed session has no previously observed state. Flash only
-        // for a live transition, independent of notification duration and preferences.
+        // A restored completed session has no previously observed state. Only a live
+        // transition counts; its 做完 bubble, if any, then decides how long it shows.
         if mascot.isVisible, !mascot.needsAttention, sessions.contains(where: { session in
             session.state == .completed && previousRoundStates[session.id].map { $0 != .completed } == true
         }) {
@@ -523,9 +557,15 @@ final class DesktopIconController: NSObject {
         previousRoundStates = Dictionary(uniqueKeysWithValues: sessions.map { ($0.id, $0.state) })
     }
 
+    /// A question or a failure shows over 完成; once it is dealt with, a 做完 bubble
+    /// still up brings the look back.
     private func updateStatus(_ status: OverallStatus) {
         mascot.status = status
-        if mascot.needsAttention { stopCelebration() }
+        if mascot.needsAttention {
+            celebration?.cancel()
+            celebration = nil
+        }
+        updateCelebrating()
         updatePresentation()
     }
 
@@ -533,7 +573,8 @@ final class DesktopIconController: NSObject {
         if mascot.appearance != .idle { cancelTerminalReaction() }
         layoutDock()
         pointerMoved()
-        let label = mascot.appearance == .completed ? "刚完成一轮任务" : Copy.statusItemLabel(mascot.status)
+        let status = mascot.appearance == .completed ? "刚完成一轮任务" : Copy.statusItemLabel(mascot.status)
+        let label = mascot.inMeeting ? "会议模式中，提醒先攒着。\(status)" : status
         mouse.toolTip = label
         mouse.setAccessibilityLabel(label)
     }

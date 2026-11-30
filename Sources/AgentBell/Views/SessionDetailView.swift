@@ -191,9 +191,9 @@ struct SessionDetailView: View {
     /// Return presses it, except while renaming. A default button is drawn in the accent colour even when only
     /// bordered, so it is prominent with a neutral tint instead.
     private var primaryButton: some View {
-        Button(session.isEnded ? "复制恢复命令" : "回到终端",
-               systemImage: session.isEnded ? "doc.on.doc" : "terminal",
-               action: session.isEnded ? onCopy : onActivate)
+        Button(session.isEnded ? "在终端恢复" : "回到终端",
+               systemImage: session.isEnded ? "arrow.uturn.forward" : "terminal",
+               action: onActivate)
             .buttonStyle(.borderedProminent)
             .tint(.mainButton(colorScheme))
             // While the title is being edited, Return keeps the name instead.
@@ -204,6 +204,8 @@ struct SessionDetailView: View {
     private var taskMenu: some View {
         Menu {
             TaskMenuItems(session: session, tasks: tasks, actions: taskActions)
+            Divider()
+            Button("生成小结", systemImage: "sparkles") { taskActions.summarize(session) }
         } label: {
             Label("加入任务", systemImage: "checklist")
         }
@@ -217,9 +219,7 @@ struct SessionDetailView: View {
     /// Things to paste elsewhere and the folder: rarely needed, so out of the way.
     private var moreMenu: some View {
         Menu {
-            if !session.isEnded {
-                Button("复制恢复命令", systemImage: "doc.on.doc", action: onCopy)
-            }
+            Button("复制恢复命令", systemImage: "doc.on.doc", action: onCopy)
             Button("复制恢复命令（先进入目录）") {
                 copy(session.resumeInDirectoryCommand, note: "已复制恢复命令（先进入目录）")
             }

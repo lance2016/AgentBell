@@ -8,6 +8,9 @@ enum Palette {
     static let greenLamp = dynamic(light: 0x237844, dark: 0x64D69A)
     static let red = dynamic(light: 0xAD373D, dark: 0xFF9092)
     static let graphite = rgb(0x3A3A3C)
+    /// Branch names: a hue no lamp uses, so a branch never reads as a state. Both
+    /// shades stay above 4.5:1 on the card.
+    static let branchText = dynamic(light: 0x5856D6, dark: 0xA09EF5)
     /// The one accent: the user's own system accent, for what is picked and for a
     /// session's task tag, so it matches the prominent buttons and focus rings (HIG).
     static let accent = NSColor.controlAccentColor
@@ -50,6 +53,7 @@ extension Color {
     static let greenLamp = Color(nsColor: Palette.greenLamp)
     static let bellRed = Color(nsColor: Palette.red)
     static let bellAccent = Color(nsColor: Palette.accent)
+    static let branchText = Color(nsColor: Palette.branchText)
 
     /// The detail's main button: neutral, so the lamps stay the only colour. Picked per
     /// scheme because AppKit resolves a button's tint as light, and in dark mode draws the
@@ -200,7 +204,7 @@ struct CountBadge: View {
     }
 }
 
-/// The branch as quiet meta text: no fill, so it never reads as a button.
+/// The branch as meta text in its own colour: no fill, so it never reads as a button.
 struct BranchTag: View {
     let branch: String
 
@@ -212,7 +216,7 @@ struct BranchTag: View {
         }
             .labelStyle(TightLabelStyle())
             .font(.system(size: 11, design: .monospaced))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Color.branchText)
             .help(branch)
             .accessibilityLabel("分支 \(branch)")
     }

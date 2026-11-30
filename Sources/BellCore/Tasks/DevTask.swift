@@ -12,11 +12,20 @@ public struct DevTask: Sendable, Equatable, Identifiable {
     public var note: String
     public var nextStep: String
     public var status: Status
+    /// Dates to meet, such as 提测, in the order written. Optional.
+    public var milestones: [TaskMilestone]
     /// Every session ever linked, in the order they were linked. Kept even after a later
     /// session in the same directory, so the task remembers all the work done for it.
     public private(set) var sessions: [TaskWorkspace]
     /// In the order they were recorded.
     public private(set) var issues: [TaskIssue]
+    /// Review reports hung on the task, a round each, in the order received.
+    public internal(set) var reviews: [TaskReview]
+    /// What was changed, why, and what was left out, as written by Claude and edited
+    /// since; empty until one is made. `summary.md` in the task's folder.
+    public var summary: String
+    /// The session that wrote the summary.
+    public var summaryRun: SummaryRun?
     public let createdAt: Date
 
     public init(
@@ -25,8 +34,12 @@ public struct DevTask: Sendable, Equatable, Identifiable {
         note: String = "",
         nextStep: String = "",
         status: Status = .todo,
+        milestones: [TaskMilestone] = [],
         sessions: [TaskWorkspace] = [],
         issues: [TaskIssue] = [],
+        reviews: [TaskReview] = [],
+        summary: String = "",
+        summaryRun: SummaryRun? = nil,
         createdAt: Date
     ) {
         self.id = id
@@ -34,8 +47,12 @@ public struct DevTask: Sendable, Equatable, Identifiable {
         self.note = note
         self.nextStep = nextStep
         self.status = status
+        self.milestones = milestones
         self.sessions = sessions
         self.issues = issues
+        self.reviews = reviews
+        self.summary = summary
+        self.summaryRun = summaryRun
         self.createdAt = createdAt
     }
 
@@ -127,7 +144,7 @@ public struct DevTask: Sendable, Equatable, Identifiable {
     public func matches(_ query: String) -> Bool {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return true }
-        let fields = [title, nextStep, note] + sessions.flatMap { [$0.projectName, $0.branch].compactMap { $0 } }
+        let fields = [title, nextStep, note, summary] + reviews.flatMap { [$0.title, $0.disposition] } + sessions.flatMap { [$0.projectName, $0.branch].compactMap { $0 } }
         return fields.contains { $0.localizedStandardContains(term) } || matchingIssue(query) != nil
     }
 

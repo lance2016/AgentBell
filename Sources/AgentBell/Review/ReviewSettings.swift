@@ -104,41 +104,41 @@ struct ReviewSettings: View {
 
     var body: some View {
         Section("代码审查") {
-            LabeledContent {
-                HStack(spacing: 8) {
-                    Picker("默认仓库", selection: $repository) {
-                        Text("自动选择").tag("")
-                        let all = projects
-                        ForEach(all, id: \.self) { path in
-                            Text(ReviewPreference.menuTitle(path, among: all)).tag(path)
-                        }
-                    }
-                    .labelsHidden()
-                    Button("选择文件夹…") {
-                        if let path = ReviewPreference.chooseRepository() {
-                            ReviewPreference.remember(path)
-                            repository = path
-                        }
-                    }
+            Picker(selection: repositorySelection) {
+                Text("自动选择").tag("")
+                let all = projects
+                ForEach(all, id: \.self) { path in
+                    Text(ReviewPreference.menuTitle(path, among: all)).tag(path)
                 }
+                Divider()
+                Text("选择文件夹…").tag(Self.chooseFolderTag)
             } label: {
                 Text("默认仓库")
-                Text(repository.isEmpty
-                     ? "自动选择时，按 MR 链接匹配已有项目"
-                     : (repository as NSString).abbreviatingWithTildeInPath)
+                if repository.isEmpty {
+                    Text("自动选择时，按 MR 链接匹配已有项目")
+                } else {
+                    Text((repository as NSString).abbreviatingWithTildeInPath)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
             }
             LabeledContent {
                 TextField("目标分支", text: $baseBranch)
                     .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
                     .frame(width: 160)
             } label: {
                 Text("目标分支")
                 Text("只填分支名时，和这个分支比较")
             }
             Toggle("要求源分支基于最新目标分支", isOn: $requireCurrentTarget)
-            Picker("默认模型", selection: $model) {
+            Picker("模型", selection: $model) {
                 ForEach(ReviewModel.allCases, id: \.self) { Text($0.title).tag($0) }
             }
+            TemplateRow(
+                title: "审查模板", text: $template, defaultText: ReviewRunner.defaultTemplate,
+                variables: "可用变量：{{source_branch}}、{{target_branch}}、{{head_sha}}、{{target_sha}}、{{mr_url}}、{{focus}}"
+            )
             LabeledContent {
                 FolderMenu(
                     folder: ReviewPreference.reportsRoot,
@@ -150,14 +150,24 @@ struct ReviewSettings: View {
                 )
             } label: {
                 Text("保存位置")
-                Text((ReviewPreference.reportsRoot.path as NSString).abbreviatingWithTildeInPath)
-                    .textSelection(.enabled)
-                    .help("每次审查保存为一个文件夹，内含 report.md。更改位置后，已有报告仍留在原文件夹。")
+                FolderPath(folder: ReviewPreference.reportsRoot,
+                           note: "每次审查保存为一个文件夹，内含 report.md。更改位置后，已有报告仍留在原文件夹。")
             }
-            TemplateRow(
-                title: "审查模板", text: $template, defaultText: ReviewRunner.defaultTemplate,
-                variables: "可用变量：{{source_branch}}、{{target_branch}}、{{head_sha}}、{{target_sha}}、{{mr_url}}、{{focus}}"
-            )
         }
+    }
+
+    /// Same menu item and tag as the new-review form's repository menu.
+    private static let chooseFolderTag = "\u{0}choose"
+
+    private var repositorySelection: Binding<String> {
+        Binding(get: { repository }, set: { picked in
+            guard picked == Self.chooseFolderTag else { repository = picked; return }
+            // The open panel runs after the menu has closed.
+            Task { @MainActor in
+                guard let path = ReviewPreference.chooseRepository() else { return }
+                ReviewPreference.remember(path)
+                repository = path
+            }
+        })
     }
 }

@@ -147,6 +147,12 @@ public struct SessionTracker: Sendable, Equatable {
         }
     }
 
+    /// Takes a project's closed sessions off the list, such as a folder used once for a
+    /// test. Its open sessions stay: `claude agents` would only list them again.
+    public mutating func forgetClosed(project root: String) {
+        recent.removeAll { $0.project.root == root }
+    }
+
     /// A finished round the user has now looked at.
     public mutating func markSeen(_ id: String) {
         guard let round = rounds[id] else { return }

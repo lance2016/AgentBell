@@ -5,6 +5,7 @@ struct FourFiveSixArtwork {
     let poses: [DesktopMascotAppearance: NSImage]
     let typingPose: NSImage?
     let waitingStart: NSImage?
+    let meetingPose: NSImage?
 
     init?(load: (String) -> NSImage?) {
         var poses: [DesktopMascotAppearance: NSImage] = [:]
@@ -15,6 +16,7 @@ struct FourFiveSixArtwork {
         self.poses = poses
         typingPose = load("typing")
         waitingStart = load("waiting-start")
+        meetingPose = load("meeting")
     }
 }
 

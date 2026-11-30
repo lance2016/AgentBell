@@ -11,6 +11,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settings: SettingsWindowController?
     private var reviews: ReviewStore?
     private var weekly: WeeklyStore?
+    private var reminders: MilestoneReminders?
+    private var dailyReminders: DailyReminders?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let running = Self.otherCopy() {
@@ -28,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.openSettings = { settings.show() }
         window.openSettings = { settings.show() }
         // The panel lists reviews and reports; reading one, or starting one, is in its window.
+        review.openTask = { [weak panel, weak window] id in (Entry.menuBar ? panel : window)?.openTask(id) }
         for controller in [panel, window] {
             controller.openReview = { review.show(selecting: $0) }
             controller.newReview = { review.newReview(in: $0) }
@@ -38,6 +41,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             switch work {
             case .review: review.show(selecting: id)
             case .weekly: reports.show(selecting: id)
+            case .task:
+                if let task = UUID(uuidString: id) { (Entry.menuBar ? panel : window).openTask(task) }
+            case .reminder:
+                break
             }
         }
         // In the Dock and the app switcher while the window is open, as a regular app.
@@ -62,12 +69,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         store.notifier.onChanges = { [weak desktop] changes in desktop?.applyNotices(changes) }
+        desktop.bubbles.onEvict = { [weak store] notices in store?.notifier.evicted(notices) }
         // A notification for a session that has ended opens the panel instead; the
         // window when the menu bar icon is off.
         store.notifier.onOpen = { [weak panel, weak window] id in
             (Entry.menuBar ? panel : window)?.open(sessionID: id)
         }
         store.notifier.onOpenBackground = openBackground
+        store.summaries.onFinish = { [weak store] id, title, body, failed in
+            store?.notifier.postBackground(.task, id: id.uuidString, title: title, body: body,
+                                           kind: failed ? .failed : .done)
+        }
 
         self.settings = settings
         self.reviews = reviews
@@ -88,6 +100,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         store.start()
+        let reminders = MilestoneReminders(tasks: store.tasks, notifier: store.notifier)
+        reminders.start()
+        self.reminders = reminders
+        let dailyReminders = DailyReminders(notifier: store.notifier, holidays: store.holidays)
+        dailyReminders.start()
+        self.dailyReminders = dailyReminders
         Task { await store.updates.check() }
     }
 
@@ -153,15 +171,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
-    /// Reviews and weekly reports live only in this run. Quitting asks first, then stops
+    /// Reviews, weekly reports and summaries being written live only in this run. Quitting asks first, then stops
     /// their claude processes, which would otherwise run on unseen and use up quota.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let runningReviews = reviews?.jobs.filter(\.running).map(\.id) ?? []
         let runningWeekly = weekly?.jobs.filter(\.running).map(\.id) ?? []
-        let count = runningReviews.count + runningWeekly.count
+        let count = runningReviews.count + runningWeekly.count + store.summaries.runningCount
         guard count > 0 else { return .terminateNow }
         let alert = NSAlert()
-        alert.messageText = "还有 \(count) 项审查或周报没完成"
+        alert.messageText = "还有 \(count) 项审查、周报或小结没完成"
         alert.informativeText = "退出会中止它们，结果不会保存，下次需要重新开始。"
         alert.addButton(withTitle: "退出")
         alert.addButton(withTitle: "取消")
@@ -169,6 +187,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
         runningReviews.forEach { reviews?.cancel($0) }
         runningWeekly.forEach { weekly?.cancel($0) }
+        store.summaries.cancelAll()
         return .terminateNow
     }
 

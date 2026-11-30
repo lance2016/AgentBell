@@ -15,15 +15,18 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "folder",
-             title: "每个开发任务一个文件夹",
-             detail: "标题、下一步和说明是普通的 Markdown，用 Obsidian 或任何编辑器改了，应用里跟着变。旧任务已自动搬过来。"),
-        Item(symbol: "exclamationmark.bubble",
-             title: "在任务下记问题",
-             detail: "测试 bug、Jira、评审意见都记成问题。贴一段文字就能记下，截图直接拖进来。"),
-        Item(symbol: "play.circle",
-             title: "从问题直接开会话",
-             detail: "点「开始处理」，新会话带着问题全文开工；处理完点「回填解决办法…」，结果写回记录。"),
+        Item(symbol: "alarm",
+             title: "定时提醒",
+             detail: "点外卖、下班打卡、久坐，到点在气泡里提醒。工作日遇到法定假日不响，调休照响。"),
+        Item(symbol: "headphones",
+             title: "会议模式",
+             detail: "右键图标开启，提醒和通知先攒着，散会后再给你看。"),
+        Item(symbol: "bubble.left",
+             title: "气泡一眼分得清",
+             detail: "左边的小屏幕用像素字说明是等你、出错、做完还是到点了。"),
+        Item(symbol: "clock.arrow.circlepath",
+             title: "关掉的会话留得更久",
+             detail: "一直留到 Claude Code 清理记录为止，点一下就在终端里恢复。"),
     ]
 }
 

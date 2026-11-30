@@ -55,6 +55,9 @@ struct NewWeeklyForm: View {
     private struct Read {
         let period: WeeklyPeriod
         let material: WeeklyMaterial
+        let reviews: [ReviewedWork]
+        /// Weekly reports already written for weeks of the month; 0 for a week.
+        let weeklyReports: Int
         let at: Date
     }
 
@@ -65,6 +68,7 @@ struct NewWeeklyForm: View {
     @ViewState private var read: Read?
     @ViewState private var problem: String?
     @ViewState private var excluded = WeeklyPreference.excludedProjects
+    @ViewState private var sources = WeeklyPreference.sources
 
     private var model: Binding<ReviewModel> {
         Binding(get: { state.model ?? defaultModel }, set: { state.model = $0 })
@@ -72,8 +76,17 @@ struct NewWeeklyForm: View {
 
     private var current: Read? { read?.period == state.period ? read : nil }
 
-    /// Starting needs no finished read; it only waits out a week with nothing picked.
-    private var canStart: Bool { current.map { $0.material.excluding(excluded).sessionCount > 0 } ?? true }
+    /// The week's material as the report would merge it, from the projects ticked.
+    private func merged(_ read: Read) -> ReportMaterial {
+        ReportMaterial(interval: read.period.interval(), sessions: read.material.excluding(excluded),
+                       tasks: WeeklyStore.tasks(store.tasks.tasks, excluding: excluded), reviews: read.reviews)
+    }
+
+    /// Starting needs no finished read; it only waits out a period with nothing picked.
+    private var canStart: Bool {
+        guard let current else { return true }
+        return current.weeklyReports > 0 || !merged(current).isEmpty(for: sources)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -85,8 +98,15 @@ struct NewWeeklyForm: View {
                     .pickerStyle(.segmented)
                     LabeledContent("日期", value: WeeklyPeriod.days(state.period.interval()))
                     LabeledContent("会话记录") { materialStatus }
+                    if let current, current.period.isMonth {
+                        LabeledContent("已有周报", value: current.weeklyReports == 0
+                                       ? "没有，各周都从会话记录整理" : "\(current.weeklyReports) 份，其余几周从会话记录补")
+                    }
                 } header: {
-                    Text("生成周报")
+                    Text("生成\(state.period.kind)")
+                }
+                if let current {
+                    sourcesSection(merged(current))
                 }
                 if let projects = current?.material.projects, !projects.isEmpty {
                     Section {
@@ -105,7 +125,7 @@ struct NewWeeklyForm: View {
                         ForEach(ReviewModel.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
                 } footer: {
-                    Text("会把这段时间你在 Claude Code 里的提问和每轮最后的回答交给所选模型整理。AgentBell 发起的审查和周报会话不算在内。")
+                    Text("会把勾选的素材交给所选模型整理：会话里的提问和每轮最后的回答、开发任务的小结和处理过的问题、审查记录。AgentBell 发起的审查、周报和小结会话本身不算在会话记录里。")
                         .foregroundStyle(.secondary)
                 }
                 if let problem {
@@ -118,20 +138,27 @@ struct NewWeeklyForm: View {
             HStack {
                 Button("周报设置…", action: openSettings)
                 Spacer()
-                Button("生成周报", action: start)
+                Button("生成\(state.period.kind)", action: start)
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!canStart)
             }
             .padding(16)
         }
-        .navigationTitle("生成周报")
+        .navigationTitle("生成\(state.period.kind)")
         .task(id: state.period) {
             problem = nil
             let period = state.period
-            let material = await WeeklyStore.collect(period.interval())
+            let interval = period.interval()
+            let material = await WeeklyStore.collect(interval)
             guard !Task.isCancelled else { return }
-            read = Read(period: period, material: material, at: Date())
+            let reports = period.isMonth
+                ? WeeklyPeriod.weeks(in: interval).count { week in
+                    MonthlyMaterial.report(for: week, in: interval, among: weekly.records) != nil
+                }
+                : 0
+            read = Read(period: period, material: material, reviews: WeeklyStore.reviews(in: interval),
+                        weeklyReports: reports, at: Date())
         }
     }
 
@@ -150,6 +177,43 @@ struct NewWeeklyForm: View {
                 ProgressView().controlSize(.small)
                 Text("正在读取…").foregroundStyle(.secondary)
             }
+        }
+    }
+
+    /// The sources with something in them this period, each with what it holds. Kept
+    /// across reports, like the projects.
+    @ViewBuilder private func sourcesSection(_ material: ReportMaterial) -> some View {
+        let shown = ReportSource.allCases.filter { material.count(of: $0) > 0 }
+        if !shown.isEmpty {
+            Section {
+                ForEach(shown, id: \.self) { source in
+                    Toggle(isOn: Binding(
+                        get: { sources.contains(source) },
+                        set: { on in
+                            if on { sources.insert(source) } else { sources.remove(source) }
+                            WeeklyPreference.sources = sources
+                        }
+                    )) {
+                        Text(source.title)
+                        Text(Self.describe(source, material))
+                    }
+                    .toggleStyle(.checkbox)
+                }
+            } header: {
+                Text("素材")
+            } footer: {
+                Text("关联到任务的会话写在任务下面，其余按项目写，同一个会话只出现一次。")
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private static func describe(_ source: ReportSource, _ material: ReportMaterial) -> String {
+        switch source {
+        case .sessions: "\(material.sessions.sessionCount) 个会话 · \(material.sessions.turnCount) 轮对话"
+        case .tasks: "\(material.tasks.count) 个任务：" + material.tasks.prefix(3).map(\.title).joined(separator: "、")
+            + (material.tasks.count > 3 ? "…" : "")
+        case .reviews: "\(material.reviews.count) 次审查"
         }
     }
 
@@ -295,6 +359,12 @@ struct WeeklyReportDetail: View {
             save()
         }
         .onDisappear { save() }
+        // "已复制" is a moment's answer, as on a task's review reply, not a state.
+        .task(id: copied) {
+            guard copied else { return }
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            copied = false
+        }
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Picker("显示方式", selection: $mode) {

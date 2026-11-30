@@ -228,12 +228,3 @@ extension TaskIssue.Source {
     }
 }
 
-extension TaskIssue.Status {
-    var title: String {
-        switch self {
-        case .open: "待处理"
-        case .resolved: "已解决"
-        case .dropped: "不处理"
-        }
-    }
-}

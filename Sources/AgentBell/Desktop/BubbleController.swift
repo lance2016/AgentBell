@@ -3,15 +3,23 @@ import BellCore
 import SwiftUI
 
 /// The bubbles beside the desktop icon. They say what the system notifications say; a
-/// click goes back to the session's terminal. A question or a failure stays until the
-/// session moves on; a finished round fades once you have had time to read it: the
-/// clock stops while the pointer rests on the bubble or you are away from the computer.
+/// click goes back to the session's terminal, or opens what the notice is about. How
+/// long each stays comes from its kind (`Notice.Kind.bubbleLifetime`): a fading one
+/// counts only while it is on screen, you are at the computer and the pointer is not
+/// resting on it; a
+/// reminder stays until put away, or put off with 稍后提醒.
 @MainActor
 final class BubbleController {
     var onOpen: ((String) -> Void)?
+    /// Bubbles pushed out by ones that matter more; the notifier says them another way.
+    var onEvict: (([Notice]) -> Void)?
+    /// Whatever is on screen changed; the mascot follows a 做完 bubble.
+    var onChange: (() -> Void)?
     /// Settings › 通知 can turn the bubbles off.
     var enabled = true { didSet { if !enabled { clear() } } }
     var iconVisible = false { didSet { if !iconVisible { clear() } } }
+    /// 会议模式: out of sight and quiet until it ends; what is up then shows again.
+    var paused = false { didSet { if paused != oldValue { render() } } }
 
     private let icon: NSWindow
     private let panel: NSPanel
@@ -21,6 +29,12 @@ final class BubbleController {
     private var expiry: [String: Task<Void, Never>] = [:]
     /// Seconds of attention each fading bubble still has.
     private var remaining: [String: TimeInterval] = [:]
+    /// Reminders put off, by id, each coming back when its wait ends.
+    private var snoozed: [String: Task<Void, Never>] = [:]
+
+    private var shownTail: HorizontalEdge?
+    /// How far down the icon the tail points, as a share of its height.
+    private static let tailLevel: CGFloat = 0.55
 
     /// No key or pointer event for this long and the user counts as away.
     private static let awayAfter: TimeInterval = 30
@@ -42,21 +56,28 @@ final class BubbleController {
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         hosting = FirstClickHostingView(rootView: BubbleStack(
-            items: [], showsAll: false, toggle: {}, open: { _ in }, close: { _ in }, hover: { _, _ in }
+            items: [], shown: [], showsAll: false, tail: .trailing, tailLevel: 0, toggle: {}, open: { _ in }, close: { _ in }, snooze: { _ in },
+            hover: { _, _ in }
         ))
         panel.contentView = hosting
     }
 
     func apply(_ changes: Notices.Changes) {
         guard enabled && iconVisible else { return }
-        queue.apply(changes)
-        for notice in changes.post where BubbleQueue.expires(notice) {
-            schedule(notice.id, after: BubbleQueue.lifetime)
+        let evicted = queue.apply(changes)
+        for notice in evicted { forget(notice.id) }
+        if !evicted.isEmpty { onEvict?(evicted) }
+        for notice in changes.post {
+            snoozed.removeValue(forKey: notice.id)?.cancel()
+            if let lifetime = notice.kind.bubbleLifetime, queue.items.contains(where: { $0.id == notice.id }) {
+                schedule(notice.id, after: lifetime)
+            }
         }
         render()
     }
 
-    /// Counts down only the seconds the user is at the computer.
+    /// Counts down only the seconds it is on screen and the user is at the computer:
+    /// one folded away behind another waits its turn.
     private func schedule(_ id: String, after seconds: TimeInterval) {
         expiry[id]?.cancel()
         remaining[id] = seconds
@@ -64,7 +85,7 @@ final class BubbleController {
             while (self?.remaining[id] ?? 0) > 0 {
                 try? await Task.sleep(for: .seconds(1))
                 guard !Task.isCancelled else { return }
-                if Self.userIsActive { self?.remaining[id]? -= 1 }
+                if Self.userIsActive, self?.isShown(id) == true { self?.remaining[id]? -= 1 }
             }
             self?.remove(id)
         }
@@ -72,12 +93,34 @@ final class BubbleController {
 
     /// Reading a bubble stops its clock; leaving it gives a few more seconds.
     private func hover(_ notice: Notice, inside: Bool) {
-        guard BubbleQueue.expires(notice), queue.items.contains(where: { $0.id == notice.id }) else { return }
+        guard notice.kind.bubbleLifetime != nil, queue.items.contains(where: { $0.id == notice.id }) else { return }
         if inside {
             expiry.removeValue(forKey: notice.id)?.cancel()
         } else {
             schedule(notice.id, after: max(remaining[notice.id] ?? 0, BubbleQueue.lingerAfterHover))
         }
+    }
+
+    /// Out of the way now, back in `BubbleQueue.snooze` with a beep, as when it first came.
+    private func snooze(_ notice: Notice) {
+        remove(notice.id)
+        snoozed[notice.id] = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(BubbleQueue.snooze))
+            guard !Task.isCancelled, let self else { return }
+            self.snoozed[notice.id] = nil
+            self.apply(Notices.Changes(post: [notice]))
+            if !self.paused && self.queue.items.contains(where: { $0.id == notice.id }) { NSSound.beep() }
+        }
+    }
+
+    /// Not hidden for a meeting, and not folded away behind the lead.
+    private func isShown(_ id: String) -> Bool {
+        !paused && queue.shown(all: showsAll).contains { $0.id == id }
+    }
+
+    /// A 做完 bubble someone can see.
+    var showsDone: Bool {
+        !paused && queue.shown(all: showsAll).contains { $0.kind == .done }
     }
 
     static var userIsActive: Bool {
@@ -89,36 +132,56 @@ final class BubbleController {
         panel.isVisible && panel.frame.contains(pointer)
     }
 
-    /// Follows the icon while it is dragged or changes shape.
+    /// Follows the icon while it is dragged or changes shape; the tail turns round when
+    /// the icon crosses the middle of the screen.
     func reposition() {
         guard panel.isVisible else { return }
-        place()
+        if tail != shownTail { render() } else { place() }
+    }
+
+    /// The side of the bubbles the icon is on.
+    private var tail: HorizontalEdge {
+        guard let screen = icon.screen ?? NSScreen.main else { return .trailing }
+        return DesktopPlacement.bubblesGoLeft(icon: icon.frame, visible: screen.visibleFrame) ? .trailing : .leading
     }
 
     private func remove(_ id: String) {
-        expiry.removeValue(forKey: id)?.cancel()
-        remaining.removeValue(forKey: id)
+        forget(id)
         queue.remove(id)
         render()
+    }
+
+    /// Its clock, once it is gone.
+    private func forget(_ id: String) {
+        expiry.removeValue(forKey: id)?.cancel()
+        remaining.removeValue(forKey: id)
     }
 
     private func clear() {
         expiry.values.forEach { $0.cancel() }
         expiry = [:]
         remaining = [:]
+        snoozed.values.forEach { $0.cancel() }
+        snoozed = [:]
         queue = BubbleQueue()
         render()
     }
 
     private func render() {
+        defer { onChange?() }
         if queue.items.count < 2 { showsAll = false }
-        guard !queue.items.isEmpty else {
+        guard !queue.items.isEmpty, !paused else {
             hide()
             return
         }
         hosting.rootView = BubbleStack(
             items: queue.items,
+            shown: queue.shown(all: showsAll),
             showsAll: showsAll,
+            tail: tail,
+            // Tops are aligned: the tail points a little above the middle of the icon,
+            // where the robot's screen is.
+            tailLevel: icon.frame.height * Self.tailLevel,
             toggle: { [weak self] in
                 guard let self else { return }
                 self.showsAll.toggle()
@@ -129,8 +192,10 @@ final class BubbleController {
                 self?.onOpen?(notice.session)
             },
             close: { [weak self] notice in self?.remove(notice.id) },
+            snooze: { [weak self] notice in self?.snooze(notice) },
             hover: { [weak self] notice, inside in self?.hover(notice, inside: inside) }
         )
+        shownTail = tail
         place()
         show()
     }
@@ -174,25 +239,30 @@ final class BubbleController {
 }
 
 private struct BubbleStack: View {
-    static let cardWidth: CGFloat = 352
+    /// Room for the cards' shadow inside the transparent panel.
+    static let margin: CGFloat = 8
 
     let items: [Notice]
+    /// Every one when opened out, else the lead alone.
+    let shown: [Notice]
     let showsAll: Bool
+    /// The side the robot is on; the top card's tail points there.
+    let tail: HorizontalEdge
+    /// From the top of the panel to the level the tail points at.
+    let tailLevel: CGFloat
     let toggle: () -> Void
     let open: (Notice) -> Void
     let close: (Notice) -> Void
+    let snooze: (Notice) -> Void
     let hover: (Notice, Bool) -> Void
-
-    private var visibleItems: [Notice] {
-        if showsAll { return items }
-        return (items.first { !BubbleQueue.expires($0) } ?? items.first).map { [$0] } ?? []
-    }
 
     var body: some View {
         VStack(spacing: 8) {
-            ForEach(visibleItems, id: \.id) { notice in
-                BubbleCard(notice: notice, open: { open(notice) }, close: { close(notice) },
-                           hover: { hover(notice, $0) })
+            ForEach(shown, id: \.id) { notice in
+                BubbleCard(notice: notice, tail: tail,
+                           tailCenter: notice.id == shown.first?.id ? tailLevel - Self.margin : nil,
+                           open: { open(notice) }, close: { close(notice) },
+                           snooze: { snooze(notice) }, hover: { hover(notice, $0) })
             }
             if items.count > 1 {
                 Button(action: toggle) {
@@ -203,114 +273,10 @@ private struct BubbleStack: View {
                     .font(.system(size: 12, weight: .medium))
                 }
                 .controlSize(.small)
-                .frame(width: Self.cardWidth, alignment: .trailing)
+                .padding(tail == .trailing ? .trailing : .leading, BubbleShape.tailWidth)
+                .frame(width: BubbleCard.width, alignment: .trailing)
             }
         }
-        // Room for the cards' shadow inside the transparent panel.
-        .padding(8)
+        .padding(Self.margin)
     }
-}
-
-private struct BubbleCard: View {
-    let notice: Notice
-    let open: () -> Void
-    let close: () -> Void
-    let hover: (Bool) -> Void
-
-    @ViewState private var hovered = false
-
-    private var lamp: LampKind {
-        switch notice.kind {
-        case .waiting: .waiting
-        case .failed: .failed
-        case .done: .completed
-        }
-    }
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            LampView(kind: lamp).padding(.top, 2)
-            VStack(alignment: .leading, spacing: 4) {
-                let taskTitle = notice.subtitle.flatMap { $0.isEmpty ? nil : $0 }
-                Text(taskTitle ?? notice.title)
-                    .font(.system(size: 15, weight: .semibold))
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                if taskTitle != nil {
-                    Text(notice.title)
-                        .font(.rowDetail)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                if let body = notice.body {
-                    Text(body)
-                        .font(.system(size: 13))
-                        .foregroundStyle(lamp == .waiting ? Color.amberText : .secondary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(12)
-        .padding(.trailing, 20)
-        .frame(width: BubbleStack.cardWidth, alignment: .leading)
-        // SwiftUI's materials blur only what is inside this transparent panel, which is
-        // nothing: they come out a thin grey that the desktop shows through. This one
-        // blurs what is behind the panel, like a notification banner.
-        // A wash of the window colour on top keeps the text readable over a dark terminal
-        // or a coloured wallpaper; pointing at the bubble deepens it a step, as on a row.
-        .background(
-            ZStack {
-                BubbleMaterial()
-                Color(nsColor: .windowBackgroundColor).opacity(0.92)
-                Color.primary.opacity(hovered ? 0.04 : 0)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        )
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(BellLayout.hairline, lineWidth: 0.5))
-        .overlay(alignment: .topTrailing) {
-            if hovered {
-                Button(action: close) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 20, height: 20)
-                        .background(Circle().fill(.regularMaterial))
-                }
-                .buttonStyle(.plain)
-                .padding(6)
-                .accessibilityLabel("关闭提醒")
-            }
-        }
-        .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
-        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .onTapGesture(perform: open)
-        .animation(.easeOut(duration: 0.12), value: hovered)
-        .onHover { inside in
-            hovered = inside
-            hover(inside)
-        }
-        .help("回到终端")
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction(named: "回到终端", open)
-        // The close button shows only under the pointer, and a question or a failure never
-        // fades: VoiceOver needs its own way to put the bubble away.
-        .accessibilityAction(named: "关闭提醒", close)
-    }
-}
-
-/// The notification-banner backdrop. Always active: the panel never becomes key, and an
-/// inactive material turns flat grey.
-private struct BubbleMaterial: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .popover
-        view.blendingMode = .behindWindow
-        view.state = .active
-        return view
-    }
-
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
 }

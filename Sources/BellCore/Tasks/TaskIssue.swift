@@ -108,10 +108,7 @@ public struct TaskIssue: Sendable, Equatable, Identifiable {
     /// `###`, so they cannot be read back as a section of the issue's file.
     public func resolved(with resolution: String, at date: Date) -> TaskIssue {
         var copy = setting(.resolved, at: date)
-        copy.resolution = resolution.trimmingCharacters(in: .whitespacesAndNewlines)
-            .components(separatedBy: "\n")
-            .map { $0.hasPrefix("# ") ? "##" + $0 : $0.hasPrefix("## ") ? "#" + $0 : $0 }
-            .joined(separator: "\n")
+        copy.resolution = Self.demotingHeadings(resolution)
         return copy
     }
 

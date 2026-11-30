@@ -1,0 +1,68 @@
+import BellCore
+import Foundation
+import Observation
+
+/// 会议模式: while it is on, nothing reminds or notifies and the bubbles keep out of
+/// sight; what comes in meanwhile is shown once it ends (`HeldNotices`). Started from the
+/// right-click menu, for a length or until ended; a restart keeps it.
+@MainActor
+@Observable
+final class MeetingMode {
+    static let shared = MeetingMode()
+
+    private static let untilKey = "meeting.until"
+
+    /// When it ends by itself, `distantFuture` for one only you end; nil while off.
+    private(set) var until: Date?
+    /// The meeting is over; the notifier shows what it held.
+    @ObservationIgnored var onEnd: (() -> Void)?
+    @ObservationIgnored private var timer: Task<Void, Never>?
+
+    var isOn: Bool { until != nil }
+
+    private init() {
+        let saved = UserDefaults.standard.double(forKey: Self.untilKey)
+        guard saved > 0 else { return }
+        let date = Date(timeIntervalSince1970: saved)
+        if date > Date() {
+            until = date
+            scheduleEnd()
+        } else {
+            UserDefaults.standard.removeObject(forKey: Self.untilKey)
+        }
+    }
+
+    func start(_ length: MeetingLength) {
+        let end = length.end(from: Date())
+        until = end
+        UserDefaults.standard.set(end.timeIntervalSince1970, forKey: Self.untilKey)
+        scheduleEnd()
+    }
+
+    func end() {
+        guard until != nil else { return }
+        timer?.cancel()
+        timer = nil
+        until = nil
+        UserDefaults.standard.removeObject(forKey: Self.untilKey)
+        onEnd?()
+    }
+
+    /// "15:30" when it ends by itself; nil for one only you end.
+    var endText: String? {
+        guard let until, until != .distantFuture else { return nil }
+        let parts = Calendar.current.dateComponents([.hour, .minute], from: until)
+        return String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+    }
+
+    /// The continuous clock keeps counting while the Mac sleeps, so it still ends on time.
+    private func scheduleEnd() {
+        timer?.cancel()
+        guard let until, until != .distantFuture else { return }
+        timer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(max(0, until.timeIntervalSinceNow)))
+            guard !Task.isCancelled else { return }
+            self?.end()
+        }
+    }
+}

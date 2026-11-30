@@ -107,6 +107,19 @@ struct SessionTrackerTests {
         #expect(tracker.recent.map(\.id) == ["b", "a"])
     }
 
+    @Test func forgettingAProjectDropsOnlyItsClosedSessions() {
+        var tracker = SessionTracker()
+        tracker.applyPoll([record("a", cwd: "/p"), record("b", cwd: "/q"), record("c", cwd: "/p")],
+                          at: t0, project: project)
+        tracker.applyPoll([record("c", cwd: "/p")], at: t0 + 10, project: project)
+        tracker.applyPoll([record("c", cwd: "/p")], at: t0 + 12, project: project)
+        #expect(Set(tracker.recent.map(\.id)) == ["a", "b"])
+
+        tracker.forgetClosed(project: "/p")
+        #expect(tracker.recent.map(\.id) == ["b"])
+        #expect(tracker.live["c"] != nil)
+    }
+
     @Test func recentExpiresAfter24Hours() {
         var tracker = SessionTracker()
         tracker.applyPoll([record("a")], at: t0 - 2, project: project)

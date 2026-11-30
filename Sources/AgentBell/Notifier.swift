@@ -21,6 +21,8 @@ final class Notifier: NSObject {
         static let failed = "notify.failed"
         static let done = "notify.done"
         static let showContent = "notify.showContent"
+        /// A task's milestone is tomorrow or today.
+        static let milestone = "notify.milestone"
         /// Seconds a round must run before its end is worth a notification.
         static let longRound = "notify.longRound"
         /// Where they go: macOS notifications, and the bubbles beside the desktop icon.
@@ -34,7 +36,7 @@ final class Notifier: NSObject {
     private(set) var previewsHidden = false
     /// A notification was clicked; the session id it was about.
     @ObservationIgnored var onOpen: ((String) -> Void)?
-    /// A notification about a review or a weekly report was clicked; which, and its id.
+    /// A notification about a review, a weekly report or a task was clicked; which, and its id.
     @ObservationIgnored var onOpenBackground: ((BackgroundWork, String) -> Void)?
     /// What to post and take back, for the bubbles beside the desktop icon.
     @ObservationIgnored var onChanges: ((Notices.Changes) -> Void)?
@@ -46,6 +48,8 @@ final class Notifier: NSObject {
     /// check each belongs to.
     @ObservationIgnored private var checking: [String: Int] = [:]
     @ObservationIgnored private var checkCount = 0
+    /// What came in during 会议模式, shown when it ends.
+    @ObservationIgnored private var held = HeldNotices()
     @ObservationIgnored private let log = Logger(subsystem: "com.agentbell.AgentBell", category: "notify")
 
     private var center: UNUserNotificationCenter { .current() }
@@ -54,9 +58,20 @@ final class Notifier: NSObject {
         URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "")")
     }
 
+    /// A reminder's banner has the bubble's two buttons.
+    nonisolated static let reminderCategory = "reminder"
+    nonisolated static let dismissAction = "reminder.dismiss"
+    nonisolated static let snoozeAction = "reminder.snooze"
+
     override init() {
         super.init()
         center.delegate = self
+        let dismiss = UNNotificationAction(identifier: Self.dismissAction, title: "知道了", options: [])
+        let snooze = UNNotificationAction(identifier: Self.snoozeAction, title: "10 分钟后再提醒", options: [])
+        center.setNotificationCategories([
+            UNNotificationCategory(identifier: Self.reminderCategory, actions: [dismiss, snooze], intentIdentifiers: []),
+        ])
+        MeetingMode.shared.onEnd = { [weak self] in self?.releaseHeld() }
         Task { await refresh() }
     }
 
@@ -69,6 +84,7 @@ final class Notifier: NSObject {
         let changes = Notices.changes(from: previous, to: live, prefs: Self.prefs)
         if !changes.withdraw.isEmpty {
             for id in changes.withdraw { checking[id] = nil }
+            held.apply(Notices.Changes(withdraw: changes.withdraw))
             onChanges?(Notices.Changes(withdraw: changes.withdraw))
             // Taken back even with system notifications off: some may be from before.
             center.removeDeliveredNotifications(withIdentifiers: changes.withdraw)
@@ -85,16 +101,55 @@ final class Notifier: NSObject {
             for notice in changes.post where checking[notice.id] == check { checking[notice.id] = nil }
             if !watched.isEmpty { log.notice("held back \(changes.post.count - post.count) for a watched terminal") }
             guard !post.isEmpty else { return }
-            onChanges?(Notices.Changes(post: post))
-            guard Self.isOn(Key.system) else { return }
-            if Self.bubbleShowsIt {
-                // The bubble is silent; keep the sound the banner would have made.
-                if post.contains(where: { !$0.silent }) { NSSound.beep() }
-                return
-            }
-            for notice in post {
-                self.post(notice)
-            }
+            self.deliver(post, sound: post.contains { !$0.silent })
+        }
+    }
+
+    /// To the bubbles and the banners; held instead while 会议模式 is on.
+    private func deliver(_ notices: [Notice], sound: Bool) {
+        if MeetingMode.shared.isOn {
+            held.apply(Notices.Changes(post: notices))
+            return
+        }
+        onChanges?(Notices.Changes(post: notices))
+        guard Self.isOn(Key.system) else { return }
+        let bubbleShows = Self.bubbleShowsIt
+        let banners = notices.filter { Self.needsBanner($0, bubbleShows: bubbleShows) }
+        banners.forEach { post($0) }
+        // The bubble is silent; keep the sound the banner would have made.
+        if bubbleShows && sound && banners.isEmpty { NSSound.beep() }
+    }
+
+    /// Pushed out of the bubbles by what matters more. A reminder still has to be said,
+    /// so it goes to Notification Center, quietly; a session stays in the panel.
+    func evicted(_ notices: [Notice]) {
+        guard Self.isOn(Key.system) else { return }
+        notices.filter { $0.kind == .reminder }.forEach { post($0, quiet: true) }
+    }
+
+    /// The bubble already shows it to someone at the computer, so a banner would say it
+    /// twice (HIG); away, the banner waits in Notification Center. A reminder every so
+    /// often has a banner only where there are no bubbles: later it is no use.
+    private static func needsBanner(_ notice: Notice, bubbleShows: Bool) -> Bool {
+        switch notice.kind {
+        case .lightReminder: !bubblesOn
+        case .waiting, .failed, .done, .reminder: !bubbleShows
+        }
+    }
+
+    /// The meeting is over: what is still true, said now.
+    private func releaseHeld() {
+        let notices = held.release()
+        guard !notices.isEmpty else { return }
+        log.notice("meeting over, showing \(notices.count) held")
+        deliver(notices, sound: true)
+    }
+
+    /// 10 分钟后再提醒 on a banner: back the way it came, unless a meeting holds it.
+    private func snooze(_ notice: Notice) {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(BubbleQueue.snooze))
+            self?.deliver([notice], sound: true)
         }
     }
 
@@ -143,29 +198,17 @@ final class Notifier: NSObject {
         }
     }
 
-    /// A code review or a weekly report ended. They run without a session AgentBell lists,
-    /// so this goes around `Notices`, to the same places the switches in Settings choose.
-    func postBackground(_ work: BackgroundWork, id: String, title: String, body: String, failed: Bool) {
-        let notice = Notice(session: work.prefix + id, kind: failed ? .failed : .done, title: title, body: body)
-        // The bubbles check their own switch.
-        onChanges?(Notices.Changes(post: [notice]))
-        guard Self.isOn(Key.system), permission == .allowed else { return }
-        if Self.bubbleShowsIt {
-            NSSound.beep()
-            return
-        }
-        let content = UNMutableNotificationContent()
-        content.title = title
-        content.body = body
-        content.threadIdentifier = work.rawValue
-        content.userInfo = [work.rawValue: id]
-        content.sound = .default
-        let request = UNNotificationRequest(identifier: notice.id, content: content, trigger: nil)
-        center.add(request) { [log] error in
-            if let error {
-                log.error("posting \(work.rawValue, privacy: .public) failed: \(String(describing: error), privacy: .public)")
-            }
-        }
+    /// A code review or a weekly report ended, or a task needs a look. None of them is a
+    /// session AgentBell lists, so this goes around `Notices`, to the same places the
+    /// switches in Settings choose.
+    /// `key` tells apart several notices about the same item, such as two milestones of a
+    /// task, so one does not replace the other.
+    func postBackground(_ work: BackgroundWork, id: String, key: String? = nil, title: String, body: String,
+                        clock: String? = nil, kind: Notice.Kind) {
+        let notice = Notice(session: work.prefix + id + (key.map { "#" + $0 } ?? ""),
+                            kind: kind, title: title, body: body, clock: clock)
+        // The bubbles check their own switch. A light reminder never rings.
+        deliver([notice], sound: kind != .lightReminder)
     }
 
     /// Every switch defaults to on.
@@ -177,8 +220,10 @@ final class Notifier: NSObject {
     /// computer; a banner as well would say it twice (HIG). Away, the banner still goes
     /// out and waits in Notification Center.
     private static var bubbleShowsIt: Bool {
-        Entry.desktop && isOn(Key.bubble) && BubbleController.userIsActive
+        bubblesOn && BubbleController.userIsActive
     }
+
+    private static var bubblesOn: Bool { Entry.desktop && isOn(Key.bubble) }
 
     private static var prefs: NoticePrefs {
         NoticePrefs(
@@ -190,14 +235,27 @@ final class Notifier: NSObject {
         )
     }
 
-    private func post(_ notice: Notice) {
+    /// `quiet` for one said already, in a bubble.
+    private func post(_ notice: Notice, quiet: Bool = false) {
         let content = UNMutableNotificationContent()
         content.title = notice.title
         if let subtitle = notice.subtitle { content.subtitle = subtitle }
         if let body = notice.body { content.body = body }
-        content.threadIdentifier = notice.session
-        content.userInfo = ["session": notice.session]
-        content.sound = notice.silent ? nil : .default
+        // A review, a report, a task or a reminder: a click opens it, not a session.
+        let background = BackgroundWork.parse(notice.session)
+        content.threadIdentifier = background?.work.rawValue ?? notice.session
+        var info: [AnyHashable: Any] = background.map { [$0.work.rawValue: $0.id] } ?? ["session": notice.session]
+        if notice.kind.snoozes {
+            content.categoryIdentifier = Self.reminderCategory
+            // Enough to post it again from 10 分钟后再提醒.
+            info["notice"] = notice.session
+            if let clock = notice.clock { info["clock"] = clock }
+        }
+        content.userInfo = info
+        // Background work always rang; a session's finished round is good news, so quiet,
+        // and so is a light reminder.
+        let silent = notice.kind == .lightReminder || (notice.silent && background == nil)
+        content.sound = quiet || silent ? nil : .default
         let request = UNNotificationRequest(identifier: notice.id, content: content, trigger: nil)
         let kind = notice.kind.rawValue
         center.add(request) { [log] error in
@@ -222,7 +280,21 @@ extension Notifier: UNUserNotificationCenterDelegate {
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        let info = response.notification.request.content.userInfo
+        let content = response.notification.request.content
+        let info = content.userInfo
+        switch response.actionIdentifier {
+        case Self.dismissAction:
+            return
+        case Self.snoozeAction:
+            guard let session = info["notice"] as? String else { return }
+            let notice = Notice(session: session, kind: .reminder, title: content.title,
+                                subtitle: content.subtitle.isEmpty ? nil : content.subtitle,
+                                body: content.body.isEmpty ? nil : content.body, clock: info["clock"] as? String)
+            await MainActor.run { snooze(notice) }
+            return
+        default:
+            break
+        }
         for work in BackgroundWork.allCases {
             guard let id = info[work.rawValue] as? String else { continue }
             await MainActor.run { onOpenBackground?(work, id) }
@@ -237,12 +309,29 @@ extension Notifier: UNUserNotificationCenterDelegate {
 enum BackgroundWork: String, CaseIterable, Sendable {
     case review
     case weekly
+    /// A development task, by its id: a milestone coming up, or its summary written.
+    case task
+    /// One of the user's own reminders, by its id: nothing to open, it only says it.
+    case reminder
+
+    /// What clicking its bubble does.
+    var openTitle: String {
+        switch self {
+        case .review: "打开审查"
+        case .weekly: "打开周报"
+        case .task: "打开任务"
+        case .reminder: "知道了"
+        }
+    }
 
     /// Bubble notices carry the id behind this prefix in place of a session.
     var prefix: String { rawValue + ":" }
 
     /// Whose a bubble notice is, and the id behind its prefix; nil for a session's own.
     static func parse(_ notice: String) -> (work: BackgroundWork, id: String)? {
-        allCases.first { notice.hasPrefix($0.prefix) }.map { ($0, String(notice.dropFirst($0.prefix.count))) }
+        allCases.first { notice.hasPrefix($0.prefix) }.map { work in
+            let rest = notice.dropFirst(work.prefix.count)
+            return (work, String(rest.prefix { $0 != "#" }))
+        }
     }
 }

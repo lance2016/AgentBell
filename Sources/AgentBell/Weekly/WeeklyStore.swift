@@ -4,8 +4,22 @@ import Observation
 
 enum WeeklyPreference {
     static let template = "weekly.promptTemplate"
+    static let monthlyTemplate = "weekly.monthlyTemplate"
     static let model = "weekly.model"
     private static let excludedKey = "weekly.excludedProjects"
+    private static let offSourcesKey = "weekly.offSources"
+
+    /// The material sources ticked in the form; all of them until one is unticked.
+    static var sources: Set<ReportSource> {
+        get {
+            let off = Set(UserDefaults.standard.stringArray(forKey: offSourcesKey) ?? [])
+            return Set(ReportSource.allCases.filter { !off.contains($0.rawValue) })
+        }
+        set {
+            let off = ReportSource.allCases.filter { !newValue.contains($0) }.map(\.rawValue)
+            UserDefaults.standard.set(off, forKey: offSourcesKey)
+        }
+    }
 
     /// Project folders left out of reports. Kept across weeks: a project not meant for
     /// the report usually stays that way.
@@ -35,7 +49,7 @@ final class WeeklyStore {
         var material: WeeklyMaterial?
         var stage: Stage
 
-        var title: String { "周报 \(WeeklyPeriod.days(interval))" }
+        var title: String { "\(period.kind) \(WeeklyPeriod.days(interval))" }
         var running: Bool { stage == .collecting || stage == .writing }
     }
 
@@ -46,7 +60,7 @@ final class WeeklyStore {
 
     @ObservationIgnored let archive = WeeklyArchive()
     @ObservationIgnored private let sessions: SessionStore
-    @ObservationIgnored private var tasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var runs: [String: Task<Void, Never>] = [:]
 
     init(sessions: SessionStore) {
         self.sessions = sessions
@@ -84,7 +98,7 @@ final class WeeklyStore {
     }
 
     func cancel(_ id: String) {
-        tasks.removeValue(forKey: id)?.cancel()
+        runs.removeValue(forKey: id)?.cancel()
         jobs.removeAll { $0.id == id }
     }
 
@@ -110,10 +124,19 @@ final class WeeklyStore {
     }
 
     private func run(_ job: Job) {
-        let template = UserDefaults.standard.string(forKey: WeeklyPreference.template) ?? WeeklyRunner.defaultTemplate
+        let templateKey = job.period.isMonth ? WeeklyPreference.monthlyTemplate : WeeklyPreference.template
+        let template = UserDefaults.standard.string(forKey: templateKey)
+            ?? (job.period.isMonth ? WeeklyRunner.monthlyTemplate : WeeklyRunner.defaultTemplate)
         let claude = sessions.claude
         let days = WeeklyPeriod.days(job.interval)
-        tasks[job.id] = Task { [weak self] in
+        let sources = WeeklyPreference.sources
+        let excluded = WeeklyPreference.excludedProjects
+        let tasks = Self.tasks(sessions.tasks.tasks, excluding: excluded)
+        let reviews = Self.reviews(in: job.interval)
+        let reports = job.period.isMonth ? archive.load().compactMap { record in
+            archive.report(record).map { (record: record, text: $0) }
+        } : []
+        runs[job.id] = Task { [weak self] in
             do {
                 guard case .ready(let executable) = claude else {
                     throw ReviewFailure("找不到 Claude Code。请先在 AgentBell 通用设置选择可用的 Claude。")
@@ -125,11 +148,20 @@ final class WeeklyStore {
                     read = await Self.collect(job.interval)
                 }
                 try Task.checkCancellation()
-                let material = read.excluding(WeeklyPreference.excludedProjects)
-                guard material.sessionCount > 0 else {
-                    throw ReviewFailure(read.sessionCount == 0
-                                        ? "\(days) 没有找到 Claude Code 会话记录。"
-                                        : "\(days) 的项目都没有勾选，没有可写的内容。")
+                let material = read.excluding(excluded)
+                let text: String
+                let context: String
+                if job.period.isMonth {
+                    let monthly = MonthlyMaterial(interval: job.interval, sessions: material, tasks: tasks,
+                                                  reviews: reviews, reports: reports)
+                    guard !monthly.isEmpty(for: sources) else { throw Self.nothing(days, read: read, sources: sources) }
+                    text = monthly.rendered(sources: sources)
+                    context = MonthlyMaterial.context
+                } else {
+                    let report = ReportMaterial(interval: job.interval, sessions: material, tasks: tasks, reviews: reviews)
+                    guard !report.isEmpty(for: sources) else { throw Self.nothing(days, read: read, sources: sources) }
+                    text = report.rendered(sources: sources)
+                    context = ReportMaterial.context
                 }
                 self?.update(job.id) {
                     $0.material = material
@@ -137,7 +169,8 @@ final class WeeklyStore {
                 }
                 let prompt = WeeklyRunner.prompt(template: template, period: job.period, days: days)
                 let outcome = try await WeeklyRunner.run(
-                    material: material.rendered(), prompt: prompt, days: days, claude: executable, model: job.model
+                    material: text, prompt: prompt, days: days, claude: executable, model: job.model,
+                    context: context, kind: job.period.kind
                 )
                 try Task.checkCancellation()
                 self?.finish(job, material: material, outcome: outcome)
@@ -149,26 +182,47 @@ final class WeeklyStore {
         }
     }
 
+    private static func nothing(_ days: String, read: WeeklyMaterial, sources: Set<ReportSource>) -> ReviewFailure {
+        if sources.isEmpty { return ReviewFailure("没有勾选素材来源，没有可写的内容。") }
+        if read.sessionCount > 0 && sources == [.sessions] {
+            return ReviewFailure("\(days) 的项目都没有勾选，没有可写的内容。")
+        }
+        return ReviewFailure("\(days) 没有找到会话记录、开发记录或审查记录。")
+    }
+
+    /// Tasks left out with their projects: those whose every workspace is in one.
+    nonisolated static func tasks(_ tasks: [DevTask], excluding roots: Set<String>) -> [DevTask] {
+        tasks.filter { task in task.sessions.isEmpty || task.sessions.contains { !roots.contains($0.projectRoot) } }
+    }
+
+    /// The reviews run in the period, with their reports.
+    static func reviews(in interval: DateInterval) -> [ReviewedWork] {
+        let archive = ReviewArchive(root: ReviewPreference.reportsRoot)
+        return archive.load().filter { interval.contains($0.finishedAt) }.compactMap { record in
+            archive.report(record).map { ReviewedWork(record: record, report: $0) }
+        }
+    }
+
     private func finish(_ job: Job, material: WeeklyMaterial, outcome: WeeklyOutcome) {
-        tasks[job.id] = nil
+        runs[job.id] = nil
         let record = WeeklyRecord(id: job.id, period: job.period, interval: job.interval, model: job.model,
                                   material: material, outcome: outcome, startedAt: job.startedAt)
         do {
             _ = try archive.save(record, report: outcome.report)
         } catch {
             WeeklyRunner.discardWorkspace(outcome.workspace)
-            fail(job, "周报已写好，但无法保存到「\(archive.root.path)」：\(error.localizedDescription)")
+            fail(job, "\(job.period.kind)已写好，但无法保存到「\(archive.root.path)」：\(error.localizedDescription)")
             return
         }
         jobs.removeAll { $0.id == job.id }
         reload()
-        onFinish?(job.id, "周报写好了", "\(job.title) · \(material.sessionCount) 个会话", false)
+        onFinish?(job.id, "\(job.period.kind)写好了", "\(job.title) · \(material.sessionCount) 个会话", false)
     }
 
     private func fail(_ job: Job, _ message: String) {
-        tasks[job.id] = nil
+        runs[job.id] = nil
         update(job.id) { $0.stage = .failed(message) }
-        onFinish?(job.id, "周报没写成", message, true)
+        onFinish?(job.id, "\(job.period.kind)没写成", message, true)
     }
 
     private func update(_ id: String, _ change: (inout Job) -> Void) {

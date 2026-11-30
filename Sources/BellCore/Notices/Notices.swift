@@ -26,6 +26,12 @@ public struct NoticePrefs: Sendable, Equatable {
 public struct Notice: Sendable, Equatable {
     public enum Kind: String, Sendable {
         case waiting, failed, done
+        /// One the user set up, such as a daily reminder or a milestone: it stays until
+        /// put away and can be put off (see the bubble behaviour in `BubbleQueue`).
+        case reminder
+        /// One of the user's own every so often, such as drinking water: no sound, no
+        /// banner beside a bubble, and it fades once seen.
+        case lightReminder
     }
 
     public let session: String
@@ -33,19 +39,24 @@ public struct Notice: Sendable, Equatable {
     public let title: String
     public let subtitle: String?
     public let body: String?
+    /// The time of day a reminder is for, "HH:mm". The bubble shows it on its screen in
+    /// place of the body, which spells it out for the system notification.
+    public let clock: String?
 
-    public init(session: String, kind: Kind, title: String, subtitle: String? = nil, body: String? = nil) {
+    public init(session: String, kind: Kind, title: String, subtitle: String? = nil, body: String? = nil,
+                clock: String? = nil) {
         self.session = session
         self.kind = kind
         self.title = title
         self.subtitle = subtitle
         self.body = body
+        self.clock = clock
     }
 
     /// One notification per session and kind: a newer one replaces the older.
     public var id: String { Self.id(session, kind) }
-    /// A finished round is good news, not a call to act.
-    public var silent: Bool { kind == .done }
+    /// A finished round is good news, not a call to act; a light reminder says nothing aloud.
+    public var silent: Bool { kind == .done || kind == .lightReminder }
 
     public static func id(_ session: String, _ kind: Kind) -> String { "\(session).\(kind.rawValue)" }
 }

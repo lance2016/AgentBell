@@ -215,6 +215,69 @@ final class TaskStore {
         updateIssue(number, of: id) { $0.resolved(with: resolution, at: Date()) }
     }
 
+    // MARK: - Reviews
+
+    /// Hangs the report on the task as a new round. Returns its number.
+    @discardableResult
+    func addReview(_ review: TaskReview, to id: UUID) -> Int? {
+        guard let number = task(id)?.nextReviewNumber else { return nil }
+        update(id) { $0.addingReview(review) }
+        return number
+    }
+
+    /// A task of its own for a report that belongs to none, named after it, with the
+    /// repository's directory when known.
+    func addTask(forReview review: TaskReview, project: String?) -> DevTask {
+        let now = Date()
+        var task = DevTask(title: review.branch ?? review.title, status: .inProgress, createdAt: now)
+        if let project {
+            task = task.linking(TaskWorkspace(directory: project, project: ProjectInfo.lookup(cwd: project), at: now))
+        }
+        tasks.append(task)
+        markUnsaved(task.id)
+        addReview(review, to: task.id)
+        return self.task(task.id) ?? task
+    }
+
+    func updateReview(_ number: Int, of id: UUID, _ change: (TaskReview) -> TaskReview) {
+        update(id) { $0.updatingReview(number, change) }
+    }
+
+    func removeReview(_ number: Int, of id: UUID) {
+        update(id) { $0.removingReview(number) }
+    }
+
+    /// Writes what a new session is handed for the review into the task's folder.
+    func writeReviewBrief(for id: UUID, review number: Int, directory: String,
+                          branch: String?) throws -> (brief: URL, folder: URL)? {
+        if stored[id] == nil || unsaved.contains(id) { saveNow() }
+        guard let task = task(id), let folder = stored[id]?.folder,
+              let review = task.reviews.first(where: { $0.number == number }) else { return nil }
+        let text = ReviewBrief.render(task: task, review: review, taskFolder: folder, directory: directory, branch: branch)
+        return (try archive.writeReviewBrief(text, number: number, in: folder, at: Date()), folder)
+    }
+
+    func recordReviewStart(of sessionID: String, in directory: String, for number: Int, of id: UUID) {
+        let workspace = TaskWorkspace(sessionID: sessionID, directory: directory,
+                                      project: ProjectInfo.lookup(cwd: directory), at: Date())
+        update(id) { $0.linking(workspace).updatingReview(number) { $0.handled(by: sessionID) } }
+    }
+
+    /// The outcome in the last reply of the latest session that handled the review, or
+    /// nil when it has not answered yet or its transcript is gone.
+    func lastReply(forReview number: Int, of id: UUID) -> String? {
+        guard let task = task(id),
+              let sessionID = task.reviews.first(where: { $0.number == number })?.sessionIDs.last,
+              let cwd = task.sessions.first(where: { $0.sessionID == sessionID })?.cwd,
+              let url = Transcript.locate(sessionID: sessionID, cwd: cwd) else { return nil }
+        let reply = Transcript.conversation(url).last { !$0.reply.isEmpty }?.reply
+        return reply.map(ReviewBrief.outcome)
+    }
+
+    func dispose(_ number: Int, of id: UUID, with text: String) {
+        updateReview(number, of: id) { $0.disposed(text, at: Date()) }
+    }
+
     // MARK: - Removing
 
     /// The folder goes to the Trash.

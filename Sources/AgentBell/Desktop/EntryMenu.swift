@@ -26,6 +26,8 @@ enum EntryMenu {
         }
         menu.addItem(choices("排列方式", PanelStyle.allCases, selected: PanelStyle.current, title: \.title, key: PanelStyle.key))
         menu.addItem(.separator())
+        menu.addItem(meetingItem())
+        menu.addItem(.separator())
 
         if !mascot.isEmpty {
             mascot.forEach(menu.addItem)
@@ -39,6 +41,23 @@ enum EntryMenu {
         if let hide { menu.addItem(hide) }
         menu.addItem(withTitle: "退出 AgentBell", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         return menu
+    }
+
+    /// 会议模式: how long to start it for, or, while on, the way out and when it ends anyway.
+    private static func meetingItem() -> NSMenuItem {
+        let meeting = MeetingMode.shared
+        if meeting.isOn {
+            let title = meeting.endText.map { "结束会议模式（\($0) 自动结束）" } ?? "结束会议模式"
+            return ActionItem(title) { meeting.end() }
+        }
+        let submenu = NSMenu()
+        for length in MeetingLength.allCases {
+            submenu.addItem(ActionItem(length.title) { meeting.start(length) })
+        }
+        let item = NSMenuItem(title: "会议模式", action: nil, keyEquivalent: "")
+        item.submenu = submenu
+        item.toolTip = "开会时用：提醒和通知先攒着，散会后再给你看"
+        return item
     }
 
     /// A submenu of mutually exclusive choices, the current one checked; picking one

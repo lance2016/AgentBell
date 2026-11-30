@@ -113,14 +113,14 @@ public enum IssueDocument {
     private static let knownKeys: Set<String> = ["source", "status", "created", "closed", "reason", "sessions"]
 
     /// `[a, b]` as written here, or `a, b`.
-    private static func list(_ value: String) -> [String] {
+    static func list(_ value: String) -> [String] {
         value.trimmingCharacters(in: CharacterSet(charactersIn: "[] "))
             .split(separator: ",")
             .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " \"'")) }
             .filter { !$0.isEmpty }
     }
 
-    private static func property(_ line: String) -> (String, String)? {
+    static func property(_ line: String) -> (String, String)? {
         guard !line.hasPrefix(" "), let colon = line.firstIndex(of: ":") else { return nil }
         let key = line[..<colon].trimmingCharacters(in: .whitespaces)
         let raw = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
@@ -128,7 +128,7 @@ public enum IssueDocument {
     }
 
     /// A double-quoted value as JSON writes it, which YAML reads the same way.
-    private static func quoted(_ value: String) -> String {
+    static func quoted(_ value: String) -> String {
         let single = value.replacingOccurrences(of: "\n", with: " ")
         guard let data = try? JSONEncoder().encode(single), let text = String(data: data, encoding: .utf8) else {
             return "\"\""
@@ -179,11 +179,11 @@ public enum IssueDocument {
         return (isImage(name) ? "!" : "") + "[\(name)](\(target))"
     }
 
-    private static func dateString(_ date: Date) -> String {
+    static func dateString(_ date: Date) -> String {
         ISO8601DateFormatter().string(from: date)
     }
 
-    private static func date(_ text: String) -> Date? {
+    static func date(_ text: String) -> Date? {
         ISO8601DateFormatter().date(from: text)
     }
 }

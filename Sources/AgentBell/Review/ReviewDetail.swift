@@ -126,6 +126,7 @@ struct ReportDetail: View {
     let record: ReviewRecord
     let archive: ReviewArchive
     let store: SessionStore
+    let openTask: (UUID) -> Void
     let delete: () -> Void
 
     @ViewState private var report: String?
@@ -157,6 +158,12 @@ struct ReportDetail: View {
             report = archive.report(record)
             loaded = true
         }
+        // "已复制" is a moment's answer, as on a task's review reply, not a state.
+        .task(id: copied) {
+            guard copied else { return }
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            copied = false
+        }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
@@ -165,6 +172,7 @@ struct ReportDetail: View {
                     Label(copied ? "已复制" : "复制报告", systemImage: copied ? "checkmark" : "doc.on.doc")
                 }
                 .help("复制报告的 Markdown 内容")
+                taskMenu
                 Button { ReviewActions.reveal(record) } label: { Label("在访达中显示", systemImage: "folder") }
                     .help("在访达中显示 report.md")
                     .disabled(missing)
@@ -180,6 +188,56 @@ struct ReportDetail: View {
                     .help("删除这条审查记录")
             }
         }
+    }
+
+    /// 挂到任务: the open tasks on the reviewed branch first, then a new task, then the
+    /// other open ones. A task that already has this report is shown instead.
+    private var taskMenu: some View {
+        let tasks = store.tasks
+        let attached = tasks.tasks.filter { task in
+            task.reviews.contains { $0.head == record.head && $0.branch == record.sourceBranch }
+        }
+        let header = ReviewHeader(report ?? "")
+        let matching = header?.matchingTasks(tasks.tasks, repository: record.repository) ?? []
+        let others = DevTask.listOrder(tasks.tasks)
+            .filter { $0.status != .done && !matching.map(\.id).contains($0.id) }
+        return Menu {
+            if !attached.isEmpty {
+                Section("已挂到") {
+                    ForEach(attached) { task in Button(Self.name(task)) { openTask(task.id) } }
+                }
+            }
+            if !matching.isEmpty {
+                Section("分支对得上的任务") {
+                    ForEach(matching) { task in Button(Self.name(task)) { attach(to: task.id) } }
+                }
+            }
+            Button("新建任务", systemImage: "plus") {
+                guard let report else { return }
+                let task = tasks.addTask(forReview: TaskReview(report: report, createdAt: Date()),
+                                         project: record.repository)
+                openTask(task.id)
+            }
+            if !others.isEmpty {
+                Section("其他进行中的任务") {
+                    ForEach(others) { task in Button(Self.name(task)) { attach(to: task.id) } }
+                }
+            }
+        } label: {
+            Label("挂到任务", systemImage: "checklist")
+        }
+        .disabled(report == nil)
+        .help("把这份报告挂到开发任务下面，之后开会话逐条处理")
+    }
+
+    private func attach(to id: UUID) {
+        guard let report else { return }
+        store.tasks.addReview(TaskReview(report: report, createdAt: Date()), to: id)
+        openTask(id)
+    }
+
+    private static func name(_ task: DevTask) -> String {
+        task.title.isEmpty ? "未命名任务" : task.title
     }
 
     private var header: some View {

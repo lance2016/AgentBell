@@ -21,11 +21,21 @@ final class SessionStore {
     private(set) var tracker = SessionTracker()
     private static let pinnedProjectsKey = "pinnedProjects"
     private(set) var pinnedProjects = UserDefaults.standard.stringArray(forKey: pinnedProjectsKey) ?? []
+    private static let hiddenProjectsKey = "hiddenProjects"
+    /// Projects taken off the list, with when: one comes back with a session newer than that.
+    private(set) var hiddenProjects =
+        UserDefaults.standard.dictionary(forKey: hiddenProjectsKey) as? [String: Date] ?? [:]
     /// Claude Code's hooks: connection and incoming events.
     @ObservationIgnored let hooks = HookController()
     @ObservationIgnored let notifier = Notifier()
     @ObservationIgnored let updates = UpdateChecker()
     @ObservationIgnored let tasks = TaskStore()
+    /// China's holiday schedule, for 工作日 reminders.
+    @ObservationIgnored let holidays = HolidayUpdater()
+    /// The sessions Claude Code keeps on disk, past what `tracker.recent` holds.
+    @ObservationIgnored let history = HistoryStore()
+    /// Summaries being written for tasks.
+    @ObservationIgnored private(set) lazy var summaries = TaskSummaries(sessions: self)
 
     /// Polls faster while a panel is visible: the menu bar's, the window, or both.
     @ObservationIgnored private var openPanels = 0
@@ -33,7 +43,10 @@ final class SessionStore {
 
     func panelDidShow() {
         openPanels += 1
-        if openPanels == 1 { pollNow() }
+        if openPanels == 1 {
+            pollNow()
+            history.refresh()
+        }
     }
 
     func panelDidHide() {
@@ -70,6 +83,17 @@ final class SessionStore {
             pinnedProjects.insert(id, at: 0)
         }
         UserDefaults.standard.set(pinnedProjects, forKey: Self.pinnedProjectsKey)
+    }
+
+    /// Takes a project with nothing open off the sidebar, pin and all, 更早的项目 included.
+    /// Only AgentBell's list changes; its next session brings it back.
+    func forgetProject(_ root: String) {
+        let before = tracker
+        tracker.forgetClosed(project: root)
+        save(ifChangedFrom: before)
+        if pinnedProjects.contains(root) { toggleProjectPin(root) }
+        hiddenProjects[root] = Date()
+        UserDefaults.standard.set(hiddenProjects, forKey: Self.hiddenProjectsKey)
     }
 
     /// Names a session in AgentBell only; Claude Code has no way to be told. The name is
