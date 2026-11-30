@@ -103,7 +103,7 @@ struct IssueComposer: View {
         .padding(6)
         .background(BellLayout.controlFill, in: shape)
         .overlay {
-            shape.strokeBorder(focused || dropTargeted ? Color.accentColor.opacity(0.6) : .clear, lineWidth: 2)
+            shape.strokeBorder(focused || dropTargeted ? BellLayout.focusRing : .clear, lineWidth: 2)
         }
     }
 

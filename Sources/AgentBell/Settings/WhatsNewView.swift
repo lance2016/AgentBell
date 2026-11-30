@@ -15,18 +15,18 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "alarm",
-             title: "定时提醒",
-             detail: "点外卖、下班打卡、久坐，到点在气泡里提醒。工作日遇到法定假日不响，调休照响。"),
-        Item(symbol: "headphones",
-             title: "会议模式",
-             detail: "右键图标开启，提醒和通知先攒着，散会后再给你看。"),
-        Item(symbol: "bubble.left",
-             title: "气泡一眼分得清",
-             detail: "左边的小屏幕用像素字说明是等你、出错、做完还是到点了。"),
-        Item(symbol: "clock.arrow.circlepath",
-             title: "关掉的会话留得更久",
-             detail: "一直留到 Claude Code 清理记录为止，点一下就在终端里恢复。"),
+        Item(symbol: "chevron.left.forwardslash.chevron.right",
+             title: "VS Code 里的会话",
+             detail: "认得出在 VS Code 里跑的会话，点一下回到它所在的窗口。"),
+        Item(symbol: "face.smiling",
+             title: "端端和小夜",
+             detail: "桌面角色只留两个，也有了名字：水果面包终端叫端端，夜猫子叫小夜。"),
+        Item(symbol: "trash",
+             title: "删除前先问一句",
+             detail: "删除提醒、从任务里移除工作区之前会先确认。"),
+        Item(symbol: "wrench.and.screwdriver",
+             title: "两个问题修好了",
+             detail: "关掉菜单栏图标不再让 AgentBell 退出；全屏应用上也能右键桌面角色。"),
     ]
 }
 

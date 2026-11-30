@@ -31,12 +31,19 @@ final class StatusItemController: NSObject {
         observe()
     }
 
-    /// Settings › 通用 can take the icon off the menu bar.
+    /// Settings › 外观 can take the icon off the menu bar.
     func setVisible(_ visible: Bool) {
-        guard item.isVisible != visible else { return }
+        guard shown != visible else { return }
+        shown = visible
         if !visible { panel.hide() }
         item.isVisible = visible
     }
+
+    /// What was last asked for, set before the item is. `NSStatusItem.isVisible` writes
+    /// to UserDefaults before it takes the new value, and Settings reapplies on every
+    /// change there: checked against the item itself, the two called each other until
+    /// the stack ran out and the app crashed.
+    private lazy var shown = item.isVisible
 
     /// Re-renders whenever the sessions change.
     private func observe() {

@@ -393,10 +393,10 @@ struct NotificationSettings: View {
                     }
                 }
             }
-            Section("提醒方式") {
+            Section("通知方式") {
                 Toggle(isOn: $systemNotices) {
                     Text("系统通知")
-                    Text("不在电脑前时，提醒会留在通知中心")
+                    Text("不在电脑前时，通知会留在通知中心")
                 }
                 Toggle(isOn: $bubbles) {
                     Text("桌面图标旁的气泡")
@@ -404,7 +404,7 @@ struct NotificationSettings: View {
                 }
                 .disabled(!desktopIcon)
             }
-            Section("什么时候提醒") {
+            Section("什么时候通知") {
                 Toggle("等你确认时", isOn: $notifyWaiting)
                 Toggle("出错时", isOn: $notifyFailed)
                 Toggle(isOn: $notifyDone) {
@@ -424,7 +424,7 @@ struct NotificationSettings: View {
             }
             Section {
                 Toggle(isOn: $showContent) {
-                    Text("提醒里显示具体内容")
+                    Text("通知里显示具体内容")
                     Text("关掉后只写项目和状态，屏幕共享时用得上")
                 }
             }

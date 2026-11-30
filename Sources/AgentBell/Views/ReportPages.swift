@@ -34,7 +34,7 @@ struct WeeklyPage: View {
     var body: some View {
         let running = weekly.jobs.filter(\.running).map(\.id)
         let finished = weekly.jobs.filter { !$0.running }.map(\.id) + weekly.records.map(\.id)
-        ReportCards(running: ("生成中", running), finished: finished, window: "周报窗口", open: open) { id in
+        ReportCards(running: ("进行中", running), finished: finished, window: "周报窗口", open: open) { id in
             if let job = weekly.job(id) {
                 WeeklyJobRow(job: job)
             } else if let record = weekly.record(id) {

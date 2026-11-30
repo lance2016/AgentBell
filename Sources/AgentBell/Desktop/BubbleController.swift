@@ -271,8 +271,24 @@ private struct BubbleStack: View {
                         systemImage: showsAll ? "chevron.up" : "chevron.down"
                     )
                     .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                    .frame(height: 24)
+                    // The bubbles' own backdrop: a system button turns flat grey in this
+                    // panel, which never becomes key, and reads as a hole in the desktop.
+                    .background(
+                        ZStack {
+                            BubbleMaterial()
+                            Color(nsColor: .textBackgroundColor).opacity(0.88)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    )
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .stroke(BellLayout.hairline, lineWidth: 0.5))
+                    .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
+                    .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
-                .controlSize(.small)
+                .buttonStyle(.plain)
                 .padding(tail == .trailing ? .trailing : .leading, BubbleShape.tailWidth)
                 .frame(width: BubbleCard.width, alignment: .trailing)
             }

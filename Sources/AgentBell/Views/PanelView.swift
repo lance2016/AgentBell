@@ -538,7 +538,7 @@ struct PanelView: View {
         .background(BellLayout.controlFill, in: RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous)
-                .strokeBorder(searchFocused ? Color.accentColor.opacity(0.6) : .clear, lineWidth: 2)
+                .strokeBorder(searchFocused ? BellLayout.focusRing : .clear, lineWidth: 2)
         }
     }
 
@@ -857,7 +857,8 @@ struct PanelView: View {
             onRename: { try store.rename(session, to: $0) },
             tasks: store.tasks,
             taskActions: actions.tasks,
-            fillsCard: fillsCard
+            fillsCard: fillsCard,
+            host: store.hosts[session.id]
         )
         .id(session.id)
     }
@@ -884,7 +885,8 @@ struct PanelView: View {
                     ),
                     onRename: { try store.rename(session, to: $0) },
                     tasks: store.tasks,
-                    taskActions: actions.tasks
+                    taskActions: actions.tasks,
+                    host: store.hosts[session.id]
                 )
                 .padding(.horizontal, BellLayout.inset + 4)
                 .padding(.top, 12)

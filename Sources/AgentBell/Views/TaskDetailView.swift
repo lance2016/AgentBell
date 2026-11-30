@@ -18,11 +18,12 @@ struct TaskDetailView: View {
     @FocusState private var nextStepFocused: Bool
     @FocusState private var noteFocused: Bool
     @ViewState private var confirmingDelete = false
+    @ViewState private var removingWorkspace: TaskWorkspace?
 
     private var tasks: TaskStore { store.tasks }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
             heading
             nextStep
             note
@@ -37,6 +38,14 @@ struct TaskDetailView: View {
             Button("取消", role: .cancel) {}
         } message: {
             Text("任务文件夹会移到废纸篓，里面的下一步、说明、问题和关联的会话一起移走。终端里的会话不受影响。")
+        }
+        .confirmationDialog("从任务中移除这个工作区？",
+                            isPresented: Binding(get: { removingWorkspace != nil }, set: { if !$0 { removingWorkspace = nil } }),
+                            presenting: removingWorkspace) { workspace in
+            Button("移除工作区", role: .destructive) { tasks.unlink(workspace: workspace.cwd, from: task.id) }
+            Button("取消", role: .cancel) {}
+        } message: { workspace in
+            Text("\((workspace.cwd as NSString).abbreviatingWithTildeInPath) 和它的会话记录不再挂在这个任务下。目录和终端里的会话不受影响。")
         }
         .onChange(of: focusTitle, initial: true) { _, focus in
             guard focus else { return }
@@ -81,7 +90,7 @@ struct TaskDetailView: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 TextField("任务标题", text: binding(\.title))
                     .textFieldStyle(.plain)
-                    .font(.system(size: 20, weight: .semibold))
+                    .font(.system(size: 17, weight: .semibold))
                     .focused($titleFocused)
                     .modifier(EditableFieldSurface(focused: titleFocused))
                     .accessibilityLabel("任务标题")
@@ -131,10 +140,10 @@ struct TaskDetailView: View {
     /// means done.
     private var nextStep: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("下一步").font(.panelHeader).accessibilityAddTraits(.isHeader)
+            Text("下一步").font(.groupName).accessibilityAddTraits(.isHeader)
             TextField("回来后第一件要做的事", text: binding(\.nextStep), axis: .vertical)
                 .textFieldStyle(.plain)
-                .font(.system(size: 14))
+                .font(.system(size: 13))
                 .lineLimit(1...8)
                 .focused($nextStepFocused)
                 .modifier(EditableFieldSurface(focused: nextStepFocused))
@@ -148,7 +157,7 @@ struct TaskDetailView: View {
 
     private var note: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("说明").font(.groupName).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+            Text("说明").font(.groupName).accessibilityAddTraits(.isHeader)
             TextField("背景、链接、注意事项", text: binding(\.note), axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
@@ -201,7 +210,10 @@ struct TaskDetailView: View {
                 Spacer(minLength: 8)
                 VStack(alignment: .trailing, spacing: 8) {
                     sessionStatus(live, hasSession: workspace.sessionID != nil)
-                    workspaceButton(workspace, live: live)
+                    HStack(spacing: 4) {
+                        workspaceButton(workspace, live: live)
+                        workspaceMenu(workspace, live: live)
+                    }
                 }
                 .fixedSize()
             }
@@ -211,35 +223,53 @@ struct TaskDetailView: View {
                     sessionStatus(live, hasSession: workspace.sessionID != nil)
                     Spacer(minLength: 8)
                     workspaceButton(workspace, live: live).fixedSize()
+                    workspaceMenu(workspace, live: live)
                 }
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 12)
         .contentShape(Rectangle())
-        .contextMenu {
-            if let live {
-                Button("回到终端", systemImage: "terminal") { actions.activate(live) }
-            }
-            if let command = workspace.resumeCommand {
-                Button("复制恢复命令", systemImage: "doc.on.doc") { copy(command) }
-            }
-            Button("复制目录路径", systemImage: "doc.on.clipboard") { copy(workspace.cwd) }
-            Button("在访达中显示", systemImage: "folder") { actions.reveal(workspace.cwd) }
-            let earlier = task.earlierSessions(in: workspace.cwd)
-            if !earlier.isEmpty {
-                Menu("较早的会话") {
-                    ForEach(earlier, id: \.sessionID) { session in
-                        Button(earlierSessionTitle(session)) { actions.resume(session) }
-                    }
+        .contextMenu { workspaceCommands(workspace, live: live) }
+        .accessibilityElement(children: .contain)
+    }
+
+    /// Everything else a workspace offers, the same in its ··· menu and its context menu.
+    @ViewBuilder private func workspaceCommands(_ workspace: TaskWorkspace, live: Session?) -> some View {
+        if let live {
+            Button("回到终端", systemImage: "terminal") { actions.activate(live) }
+        }
+        if let command = workspace.resumeCommand {
+            Button("复制恢复命令", systemImage: "doc.on.doc") { copy(command) }
+        }
+        Button("复制目录路径", systemImage: "doc.on.clipboard") { copy(workspace.cwd) }
+        Button("在访达中显示", systemImage: "folder") { actions.reveal(workspace.cwd) }
+        let earlier = task.earlierSessions(in: workspace.cwd)
+        if !earlier.isEmpty {
+            Menu("较早的会话") {
+                ForEach(earlier, id: \.sessionID) { session in
+                    Button(earlierSessionTitle(session)) { actions.resume(session) }
                 }
             }
-            Divider()
-            Button("移除工作区", systemImage: "minus.circle", role: .destructive) {
-                tasks.unlink(workspace: workspace.cwd, from: task.id)
-            }
         }
-        .accessibilityElement(children: .contain)
+        Divider()
+        Button("移除工作区…", systemImage: "minus.circle", role: .destructive) {
+            removingWorkspace = workspace
+        }
+    }
+
+    /// The way to the context menu's commands for those who never right-click.
+    private func workspaceMenu(_ workspace: TaskWorkspace, live: Session?) -> some View {
+        Menu { workspaceCommands(workspace, live: live) } label: {
+            Image(systemName: "ellipsis").font(.system(size: 13))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .foregroundStyle(.secondary)
+        .frame(width: BellLayout.inlineControlSize, height: BellLayout.inlineControlSize)
+        .help("更多")
+        .accessibilityLabel("更多操作：\(workspace.projectName)")
     }
 
     /// Project, branch and directory. `fullPath` keeps the path whole so a row that
@@ -264,7 +294,7 @@ struct TaskDetailView: View {
             let earlier = task.earlierSessions(in: workspace.cwd).count
             if earlier > 0 {
                 metaLine("之前还有 \(earlier) 个会话", symbol: "clock.arrow.circlepath")
-                    .help("右键可以恢复较早的会话")
+                    .help("在 ··· 里可以恢复较早的会话")
             }
         }
     }
@@ -287,7 +317,7 @@ struct TaskDetailView: View {
                 .buttonStyle(.bordered)
                 .help("在这个目录开一个新的 Claude Code 会话")
         } else {
-            Button("继续工作", systemImage: "terminal") { actions.resume(workspace) }
+            Button("在终端恢复", systemImage: "arrow.uturn.forward") { actions.resume(workspace) }
                 .buttonStyle(.bordered)
                 .help("在原工作区恢复 Claude Code 会话")
         }
@@ -330,9 +360,9 @@ private struct EditableFieldSurface: ViewModifier {
         content
             .background {
                 shape
-                    .fill(focused ? BellLayout.controlFill : Color.primary.opacity(hovered ? 0.05 : 0))
+                    .fill(focused ? BellLayout.controlFill : Color.primary.opacity(hovered ? BellLayout.hoverOpacity : 0))
                     .overlay {
-                        shape.strokeBorder(focused ? Color.accentColor.opacity(0.6) : .clear, lineWidth: 2)
+                        shape.strokeBorder(focused ? BellLayout.focusRing : .clear, lineWidth: 2)
                     }
                     .padding(.horizontal, -6)
                     .padding(.vertical, -3)

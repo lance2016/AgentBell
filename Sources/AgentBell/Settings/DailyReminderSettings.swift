@@ -10,6 +10,8 @@ struct ReminderSettings: View {
     @State private var selection: UUID?
     /// The row whose editor is open.
     @State private var editing: UUID?
+    /// The reminder asked about before it goes: there is no undo.
+    @State private var removing: UUID?
     @AppStorage(DailyReminders.scheduleKey) private var savedSchedule = Data()
 
     private static let visibleRows: CGFloat = 6
@@ -28,7 +30,7 @@ struct ReminderSettings: View {
                     HStack(spacing: 0) {
                         addMenu
                         Button {
-                            if let selection { remove(selection) }
+                            removing = selection
                         } label: {
                             Image(systemName: "minus").frame(width: 24, height: 20)
                         }
@@ -45,6 +47,17 @@ struct ReminderSettings: View {
             }
             WorkScheduleSection(holidays: holidays)
         }
+        .confirmationDialog(removingTitle,
+                            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                            presenting: removing) { id in
+            Button("删除提醒", role: .destructive) { remove(id) }
+            Button("取消", role: .cancel) {}
+        }
+    }
+
+    private var removingTitle: String {
+        let title = reminders.first { $0.id == removing }?.title ?? ""
+        return title.isEmpty ? "删除这条提醒？" : "删除「\(title)」？"
     }
 
     private var list: some View {
@@ -68,14 +81,12 @@ struct ReminderSettings: View {
             .contextMenu(forSelectionType: UUID.self) { ids in
                 if let id = ids.first {
                     Button("编辑…") { edit(id) }
-                    Button("删除") { remove(id) }
+                    Button("删除…") { removing = id }
                 }
             } primaryAction: { ids in
                 if let id = ids.first { edit(id) }
             }
-            .onDeleteCommand {
-                if let selection { remove(selection) }
-            }
+            .onDeleteCommand { removing = selection }
             .onChange(of: selection) { _, id in
                 if let id { proxy.scrollTo(id) }
             }
@@ -104,7 +115,7 @@ struct ReminderSettings: View {
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
-        .frame(width: 32, height: 20)
+        .frame(width: 24, height: 20)
         .help("添加提醒")
         .accessibilityLabel("添加提醒")
     }

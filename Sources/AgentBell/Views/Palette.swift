@@ -140,6 +140,10 @@ enum BellLayout {
     /// The picked project and the keyboard's row: a light wash of the accent.
     static let selectionFill = Color.bellAccent.opacity(0.14)
     static let hoverOpacity = 0.075
+    /// A box set into a card, such as Claude's answer: a step off the card, not a control.
+    static let insetFill = Color.primary.opacity(0.045)
+    /// Around a text box that has the focus.
+    static let focusRing = Color.accentColor.opacity(0.6)
 
     /// The sidebar needs room for its project column; the list reads best narrow.
     static func width(for style: PanelStyle) -> CGFloat {

@@ -66,7 +66,7 @@ struct NewReviewForm: View {
                         .lineLimit(1...3)
                 }
                 if let problem {
-                    Text(problem).foregroundStyle(.red).textSelection(.enabled)
+                    Text(problem).foregroundStyle(Color.bellRed).textSelection(.enabled)
                 }
             }
             .formStyle(.grouped)

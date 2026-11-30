@@ -45,34 +45,37 @@ struct DesktopSettings: View {
                     Text("列表按项目一列看完；侧栏左边选项目，右边看会话")
                 }
             }
-            Section("桌面角色") {
-                let roles = DesktopMascotArtwork.availableRoles
-                if roles.count > 1 {
-                    Picker("桌面角色", selection: $desktopRole) {
-                        ForEach(roles) { role in
-                            Text(role.title).tag(role)
+            // Only with the desktop icon on: the role and its guide are what it shows.
+            if desktopIcon {
+                Section("桌面角色") {
+                    let roles = DesktopMascotArtwork.availableRoles
+                    if roles.count > 1 {
+                        Picker("桌面角色", selection: $desktopRole) {
+                            ForEach(roles) { role in
+                                Text(role.title).tag(role)
+                            }
                         }
                     }
+                    desktopSizeRow
                 }
-                desktopSizeRow
-            }
 
-            if let artwork = DesktopMascotArtwork.bundled(for: desktopRole) {
-                Section("角色图鉴") {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Picker("预览类型", selection: $showsInteractions) {
-                            Text("任务状态").tag(false)
-                            Text("小互动").tag(true)
+                if let artwork = DesktopMascotArtwork.bundled(for: desktopRole) {
+                    Section("角色图鉴") {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Picker("预览类型", selection: $showsInteractions) {
+                                Text("任务状态").tag(false)
+                                Text("小互动").tag(true)
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            if showsInteractions {
+                                interactionGuide(artwork)
+                            } else {
+                                statusGuide(artwork)
+                            }
                         }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        if showsInteractions {
-                            interactionGuide(artwork)
-                        } else {
-                            statusGuide(artwork)
-                        }
+                        .padding(.vertical, 8)
                     }
-                    .padding(.vertical, 8)
                 }
             }
         }

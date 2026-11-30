@@ -152,6 +152,9 @@ enum TerminalJumper {
         else { return .notFound }
 
         let host = app.bundleIdentifier ?? "unknown"
+        if SessionHost(bundleID: host) == .vscode {
+            return await jumpInVSCode(to: session, app: app)
+        }
         if let terminal = TerminalApp(bundleID: host), let tty = ProcessInspector.ttyPath(of: session.pid) {
             let permission = AutomationPermission.of(terminal)
             if permission == .notAsked { beforePrompt() }
@@ -164,6 +167,39 @@ enum TerminalJumper {
         }
         log.notice("jump has only app \(host, privacy: .public)")
         return .appOnly(hostPID)
+    }
+
+    /// Where a live session runs, for its row. Nil once it has ended or its process is gone.
+    static func host(of session: Session) -> SessionHost? {
+        guard !session.isEnded,
+              let hostPID = TerminalLocator.hostApp(of: session.pid, parent: ProcessInspector.parent(of:), isApp: isRegularApp)
+        else { return nil }
+        return SessionHost(bundleID: NSRunningApplication(processIdentifier: hostPID)?.bundleIdentifier)
+    }
+
+    /// Only as far as the window is certain: the extension's link in the wrong window would
+    /// resume the session there a second time. Short of certain, the panel says so instead.
+    private static func jumpInVSCode(to session: Session, app: NSRunningApplication) async -> Outcome {
+        let pid = app.processIdentifier
+        let plan = IDEJump.plan(hasTTY: ProcessInspector.ttyPath(of: session.pid) != nil, cwd: session.cwd,
+                                windows: IDEWindow.load(pid: pid))
+        log.notice("jump vscode plan=\(String(describing: plan), privacy: .public)")
+        switch plan {
+        case .openSession:
+            guard let url = IDEJump.sessionURL(session.id), NSWorkspace.shared.open(url) else { return .appOnly(pid) }
+            return .focusedTerminal
+        case .activate:
+            NSApp.yieldActivation(to: app)
+            return app.activate() ? .focusedTerminal : .appOnly(pid)
+        case .openFolder(let folder):
+            // VS Code brings forward the window that already has the folder open.
+            guard let output = try? await ProcessRunner.run(
+                URL(fileURLWithPath: "/usr/bin/open"), arguments: ["-b", SessionHost.vscodeBundleID, folder], timeout: 10
+            ), output.exitCode == 0 else { return .appOnly(pid) }
+            return .focusedTerminal
+        case .unsure:
+            return .appOnly(pid)
+        }
     }
 
     /// Sessions the user is looking at right now: in front, the terminal they run in has

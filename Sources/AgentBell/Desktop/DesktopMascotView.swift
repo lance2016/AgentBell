@@ -44,16 +44,16 @@ final class DesktopMascotState {
 }
 
 enum DesktopMascotRole: String, CaseIterable, Identifiable {
-    case terminal, nightOwl, fourFiveSix, longAotian
+    case terminal, nightOwl
 
     var id: Self { self }
 
+    /// The bread terminal is 端端, after 终端; the girl who stays up late is 小夜,
+    /// after 夜猫子.
     var title: String {
         switch self {
-        case .terminal: "水果面包终端"
-        case .nightOwl: "夜猫子"
-        case .fourFiveSix: "四五六"
-        case .longAotian: "龙傲天"
+        case .terminal: "端端"
+        case .nightOwl: "小夜"
         }
     }
 }
@@ -87,15 +87,11 @@ enum DesktopMascotAppearance: String, CaseIterable, Identifiable {
 enum DesktopMascotArtwork {
     case terminal(BreadTerminalArtwork)
     case nightOwl(NightOwlArtwork)
-    case fourFiveSix(FourFiveSixArtwork)
-    case longAotian(LongAotianArtwork)
 
     var meetingPose: NSImage? {
         switch self {
         case .terminal: nil
         case .nightOwl(let artwork): artwork.meetingPose
-        case .fourFiveSix(let artwork): artwork.meetingPose
-        case .longAotian(let artwork): artwork.meetingPose
         }
     }
 
@@ -119,12 +115,6 @@ enum DesktopMascotArtwork {
         }
         if let nightOwl = NightOwlArtwork(load: { image($0, directory: "DesktopMascot/NightOwl") }) {
             artwork[.nightOwl] = .nightOwl(nightOwl)
-        }
-        if let fourFiveSix = FourFiveSixArtwork(load: { image($0, directory: "DesktopMascot/FourFiveSix") }) {
-            artwork[.fourFiveSix] = .fourFiveSix(fourFiveSix)
-        }
-        if let longAotian = LongAotianArtwork(load: { image($0, directory: "DesktopMascot/LongAotian") }) {
-            artwork[.longAotian] = .longAotian(longAotian)
         }
         return artwork
     }()
@@ -171,9 +161,6 @@ struct DesktopMascotView: View {
 
     private var showsMeetingBadge: Bool { state.inMeeting && !showsMeetingAction }
     private var badgeOnRight: Bool { state.terminalTucked ? !state.mirrored : state.mirrored }
-    private var animatesPose: Bool {
-        moves && (state.role != .longAotian || (!state.terminalTucked && state.dragTilt == nil))
-    }
 
     var body: some View {
         Group {
@@ -185,7 +172,7 @@ struct DesktopMascotView: View {
                 drawing
             }
         }
-        .modifier(MeetingNod(enabled: animatesPose && showsMeetingAction && state.dragTilt == nil, size: size))
+        .modifier(MeetingNod(enabled: moves && showsMeetingAction && state.dragTilt == nil, size: size))
         .overlay(alignment: badgeOnRight ? .topTrailing : .topLeading) {
             if showsMeetingBadge {
                 MeetingBadge(size: size)
@@ -201,7 +188,7 @@ struct DesktopMascotView: View {
             artwork: artwork,
             appearance: state.appearance,
             size: size,
-            animates: animatesPose,
+            animates: moves,
             openEyes: !blinking,
             gaze: awake ? state.gaze : .zero,
             mirrored: state.mirrored,
@@ -318,19 +305,6 @@ struct DesktopMascotDrawing: View {
         case .nightOwl(let art):
             character(art.poses[appearance]) { pose in
                 NightOwlMotionView(artwork: art, pose: pose, appearance: appearance, size: size)
-            }
-        case .fourFiveSix(let art):
-            if let pose = art.poses[appearance] {
-                FourFiveSixMotionView(
-                    pose: pose, artwork: art, appearance: appearance, size: size,
-                    animates: animates
-                )
-                .id(animates)
-                .id(appearance)
-            }
-        case .longAotian(let art):
-            character(art.poses[appearance]) { pose in
-                LongAotianMotionView(pose: pose, appearance: appearance, size: size)
             }
         }
     }

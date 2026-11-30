@@ -41,10 +41,8 @@ enum MascotInteraction: String, CaseIterable, Identifiable {
         case .sleep: "待机 45 秒没人理它，就顶着水蜜桃闭眼打盹。鼠标一靠近，屏幕像老电视一样亮起来，它蹦一下醒过来。"
         case .meeting:
             switch role {
-            case .terminal: "右键选「会议模式」，小终端戴上葡萄，亮起紫色耳机，偶尔点点头。提醒会等散会后再显示。"
-            case .fourFiveSix: "右键选「会议模式」，四五六会打开笔记本，抬眼听会，偶尔点点头。提醒会等散会后再显示。"
-            case .nightOwl: "右键选「会议模式」，夜猫子盘腿听会，膝上摊着本子，偶尔点点头。提醒会等散会后再显示。"
-            case .longAotian: "右键选「会议模式」，龙傲天会盘起尾巴，抱着本子听会，偶尔点点头。提醒会等散会后再显示。"
+            case .terminal: "右键选「会议模式」，端端戴上葡萄，亮起紫色耳机，偶尔点点头。提醒会等散会后再显示。"
+            case .nightOwl: "右键选「会议模式」，小夜盘腿听会，膝上摊着本子，偶尔点点头。提醒会等散会后再显示。"
             }
         }
     }

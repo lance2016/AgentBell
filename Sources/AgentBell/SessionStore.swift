@@ -76,6 +76,27 @@ final class SessionStore {
 
     var liveSessions: [Session] { Array(tracker.live.values) }
 
+    /// Where each live session runs, by id: worked out once per process, not per drawing.
+    private(set) var hosts: [String: SessionHost] = [:]
+    @ObservationIgnored private var hostPIDs: [String: Int32] = [:]
+
+    private func updateHosts() {
+        var next: [String: SessionHost] = [:]
+        var pids: [String: Int32] = [:]
+        for session in tracker.live.values {
+            if hostPIDs[session.id] == session.pid, let known = hosts[session.id] {
+                next[session.id] = known
+            } else if let host = TerminalJumper.host(of: session) {
+                next[session.id] = host
+            } else {
+                continue
+            }
+            pids[session.id] = session.pid
+        }
+        hostPIDs = pids
+        if next != hosts { hosts = next }
+    }
+
     func toggleProjectPin(_ id: String) {
         if pinnedProjects.contains(id) {
             pinnedProjects.removeAll { $0 == id }
@@ -276,6 +297,7 @@ final class SessionStore {
                 save(ifChangedFrom: before)
             }
             transcripts = transcripts.filter { tracker.live[$0.key] != nil }
+            updateHosts()
             notifier.update(tracker.live)
             if listFailed { listFailed = false }
         } catch {

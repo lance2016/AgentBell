@@ -61,13 +61,11 @@ struct TaskSummaryView: View {
                 inlineButton("停止", symbol: "stop") { summaries.cancel(task.id) }
                     .help("停止生成，不保存")
             } else if task.summary.isEmpty {
-                inlineButton("生成小结", symbol: "sparkles") { summaries.start(task.id) }
+                inlineButton("生成小结", symbol: "doc.text") { summaries.start(task.id) }
                     .help("读这个任务所有会话的提问和回答，写出改了什么、为什么、哪些没做")
             } else {
-                inlineButton(copied ? "已复制" : "复制为 MR 描述", symbol: copied ? "checkmark" : "doc.on.doc") {
-                    copy(task.summary)
-                }
-                .help("把小结复制到剪贴板，贴进 MR 描述")
+                copyButton
+                    .help("把小结复制到剪贴板，贴进 MR 描述")
                 moreMenu
             }
         }
@@ -92,8 +90,27 @@ struct TaskSummaryView: View {
         .menuIndicator(.hidden)
         .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
         .fixedSize()
+        .frame(width: BellLayout.inlineControlSize, height: BellLayout.inlineControlSize)
         .help("更多")
         .accessibilityLabel("小结的更多操作")
+    }
+
+    /// Keeps the width of its longer label while it says 已复制, so the heading never shifts.
+    private var copyButton: some View {
+        Button { copy(task.summary) } label: {
+            ZStack {
+                Label("复制为 MR 描述", systemImage: "doc.on.doc")
+                    .opacity(copied ? 0 : 1)
+                    .accessibilityHidden(copied)
+                Label("已复制", systemImage: "checkmark")
+                    .opacity(copied ? 1 : 0)
+                    .accessibilityHidden(!copied)
+            }
+            .font(.rowDetail)
+            .padding(.horizontal, 6)
+            .frame(height: BellLayout.inlineControlSize)
+        }
+        .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
     }
 
     // MARK: - Content

@@ -232,7 +232,7 @@ struct JobRow: View {
                 if job.running {
                     ProgressView().controlSize(.small)
                 } else {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.bellRed)
                 }
             }
             .frame(width: 16)
@@ -256,7 +256,7 @@ struct JobRow: View {
                     .monospacedDigit()
             }
         case .failed:
-            Text("失败").foregroundStyle(.red)
+            Text("失败").foregroundStyle(Color.bellRed)
         }
     }
 }

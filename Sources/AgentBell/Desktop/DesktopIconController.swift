@@ -733,7 +733,14 @@ private final class IconMouseView: NSView {
 
     override func rightMouseDown(with event: NSEvent) {
         guard let menu = makeMenu?() else { return }
+        // While its window is open AgentBell is a regular app, and a regular app that is
+        // not in front opens its menus on its own Space: over another app's full-screen
+        // window the menu tracks out of sight. As an accessory, for the moment, it shows
+        // where the mascot is. Opening the window from the menu makes it regular again.
+        let borrowed = NSApp.activationPolicy() == .regular && !NSApp.isActive
+        if borrowed { NSApp.setActivationPolicy(.accessory) }
         NSMenu.popUpContextMenu(menu, with: event, for: self)
+        if borrowed && NSApp.activationPolicy() == .accessory { NSApp.setActivationPolicy(.regular) }
     }
 }
 

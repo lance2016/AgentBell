@@ -187,9 +187,16 @@ private struct ReviewEditor: View {
                 .padding(8)
                 .background(BellLayout.controlFill,
                             in: RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous))
-            Button(showsReport ? "收起报告" : "展开报告") { showsReport.toggle() }
-                .buttonStyle(.link)
-                .font(.rowMeta)
+            // A text action in the secondary colour, as UI_DESIGN.md §2.1 asks, not a link.
+            Button { showsReport.toggle() } label: {
+                Text(showsReport ? "收起报告" : "展开报告")
+                    .font(.rowDetail)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .frame(height: BellLayout.inlineControlSize)
+            }
+            .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
+            .padding(.leading, -6)
         }
     }
 
@@ -309,7 +316,7 @@ struct ReviewComposer: View {
                 .accessibilityLabel("评审报告")
             if text.isEmpty {
                 Text("贴进评审报告。AgentBell 审查生成的报告会带上分支和源提交。")
-                    .font(.system(size: 13))
+                    .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(.tertiary)
                     .padding(.leading, 5)
                     .allowsHitTesting(false)
@@ -319,7 +326,7 @@ struct ReviewComposer: View {
         .frame(minHeight: 120, maxHeight: 240)
         .padding(6)
         .background(BellLayout.controlFill, in: shape)
-        .overlay { shape.strokeBorder(focused ? Color.accentColor.opacity(0.6) : .clear, lineWidth: 2) }
+        .overlay { shape.strokeBorder(focused ? BellLayout.focusRing : .clear, lineWidth: 2) }
     }
 
     private func readFile() {

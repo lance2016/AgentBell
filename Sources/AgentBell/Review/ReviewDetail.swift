@@ -82,7 +82,7 @@ struct JobDetail: View {
             case .failed(let message):
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 36))
-                    .foregroundStyle(.red)
+                    .foregroundStyle(Color.bellRed)
                     .accessibilityHidden(true)
                 Text("审查失败").font(.title3)
                 Text(message)
@@ -184,7 +184,7 @@ struct ReportDetail: View {
                           ? "在终端里接着这次审查的会话追问"
                           : "审查用的检出代码已清理，无法继续这个会话")
                     .disabled(!ReviewActions.canResume(record))
-                Button(role: .destructive, action: delete) { Label("删除", systemImage: "trash") }
+                Button(role: .destructive, action: delete) { Label("删除…", systemImage: "trash") }
                     .help("删除这条审查记录")
             }
         }

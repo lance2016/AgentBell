@@ -156,7 +156,7 @@ private struct WeeklySidebar: View {
     var body: some View {
         List(selection: $selection) {
             if !running.isEmpty {
-                Section("生成中") {
+                Section("进行中") {
                     ForEach(running) { WeeklyJobRow(job: $0).tag($0.id) }
                 }
             }
@@ -208,7 +208,7 @@ struct WeeklyJobRow: View {
                 if job.running {
                     ProgressView().controlSize(.small)
                 } else {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.bellRed)
                 }
             }
             .frame(width: 16)
@@ -231,7 +231,7 @@ struct WeeklyJobRow: View {
                     .monospacedDigit()
             }
         case .failed:
-            Text("失败").foregroundStyle(.red)
+            Text("失败").foregroundStyle(Color.bellRed)
         }
     }
 }

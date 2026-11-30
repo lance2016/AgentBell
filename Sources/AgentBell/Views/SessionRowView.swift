@@ -31,6 +31,8 @@ struct SessionRowView: View {
     /// corners, with no inset ring left around it. The inset moves inside, so the text
     /// stays where it is in a list of rows.
     var fillsCard = false
+    /// Where the live session runs; nil once it has ended or is not known yet.
+    var host: SessionHost? = nil
 
     @ViewState private var hovered = false
 
@@ -39,7 +41,7 @@ struct SessionRowView: View {
 
     private var kind: LampKind { LampKind(session) }
 
-    private var primaryTitle: String { session.isEnded ? "在终端恢复" : "回到终端" }
+    private var primaryTitle: String { session.isEnded ? "在终端恢复" : (host ?? .terminal).backTitle }
 
     /// The unfinished task this session was added to, if any: the row's one real tag.
     private var task: DevTask? {
@@ -161,7 +163,7 @@ struct SessionRowView: View {
         Menu("加入任务", systemImage: "checklist") {
             TaskMenuItems(session: session, tasks: tasks, actions: taskActions)
         }
-        Button("生成小结", systemImage: "sparkles") { taskActions.summarize(session) }
+        Button("生成小结", systemImage: "doc.text") { taskActions.summarize(session) }
         Divider()
         Button(primaryTitle, systemImage: session.isEnded ? "arrow.uturn.forward" : "terminal", action: onActivate)
             .keyboardShortcut(.return, modifiers: [])
@@ -273,8 +275,12 @@ struct SessionRowView: View {
         let project = showProject ? session.project.name : nil
         // A closed row keeps to its name, unless its branch is what the search found.
         let showsMeta = !compact || SearchHighlight.contains(branch, highlight)
-        if showsMeta, project != nil || branch != nil || worktreeName != nil {
+        if showsMeta, host != nil || project != nil || branch != nil || worktreeName != nil {
             HStack(spacing: 12) {
+                if let host {
+                    // Terminal, VS Code or another app: where a click goes back to.
+                    MetaChip(text: host.title, symbol: host.symbol)
+                }
                 if let project {
                     MetaChip(text: project, symbol: "folder", highlight: highlight)
                 }

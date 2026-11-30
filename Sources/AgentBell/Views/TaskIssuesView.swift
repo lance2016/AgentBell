@@ -115,7 +115,7 @@ struct TaskIssuesView: View {
             .frame(height: 34)
             .contentShape(Rectangle())
         }
-        .buttonStyle(BellButtonStyle(radius: 0, hovers: false))
+        .buttonStyle(BellButtonStyle(radius: 0))
         .accessibilityValue(showsClosed ? "已展开" : "已折叠")
     }
 
@@ -191,7 +191,7 @@ private struct IssueSummary: View {
                     .multilineTextAlignment(.leading)
                 Text(caption)
                     .font(.rowMeta)
-                    .foregroundStyle(issue.needsReason ? Color.red : .secondary)
+                    .foregroundStyle(issue.needsReason ? Color.bellRed : .secondary)
                     .lineLimit(1)
             }
             Spacer(minLength: 0)

@@ -129,7 +129,7 @@ struct NewWeeklyForm: View {
                         .foregroundStyle(.secondary)
                 }
                 if let problem {
-                    Text(problem).foregroundStyle(.red).textSelection(.enabled)
+                    Text(problem).foregroundStyle(Color.bellRed).textSelection(.enabled)
                 }
             }
             .formStyle(.grouped)
@@ -274,7 +274,7 @@ struct WeeklyJobDetail: View {
             case .failed(let message):
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 36))
-                    .foregroundStyle(.red)
+                    .foregroundStyle(Color.bellRed)
                     .accessibilityHidden(true)
                 Text("周报没写成").font(.title3)
                 Text(message)
@@ -396,7 +396,7 @@ struct WeeklyReportDetail: View {
                           ? "在终端里接着这次会话，让 Claude 改周报"
                           : "这次会话的目录已不在，无法继续")
                     .disabled(!WeeklyActions.canResume(record))
-                Button(role: .destructive, action: delete) { Label("删除", systemImage: "trash") }
+                Button(role: .destructive, action: delete) { Label("删除…", systemImage: "trash") }
                     .help("删除这份周报")
             }
         }

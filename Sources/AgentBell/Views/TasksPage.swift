@@ -128,7 +128,7 @@ struct TasksPage: View {
         .background(BellLayout.controlFill, in: RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous)
-                .strokeBorder(searchFocused ? Color.accentColor.opacity(0.6) : .clear, lineWidth: 2)
+                .strokeBorder(searchFocused ? BellLayout.focusRing : .clear, lineWidth: 2)
         }
     }
 
@@ -154,7 +154,7 @@ struct TasksPage: View {
         .background(BellLayout.cardFill, in: RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous)
-                .strokeBorder(addFocused ? Color.accentColor.opacity(0.6) : .clear, lineWidth: 2)
+                .strokeBorder(addFocused ? BellLayout.focusRing : .clear, lineWidth: 2)
         }
         .help("回车保存，Esc 取消")
     }
@@ -201,8 +201,10 @@ struct TasksPage: View {
                     .modifier(SessionGroupSurface())
                 }
             }
-            .padding(.horizontal, BellLayout.inset + 6)
-            .padding(.vertical, BellLayout.inset)
+            // The margins of the session detail, so the two detail pages line up.
+            .padding(.horizontal, BellLayout.inset + 4)
+            .padding(.top, 12)
+            .padding(.bottom, BellLayout.inset + 4)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -280,8 +282,9 @@ struct TasksPage: View {
                         state.taskID = nil
                     }
                 }
-                .padding(.horizontal, BellLayout.inset + 6)
-                .padding(.vertical, BellLayout.inset)
+                .padding(.horizontal, BellLayout.inset + 4)
+                .padding(.top, 12)
+                .padding(.bottom, BellLayout.inset + 4)
             }
             .id(task.id)
             .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -23,6 +23,17 @@ struct SessionDetailView: View {
     let onRename: (String) throws -> Void
     let tasks: TaskStore
     let taskActions: TaskActions
+    /// Where the live session runs; nil once it has ended or is not known yet.
+    var host: SessionHost? = nil
+
+    /// "终端", "VS Code" or "应用", for the lines that name where it runs.
+    private var hostName: String {
+        switch host ?? .terminal {
+        case .terminal: "终端"
+        case .vscode: "VS Code"
+        case .other: "应用"
+        }
+    }
 
     private enum GitState {
         case loading
@@ -177,10 +188,13 @@ struct SessionDetailView: View {
             .fixedSize()
             if terminalUnavailable {
                 HStack(spacing: 4) {
-                    Label(openTerminalApp == nil ? "找不到会话所在的终端" : "无法定位到会话窗口或分屏", systemImage: "exclamationmark.circle")
+                    // In VS Code this is where it stops when the window is not certain.
+                    Label(openTerminalApp == nil ? "找不到会话所在的\(hostName)"
+                          : host == .vscode ? "在 VS Code 里运行，没找到对应窗口" : "无法定位到会话窗口或分屏",
+                          systemImage: "exclamationmark.circle")
                         .foregroundStyle(.secondary)
                     if let openTerminalApp {
-                        quietButton("打开终端应用", action: openTerminalApp)
+                        quietButton(host == .terminal || host == nil ? "打开终端应用" : "打开\(hostName)", action: openTerminalApp)
                     }
                 }
                 .font(.rowDetail)
@@ -191,7 +205,7 @@ struct SessionDetailView: View {
     /// Return presses it, except while renaming. A default button is drawn in the accent colour even when only
     /// bordered, so it is prominent with a neutral tint instead.
     private var primaryButton: some View {
-        Button(session.isEnded ? "在终端恢复" : "回到终端",
+        Button(session.isEnded ? "在终端恢复" : (host ?? .terminal).backTitle,
                systemImage: session.isEnded ? "arrow.uturn.forward" : "terminal",
                action: onActivate)
             .buttonStyle(.borderedProminent)
@@ -205,7 +219,7 @@ struct SessionDetailView: View {
         Menu {
             TaskMenuItems(session: session, tasks: tasks, actions: taskActions)
             Divider()
-            Button("生成小结", systemImage: "sparkles") { taskActions.summarize(session) }
+            Button("生成小结", systemImage: "doc.text") { taskActions.summarize(session) }
         } label: {
             Label("加入任务", systemImage: "checklist")
         }
@@ -334,9 +348,9 @@ struct SessionDetailView: View {
                         .textSelection(.enabled)
                     answer(turn)
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 16)
-                CardDivider(leading: 14)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 12)
+                CardDivider(leading: 12)
                 linkRow("查看全部对话") { tab = .conversation }
             } else {
                 placeholder("还没有对话记录")
@@ -359,7 +373,7 @@ struct SessionDetailView: View {
         .lineSpacing(2)
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(BellLayout.insetFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
     /// The tasks this session is in, so that shows without opening 加入任务.
@@ -370,7 +384,7 @@ struct SessionDetailView: View {
                 placeholder("还没有加入任务")
             } else {
                 ForEach(Array(linked.enumerated()), id: \.element.id) { index, task in
-                    if index > 0 { CardDivider(leading: 14) }
+                    if index > 0 { CardDivider(leading: 12) }
                     taskRow(task)
                 }
             }
@@ -387,11 +401,11 @@ struct SessionDetailView: View {
                 chevron
             }
             .font(.system(size: 13))
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 12)
             .frame(minHeight: 34)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BellButtonStyle(radius: 0))
         .help("打开任务")
     }
 
@@ -402,7 +416,7 @@ struct SessionDetailView: View {
                 infoRow("位置") {
                     Text(checkout).help("主仓库在 \(session.project.root)")
                 }
-                CardDivider(leading: 14)
+                CardDivider(leading: 12)
             }
             infoRow("目录") {
                 Text((session.cwd as NSString).abbreviatingWithTildeInPath)
@@ -433,11 +447,11 @@ struct SessionDetailView: View {
                 chevron
             }
             .font(.system(size: 13))
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 12)
             .frame(minHeight: 34)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BellButtonStyle(radius: 0))
         .help("查看改动的文件")
     }
 
@@ -459,11 +473,11 @@ struct SessionDetailView: View {
             }
             .font(.rowDetail)
             .foregroundStyle(.secondary)
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 12)
             .frame(height: 36)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BellButtonStyle(radius: 0))
     }
 
     // MARK: - Conversation
@@ -559,11 +573,11 @@ struct SessionDetailView: View {
                     placeholder("没有未提交的改动")
                 } else {
                     ForEach(Array(files.prefix(Self.maxFiles).enumerated()), id: \.offset) { index, file in
-                        if index > 0 { CardDivider(leading: 38) }
+                        if index > 0 { CardDivider(leading: 36) }
                         fileRow(file)
                     }
                     if files.count > Self.maxFiles {
-                        CardDivider(leading: 14)
+                        CardDivider(leading: 12)
                         placeholder("还有 \(files.count - Self.maxFiles) 个文件")
                     }
                 }
@@ -598,7 +612,7 @@ struct SessionDetailView: View {
             }
         }
         .font(.system(size: 13))
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .frame(minHeight: 34)
         .help(file.path)
@@ -627,11 +641,11 @@ struct SessionDetailView: View {
                     .textSelection(.enabled)
                     .help(session.id)
             }
-            CardDivider(leading: 14)
+            CardDivider(leading: 12)
             infoRow("开始于") {
                 Text(Self.clock(session.startedAt, now: now))
             }
-            CardDivider(leading: 14)
+            CardDivider(leading: 12)
             infoRow("时长") {
                 Text(Copy.roundLength((session.endedAt ?? now).timeIntervalSince(session.startedAt)))
             }
@@ -639,11 +653,11 @@ struct SessionDetailView: View {
     }
 
     @ViewBuilder private var gitRows: some View {
-        CardDivider(leading: 14)
+        CardDivider(leading: 12)
         // The checkout's own branch is a detached commit; what it compares is the point.
         if let range = session.project.review?.range {
             infoRow("审查") { Text(range).truncationMode(.middle) }
-            CardDivider(leading: 14)
+            CardDivider(leading: 12)
         }
         switch git {
         case .loading:
@@ -657,10 +671,10 @@ struct SessionDetailView: View {
                 }
                 Text(snapshot.branch ?? "游离 HEAD").truncationMode(.middle)
             }
-            CardDivider(leading: 14)
+            CardDivider(leading: 12)
             changesRow(snapshot.changes.count)
             if let commit = snapshot.lastCommit {
-                CardDivider(leading: 14)
+                CardDivider(leading: 12)
                 infoRow("最近提交") {
                     Text(commit.subject).truncationMode(.tail).help(commit.subject)
                 }
@@ -692,7 +706,7 @@ struct SessionDetailView: View {
             HStack(spacing: 6) { value() }.lineLimit(1)
         }
         .font(.system(size: 13))
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 12)
         .frame(minHeight: 34)
         .accessibilityElement(children: .combine)
     }
@@ -701,7 +715,7 @@ struct SessionDetailView: View {
         Text(text)
             .font(.rowDetail)
             .foregroundStyle(.secondary)
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 12)
             .padding(.bottom, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -727,8 +741,8 @@ private struct DetailCard<Content: View>: View {
                     Text(trailing).font(.rowTime).foregroundStyle(.secondary)
                 }
             }
-            .padding(.horizontal, 16)
-            .frame(height: 42)
+            .padding(.horizontal, 12)
+            .frame(height: 40)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
             content
@@ -805,7 +819,7 @@ private struct TurnCard: View {
                     .textSelection(.enabled)
             }
         }
-        .padding(.leading, 16)
+        .padding(.leading, 12)
         .padding(.trailing, 8)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -823,7 +837,7 @@ private struct TurnCard: View {
                 // No taller than a line of the question, or a one-line card grows a gap.
                 .frame(width: 22, height: 16)
         }
-        .buttonStyle(BellButtonStyle(radius: 8))
+        .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
         .help(expanded ? "收起" : "展开全文")
         .accessibilityLabel(expanded ? "收起这一轮" : "展开这一轮的全文")
         .opacity(hasMore ? 1 : 0)
