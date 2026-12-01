@@ -12,7 +12,7 @@ final class DesktopMascotState {
     /// Some of it can be seen: not covered by a full-screen app, the screen not locked or
     /// asleep. Animation stops otherwise; nobody would see it.
     var onScreen = true
-    var mirrored = false
+    var dockEdge: DesktopEdge?
     var size = CGFloat(Entry.defaultDesktopSize)
     var gaze = CGSize.zero
     var watchingPointer = false
@@ -22,7 +22,8 @@ final class DesktopMascotState {
     var strokeTilt = 0.0
     var terminalLandings = 0
     var terminalDizzies = 0
-    var terminalTucked = false
+    var tuckedEdge: DesktopEdge?
+    var terminalTucked: Bool { tuckedEdge != nil }
     var terminalPeeking = false
     var terminalReaction: TerminalScreen?
     /// 会议模式 is on.
@@ -164,7 +165,7 @@ struct DesktopMascotView: View {
     }
 
     private var showsMeetingBadge: Bool { state.inMeeting && !showsMeetingAction }
-    private var badgeOnRight: Bool { state.terminalTucked ? !state.mirrored : state.mirrored }
+    private var badgeOnRight: Bool { state.terminalTucked ? state.tuckedEdge == .left : state.dockEdge == .right }
 
     var body: some View {
         Group {
@@ -196,17 +197,16 @@ struct DesktopMascotView: View {
             animates: moves,
             openEyes: !blinking,
             gaze: moves ? state.gaze : .zero,
-            mirrored: state.mirrored,
             terminalScreen: terminalScreen,
-            terminalTucked: state.terminalTucked,
-            fruitTilt: terminal && moves ? -(state.dragTilt ?? 0) * 0.75 + fruitLean + (terminalScreen == .normal ? state.strokeTilt : 0) : 0,
+            tuckedEdge: state.tuckedEdge,
+            fruitTilt: terminal && moves ? -(state.dragTilt ?? 0) * 0.75 + terminalScreen.fruitLean + (terminalScreen == .normal ? state.strokeTilt : 0) : 0,
             inMeeting: state.inMeeting
         )
         .scaleEffect(x: terminal && moves && state.terminalPressed ? 1.035 : 1,
                      y: terminal && moves && state.terminalPressed ? 0.91 : 1, anchor: .bottom)
         .animation(moves ? (state.terminalPressed ? .easeOut(duration: 0.09) : MascotMotion.settle) : nil,
                    value: state.terminalPressed)
-        .rotationEffect(.degrees(moves && state.terminalPeeking ? (state.mirrored ? -4 : 4) : 0), anchor: .bottom)
+        .rotationEffect(.degrees(moves && state.terminalPeeking ? (state.dockEdge == .right ? -4 : 4) : 0), anchor: .bottom)
         .animation(moves ? .easeOut(duration: 0.20) : nil, value: state.terminalPeeking)
         .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
         .rotationEffect(.degrees(reduceMotion ? 0 : state.dragTilt ?? 0))
@@ -277,11 +277,6 @@ struct DesktopMascotView: View {
         let resting: Bool
     }
 
-    private var fruitLean: Double {
-        let lean = terminalScreen.fruitLean
-        return state.mirrored ? -lean : lean
-    }
-
     private var dragAnimation: Animation {
         state.dragTilt == nil ? .spring(duration: 0.32, bounce: 0.35) : .easeOut(duration: 0.12)
     }
@@ -301,9 +296,8 @@ struct DesktopMascotDrawing: View {
     var animates = false
     var openEyes = true
     var gaze = CGSize.zero
-    var mirrored = false
     var terminalScreen = TerminalScreen.normal
-    var terminalTucked = false
+    var tuckedEdge: DesktopEdge?
     var fruitTilt: Double = 0
     var inMeeting = false
 
@@ -326,8 +320,8 @@ struct DesktopMascotDrawing: View {
         case .terminal(let art):
             BreadTerminalView(
                 artwork: art, appearance: appearance, size: size, animates: animates,
-                screen: terminalScreen, openEyes: openEyes, gaze: gaze, tucked: terminalTucked,
-                mirrored: mirrored, fruitTilt: fruitTilt
+                screen: terminalScreen, openEyes: openEyes, gaze: gaze,
+                tuckedEdge: tuckedEdge, fruitTilt: fruitTilt
             )
         case .nightOwl(let art):
             character(art.poses[appearance]) { pose in
@@ -342,7 +336,6 @@ struct DesktopMascotDrawing: View {
             if animates {
                 motion(pose)
                     .id(appearance)
-                    .scaleEffect(x: mirrored ? -1 : 1, y: 1)
             } else {
                 sprite(pose)
             }
@@ -354,7 +347,6 @@ struct DesktopMascotDrawing: View {
             .resizable()
             .interpolation(.high)
             .frame(width: size, height: size)
-            .scaleEffect(x: mirrored ? -1 : 1, y: 1)
     }
 }
 

@@ -311,7 +311,7 @@ private struct MascotInteractionPreview: View {
     private var mascot: some View {
         DesktopMascotDrawing(
             artwork: artwork, appearance: .idle, size: previewSize, animates: !reduceMotion, openEyes: screen == .normal,
-            gaze: peekGaze, terminalScreen: screen, terminalTucked: interaction == .peek && role == .terminal,
+            gaze: peekGaze, terminalScreen: screen, tuckedEdge: interaction == .peek && role == .terminal ? .left : nil,
             fruitTilt: reduceMotion ? 0 : -tilt * 0.75 + screen.fruitLean + strokeTilt,
             inMeeting: interaction == .meeting
         )

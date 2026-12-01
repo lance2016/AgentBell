@@ -241,7 +241,8 @@ struct SessionDetailView: View {
             Button("复制会话 ID") { copy(session.id, note: "已复制会话 ID") }
             Button("复制目录路径") { copy(session.cwd, note: "已复制目录路径") }
             Divider()
-            Button("在访达中显示", systemImage: "folder", action: onReveal)
+            Button(session.project.worktree == nil ? "在访达中显示" : "在访达中显示 Worktree",
+                   systemImage: "folder", action: onReveal)
             if let onClose {
                 Divider()
                 Button("关闭会话…", systemImage: "xmark.circle", role: .destructive, action: onClose)
@@ -414,11 +415,20 @@ struct SessionDetailView: View {
         DetailCard(title: "工作区") {
             if let checkout = checkoutLabel {
                 infoRow("位置") {
-                    Text(checkout).help("主仓库在 \(session.project.root)")
+                    Text(checkout).help(session.project.worktree ?? session.project.root)
                 }
                 CardDivider(leading: 12)
             }
-            infoRow("目录") {
+            if let worktree = session.project.worktree, worktree != session.cwd {
+                infoRow("Worktree") {
+                    Text((worktree as NSString).abbreviatingWithTildeInPath)
+                        .truncationMode(.head)
+                        .textSelection(.enabled)
+                        .help(worktree)
+                }
+                CardDivider(leading: 12)
+            }
+            infoRow("会话目录") {
                 Text((session.cwd as NSString).abbreviatingWithTildeInPath)
                     .truncationMode(.head)
                     .textSelection(.enabled)
@@ -430,9 +440,11 @@ struct SessionDetailView: View {
 
     /// A linked worktree, or the repository's own checkout; nil outside a repository.
     private var checkoutLabel: String? {
-        if session.project.review != nil { return "代码审查检出" }
-        if session.project.worktree != nil { return "worktree" }
-        return session.project.branch == nil ? nil : "主仓库"
+        if let worktree = session.project.worktree {
+            let name = (worktree as NSString).lastPathComponent
+            return "Worktree · \(name)"
+        }
+        return session.project.branch == nil ? nil : "主检出"
     }
 
     /// The count opens 改动, where the files are.

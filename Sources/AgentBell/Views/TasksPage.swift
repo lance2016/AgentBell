@@ -33,8 +33,10 @@ struct TasksPage: View {
     @ViewState private var newTitle = ""
     /// The folder a session from 新建会话 starts in, picked in the capture pane.
     @ViewState private var captureFolder: String?
+    /// An open task an issue from 记问题 goes to; nil makes a task of its own.
+    @ViewState private var captureTask: UUID?
     /// The list's width, dragged at the divider and kept across launches.
-    @AppStorage("tasks.listWidth") private var listWidth: Double = 260
+    @AppStorage("tasks.listWidth") private var listWidth: Double = Self.defaultListWidth
     /// The width when the drag began; nil while not dragging.
     @ViewState private var dragStartWidth: Double?
     /// The status tab picked; nil for 全部.
@@ -45,6 +47,7 @@ struct TasksPage: View {
     @ViewState private var deleting: DevTask?
 
     private static let twoColumnWidth: CGFloat = 560
+    private static let defaultListWidth: Double = 260
     private static let minListWidth: CGFloat = 200
     private static let maxListWidth: CGFloat = 420
     /// What the detail keeps however wide the list is dragged.
@@ -105,7 +108,8 @@ struct TasksPage: View {
         return min(max(CGFloat(width), Self.minListWidth), upper)
     }
 
-    /// A hairline with a wider grip around it: drag to resize the list.
+    /// A hairline with a wider grip around it: drag to resize the list, double-click to
+    /// put it back.
     private func divider(total: CGFloat) -> some View {
         Rectangle()
             .fill(BellLayout.hairline.opacity(0.6))
@@ -126,6 +130,8 @@ struct TasksPage: View {
                             }
                             .onEnded { _ in dragStartWidth = nil }
                     )
+                    .onTapGesture(count: 2) { listWidth = Self.defaultListWidth }
+                    .help("拖动调整列表宽度，双击恢复")
             }
             .accessibilityHidden(true)
     }
@@ -202,16 +208,15 @@ struct TasksPage: View {
         if state.taskID == id { state.taskID = nil }
     }
 
-    /// 全部 and each status, with how many; the line under the one picked.
+    /// 全部 and each status, with how many; the one picked on a wash of the accent.
     private func statusTabs(_ matching: [DevTask]) -> some View {
-        let tabs = HStack(spacing: 12) {
-            statusTab("全部", count: matching.count, picked: statusFilter == nil) { statusFilter = nil }
+        let tabs = HStack(spacing: 4) {
+            FilterPill(title: "全部", count: matching.count, picked: statusFilter == nil) { statusFilter = nil }
             ForEach(DevTask.Status.listOrder, id: \.self) { status in
-                statusTab(status.title, count: matching.count { $0.status == status },
-                          picked: statusFilter == status) { statusFilter = status }
+                FilterPill(title: status.title, count: matching.count { $0.status == status },
+                           picked: statusFilter == status) { statusFilter = status }
             }
         }
-        .padding(.horizontal, 2)
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 0) {
                 tabs
@@ -219,29 +224,6 @@ struct TasksPage: View {
             }
             ScrollView(.horizontal, showsIndicators: false) { tabs }
         }
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(BellLayout.hairline.opacity(0.6)).frame(height: 1)
-        }
-    }
-
-    private func statusTab(_ title: String, count: Int, picked: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 6) {
-                HStack(spacing: 3) {
-                    Text(title)
-                    Text("\(count)").monospacedDigit()
-                }
-                .font(.system(size: 12, weight: picked ? .semibold : .regular))
-                .foregroundStyle(picked ? Color.bellAccent : .secondary)
-                Rectangle()
-                    .fill(picked ? Color.bellAccent : .clear)
-                    .frame(height: 2)
-            }
-            .fixedSize()
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(picked ? .isSelected : [])
     }
 
     /// Narrows the list to one project, or to tasks with none.
@@ -331,16 +313,18 @@ struct TasksPage: View {
     /// makes a task of its own.
     private func capturePane(_ capture: IssueCapture) -> some View {
         let folder = capture.startsSession ? captureFolder ?? capture.project : capture.project
+        let target = capture.startsSession ? nil : captureTask.flatMap(tasks.task)
         let context = capture.startsSession
             ? "贴进要处理的内容。记下后建成一个新任务，并在所选目录开一个会话去处理。"
-            : folder.map { "建成「\(ReviewPreference.displayName($0))」的新任务，以问题标题命名。" }
+            : target.map { "记到「\($0.title.isEmpty ? "未命名任务" : $0.title)」的问题里。" }
+                ?? folder.map { "建成「\(ReviewPreference.displayName($0))」的新任务，以问题标题命名。" }
                 ?? "建成一个新任务，以问题标题命名。"
         return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 Text(capture.review ? "处理评审意见" : capture.startsSession ? "带着一段文字开会话" : "记一条问题")
                     .font(.panelHeader)
                     .accessibilityAddTraits(.isHeader)
-                if capture.startsSession { folderPicker(folder) }
+                if capture.startsSession { folderPicker(folder) } else if !capture.review { taskPicker }
                 if capture.review {
                     ReviewComposer(context: "贴进报告。报告的分支对得上一个进行中的任务时挂到它下面，否则建一个新任务；然后在所选目录开会话处理。",
                                    saveTitle: "开始处理", blocked: folder == nil, onSave: { text in
@@ -355,6 +339,12 @@ struct TasksPage: View {
                     IssueComposer(context: context, saveTitle: capture.startsSession ? "开始处理" : "记下",
                                   blocked: capture.startsSession && folder == nil,
                                   onSave: { issue, attachments in
+                        if let target {
+                            tasks.addIssue(issue, attachments: attachments, to: target.id)
+                            state.openTask(target.id)
+                            captureTask = nil
+                            return
+                        }
                         let task = tasks.addTask(for: issue, attachments: attachments, project: folder)
                         state.openTask(task.id)
                         if capture.startsSession, let number = task.issues.first?.number {
@@ -364,6 +354,7 @@ struct TasksPage: View {
                     }, onCancel: {
                         state.issueCapture = nil
                         captureFolder = nil
+                        captureTask = nil
                     })
                     .padding(12)
                     .modifier(SessionGroupSurface())
@@ -377,6 +368,30 @@ struct TasksPage: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Esc leaves without the cancel button: the next issue starts on a new task again.
+        .onDisappear { captureTask = nil }
+    }
+
+    /// Where 记问题 puts the issue: a task of its own, or one still open.
+    private var taskPicker: some View {
+        let open = DevTask.listOrder(tasks.tasks).filter { $0.status != .done }
+        return HStack(spacing: 8) {
+            Text("记到").font(.rowDetail).foregroundStyle(.secondary)
+            Picker("记到", selection: $captureTask) {
+                Text("新建任务").tag(UUID?.none)
+                if !open.isEmpty {
+                    Section("未完成的任务") {
+                        ForEach(open) { task in
+                            Text(task.title.isEmpty ? "未命名任务" : task.title).tag(UUID?.some(task.id))
+                        }
+                    }
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .fixedSize()
+            .help("记成一个新任务，或记到一个还没完成的任务里")
+        }
     }
 
     /// Hung on the open task on the report's branch when there is exactly one, else on a

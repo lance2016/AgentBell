@@ -291,7 +291,7 @@ final class PanelController {
             activate: { [weak self] in self?.activate($0) },
             copyResume: { [weak self] in self?.copyResume($0, message: "已复制恢复命令") },
             closeSession: { [weak self] in self?.closeSession($0) },
-            reveal: { [weak self] in self?.revealDirectory($0.cwd) },
+            reveal: { [weak self] in self?.revealDirectory($0.project.worktree ?? $0.cwd) },
             revealProject: { [weak self] in self?.revealDirectory($0) },
             launchInProject: { [weak self] in self?.launchClaude(project: $0) },
             launchInFolder: { [weak self] in self?.launchClaude(project: nil) },
@@ -380,7 +380,7 @@ final class PanelController {
                     launchAlert("找不到项目目录。可以从「新建会话」菜单重新选择文件夹。")
                     return
                 }
-                directory = checkouts.count == 1 ? checkouts[0].path : chooseCheckout(checkouts)
+                directory = checkouts.count == 1 ? checkouts[0].path : chooseCheckout(checkouts, projectRoot: project)
             } else {
                 directory = chooseLaunchFolder()
             }
@@ -424,7 +424,7 @@ final class PanelController {
                     directory = selected
                 } else {
                     guard let selected = chooseCheckout(
-                        checkouts, title: "继续工作", message: reason, button: "恢复会话"
+                        checkouts, projectRoot: workspace.projectRoot, title: "继续工作", message: reason, button: "恢复会话"
                     ) else { return }
                     directory = selected
                 }
@@ -622,15 +622,18 @@ final class PanelController {
 
     private func chooseCheckout(
         _ checkouts: [ProjectCheckout],
+        projectRoot: String,
         title: String = "新建会话",
         message: String = "选择已有的工作目录。会话将在该目录中的分支上启动。",
         button: String = "打开 Claude"
     ) -> String? {
         let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 400, height: 28))
+        let root = URL(fileURLWithPath: projectRoot).resolvingSymlinksInPath()
         for checkout in checkouts {
-            let path = (checkout.path as NSString).abbreviatingWithTildeInPath
-            let title = checkout.branch.map { "\($0)  ·  \(path)" } ?? path
-            picker.addItem(withTitle: title)
+            let url = URL(fileURLWithPath: checkout.path)
+            let kind = url.resolvingSymlinksInPath() == root ? "主检出" : "Worktree"
+            let label = "\(kind) · \(url.lastPathComponent)"
+            picker.addItem(withTitle: checkout.branch.map { "\(label) · \($0)" } ?? label)
             picker.lastItem?.toolTip = checkout.path
         }
         picker.selectItem(at: 0)

@@ -53,10 +53,19 @@ struct SessionRowView: View {
     /// A review's checkout is a detached commit: what it compares says more.
     private var branch: String? { review == nil ? session.project.branch : review?.range }
 
-    /// A worktree of the user's own; a review's checkout is told by its icon instead.
+    /// The name of the linked checkout, including checkouts used for code review.
     private var worktreeName: String? {
-        guard review == nil, let worktree = session.project.worktree else { return nil }
+        guard let worktree = session.project.worktree else { return nil }
         return (worktree as NSString).lastPathComponent
+    }
+
+    private var checkoutTitle: String? {
+        if worktreeName != nil { return "Worktree" }
+        return session.project.branch == nil ? nil : "主检出"
+    }
+
+    private var revealTitle: String {
+        worktreeName == nil ? "在访达中显示" : "在访达中显示 Worktree"
     }
 
     private var weekly: WeeklyCheckout? { session.project.weekly }
@@ -85,7 +94,7 @@ struct SessionRowView: View {
         let parts: [String?] = [
             statusPending ? "会话状态待确认" : nil,
             kindDescription,
-            worktreeName.map { "worktree \($0)" },
+            worktreeName.map { "Worktree \($0)" } ?? checkoutTitle,
             task.map { "任务 \($0.title)" }
         ]
         return parts.compactMap { $0 }.joined(separator: "，")
@@ -133,7 +142,7 @@ struct SessionRowView: View {
                 .accessibilityValue(accessibilityValue)
                 .accessibilityAction(named: "查看详情", onDetail)
                 .accessibilityAction(named: "复制恢复命令", onCopy)
-                .accessibilityAction(named: "在访达中显示", onReveal)
+                .accessibilityAction(named: Text(revealTitle), onReveal)
                 .accessibilityAction(named: "重命名") { renaming = true }
                 .accessibilityActions {
                     if let onClose { Button("关闭会话", action: onClose) }
@@ -169,7 +178,7 @@ struct SessionRowView: View {
             .keyboardShortcut(.return, modifiers: [])
         Button("复制恢复命令", systemImage: "doc.on.doc", action: onCopy)
             .keyboardShortcut("c", modifiers: .command)
-        Button("在访达中显示", systemImage: "folder", action: onReveal)
+        Button(revealTitle, systemImage: "folder", action: onReveal)
         if let onClose {
             Divider()
             Button("关闭会话…", systemImage: "xmark.circle", role: .destructive, action: onClose)
@@ -270,11 +279,11 @@ struct SessionRowView: View {
     }
 
     /// Project, branch and worktree, each only when there is one; no line at all otherwise.
-    /// Closed rows keep to their name. The task is a tag beside the title.
+    /// Closed rows retain their checkout when it identifies a linked worktree.
     @ViewBuilder private var meta: some View {
         let project = showProject ? session.project.name : nil
-        // A closed row keeps to its name, unless its branch is what the search found.
-        let showsMeta = !compact || SearchHighlight.contains(branch, highlight)
+        // Branch search can also reveal the main checkout metadata on a closed row.
+        let showsMeta = !compact || worktreeName != nil || SearchHighlight.contains(branch, highlight)
         if showsMeta, host != nil || project != nil || branch != nil || worktreeName != nil {
             HStack(spacing: 12) {
                 if let host {
@@ -284,13 +293,17 @@ struct SessionRowView: View {
                 if let project {
                     MetaChip(text: project, symbol: "folder", highlight: highlight)
                 }
+                if let checkoutTitle {
+                    MetaChip(text: checkoutTitle, symbol: worktreeName == nil ? "folder" : "rectangle.stack",
+                             helpText: session.project.worktree ?? session.project.root)
+                        .padding(.horizontal, 5)
+                        .background(.secondary.opacity(0.09), in: RoundedRectangle(cornerRadius: 4))
+                        .fixedSize()
+                }
                 if let branch {
                     MetaChip(text: branch, symbol: "arrow.triangle.branch", monospaced: true,
                              color: .branchText, highlight: highlight)
                         .layoutPriority(1)
-                }
-                if let worktreeName {
-                    MetaChip(text: "worktree \(worktreeName)", symbol: "rectangle.stack")
                 }
             }
             // 8 under the summary: the meta is its own group, not a third summary line.
@@ -308,6 +321,7 @@ private struct MetaChip: View {
     var monospaced = false
     var color: Color = .secondary
     var highlight: String?
+    var helpText: String?
 
     var body: some View {
         Label {
@@ -319,7 +333,7 @@ private struct MetaChip: View {
         .font(monospaced ? .system(size: 11, design: .monospaced) : .rowMeta)
         .foregroundStyle(color)
         .frame(height: 18)
-        .help(text)
+        .help(helpText ?? text)
     }
 }
 

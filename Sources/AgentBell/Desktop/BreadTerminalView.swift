@@ -1,4 +1,5 @@
 import AppKit
+import BellCore
 import SwiftUI
 
 enum BreadTerminalFruit: String, CaseIterable {
@@ -56,8 +57,7 @@ struct BreadTerminalView: View {
     let screen: TerminalScreen
     let openEyes: Bool
     let gaze: CGSize
-    let tucked: Bool
-    let mirrored: Bool
+    let tuckedEdge: DesktopEdge?
     let fruitTilt: Double
 
     var body: some View {
@@ -79,7 +79,6 @@ struct BreadTerminalView: View {
                                    startPoint: .top, endPoint: .bottom)
                         .mask(Image(nsImage: artwork.body).resizable())
                 }
-                .scaleEffect(x: mirrored ? -1 : 1, y: 1)
                 .position(x: size / 2, y: breadTop + breadHeight / 2)
 
             if let topper = artwork.fruits[fruit] {
@@ -87,22 +86,21 @@ struct BreadTerminalView: View {
                     .fill(Color(red: 0.30, green: 0.13, blue: 0.04).opacity(0.30))
                     .frame(width: topperSize * 0.58, height: size * 0.024)
                     .blur(radius: size * 0.009)
-                    .position(x: size * (mirrored ? 0.34 : 0.66), y: breadTop + breadHeight * 0.085)
+                    .position(x: size * 0.66, y: breadTop + breadHeight * 0.085)
                 Image(nsImage: topper)
                     .resizable()
                     .interpolation(.high)
                     .scaledToFit()
                     .frame(width: topperSize, height: topperSize, alignment: .bottom)
-                    .scaleEffect(x: mirrored ? -1 : 1, y: 1)
                     .rotationEffect(.degrees(fruitTilt), anchor: .bottom)
-                    .position(x: size * (mirrored ? 0.34 : 0.66),
+                    .position(x: size * 0.66,
                               y: breadTop + breadHeight * 0.09 - topperSize / 2)
                     .animation(animates ? MascotMotion.settle : nil, value: fruitTilt)
             }
 
             BreadTerminalDisplay(
                 fruit: fruit, screen: screen, height: displayHeight,
-                animates: animates, openEyes: openEyes, gaze: gaze, tucked: tucked, mirrored: mirrored
+                animates: animates, openEyes: openEyes, gaze: gaze, tuckedEdge: tuckedEdge
             )
             .frame(width: breadWidth * 0.55, height: displayHeight)
             .position(x: size / 2, y: breadTop + breadHeight * 0.53)
@@ -125,8 +123,7 @@ private struct BreadTerminalDisplay: View {
     let animates: Bool
     let openEyes: Bool
     let gaze: CGSize
-    let tucked: Bool
-    let mirrored: Bool
+    let tuckedEdge: DesktopEdge?
 
     var body: some View {
         switch screen {
@@ -175,8 +172,12 @@ private struct BreadTerminalDisplay: View {
 
     private var eyes: some View {
         Canvas { context, bounds in
-            let centers = tucked ? [mirrored ? 0.29 : 0.71] : [0.29, 0.71]
-            let eyeHeight = bounds.height * (openEyes ? (tucked ? 0.40 : 0.50) : 0.11)
+            let centers: [CGFloat] = switch tuckedEdge {
+            case .left: [0.71]
+            case .right: [0.29]
+            case nil: [0.29, 0.71]
+            }
+            let eyeHeight = bounds.height * (openEyes ? (tuckedEdge == nil ? 0.50 : 0.40) : 0.11)
             let width = bounds.height * 0.23
             for center in centers {
                 let rect = CGRect(x: bounds.width * center - width / 2, y: bounds.height * 0.45 - eyeHeight / 2,

@@ -371,13 +371,15 @@ struct PanelView: View {
             .help(name)
     }
 
-    /// "‹ 项目名": the way back says where it goes, as in a navigation bar.
+    /// "‹ 项目名": the way back says where it goes, as in a navigation bar. Opened from a
+    /// task's workspace, it goes back to the tasks.
     private func detailBar(_ detail: Session) -> some View {
-        Group {
+        let back = state.tasksVisible ? "开发任务" : detail.project.name
+        return Group {
             Button { state.detailID = nil } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "chevron.left").font(.system(size: 13, weight: .medium))
-                    Text(detail.project.name).lineLimit(1).truncationMode(.middle)
+                    Text(back).lineLimit(1).truncationMode(.middle)
                 }
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.secondary)
@@ -385,7 +387,7 @@ struct PanelView: View {
                 .frame(height: BellLayout.controlHeight)
             }
             .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
-            .accessibilityLabel("返回 \(detail.project.name)")
+            .accessibilityLabel("返回 \(back)")
             .help("返回（Esc）")
             Spacer(minLength: 0)
         }
@@ -493,15 +495,30 @@ struct PanelView: View {
     }
 
     private func attentionPage(now: Date) -> some View {
-        let sessions = state.attentionSessions(store)
+        let all = state.attentionSessions(store)
         return VStack(alignment: .leading, spacing: 10) {
-            if sessions.isEmpty {
+            if all.isEmpty {
                 ContentUnavailableView("没有待处理会话", systemImage: "checkmark.circle")
             } else {
-                sessionCards(sessions, now: now, showProject: true)
+                if PanelState.canFilter(all) { attentionFilters(all) }
+                sessionCards(state.shownAttentionSessions(store), now: now, showProject: true)
             }
         }
         .frame(maxWidth: .infinity)
+    }
+
+    /// 全部, 待确认 and 出错 with their counts, only while both kinds are waiting.
+    private func attentionFilters(_ all: [Session]) -> some View {
+        let filter = state.attentionFilter
+        return HStack(spacing: 4) {
+            FilterPill(title: "全部", count: all.count, picked: filter == nil) { state.attentionFilter = nil }
+            FilterPill(title: "待确认", count: all.count { $0.state == .waiting }, picked: filter == .waiting) {
+                state.attentionFilter = .waiting
+            }
+            FilterPill(title: "出错", count: all.count { $0.state == .failed }, picked: filter == .failed) {
+                state.attentionFilter = .failed
+            }
+        }
     }
 
     private var searchField: some View {
@@ -674,11 +691,10 @@ struct PanelView: View {
                                   newReview: reviewAction(for: group.id),
                                   newIssue: { state.captureIssue(project: group.id) },
                                   handleReview: { state.captureIssue(project: group.id, review: true) },
-                                  reveal: { actions.revealProject(group.id) }) { hovering, pinRoom in
-                        let heading = projectHeading(group.name,
-                                                     count: hovering ? nil : group.sessions.count,
+                                  reveal: { actions.revealProject(group.id) }) { hovering in
+                        let heading = projectHeading(group.name, pinned: pinned, hovering: hovering,
+                                                     count: group.sessions.count,
                                                      expanded: state.searchVisible ? nil : expanded)
-                            .padding(.trailing, pinRoom)
                         if state.searchVisible {
                             heading
                         } else {
@@ -750,11 +766,12 @@ struct PanelView: View {
         .frame(maxWidth: .infinity, minHeight: 128)
     }
 
-    private func projectHeading(_ name: String, count: Int?, expanded: Bool?) -> some View {
+    private func projectHeading(_ name: String, pinned: Bool, hovering: Bool, count: Int?, expanded: Bool?) -> some View {
         HStack(spacing: 8) {
             SidebarIcon(symbol: "folder")
             Text(SearchHighlight.text(name, term: state.highlightTerm))
                 .font(.groupName).lineLimit(1).truncationMode(.middle)
+            PinSlot(pinned: pinned, hovering: hovering)
             Spacer(minLength: 4)
             if let count { CountBadge(count: count).accessibilityLabel("\(count) 个会话") }
             disclosure(expanded)

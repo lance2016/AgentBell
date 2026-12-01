@@ -56,6 +56,11 @@ struct NewReviewForm: View {
                         .focused($messageFocused)
                 } header: {
                     Text("新建审查")
+                } footer: {
+                    if let recognized {
+                        Label(recognized, systemImage: "checkmark.circle")
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 Section {
                     repositoryPicker
@@ -89,6 +94,18 @@ struct NewReviewForm: View {
             match = .matching
         }
         .task(id: state.message) { await matchRepository() }
+    }
+
+    /// What will be reviewed, read from the pasted text, so a wrong pick shows before it
+    /// starts. Nothing while it cannot be read: 仓库 says why.
+    private var recognized: String? {
+        guard !message.isEmpty, let request = try? ReviewRequest.parse(state.message) else { return nil }
+        switch request {
+        case .mergeRequest(let project, let iid):
+            return "已识别 · 合并请求 !\(iid)" + (project.map { "（\($0.path)）" } ?? "")
+        case .branch(let name):
+            return "已识别 · 分支 \(name)"
+        }
     }
 
     // MARK: - Repository

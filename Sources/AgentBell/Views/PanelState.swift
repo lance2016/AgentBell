@@ -137,14 +137,32 @@ final class PanelState {
     @ObservationIgnored private var feedbackReset: Task<Void, Never>?
 
     func detailSession(_ store: SessionStore) -> Session? {
-        guard let detailID else { return nil }
-        return store.tracker.live[detailID] ?? store.tracker.recent.first { $0.id == detailID }
-            ?? store.history.sessions[detailID]
+        detailID.flatMap { session($0, in: store) }
+    }
+
+    /// A session whose detail can show: open, recently closed, or in the closed history.
+    func session(_ id: String, in store: SessionStore) -> Session? {
+        store.tracker.live[id] ?? store.tracker.recent.first { $0.id == id } ?? store.history.sessions[id]
     }
 
     func attentionSessions(_ store: SessionStore) -> [Session] {
         let sessions = store.liveSessions.filter { $0.state == .waiting || $0.state == .failed }
         return PanelLayout.attentionOrder(sessions)
+    }
+
+    /// 待处理 narrowed to 待确认 or 出错; nil for both.
+    var attentionFilter: RoundState?
+
+    /// What 待处理 shows. The filter only counts while both kinds are there: with one
+    /// kind left there is nothing to narrow, and nothing is hidden behind a stale choice.
+    func shownAttentionSessions(_ store: SessionStore) -> [Session] {
+        let all = attentionSessions(store)
+        guard let filter = attentionFilter, Self.canFilter(all) else { return all }
+        return all.filter { $0.state == filter }
+    }
+
+    static func canFilter(_ attention: [Session]) -> Bool {
+        attention.contains { $0.state == .waiting } && attention.contains { $0.state == .failed }
     }
 
     func showAttention(_ show: Bool, _ store: SessionStore) {
@@ -153,6 +171,7 @@ final class PanelState {
         tasksVisible = false
         reportPage = nil
         needsAttentionOnly = show
+        attentionFilter = nil
         selectFirst(store)
     }
 
@@ -283,7 +302,7 @@ final class PanelState {
             return PanelLayout.groups(store.liveSessions.filter { matches($0) }, pinned: store.pinnedProjects).flatMap(\.sessions)
                 + PanelLayout.listed(store.tracker.recent).filter { matches($0) }
         }
-        if needsAttentionOnly { return attentionSessions(store) }
+        if needsAttentionOnly { return shownAttentionSessions(store) }
         switch PanelStyle.current {
         case .list:
             let live = PanelLayout.groups(store.liveSessions, pinned: store.pinnedProjects).filter { isExpanded($0.id) }.flatMap(\.sessions)

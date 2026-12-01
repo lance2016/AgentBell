@@ -371,6 +371,8 @@ struct NotificationSettings: View {
     @AppStorage(Notifier.Key.system) private var systemNotices = true
     @AppStorage(Notifier.Key.bubble) private var bubbles = true
     @AppStorage(Entry.desktopKey) private var desktopIcon = true
+    @State private var testing = false
+    @State private var testResult: String?
 
     var body: some View {
         Form {
@@ -425,6 +427,24 @@ struct NotificationSettings: View {
                 Toggle(isOn: $showContent) {
                     Text("通知里显示具体内容")
                     Text("关掉后只写项目和状态，屏幕共享时用得上")
+                }
+            }
+            // Where people look when a notice never came; the same test as 连接诊断.
+            Section {
+                LabeledContent {
+                    Button("发送测试通知") {
+                        testing = true
+                        testResult = nil
+                        Task {
+                            let sent = await store.notifier.sendTestNotification()
+                            testResult = sent ? "已交给 macOS，没看到横幅时可查看通知中心" : "发送失败，请检查通知权限"
+                            testing = false
+                        }
+                    }
+                    .disabled(testing || store.notifier.permission != .allowed)
+                } label: {
+                    Text("测试通知")
+                    Text(testResult ?? "发一条系统通知，看看能不能收到")
                 }
             }
         }

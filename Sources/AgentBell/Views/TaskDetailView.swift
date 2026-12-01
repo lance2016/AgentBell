@@ -134,9 +134,11 @@ struct TaskDetailView: View {
         }
     }
 
-    /// The last change and the coming milestone.
+    /// Where it stands, which picks another status, then the last change and the coming
+    /// milestone. The status is here as well as in the list: a narrow page shows no list.
     private var facts: some View {
         HStack(spacing: 12) {
+            statusMenu
             TimelineView(.everyMinute) { context in
                 Text("\(context.date.relativeLabel(since: task.updatedAt))更新"
                      + (task.lastChange.map { " · \($0)" } ?? ""))
@@ -152,6 +154,27 @@ struct TaskDetailView: View {
         }
         .font(.system(size: 12))
         .foregroundStyle(.secondary)
+    }
+
+    /// A pop-up of the three statuses, the current one ticked (HIG: a pop-up button for
+    /// mutually exclusive choices).
+    private var statusMenu: some View {
+        Menu {
+            Picker("状态", selection: Binding(get: { task.status }, set: { setStatus($0) })) {
+                ForEach(DevTask.Status.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            TaskStatusTag(status: task.status)
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
+        .fixedSize()
+        .help("修改状态")
+        .accessibilityLabel("状态：\(task.status.title)")
+        .accessibilityHint("修改状态")
     }
 
     private var projectNames: [String] {
@@ -174,15 +197,9 @@ struct TaskDetailView: View {
         .help("添加时间节点")
     }
 
-    /// The statuses the step button does not reach, as the list's context menu offers them,
-    /// then the rare commands.
+    /// The rare commands; other statuses are in the status pop-up under the title.
     private var moreMenu: some View {
         Menu {
-            let next = task.status.nextStep.status
-            ForEach(DevTask.Status.allCases.filter { $0 != task.status && $0 != next }, id: \.self) { status in
-                Button("改为\(status.title)") { setStatus(status) }
-            }
-            Divider()
             if let folder = tasks.folder(of: task.id) {
                 Button("在访达中显示", systemImage: "folder") { actions.reveal(folder.path) }
                 Divider()
@@ -326,6 +343,10 @@ struct TaskDetailView: View {
     @ViewBuilder private func workspaceCommands(_ workspace: TaskWorkspace, live: Session?) -> some View {
         if let live {
             Button("回到终端", systemImage: "terminal") { actions.activate(live) }
+        }
+        if let session = workspace.sessionID.flatMap({ state.session($0, in: store) }) {
+            // Back from it goes to this task.
+            Button("查看会话详情", systemImage: "info.circle") { state.detailID = session.id }
         }
         if let command = workspace.resumeCommand {
             Button("复制恢复命令", systemImage: "doc.on.doc") { copy(command) }

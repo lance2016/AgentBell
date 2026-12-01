@@ -9,7 +9,8 @@ extension PanelView {
         let compact = sidebarCollapsed
         let projects = state.projects(store)
         let attentionPicked = state.needsAttentionOnly && !state.showsResults
-        let tasksPicked = state.tasksVisible && state.detailID == nil
+        // A session's detail opened from a task still belongs to the tasks page.
+        let tasksPicked = state.tasksVisible
         let reportPicked = state.detailID == nil ? state.reportPage : nil
         let picked = attentionPicked || tasksPicked || reportPicked != nil || (state.showsResults && state.detailID == nil)
             ? nil : state.detailSession(store)?.project.root ?? state.pickedEntry(store)?.id
@@ -55,9 +56,9 @@ extension PanelView {
                                           newIssue: { state.captureIssue(project: project.id) },
                                           handleReview: { state.captureIssue(project: project.id, review: true) },
                                           reveal: { actions.revealProject(project.id) },
-                                          remove: project.live.isEmpty ? { store.forgetProject(project.id) } : nil) { hovering, pinRoom in
-                                ProjectItem(project: project, picked: isPicked, showCount: !hovering, compact: compact,
-                                            trailingRoom: pinRoom) {
+                                          remove: project.live.isEmpty ? { store.forgetProject(project.id) } : nil) { hovering in
+                                ProjectItem(project: project, picked: isPicked, showCount: true, compact: compact,
+                                            pinned: pinned, hovering: hovering) {
                                     state.pick(project: project.id, store)
                                 }
                             }
@@ -262,8 +263,9 @@ private struct ProjectItem: View {
     var compact = false
     /// On where no surrounding row draws the hover, as under 更早的项目.
     var hovers = false
-    /// Room kept clear at the end of the row for the pin laid over it.
-    var trailingRoom: CGFloat = 0
+    /// The pin after the name: a quiet mark when pinned, the pin button's place on hover.
+    var pinned = false
+    var hovering = false
     let onPick: () -> Void
 
     /// What wants you most: an answer, a failure, a finished round to read, then work
@@ -315,6 +317,7 @@ private struct ProjectItem: View {
                 .foregroundStyle(project.live.isEmpty ? .secondary : .primary)
                 .lineLimit(1)
                 .truncationMode(.middle)
+            PinSlot(pinned: pinned, hovering: hovering)
             Spacer(minLength: 0)
             if let lamp {
                 LampView(kind: lamp)
@@ -324,7 +327,6 @@ private struct ProjectItem: View {
             }
         }
         .padding(.horizontal, 8)
-        .padding(.trailing, trailingRoom)
     }
 }
 
@@ -351,11 +353,45 @@ private struct SidebarCount: View {
     }
 }
 
-/// The pin sits at the end of the row: always there once pinned, on hover otherwise.
-/// Every project action is also in the context menu. The row draws the hover itself so
-/// the fill runs under the pin too. The pin is laid over the row's own button, which keeps
-/// `pinRoom` clear inside its label: the button spans the whole row, so its pressed fill
-/// runs under the pin as well.
+/// A pinned project's mark after its name: not a control, so the count stays in line
+/// with the other rows' counts.
+struct PinMark: View {
+    var body: some View {
+        Image(systemName: "pin.fill")
+            .font(.system(size: 9))
+            .foregroundStyle(.tertiary)
+            .accessibilityLabel("已置顶")
+    }
+}
+
+/// Where the pin sits after a project's name: `PinMark` while pinned, and on hover the
+/// clear room `ProjectPinRow` lays its pin button over, so mark and button share a place.
+struct PinSlot: View {
+    let pinned: Bool
+    let hovering: Bool
+
+    var body: some View {
+        if hovering {
+            Color.clear
+                .frame(width: BellLayout.inlineControlSize, height: BellLayout.inlineControlSize)
+                .anchorPreference(key: PinSlotKey.self, value: .bounds) { $0 }
+        } else if pinned {
+            PinMark()
+        }
+    }
+}
+
+struct PinSlotKey: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = value ?? nextValue()
+    }
+}
+
+/// On hover the pin button appears after the name, over the row's `PinSlot`, where a
+/// pinned row shows its mark; the count keeps the row's end. Every project action is also
+/// in the context menu. The row draws the hover itself so the fill runs under the pin too.
+/// The pin is laid over the row's own button, so its pressed fill runs under the pin as well.
 struct ProjectPinRow<Content: View>: View {
     let name: String
     let pinned: Bool
@@ -373,21 +409,22 @@ struct ProjectPinRow<Content: View>: View {
     let reveal: () -> Void
     /// Takes the project off the list; nil while it has open sessions.
     var remove: (() -> Void)? = nil
-    /// Whether the pointer is in the row, and the room to keep clear at the label's end.
-    @ViewBuilder let content: (_ hovering: Bool, _ pinRoom: CGFloat) -> Content
+    /// Whether the pointer is in the row; the label puts a `PinSlot` after the name.
+    @ViewBuilder let content: (_ hovering: Bool) -> Content
     @ViewState private var hovering = false
 
     private var title: String { pinned ? "取消置顶" : "置顶项目" }
     private var symbol: String { pinned ? "pin.fill" : "pin" }
 
-    /// The pin and the 4 pt it keeps from the row's end; that 4 pt stays clear without it.
-    private static var edge: CGFloat { 4 }
-
     var body: some View {
-        let pinVisible = showsPin && (hovering || pinned)
-        content(hovering, showsPin ? Self.edge + (pinVisible ? BellLayout.inlineControlSize : 0) : 0)
-            .overlay(alignment: .trailing) {
-                if pinVisible { pin.padding(.trailing, Self.edge) }
+        content(hovering)
+            .overlayPreferenceValue(PinSlotKey.self) { slot in
+                GeometryReader { proxy in
+                    if showsPin, hovering, let slot {
+                        let frame = proxy[slot]
+                        pin.position(x: frame.midX, y: frame.midY)
+                    }
+                }
             }
             .background(Color.primary.opacity(hovering ? BellLayout.hoverOpacity : 0),
                         in: RoundedRectangle(cornerRadius: radius, style: .continuous))

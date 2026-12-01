@@ -297,7 +297,7 @@ final class DesktopIconController: NSObject {
         let canWatch = terminalCanReact && !mascot.inMeeting
         // The panel crops the sprite at the edge, but the eye still lives in the full sprite.
         let frame = hosting.frame.offsetBy(dx: panel.frame.minX, dy: panel.frame.minY)
-        let edge = mascot.terminalTucked ? dock?.edge : nil
+        let edge = mascot.tuckedEdge
         let offset = canWatch ? DesktopPlacement.mascotGaze(pointer: pointer, icon: frame, tuckedAt: edge) : .zero
         let watching = canWatch && (offset != .zero || panel.frame.contains(pointer))
         let gaze = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .zero : offset
@@ -343,8 +343,9 @@ final class DesktopIconController: NSObject {
         if frame != panel.frame { panel.setFrame(frame, display: panel.isVisible) }
         let crop = dock?.edge == .left ? frame.width - mascot.size : 0
         hosting.frame = CGRect(origin: CGPoint(x: crop, y: 0), size: iconSize)
+        mascot.dockEdge = dock?.edge
         mascot.terminalPeeking = peeking
-        mascot.terminalTucked = dock != nil && (!expanded || peeking)
+        mascot.tuckedEdge = (!expanded || peeking) ? dock?.edge : nil
         bubbles.reposition()
         // Docking and undocking land here.
         updatePointerMonitoring()
@@ -382,7 +383,6 @@ final class DesktopIconController: NSObject {
                DesktopPlacement.canDock(edge, icon: positionReference, screen: screen.frame,
                                         visible: screen.visibleFrame, neighbors: neighbors(of: screen)) {
                 dock = Dock(edge: edge, display: display)
-                mascot.mirrored = edge == .right
                 layoutDock()
                 return
             }
@@ -423,7 +423,6 @@ final class DesktopIconController: NSObject {
                 dock = Dock(edge: edge, display: display)
             }
         }
-        mascot.mirrored = dock?.edge == .right
         layoutIcon(positionReference)
         panel.saveFrame(usingName: Self.frameName)
         if let dock {
@@ -471,7 +470,6 @@ final class DesktopIconController: NSObject {
             cancelHover()
             self.dock = nil
             expanded = false
-            mascot.mirrored = false
             positionReference = DesktopPlacement.resizedIcon(positionReference, to: iconSize, visible: screen.visibleFrame)
             UserDefaults.standard.removeObject(forKey: Self.dockKey)
             layoutIcon(positionReference)

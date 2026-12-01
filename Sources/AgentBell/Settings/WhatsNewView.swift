@@ -15,18 +15,18 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "cursorarrow.click",
-             title: "点端端，直接去该去的地方",
-             detail: "它在等你或出错时，点一下回到那个会话；做完了回到刚做完的那个；忙着时打开会话窗口。"),
-        Item(symbol: "heart",
-             title: "摸摸头",
-             detail: "鼠标在端端头顶左右滑一下，它会眯眼笑。贴边时它先用眼睛跟着鼠标，再探出一点。"),
-        Item(symbol: "doc.text.magnifyingglass",
-             title: "日志查得到问题了",
-             detail: "保留最近 7 天，分级别、分颜色显示，打开不用等，也能手动清空。审查等失败时写明原因。"),
-        Item(symbol: "chevron.left.forwardslash.chevron.right",
-             title: "VS Code 第一次打开不再像没反应",
-             detail: "打开 VS Code 里的会话时，先把 VS Code 带到前面，它的确认窗口看得见。"),
+        Item(symbol: "checkmark.square",
+             title: "任务确认了才保存",
+             detail: "标题、下一步、说明点开编辑，⌘↩ 保存。点到别处不保存也不丢，回来接着改。"),
+        Item(symbol: "line.3.horizontal.decrease",
+             title: "任务列表能筛选",
+             detail: "按状态和项目筛选，带个数。状态在详情里就能改，问题也能记到已有的任务里。"),
+        Item(symbol: "rectangle.stack",
+             title: "主检出还是 Worktree",
+             detail: "会话行和详情写明会话在哪个检出里，在访达中显示直接打开 Worktree 目录。"),
+        Item(symbol: "sidebar.left",
+             title: "侧栏可以收起",
+             detail: "按 ⌃⌘S，侧栏收成一列图标。待处理页也能只看待确认或出错的会话。"),
     ]
 }
 
