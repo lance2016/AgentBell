@@ -48,17 +48,17 @@ extension PanelView {
                         ForEach(projects) { project in
                             let isPicked = project.id == picked
                             let pinned = store.pinnedProjects.contains(project.id)
-                            ProjectPinRow(name: project.name, pinned: pinned,
-                                          radius: BellLayout.rowRadius + 2, showsPin: !compact,
+                            ProjectPinRow(pinned: pinned,
+                                          radius: BellLayout.rowRadius + 2,
                                           toggle: { store.toggleProjectPin(project.id) },
                                           newSession: { actions.launchInProject(project.id) },
                                           newReview: reviewAction(for: project.id),
                                           newIssue: { state.captureIssue(project: project.id) },
                                           handleReview: { state.captureIssue(project: project.id, review: true) },
                                           reveal: { actions.revealProject(project.id) },
-                                          remove: project.live.isEmpty ? { store.forgetProject(project.id) } : nil) { hovering in
+                                          remove: project.live.isEmpty ? { store.forgetProject(project.id) } : nil) {
                                 ProjectItem(project: project, picked: isPicked, showCount: true, compact: compact,
-                                            pinned: pinned, hovering: hovering) {
+                                            pinned: pinned) {
                                     state.pick(project: project.id, store)
                                 }
                             }
@@ -263,9 +263,8 @@ private struct ProjectItem: View {
     var compact = false
     /// On where no surrounding row draws the hover, as under 更早的项目.
     var hovers = false
-    /// The pin after the name: a quiet mark when pinned, the pin button's place on hover.
+    /// A quiet pin mark after the name when pinned.
     var pinned = false
-    var hovering = false
     let onPick: () -> Void
 
     /// What wants you most: an answer, a failure, a finished round to read, then work
@@ -317,7 +316,7 @@ private struct ProjectItem: View {
                 .foregroundStyle(project.live.isEmpty ? .secondary : .primary)
                 .lineLimit(1)
                 .truncationMode(.middle)
-            PinSlot(pinned: pinned, hovering: hovering)
+            if pinned { PinMark() }
             Spacer(minLength: 0)
             if let lamp {
                 LampView(kind: lamp)
@@ -364,40 +363,11 @@ struct PinMark: View {
     }
 }
 
-/// Where the pin sits after a project's name: `PinMark` while pinned, and on hover the
-/// clear room `ProjectPinRow` lays its pin button over, so mark and button share a place.
-struct PinSlot: View {
-    let pinned: Bool
-    let hovering: Bool
-
-    var body: some View {
-        if hovering {
-            Color.clear
-                .frame(width: BellLayout.inlineControlSize, height: BellLayout.inlineControlSize)
-                .anchorPreference(key: PinSlotKey.self, value: .bounds) { $0 }
-        } else if pinned {
-            PinMark()
-        }
-    }
-}
-
-struct PinSlotKey: PreferenceKey {
-    static var defaultValue: Anchor<CGRect>? { nil }
-    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
-        value = value ?? nextValue()
-    }
-}
-
-/// On hover the pin button appears after the name, over the row's `PinSlot`, where a
-/// pinned row shows its mark; the count keeps the row's end. Every project action is also
-/// in the context menu. The row draws the hover itself so the fill runs under the pin too.
-/// The pin is laid over the row's own button, so its pressed fill runs under the pin as well.
+/// A project row: hover fill across the row and every project action, pinning included,
+/// in the context menu. Pinning has no inline button, so a click on the row only picks it.
 struct ProjectPinRow<Content: View>: View {
-    let name: String
     let pinned: Bool
     var radius = BellLayout.rowRadius
-    /// Off in the folded sidebar, too narrow for it; the context menu still pins.
-    var showsPin = true
     let toggle: () -> Void
     let newSession: () -> Void
     /// Nil where the project is no Git repository.
@@ -409,23 +379,14 @@ struct ProjectPinRow<Content: View>: View {
     let reveal: () -> Void
     /// Takes the project off the list; nil while it has open sessions.
     var remove: (() -> Void)? = nil
-    /// Whether the pointer is in the row; the label puts a `PinSlot` after the name.
-    @ViewBuilder let content: (_ hovering: Bool) -> Content
+    @ViewBuilder let content: () -> Content
     @ViewState private var hovering = false
 
     private var title: String { pinned ? "取消置顶" : "置顶项目" }
     private var symbol: String { pinned ? "pin.fill" : "pin" }
 
     var body: some View {
-        content(hovering)
-            .overlayPreferenceValue(PinSlotKey.self) { slot in
-                GeometryReader { proxy in
-                    if showsPin, hovering, let slot {
-                        let frame = proxy[slot]
-                        pin.position(x: frame.midX, y: frame.midY)
-                    }
-                }
-            }
+        content()
             .background(Color.primary.opacity(hovering ? BellLayout.hoverOpacity : 0),
                         in: RoundedRectangle(cornerRadius: radius, style: .continuous))
             .contentShape(Rectangle())
@@ -442,19 +403,6 @@ struct ProjectPinRow<Content: View>: View {
             .accessibilityActions {
                 if let remove { Button("从列表中移除", action: remove) }
             }
-    }
-
-    private var pin: some View {
-        Button(action: toggle) {
-            Image(systemName: symbol)
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .frame(width: BellLayout.inlineControlSize, height: BellLayout.inlineControlSize)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
-        .accessibilityLabel("\(title)：\(name)")
-        .help(title)
     }
 
     @ViewBuilder private var menu: some View {

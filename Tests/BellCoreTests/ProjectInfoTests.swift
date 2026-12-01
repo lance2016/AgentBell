@@ -52,6 +52,14 @@ struct ProjectInfoTests {
         #expect(info.branch == "fix")
         #expect(info.worktree == box.path("wt"))
         #expect(info.review == nil)
+        #expect(info.worktreeBranchLabel == "fix")
+        #expect(ProjectInfo.lookup(cwd: box.path("main")).worktreeBranchLabel == nil)
+
+        try box.write("main/.git/HEAD", "ref: refs/heads/other\n")
+        let main = ProjectInfo.lookup(cwd: box.path("main"))
+        #expect(main.branch == "other")
+        #expect(main.worktreeBranchLabel == nil)
+        #expect(ProjectInfo.lookup(cwd: box.path("wt")).worktreeBranchLabel == "fix")
     }
 
     /// AgentBell's review checkouts: `<reviews>/<review>/<repository>`, with what it
@@ -65,6 +73,7 @@ struct ProjectInfoTests {
         let info = ProjectInfo.lookup(cwd: box.path("Reviews/R1/main"), reviews: box.path("Reviews"))
         #expect(info.root == box.path("main"))
         #expect(info.review == ReviewCheckout(sourceBranch: "feat/x", targetBranch: "main"))
+        #expect(info.worktreeBranchLabel == "feat/x → main")
     }
 
     /// Checkouts from before `review.json` are still reviews; they just cannot say of what.
@@ -75,6 +84,7 @@ struct ProjectInfoTests {
         try box.write("Reviews/R1/main/.git", "gitdir: \(box.path("main/.git/worktrees/main"))\n")
         let info = ProjectInfo.lookup(cwd: box.path("Reviews/R1/main"), reviews: box.path("Reviews"))
         #expect(info.review == ReviewCheckout())
+        #expect(info.worktreeBranchLabel == nil)
     }
 
     /// Claude Code puts its own worktrees inside the repository, under `.claude/worktrees`.

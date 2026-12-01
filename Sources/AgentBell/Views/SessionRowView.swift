@@ -1,9 +1,8 @@
 import BellCore
 import SwiftUI
 
-/// One session. A click does the one thing you came for: back to its terminal, or, once
-/// the session has ended, copy `claude --resume`. Everything else (the detail, renaming,
-/// closing) is in the trailing ··· menu, the same as the context menu.
+/// The card and its trailing action return to the session, or resume it after it ends.
+/// Details, renaming and other commands are in the trailing and context menus.
 struct SessionRowView: View {
     let session: Session
     let now: Date
@@ -41,7 +40,9 @@ struct SessionRowView: View {
 
     private var kind: LampKind { LampKind(session) }
 
-    private var primaryTitle: String { session.isEnded ? "在终端恢复" : (host ?? .terminal).backTitle }
+    private var primaryTitle: String { session.isEnded ? "在终端恢复" : host?.backTitle ?? "回到会话" }
+
+    private var primarySymbol: String { session.isEnded ? "arrow.uturn.forward" : host?.symbol ?? "arrow.up.forward.app" }
 
     /// The unfinished task this session was added to, if any: the row's one real tag.
     private var task: DevTask? {
@@ -50,18 +51,12 @@ struct SessionRowView: View {
 
     private var review: ReviewCheckout? { session.project.review }
 
-    /// A review's checkout is a detached commit: what it compares says more.
-    private var branch: String? { review == nil ? session.project.branch : review?.range }
+    private var branch: String? { session.project.worktreeBranchLabel }
 
     /// The name of the linked checkout, including checkouts used for code review.
     private var worktreeName: String? {
         guard let worktree = session.project.worktree else { return nil }
         return (worktree as NSString).lastPathComponent
-    }
-
-    private var checkoutTitle: String? {
-        if worktreeName != nil { return "Worktree" }
-        return session.project.branch == nil ? nil : "主检出"
     }
 
     private var revealTitle: String {
@@ -70,15 +65,12 @@ struct SessionRowView: View {
 
     private var weekly: WeeklyCheckout? { session.project.weekly }
 
-    /// A code review, a weekly report, or a session in an unfinished task, named beside the
-    /// title so it stands apart from plain sessions.
+    /// The associated task or workflow, alongside the other session metadata.
     private var kindTag: (text: String, symbol: String)? {
         if review != nil { return ("代码审查", "text.magnifyingglass") }
         if weekly != nil { return ("周报", "calendar") }
         if let task {
-            // Short enough to leave the title room; the detail names the task in full.
-            let name = task.title.count > 16 ? task.title.prefix(16) + "…" : task.title
-            return ("任务 · \(name)", "checklist")
+            return ("任务 · \(task.title)", "checklist")
         }
         return nil
     }
@@ -94,7 +86,7 @@ struct SessionRowView: View {
         let parts: [String?] = [
             statusPending ? "会话状态待确认" : nil,
             kindDescription,
-            worktreeName.map { "Worktree \($0)" } ?? checkoutTitle,
+            worktreeName.map { "Worktree \($0)" },
             task.map { "任务 \($0.title)" }
         ]
         return parts.compactMap { $0 }.joined(separator: "，")
@@ -120,11 +112,6 @@ struct SessionRowView: View {
                                 .font(session.isEnded ? .rowTitle : .sessionTitle)
                                 .foregroundStyle(session.isEnded ? .secondary : .primary)
                                 .lineLimit(1)
-                            if let kindTag {
-                                // What kind of session, not how it stands: a plain one has none.
-                                KindTag(text: kindTag.text, symbol: kindTag.symbol)
-                                    .layoutPriority(1)
-                            }
                             Spacer(minLength: 4)
                             statusAndTime
                                 .font(.rowTime)
@@ -148,11 +135,21 @@ struct SessionRowView: View {
                     if let onClose { Button("关闭会话", action: onClose) }
                 }
 
-                // Level with the title, however many lines stand under it.
-                moreMenu
-                    .padding(.leading, 4)
-                    .padding(.trailing, 6 + innerInset)
-                    .padding(.top, (compact ? 4 : 6) + innerInset)
+                HStack(spacing: 2) {
+                    Button(action: onActivate) {
+                        Image(systemName: primarySymbol)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: BellLayout.inlineControlSize, height: BellLayout.inlineControlSize)
+                    }
+                    .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius, filled: true))
+                    .accessibilityLabel(Text(primaryTitle))
+                    .help(primaryTitle)
+                    moreMenu
+                }
+                .padding(.leading, 6)
+                .padding(.trailing, 6 + innerInset)
+                .padding(.top, (compact ? 4 : 6) + innerInset)
             }
         }
         .background(selected ? BellLayout.selectionFill : hovered ? BellLayout.controlFill : .clear, in: shape)
@@ -174,7 +171,7 @@ struct SessionRowView: View {
         }
         Button("生成小结", systemImage: "doc.text") { taskActions.summarize(session) }
         Divider()
-        Button(primaryTitle, systemImage: session.isEnded ? "arrow.uturn.forward" : "terminal", action: onActivate)
+        Button(primaryTitle, systemImage: primarySymbol, action: onActivate)
             .keyboardShortcut(.return, modifiers: [])
         Button("复制恢复命令", systemImage: "doc.on.doc", action: onCopy)
             .keyboardShortcut("c", modifiers: .command)
@@ -278,24 +275,24 @@ struct SessionRowView: View {
         return answersQuestion ? .primary : .secondary
     }
 
-    /// Project, branch and worktree, each only when there is one; no line at all otherwise.
+    /// Task, project and checkout context each appear only when there is something to show.
     /// Closed rows retain their checkout when it identifies a linked worktree.
     @ViewBuilder private var meta: some View {
         let project = showProject ? session.project.name : nil
-        // Branch search can also reveal the main checkout metadata on a closed row.
+        // A branch match can reveal the review range in a compact row.
         let showsMeta = !compact || worktreeName != nil || SearchHighlight.contains(branch, highlight)
-        if showsMeta, host != nil || project != nil || branch != nil || worktreeName != nil {
+        let worktree = session.project.worktree
+        let tag = kindTag
+        if showsMeta, tag != nil || project != nil || branch != nil || worktree != nil {
             HStack(spacing: 12) {
-                if let host {
-                    // Terminal, VS Code or another app: where a click goes back to.
-                    MetaChip(text: host.title, symbol: host.symbol)
+                if let tag {
+                    KindTag(text: tag.text, symbol: tag.symbol)
                 }
                 if let project {
                     MetaChip(text: project, symbol: "folder", highlight: highlight)
                 }
-                if let checkoutTitle {
-                    MetaChip(text: checkoutTitle, symbol: worktreeName == nil ? "folder" : "rectangle.stack",
-                             helpText: session.project.worktree ?? session.project.root)
+                if let worktree {
+                    MetaChip(text: "Worktree", symbol: "rectangle.stack", helpText: worktree)
                         .padding(.horizontal, 5)
                         .background(.secondary.opacity(0.09), in: RoundedRectangle(cornerRadius: 4))
                         .fixedSize()
@@ -337,8 +334,7 @@ private struct MetaChip: View {
     }
 }
 
-/// The kind of a session that is not a plain one, beside its title: the one tag in the
-/// row, in the accent, so code reviews, weekly reports and task work stand apart.
+/// A single tag for associated work, using the accent to distinguish it from Git metadata.
 private struct KindTag: View {
     let text: String
     let symbol: String
@@ -355,7 +351,7 @@ private struct KindTag: View {
         .padding(.horizontal, 6)
         .frame(height: 18)
         .background(Color.bellAccent.opacity(0.1), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-        .fixedSize()
+        .fixedSize(horizontal: false, vertical: true)
         .help(text)
         .accessibilityHidden(true)
     }

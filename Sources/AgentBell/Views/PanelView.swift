@@ -539,10 +539,11 @@ struct PanelView: View {
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            TextField("搜索会话、项目或分支", text: Bindable(state).query)
+            TextField("搜索会话或项目", text: Bindable(state).query)
                 .textFieldStyle(.plain)
                 .focused($searchFocused)
-                .accessibilityLabel("搜索所有项目的会话、项目名或分支")
+                .help("也可搜索 Worktree 分支或代码审查范围")
+                .accessibilityLabel("搜索会话、项目名、Worktree 分支或代码审查范围")
                 .onChange(of: state.query) { _, query in
                     if showsSidebar && !query.isEmpty { state.showSearch() }
                     if state.searchVisible { state.selectedID = nil }
@@ -685,14 +686,14 @@ struct PanelView: View {
                 let expanded = state.isExpanded(group.id)
                 VStack(spacing: 0) {
                     let pinned = store.pinnedProjects.contains(group.id)
-                    ProjectPinRow(name: group.name, pinned: pinned,
+                    ProjectPinRow(pinned: pinned,
                                   toggle: { store.toggleProjectPin(group.id) },
                                   newSession: { actions.launchInProject(group.id) },
                                   newReview: reviewAction(for: group.id),
                                   newIssue: { state.captureIssue(project: group.id) },
                                   handleReview: { state.captureIssue(project: group.id, review: true) },
-                                  reveal: { actions.revealProject(group.id) }) { hovering in
-                        let heading = projectHeading(group.name, pinned: pinned, hovering: hovering,
+                                  reveal: { actions.revealProject(group.id) }) {
+                        let heading = projectHeading(group.name, pinned: pinned,
                                                      count: group.sessions.count,
                                                      expanded: state.searchVisible ? nil : expanded)
                         if state.searchVisible {
@@ -766,12 +767,12 @@ struct PanelView: View {
         .frame(maxWidth: .infinity, minHeight: 128)
     }
 
-    private func projectHeading(_ name: String, pinned: Bool, hovering: Bool, count: Int?, expanded: Bool?) -> some View {
+    private func projectHeading(_ name: String, pinned: Bool, count: Int?, expanded: Bool?) -> some View {
         HStack(spacing: 8) {
             SidebarIcon(symbol: "folder")
             Text(SearchHighlight.text(name, term: state.highlightTerm))
                 .font(.groupName).lineLimit(1).truncationMode(.middle)
-            PinSlot(pinned: pinned, hovering: hovering)
+            if pinned { PinMark() }
             Spacer(minLength: 4)
             if let count { CountBadge(count: count).accessibilityLabel("\(count) 个会话") }
             disclosure(expanded)

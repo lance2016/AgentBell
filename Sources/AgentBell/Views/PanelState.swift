@@ -79,7 +79,7 @@ final class PanelState {
     func matches(_ session: Session) -> Bool {
         let term = searchTerm
         guard !term.isEmpty else { return true }
-        return [session.title, session.project.name, session.project.branch].contains {
+        return [session.title, session.project.name, session.project.worktreeBranchLabel].contains {
             $0?.localizedStandardContains(term) == true
         }
     }

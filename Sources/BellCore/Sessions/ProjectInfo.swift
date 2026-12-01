@@ -26,6 +26,13 @@ public struct ProjectInfo: Sendable, Equatable, Codable {
 
     public var name: String { (root as NSString).lastPathComponent }
 
+    /// The independent checkout shown in a session row and searchable from the panel.
+    /// The branch shared by sessions in the main checkout belongs in the project header.
+    public var worktreeBranchLabel: String? {
+        if let review { return review.range }
+        return worktree == nil ? nil : branch
+    }
+
     /// Reads `.git` directly instead of running `git`: a couple of small file reads per
     /// poll, no child process.
     ///

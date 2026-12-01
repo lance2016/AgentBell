@@ -673,11 +673,11 @@ struct SessionDetailView: View {
         }
         switch git {
         case .loading:
-            infoRow("分支") { Text(session.project.branch ?? "正在读取…") }
+            infoRow("当前分支") { Text(session.project.branch ?? "正在读取…") }
         case .unavailable:
-            infoRow("分支") { Text(session.project.branch ?? "无法读取").foregroundStyle(.secondary) }
+            infoRow("当前分支") { Text(session.project.branch ?? "无法读取").foregroundStyle(.secondary) }
         case .loaded(let snapshot):
-            infoRow("分支") {
+            infoRow("当前分支") {
                 if let sync = Self.syncLabel(snapshot) {
                     Text(sync).foregroundStyle(.secondary).monospacedDigit()
                 }
