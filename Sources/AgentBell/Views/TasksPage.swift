@@ -36,6 +36,8 @@ struct TasksPage: View {
 
     private static let twoColumnWidth: CGFloat = 560
     private static let listWidth: CGFloat = 230
+    /// Past this, lines get too long to read and controls drift far from their labels.
+    private static let detailMaxWidth: CGFloat = 760
 
     private var tasks: TaskStore { store.tasks }
 
@@ -87,11 +89,21 @@ struct TasksPage: View {
             searchField
             if state.addingTask { addField }
             ScrollView {
-                LazyVStack(spacing: 2) {
-                    ForEach(shown) { task in
-                        TaskRow(task: task, query: state.taskQuery, picked: task.id == picked) {
-                            state.issueCapture = nil
-                            state.taskID = task.id
+                TimelineView(.everyMinute) { context in
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        // `shown` is already in status order, so each status is one run.
+                        ForEach(DevTask.Status.listOrder, id: \.self) { status in
+                            let group = shown.filter { $0.status == status }
+                            if !group.isEmpty {
+                                sectionHeader(status, count: group.count)
+                                ForEach(group) { task in
+                                    TaskRow(task: task, query: state.taskQuery, picked: task.id == picked,
+                                            now: context.date) {
+                                        state.issueCapture = nil
+                                        state.taskID = task.id
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -100,6 +112,21 @@ struct TasksPage: View {
         }
         .padding(.horizontal, 10)
         .padding(.top, 12)
+    }
+
+    /// Where it stands, said once above its tasks, so the rows need not repeat it.
+    private func sectionHeader(_ status: DevTask.Status, count: Int) -> some View {
+        HStack(spacing: 6) {
+            Text(status.title)
+            Text("\(count)").monospacedDigit()
+        }
+        .font(.system(size: 11, weight: .semibold))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 10)
+        .padding(.top, 12)
+        .padding(.bottom, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 
     private var searchField: some View {
@@ -201,10 +228,12 @@ struct TasksPage: View {
                     .modifier(SessionGroupSurface())
                 }
             }
+            .frame(maxWidth: Self.detailMaxWidth, alignment: .leading)
             // The margins of the session detail, so the two detail pages line up.
             .padding(.horizontal, BellLayout.inset + 4)
             .padding(.top, 12)
             .padding(.bottom, BellLayout.inset + 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -282,9 +311,11 @@ struct TasksPage: View {
                         state.taskID = nil
                     }
                 }
+                .frame(maxWidth: Self.detailMaxWidth, alignment: .leading)
                 .padding(.horizontal, BellLayout.inset + 4)
                 .padding(.top, 12)
                 .padding(.bottom, BellLayout.inset + 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .id(task.id)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -315,6 +346,7 @@ private struct TaskRow: View {
     let task: DevTask
     let query: String
     let picked: Bool
+    let now: Date
     let onPick: () -> Void
 
     private var matchedIssue: TaskIssue? {
@@ -323,25 +355,26 @@ private struct TaskRow: View {
         return issue
     }
 
-    /// Where it stands, or the issue a search found it by.
+    /// The projects it is in and what is left to deal with, or the issue a search found
+    /// it by. The status is the section's.
     private var caption: String {
         if let issue = matchedIssue {
             return "问题：\(issue.title)"
         }
-        let count = task.workspaces.count
-        var parts = [count == 0 ? "未关联工作区" : "\(count) 个工作区"]
+        var projects: [String] = []
+        for name in task.workspaces.map(\.projectName) where !projects.contains(name) { projects.append(name) }
+        var parts = [projects.isEmpty ? "未关联工作区" : projects.joined(separator: "、")]
         let open = task.openIssues.count
         if open > 0 { parts.append("\(open) 条待处理") }
-        if task.status != .inProgress { parts.insert(task.status.title, at: 0) }
         return parts.joined(separator: " · ")
     }
 
     /// The coming milestone first, red once it has passed.
     private var captionLine: Text {
         let rest = Text(caption).foregroundStyle(.secondary)
-        guard matchedIssue == nil, let milestone = task.headlineMilestone(now: Date()) else { return rest }
-        let overdue = milestone.daysLeft(from: Date()) < 0
-        let lead = Text("\(milestone.name) · \(milestone.countdown(from: Date()))")
+        guard matchedIssue == nil, let milestone = task.headlineMilestone(now: now) else { return rest }
+        let overdue = milestone.daysLeft(from: now) < 0
+        let lead = Text("\(milestone.name) · \(milestone.countdown(from: now))")
             .foregroundStyle(overdue ? Color.bellRed : .secondary)
         return lead + Text(" · ").foregroundStyle(.secondary) + rest
     }
@@ -349,11 +382,19 @@ private struct TaskRow: View {
     var body: some View {
         Button(action: onPick) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(task.title.isEmpty ? "未命名任务" : task.title)
-                    .font(.rowTitle)
-                    .foregroundStyle(task.status == .done ? .secondary : .primary)
-                    .strikethrough(task.status == .done)
-                    .lineLimit(1)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(task.title.isEmpty ? "未命名任务" : task.title)
+                        .font(.rowTitle)
+                        .foregroundStyle(task.status == .done ? .secondary : .primary)
+                        .strikethrough(task.status == .done)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    Text(now.relativeLabel(since: task.updatedAt))
+                        .font(.rowTime)
+                        .foregroundStyle(.tertiary)
+                        .fixedSize()
+                        .help("最近一次修改")
+                }
                 captionLine
                     .font(.rowDetail)
                     .lineLimit(1)
@@ -372,6 +413,9 @@ private struct TaskRow: View {
 }
 
 extension DevTask.Status {
+    /// The order of the list's sections, as `DevTask.listOrder` sorts them.
+    static let listOrder: [DevTask.Status] = [.inProgress, .todo, .done]
+
     var title: String {
         switch self {
         case .todo: "待做"

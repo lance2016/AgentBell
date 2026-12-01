@@ -3,7 +3,7 @@ import BellCore
 import SwiftUI
 
 /// One task, to pick it back up: the next step first, then each workspace with the way
-/// back to it. Every field edits in place and saves as you type.
+/// back to it, then the rest. Every field edits in place and saves as you type.
 struct TaskDetailView: View {
     let task: DevTask
     let store: SessionStore
@@ -17,6 +17,8 @@ struct TaskDetailView: View {
     @FocusState private var titleFocused: Bool
     @FocusState private var nextStepFocused: Bool
     @FocusState private var noteFocused: Bool
+    /// The note's field is shown while empty only after 添加说明, until it loses focus.
+    @ViewState private var showsNote = false
     @ViewState private var confirmingDelete = false
     @ViewState private var removingWorkspace: TaskWorkspace?
 
@@ -26,11 +28,11 @@ struct TaskDetailView: View {
         VStack(alignment: .leading, spacing: 12) {
             heading
             nextStep
+            workspaces
             note
             TaskSummaryView(task: task, store: store, actions: actions)
             TaskIssuesView(task: task, store: store, state: state, actions: actions)
             TaskReviewsView(task: task, tasks: tasks, actions: actions, state: state)
-            workspaces
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .confirmationDialog("删除「\(task.title.isEmpty ? "未命名任务" : task.title)」？", isPresented: $confirmingDelete) {
@@ -99,6 +101,13 @@ struct TaskDetailView: View {
             HStack(spacing: 8) {
                 statusMenu
                 AddMilestoneMenu(task: task, tasks: tasks)
+                Spacer(minLength: 8)
+                TimelineView(.everyMinute) { context in
+                    Text("\(context.date.relativeLabel(since: task.updatedAt))更新")
+                        .font(.rowDetail)
+                        .foregroundStyle(.secondary)
+                }
+                .help(task.updatedAt.formatted(.dateTime.month().day().hour().minute()))
             }
             TaskMilestonesView(task: task, tasks: tasks)
         }
@@ -143,7 +152,7 @@ struct TaskDetailView: View {
             Text("下一步").font(.groupName).accessibilityAddTraits(.isHeader)
             TextField("回来后第一件要做的事", text: binding(\.nextStep), axis: .vertical)
                 .textFieldStyle(.plain)
-                .font(.system(size: 13))
+                .font(.system(size: 15))
                 .lineLimit(1...8)
                 .focused($nextStepFocused)
                 .modifier(EditableFieldSurface(focused: nextStepFocused))
@@ -155,16 +164,37 @@ struct TaskDetailView: View {
         }
     }
 
-    private var note: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("说明").font(.groupName).accessibilityAddTraits(.isHeader)
-            TextField("背景、链接、注意事项", text: binding(\.note), axis: .vertical)
-                .textFieldStyle(.plain)
-                .font(.system(size: 13))
-                .lineLimit(1...12)
-                .focused($noteFocused)
-                .modifier(EditableFieldSurface(focused: noteFocused))
-                .accessibilityLabel("说明")
+    /// Folded to one button while empty, so an empty task is not a page of blank fields.
+    @ViewBuilder private var note: some View {
+        if task.note.isEmpty && !showsNote && !noteFocused {
+            Button {
+                showsNote = true
+                // After the field is on screen, or the focus is lost.
+                Task { @MainActor in noteFocused = true }
+            } label: {
+                Label("添加说明", systemImage: "plus")
+                    .font(.rowDetail)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .frame(height: BellLayout.inlineControlSize)
+            }
+            .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
+            .padding(.leading, -6)
+            .help("背景、链接、注意事项")
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("说明").font(.groupName).accessibilityAddTraits(.isHeader)
+                TextField("背景、链接、注意事项", text: binding(\.note), axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                    .lineLimit(1...12)
+                    .focused($noteFocused)
+                    .modifier(EditableFieldSurface(focused: noteFocused))
+                    .accessibilityLabel("说明")
+            }
+            .onChange(of: noteFocused) { _, focused in
+                if !focused { showsNote = false }
+            }
         }
     }
 
@@ -299,13 +329,22 @@ struct TaskDetailView: View {
         }
     }
 
+    /// The lamp and word the session list uses, and how long it has run.
     private func sessionStatus(_ live: Session?, hasSession: Bool) -> some View {
-        HStack(spacing: 6) {
-            LampView(kind: live.map(LampKind.init) ?? .faint)
-            Text(live != nil ? "会话仍在运行" : hasSession ? "会话已关闭" : "还没有会话")
-                .font(.rowDetail)
-                .foregroundStyle(.secondary)
+        TimelineView(.everyMinute) { context in
+            HStack(spacing: 6) {
+                LampView(kind: live.map(LampKind.init) ?? .faint)
+                Text(live.map { runningText($0, now: context.date) } ?? (hasSession ? "会话已关闭" : "还没有会话"))
+                    .font(.rowDetail.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
         }
+    }
+
+    /// "空闲 · 已运行 32 分", or "在工作 · 刚开始" in its first minute.
+    private func runningText(_ session: Session, now: Date) -> String {
+        let elapsed = Copy.elapsed(now.timeIntervalSince(session.startedAt))
+        return "\(Copy.statusWord(session)) · " + (elapsed == "刚刚" ? "刚开始" : "已运行 \(elapsed)")
     }
 
     @ViewBuilder private func workspaceButton(_ workspace: TaskWorkspace, live: Session?) -> some View {

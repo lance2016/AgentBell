@@ -27,6 +27,8 @@ public struct DevTask: Sendable, Equatable, Identifiable {
     /// The session that wrote the summary.
     public var summaryRun: SummaryRun?
     public let createdAt: Date
+    /// The last change made in the app; the creation time until then.
+    public var updatedAt: Date
 
     public init(
         id: UUID = UUID(),
@@ -40,7 +42,8 @@ public struct DevTask: Sendable, Equatable, Identifiable {
         reviews: [TaskReview] = [],
         summary: String = "",
         summaryRun: SummaryRun? = nil,
-        createdAt: Date
+        createdAt: Date,
+        updatedAt: Date? = nil
     ) {
         self.id = id
         self.title = title
@@ -54,6 +57,7 @@ public struct DevTask: Sendable, Equatable, Identifiable {
         self.summary = summary
         self.summaryRun = summaryRun
         self.createdAt = createdAt
+        self.updatedAt = updatedAt ?? createdAt
     }
 
     // MARK: - Issues

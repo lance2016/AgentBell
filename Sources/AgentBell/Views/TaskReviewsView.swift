@@ -26,14 +26,6 @@ struct TaskReviewsView: View {
                 }, onCancel: { state.addingReviewTo = nil })
                 .padding(12)
             }
-            if task.reviews.isEmpty && !adding {
-                CardDivider()
-                Text("还没有评审报告。审查窗口里的报告可以「挂到任务」，别人发来的意见可以直接贴进来。")
-                    .font(.rowDetail)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(12)
-            }
             // Newest round first: it is the one being worked on.
             ForEach(task.reviews.reversed()) { review in
                 CardDivider(leading: review.number == task.reviews.last?.number && !adding ? 0 : 12)
@@ -52,7 +44,7 @@ struct TaskReviewsView: View {
                 .frame(height: BellLayout.inlineControlSize)
         }
         .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
-        .help("贴进或读入一份评审报告，之后开会话逐条处理")
+        .help("贴进或读入一份评审报告，之后开会话逐条处理。审查窗口里的报告也可以「挂到任务」")
     }
 
     private var heading: some View {
@@ -61,6 +53,8 @@ struct TaskReviewsView: View {
             let open = task.reviews.count { !$0.isHandled }
             if open > 0 {
                 Text("\(open) 份待处理").font(.rowDetail.monospacedDigit()).foregroundStyle(.secondary)
+            } else if task.reviews.isEmpty && !adding {
+                Text("还没有").font(.rowDetail).foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
             if !adding {

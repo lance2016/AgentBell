@@ -105,7 +105,8 @@ public struct TaskArchive: Sendable {
             reviews: reviews,
             summary: summaryFile.trimmingCharacters(in: .whitespacesAndNewlines),
             summaryRun: fields.summary,
-            createdAt: fields.createdAt
+            createdAt: fields.createdAt,
+            updatedAt: fields.updatedAt ?? ([fields.createdAt] + fields.sessions.map(\.linkedAt)).max()
         )
         return StoredTask(task: task, folder: folder, document: document, record: record, issueFiles: issueFiles,
                           summaryFile: summaryFile, reviewFiles: reviewFiles)
@@ -129,8 +130,8 @@ public struct TaskArchive: Sendable {
         }
 
         let document = TaskDocument.render(task)
-        let fields = TaskRecord(id: task.id, status: task.status, createdAt: task.createdAt, sessions: task.sessions,
-                                summary: task.summaryRun)
+        let fields = TaskRecord(id: task.id, status: task.status, createdAt: task.createdAt, updatedAt: task.updatedAt,
+                                sessions: task.sessions, summary: task.summaryRun)
         let record = try Self.encoder.encode(fields)
         try Data(document.utf8).write(to: folder.appendingPathComponent(Self.documentName), options: .atomic)
         try record.write(to: folder.appendingPathComponent(Self.recordName), options: .atomic)
@@ -303,13 +304,17 @@ private struct TaskRecord: Codable {
     let id: UUID
     let status: DevTask.Status
     let createdAt: Date
+    /// Missing from records saved before it was kept.
+    let updatedAt: Date?
     let sessions: [TaskWorkspace]
     let summary: SummaryRun?
 
-    init(id: UUID, status: DevTask.Status, createdAt: Date, sessions: [TaskWorkspace], summary: SummaryRun?) {
+    init(id: UUID, status: DevTask.Status, createdAt: Date, updatedAt: Date, sessions: [TaskWorkspace],
+         summary: SummaryRun?) {
         self.id = id
         self.status = status
         self.createdAt = createdAt
+        self.updatedAt = updatedAt
         self.sessions = sessions
         self.summary = summary
     }
@@ -321,6 +326,7 @@ private struct TaskRecord: Codable {
         id = try container.decode(UUID.self, forKey: .id)
         status = try container.decode(DevTask.Status.self, forKey: .status)
         createdAt = try container.decode(Date.self, forKey: .createdAt)
+        updatedAt = try? container.decodeIfPresent(Date.self, forKey: .updatedAt)
         sessions = try container.decode([TaskWorkspace].self, forKey: .sessions)
         summary = try? container.decodeIfPresent(SummaryRun.self, forKey: .summary)
     }

@@ -89,8 +89,9 @@ final class TaskStore {
 
     func update(_ id: UUID, _ change: (DevTask) -> DevTask) {
         guard let index = tasks.firstIndex(where: { $0.id == id }) else { return }
-        let next = change(tasks[index])
+        var next = change(tasks[index])
         guard next != tasks[index] else { return }
+        next.updatedAt = Date()
         tasks[index] = next
         markUnsaved(id)
     }

@@ -94,7 +94,7 @@ struct AddMilestoneMenu: View {
             Divider()
             Button("其他…") { add("") }
         } label: {
-            Label("时间节点", systemImage: "flag")
+            Label("添加时间节点", systemImage: "flag")
         }
         .menuStyle(.button)
         .buttonStyle(.bordered)

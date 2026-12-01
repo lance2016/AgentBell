@@ -19,12 +19,16 @@ struct TaskSummaryView: View {
 
     private var summaries: TaskSummaries { store.summaries }
     private var stage: TaskSummaries.Stage? { summaries.stages[task.id] }
+    /// With nothing written or under way, the card is its heading alone.
+    private var hasContent: Bool { stage != nil || !task.summary.isEmpty || focused }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             heading
-            CardDivider()
-            content
+            if hasContent {
+                CardDivider()
+                content
+            }
             if let problems = summaries.problems[task.id], !problems.isEmpty {
                 CardDivider()
                 problemsList(problems)
@@ -55,6 +59,8 @@ struct TaskSummaryView: View {
                 Text(run.at.formatted(.dateTime.month().day().hour().minute()) + " 生成")
                     .font(.rowDetail)
                     .foregroundStyle(.secondary)
+            } else if !hasContent {
+                Text("还没有").font(.rowDetail).foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
             if stage?.running == true {
@@ -62,7 +68,7 @@ struct TaskSummaryView: View {
                     .help("停止生成，不保存")
             } else if task.summary.isEmpty {
                 inlineButton("生成小结", symbol: "doc.text") { summaries.start(task.id) }
-                    .help("读这个任务所有会话的提问和回答，写出改了什么、为什么、哪些没做")
+                    .help("读这个任务所有会话的提问和回答，写出改了什么、为什么、哪些没做，可以复制成 MR 描述。踩过的坑会单独列出来，确认后记成问题")
             } else {
                 copyButton
                     .help("把小结复制到剪贴板，贴进 MR 描述")
@@ -140,22 +146,14 @@ struct TaskSummaryView: View {
             }
             .padding(12)
         case nil:
-            // Emptied while typing, the field stays until it loses focus.
-            if task.summary.isEmpty && !focused {
-                Text("从这个任务所有会话的提问和回答，写出改了什么、为什么这么做、哪些故意没做，可以复制成 MR 描述。开发中踩过的坑会单独列出来，确认后记成问题。")
-                    .font(.rowDetail)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(12)
-            } else {
-                TextField("小结", text: Binding(get: { task.summary }, set: { setSummary($0) }), axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13))
-                    .lineLimit(1...40)
-                    .focused($focused)
-                    .padding(12)
-                    .accessibilityLabel("小结")
-            }
+            // Emptied while typing, the field stays until it loses focus (`hasContent`).
+            TextField("小结", text: Binding(get: { task.summary }, set: { setSummary($0) }), axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .lineLimit(1...40)
+                .focused($focused)
+                .padding(12)
+                .accessibilityLabel("小结")
         }
     }
 

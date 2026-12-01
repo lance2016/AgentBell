@@ -31,14 +31,6 @@ struct TaskIssuesView: View {
                 }, onCancel: { state.addingIssueTo = nil })
                 .padding(12)
             }
-            if task.issues.isEmpty && !adding {
-                CardDivider()
-                Text("还没有问题。测试提的 bug、评审意见、补充要求、待跟进的事，都可以记在这里。")
-                    .font(.rowDetail)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(12)
-            }
             ForEach(open) { issue in
                 CardDivider(leading: open.first?.id == issue.id ? 0 : 12)
                 if let picked {
@@ -71,6 +63,8 @@ struct TaskIssuesView: View {
             Text("问题").font(.groupName)
             if openCount > 0 {
                 Text("\(openCount) 条待处理").font(.rowDetail.monospacedDigit()).foregroundStyle(.secondary)
+            } else if task.issues.isEmpty && !adding {
+                Text("还没有").font(.rowDetail).foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
             if openCount > 1 && picked == nil && !adding {
@@ -91,7 +85,7 @@ struct TaskIssuesView: View {
                         .frame(height: BellLayout.inlineControlSize)
                 }
                 .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
-                .help("贴一段文字或拖进截图，记成一条问题")
+                .help("测试提的 bug、评审意见、补充要求、待跟进的事：贴一段文字或拖进截图，记成一条问题")
             }
         }
         .padding(.leading, 12)
