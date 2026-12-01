@@ -11,6 +11,8 @@ public struct TerminalPointerGesture {
 
     private var stroke: Stroke?
 
+    public var strokeDirection: CGFloat { stroke?.direction ?? 0 }
+
     public init() {}
 
     public mutating func leave() {

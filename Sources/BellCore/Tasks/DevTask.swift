@@ -5,6 +5,14 @@ import Foundation
 public struct DevTask: Sendable, Equatable, Identifiable {
     public enum Status: String, Sendable, Codable, CaseIterable {
         case todo, inProgress, done
+
+        public var title: String {
+            switch self {
+            case .todo: "待开始"
+            case .inProgress: "进行中"
+            case .done: "已完成"
+            }
+        }
     }
 
     public let id: UUID
@@ -29,6 +37,8 @@ public struct DevTask: Sendable, Equatable, Identifiable {
     public let createdAt: Date
     /// The last change made in the app; the creation time until then.
     public var updatedAt: Date
+    /// What that change was, such as 修改了说明 (`changeSummary`). Nil until one is made.
+    public var lastChange: String?
 
     public init(
         id: UUID = UUID(),
@@ -43,7 +53,8 @@ public struct DevTask: Sendable, Equatable, Identifiable {
         summary: String = "",
         summaryRun: SummaryRun? = nil,
         createdAt: Date,
-        updatedAt: Date? = nil
+        updatedAt: Date? = nil,
+        lastChange: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -58,6 +69,24 @@ public struct DevTask: Sendable, Equatable, Identifiable {
         self.summaryRun = summaryRun
         self.createdAt = createdAt
         self.updatedAt = updatedAt ?? createdAt
+        self.lastChange = lastChange
+    }
+
+    /// What an edit changed, in a few words for 最近更新; the first that differs, in the
+    /// order people look at a task. Nil when nothing did.
+    public static func changeSummary(from old: DevTask, to new: DevTask) -> String? {
+        if old.status != new.status { return "标为\(new.status.title)" }
+        if old.title != new.title { return "修改了标题" }
+        if old.nextStep != new.nextStep { return "修改了下一步" }
+        if old.note != new.note { return "修改了说明" }
+        if old.milestones != new.milestones { return "修改了时间节点" }
+        if new.issues.count > old.issues.count { return "记了问题" }
+        if old.issues != new.issues { return "更新了问题" }
+        if old.reviews != new.reviews { return "更新了评审" }
+        if old.summary != new.summary || old.summaryRun != new.summaryRun { return "更新了小结" }
+        if new.sessions.count > old.sessions.count { return "关联了会话" }
+        if old.sessions != new.sessions { return "更新了工作区" }
+        return nil
     }
 
     // MARK: - Issues

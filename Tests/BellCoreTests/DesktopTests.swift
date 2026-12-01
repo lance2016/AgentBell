@@ -184,19 +184,32 @@ struct DesktopPlacementTests {
         #expect(abs(centered.width) < 0.001)
     }
 
-    @Test func bubbleOpensTowardsTheMiddle() {
+    @Test func bubbleTailSitsFourPointsFromTheVisibleArtworkOnEitherSide() {
         let size = CGSize(width: 280, height: 64)
         let right = CGRect(x: 1300, y: 400, width: 72, height: 72)
-        #expect(DesktopPlacement.bubbleFrame(size: size, icon: right, visible: screen)
-            == CGRect(x: 1300 - 4 - 280, y: 472 - 64, width: 280, height: 64))
         let left = CGRect(x: 40, y: 400, width: 72, height: 72)
-        #expect(DesktopPlacement.bubbleFrame(size: size, icon: left, visible: screen).minX == CGFloat(116))
+        let inset: CGFloat = 5
+        let margin: CGFloat = 7
+        let leftBubble = DesktopPlacement.bubbleLayout(
+            size: size, icon: right, visible: screen, artworkInset: inset, shadowMargin: margin
+        )
+        let rightBubble = DesktopPlacement.bubbleLayout(
+            size: size, icon: left, visible: screen, artworkInset: inset, shadowMargin: margin
+        )
+        #expect(leftBubble.frame.maxX - margin == right.minX + inset - 4)
+        #expect(rightBubble.frame.minX + margin == left.maxX - inset + 4)
+        #expect(leftBubble.tailLevel == size.height / 2)
+        #expect(rightBubble.tailLevel == leftBubble.tailLevel)
     }
 
-    @Test func bubbleStaysOnScreen() {
+    @Test func bubbleTailKeepsItsTargetWhenThePanelHitsTheScreenEdge() {
         let size = CGSize(width: 280, height: 220)
         let low = CGRect(x: 1300, y: 10, width: 72, height: 72)
-        #expect(DesktopPlacement.bubbleFrame(size: size, icon: low, visible: screen).minY == 0)
+        let layout = DesktopPlacement.bubbleLayout(
+            size: size, icon: low, visible: screen, artworkInset: 5, shadowMargin: 7
+        )
+        #expect(layout.frame.minY == 0)
+        #expect(abs(layout.frame.maxY - layout.tailLevel - (low.maxY - low.height * 0.59)) < 0.001)
     }
 }
 
@@ -215,8 +228,10 @@ struct TerminalPointerGestureTests {
         #expect(gesture.update(at: 1, position: CGPoint(x: 0.32, y: 0.24)) == false)
         #expect(gesture.update(at: 1.1, position: CGPoint(x: 0.38, y: 0.25)) == false)
         #expect(gesture.update(at: 1.2, position: CGPoint(x: 0.62, y: 0.24)) == false)
+        #expect(gesture.strokeDirection == 1)
         #expect(gesture.update(at: 1.3, position: CGPoint(x: 0.58, y: 0.24)) == false)
         #expect(gesture.update(at: 1.4, position: CGPoint(x: 0.36, y: 0.24)) == true)
+        #expect(gesture.strokeDirection == 0)
     }
 
     @Test func resetsStrokesOutsideTheHeadOrAfterAPause() {

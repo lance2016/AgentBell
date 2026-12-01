@@ -84,7 +84,6 @@ public enum DesktopEdge: String, CaseIterable, Sendable {
 /// Where the desktop icon and its bubbles sit, in screen coordinates (origin bottom left).
 public enum DesktopPlacement {
     static let margin: CGFloat = 24
-    static let gap: CGFloat = 4
 
     /// The bottom right of the screen's usable area, clear of the Dock.
     public static func defaultOrigin(size: CGSize, visible: CGRect) -> CGPoint {
@@ -171,16 +170,21 @@ public enum DesktopPlacement {
         icon.midX > visible.midX
     }
 
-    /// Beside the icon on the side facing the middle of the screen, tops aligned, kept
-    /// on screen.
-    public static func bubbleFrame(size: CGSize, icon: CGRect, visible: CGRect) -> CGRect {
-        let x = bubblesGoLeft(icon: icon, visible: visible) ? icon.minX - gap - size.width : icon.maxX + gap
-        let y = icon.maxY - size.height
-        return CGRect(
-            x: min(max(x, visible.minX), visible.maxX - size.width),
-            y: min(max(y, visible.minY), visible.maxY - size.height),
+    /// Position the visible tail beside the artwork, excluding transparent window padding.
+    public static func bubbleLayout(
+        size: CGSize, icon: CGRect, visible: CGRect, artworkInset: CGFloat, shadowMargin: CGFloat
+    ) -> (frame: CGRect, tailLevel: CGFloat) {
+        let spacing = shadowMargin + artworkInset - 4
+        let x = bubblesGoLeft(icon: icon, visible: visible) ? icon.minX + spacing - size.width : icon.maxX - spacing
+        let anchorY = icon.maxY - icon.height * 0.59
+        let tipFromTop = min(shadowMargin + 36, size.height / 2)
+        let y = anchorY + tipFromTop - size.height
+        let frame = CGRect(
+            x: max(visible.minX, min(x, visible.maxX - size.width)),
+            y: max(visible.minY, min(y, visible.maxY - size.height)),
             width: size.width,
             height: size.height
         )
+        return (frame, frame.maxY - anchorY)
     }
 }

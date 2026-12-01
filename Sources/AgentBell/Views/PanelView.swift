@@ -39,7 +39,9 @@ struct PanelView: View {
     let inWindow: Bool
 
     @AppStorage(PanelStyle.key) private var style = PanelStyle.list
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The sidebar folded to its icons, kept across launches.
+    @AppStorage("sidebarCollapsed") var sidebarCollapsed = false
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
     @FocusState private var searchFocused: Bool
     /// The session list's own width, which decides how much a row says.
     @State private var listWidth: CGFloat = 0
@@ -55,11 +57,14 @@ struct PanelView: View {
                 // The sidebar runs the full height on the material; the content pane,
                 // its header included, is a solid layer beside it.
                 GeometryReader { geometry in
-                    let sidebarWidth = BellLayout.sidebarWidth(for: geometry.size.width)
+                    let sidebarWidth = sidebarCollapsed
+                        ? BellLayout.collapsedSidebarWidth
+                        : BellLayout.sidebarWidth(for: geometry.size.width)
                     HStack(spacing: 0) {
                         sidebar.frame(width: sidebarWidth)
                         VStack(spacing: 0) {
-                            contentHeader(detail: detailSession, width: geometry.size.width - sidebarWidth)
+                            contentHeader(detail: detailSession, width: geometry.size.width - sidebarWidth,
+                                          leading: headerLeading(sidebarWidth: sidebarWidth))
                             contentPane
                         }
                         .background(BellLayout.contentFill)
@@ -135,7 +140,13 @@ struct PanelView: View {
 
     /// Beside the sidebar: the current page or the way back from a detail, then search and
     /// the new session at the trailing end, as in Mail. Search runs across every project.
-    private func contentHeader(detail: Session?, width: CGFloat) -> some View {
+    /// A folded sidebar is narrower than the traffic lights: the header starts past them.
+    private func headerLeading(sidebarWidth: CGFloat) -> CGFloat {
+        guard inWindow else { return BellLayout.inset }
+        return max(BellLayout.inset, BellLayout.trafficLightsWidth - sidebarWidth + 8)
+    }
+
+    private func contentHeader(detail: Session?, width: CGFloat, leading: CGFloat) -> some View {
         let sessionPage = !state.tasksVisible && state.reportPage == nil
         // Wide enough for the field beside the title; narrower, a button opens it.
         let roomy = width >= BellLayout.headerSearchWidth
@@ -185,7 +196,8 @@ struct PanelView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, BellLayout.inset)
+        .padding(.leading, leading)
+        .padding(.trailing, BellLayout.inset)
         .modifier(PanelHeaderSurface(inWindow: inWindow))
     }
 

@@ -19,6 +19,7 @@ final class DesktopMascotState {
     var dragTilt: Double?
     var celebrating = false
     var terminalPressed = false
+    var strokeTilt = 0.0
     var terminalLandings = 0
     var terminalDizzies = 0
     var terminalTucked = false
@@ -187,17 +188,18 @@ struct DesktopMascotView: View {
     }
 
     private var drawing: some View {
-        DesktopMascotDrawing(
+        let celebrate = terminal && moves && state.appearance == .completed
+        return DesktopMascotDrawing(
             artwork: artwork,
             appearance: state.appearance,
             size: size,
             animates: moves,
             openEyes: !blinking,
-            gaze: awake ? state.gaze : .zero,
+            gaze: moves ? state.gaze : .zero,
             mirrored: state.mirrored,
             terminalScreen: terminalScreen,
             terminalTucked: state.terminalTucked,
-            fruitTilt: terminal && moves ? -(state.dragTilt ?? 0) * 0.75 + fruitLean : 0,
+            fruitTilt: terminal && moves ? -(state.dragTilt ?? 0) * 0.75 + fruitLean + (terminalScreen == .normal ? state.strokeTilt : 0) : 0,
             inMeeting: state.inMeeting
         )
         .scaleEffect(x: terminal && moves && state.terminalPressed ? 1.035 : 1,
@@ -211,8 +213,12 @@ struct DesktopMascotView: View {
         // The sprite nearly fills the window. Leave room at the edges while it tilts.
         .scaleEffect(reduceMotion || state.dragTilt == nil ? 1 : 0.94)
         .animation(reduceMotion ? nil : dragAnimation, value: state.dragTilt)
-        .offset(y: !reduceMotion && state.appearance == .completed ? 0.8 : 0)
-        .animation(reduceMotion ? nil : MascotMotion.settle, value: state.appearance == .completed)
+        .keyframeAnimator(initialValue: CGFloat.zero, trigger: state.appearance) { view, lift in
+            view.offset(y: celebrate ? -size * lift : 0)
+        } keyframes: { _ in
+            CubicKeyframe(0.055, duration: 0.14)
+            CubicKeyframe(0, duration: 0.22)
+        }
         .task(id: RestActivity(available: canRest, resting: shouldRest)) {
             guard canRest else {
                 terminalRest = .normal
@@ -220,16 +226,32 @@ struct DesktopMascotView: View {
             }
             do {
                 if shouldRest {
-                    if terminalRest == .waking { terminalRest = .normal }
+                    if terminalRest == .sleepyPeek || terminalRest == .sleeping {
+                        terminalRest = .sleeping
+                        return
+                    }
+                    terminalRest = .normal
                     try await Task.sleep(for: .seconds(45))
                     try Task.checkCancellation()
+                    if moves {
+                        terminalRest = .drowsy
+                        try await Task.sleep(for: .milliseconds(320))
+                        terminalRest = .normal
+                        try await Task.sleep(for: .milliseconds(280))
+                    }
                     terminalRest = .sleeping
-                } else if terminalRest != .normal {
+                } else if terminalRest == .sleeping || terminalRest == .sleepyPeek {
+                    if moves && state.watchingPointer && !state.terminalPressed && !state.inMeeting && !state.terminalTucked {
+                        terminalRest = .sleepyPeek
+                        try await Task.sleep(for: .milliseconds(300))
+                    }
                     let animateWake = moves && !state.terminalTucked
                     if animateWake { wakeHops += 1 }
                     terminalRest = animateWake ? .waking : .normal
                     try await Task.sleep(for: .milliseconds(180))
                     try Task.checkCancellation()
+                    terminalRest = .normal
+                } else {
                     terminalRest = .normal
                 }
             } catch { }
@@ -339,36 +361,6 @@ struct DesktopMascotDrawing: View {
 extension Color {
     /// The green of the terminal's screen.
     static let phosphor = Color(red: 0.72, green: 0.89, blue: 0.51)
-}
-
-/// The screen's pixel type: rows of "1" and "0", centred and scaled to fit.
-enum PixelGlyph {
-    static func path(_ rows: [String], in size: CGSize) -> Path {
-        var pixels = Path()
-        guard let width = rows.first?.count else { return pixels }
-        let unit = min(size.width * 0.78 / CGFloat(width), size.height * 0.82 / CGFloat(rows.count))
-        let x = (size.width - CGFloat(width) * unit) / 2
-        let y = (size.height - CGFloat(rows.count) * unit) / 2
-        for (row, line) in rows.enumerated() {
-            for (column, pixel) in line.enumerated() where pixel == "1" {
-                pixels.addRect(CGRect(x: x + CGFloat(column) * unit, y: y + CGFloat(row) * unit,
-                                      width: unit, height: unit))
-            }
-        }
-        return pixels
-    }
-}
-
-extension DesktopMascotAppearance {
-    /// Status glyphs for the notification bubbles.
-    var glyph: [String] {
-        switch self {
-        case .waiting: ["011100000", "100010000", "000010000", "001100000", "001000000", "000000000", "001000111"]
-        case .completed: ["00000001", "00000011", "00000110", "10001100", "11011000", "01110000", "00100000"]
-        case .failed: ["11", "11", "11", "11", "00", "11"]
-        case .idle, .working: []
-        }
-    }
 }
 
 extension Color {

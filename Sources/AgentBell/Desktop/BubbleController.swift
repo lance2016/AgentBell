@@ -1,5 +1,6 @@
 import AppKit
 import BellCore
+import Observation
 import SwiftUI
 
 /// The bubbles beside the desktop icon. They say what the system notifications say; a
@@ -21,6 +22,8 @@ final class BubbleController {
     /// 会议模式: out of sight and quiet until it ends; what is up then shows again.
     var paused = false { didSet { if paused != oldValue { render() } } }
 
+    var role: DesktopMascotRole
+
     private let icon: NSWindow
     private let panel: NSPanel
     private let hosting: FirstClickHostingView<BubbleStack>
@@ -33,13 +36,13 @@ final class BubbleController {
     private var snoozed: [String: Task<Void, Never>] = [:]
 
     private var shownTail: HorizontalEdge?
-    /// How far down the icon the tail points, as a share of its height.
-    private static let tailLevel: CGFloat = 0.55
+    private let anchor = BubbleAnchor()
 
     /// No key or pointer event for this long and the user counts as away.
     private static let awayAfter: TimeInterval = 30
 
-    init(icon: NSWindow) {
+    init(icon: NSWindow, role: DesktopMascotRole) {
+        self.role = role
         self.icon = icon
         panel = NSPanel(
             contentRect: .zero,
@@ -56,7 +59,7 @@ final class BubbleController {
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         hosting = FirstClickHostingView(rootView: BubbleStack(
-            items: [], shown: [], showsAll: false, tail: .trailing, tailLevel: 0, toggle: {}, open: { _ in }, close: { _ in }, snooze: { _ in },
+            items: [], shown: [], showsAll: false, tail: .trailing, anchor: anchor, toggle: {}, open: { _ in }, close: { _ in }, snooze: { _ in },
             hover: { _, _ in }
         ))
         panel.contentView = hosting
@@ -179,9 +182,7 @@ final class BubbleController {
             shown: queue.shown(all: showsAll),
             showsAll: showsAll,
             tail: tail,
-            // Tops are aligned: the tail points a little above the middle of the icon,
-            // where the robot's screen is.
-            tailLevel: icon.frame.height * Self.tailLevel,
+            anchor: anchor,
             toggle: { [weak self] in
                 guard let self else { return }
                 self.showsAll.toggle()
@@ -234,13 +235,24 @@ final class BubbleController {
     private func place() {
         guard let screen = icon.screen ?? NSScreen.main else { return }
         let size = hosting.fittingSize
-        panel.setFrame(DesktopPlacement.bubbleFrame(size: size, icon: icon.frame, visible: screen.visibleFrame), display: true)
+        let artworkInset = role == .terminal ? icon.frame.height * (1 - BreadTerminalView.bodyWidthFraction) / 2 : 0
+        let layout = DesktopPlacement.bubbleLayout(
+            size: size, icon: icon.frame, visible: screen.visibleFrame,
+            artworkInset: artworkInset, shadowMargin: BubbleStack.margin
+        )
+        anchor.tailLevel = layout.tailLevel
+        panel.setFrame(layout.frame, display: true)
     }
+}
+
+@MainActor @Observable
+private final class BubbleAnchor {
+    var tailLevel: CGFloat = 0
 }
 
 private struct BubbleStack: View {
     /// Room for the cards' shadow inside the transparent panel.
-    static let margin: CGFloat = 8
+    static let margin: CGFloat = 7
 
     let items: [Notice]
     /// Every one when opened out, else the lead alone.
@@ -248,8 +260,7 @@ private struct BubbleStack: View {
     let showsAll: Bool
     /// The side the robot is on; the top card's tail points there.
     let tail: HorizontalEdge
-    /// From the top of the panel to the level the tail points at.
-    let tailLevel: CGFloat
+    let anchor: BubbleAnchor
     let toggle: () -> Void
     let open: (Notice) -> Void
     let close: (Notice) -> Void
@@ -260,7 +271,7 @@ private struct BubbleStack: View {
         VStack(spacing: 8) {
             ForEach(shown, id: \.id) { notice in
                 BubbleCard(notice: notice, tail: tail,
-                           tailCenter: notice.id == shown.first?.id ? tailLevel - Self.margin : nil,
+                           tailCenter: notice.id == shown.first?.id ? anchor.tailLevel - Self.margin : nil,
                            open: { open(notice) }, close: { close(notice) },
                            snooze: { snooze(notice) }, hover: { hover(notice, $0) })
             }

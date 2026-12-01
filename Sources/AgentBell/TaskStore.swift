@@ -92,6 +92,7 @@ final class TaskStore {
         var next = change(tasks[index])
         guard next != tasks[index] else { return }
         next.updatedAt = Date()
+        next.lastChange = DevTask.changeSummary(from: tasks[index], to: next)
         tasks[index] = next
         markUnsaved(id)
     }

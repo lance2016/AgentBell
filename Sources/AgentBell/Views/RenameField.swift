@@ -1,9 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// A session's name edited in place, in a row or the detail: the field, then save and
-/// cancel. Return saves, Esc cancels (the panel's key handler turns it into `onCancel`).
-/// A blank name cannot be saved, and an unchanged one closes without saving.
+/// A session's or a task's name edited in place: the field as wide as the name, then save
+/// and cancel right after it. Return saves, Esc cancels (the panel's key handler turns it
+/// into `onCancel`). A blank name cannot be saved, and an unchanged one closes without saving.
 struct RenameField: View {
     enum Size {
         case row, heading
@@ -14,6 +14,8 @@ struct RenameField: View {
 
     let title: String
     let size: Size
+    var placeholder = "会话名称"
+    var help = "只改 AgentBell 里显示的名字，Claude Code 里的会话名不变"
     /// Throws when the name could not be saved; the field then stays open with the error.
     let onSave: (String) throws -> Void
     let onCancel: () -> Void
@@ -32,6 +34,8 @@ struct RenameField: View {
                 field
                 SaveButton(size: size.height, enabled: !trimmed.isEmpty, action: save)
                 CancelButton(size: size.height, action: onCancel)
+                // The field keeps to its text, so the buttons stay beside the name.
+                Spacer(minLength: 0)
             }
             if let error {
                 Text(error)
@@ -51,12 +55,22 @@ struct RenameField: View {
         }
     }
 
+    /// Sized by a hidden copy of the text: as wide as what is typed, with room for the
+    /// cursor, and no wider than the row allows.
     private var field: some View {
-        TextField("会话名称", text: $draft)
-            .textFieldStyle(.plain)
+        Text(draft.isEmpty ? placeholder : draft)
             .font(size.font)
-            .focused($focused)
-            .onSubmit(save)
+            .lineLimit(1)
+            .padding(.trailing, 16)
+            .frame(minWidth: 80, alignment: .leading)
+            .hidden()
+            .overlay(alignment: .leading) {
+                TextField(placeholder, text: $draft)
+                    .textFieldStyle(.plain)
+                    .font(size.font)
+                    .focused($focused)
+                    .onSubmit(save)
+            }
             .padding(.horizontal, size == .row ? 6 : 8)
             .frame(height: size.height)
             .background(Color(nsColor: .textBackgroundColor),
@@ -65,8 +79,8 @@ struct RenameField: View {
                 RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous)
                     .strokeBorder(Color.bellAccent, lineWidth: 1.5)
             }
-            .help("只改 AgentBell 里显示的名字，Claude Code 里的会话名不变")
-            .accessibilityLabel("会话名称")
+            .help(help)
+            .accessibilityLabel(placeholder)
     }
 
     private func save() {
@@ -82,9 +96,10 @@ struct RenameField: View {
 }
 
 /// The accent square with a tick: the field's one prominent control.
-private struct SaveButton: View {
+struct SaveButton: View {
     let size: CGFloat
     let enabled: Bool
+    var help = "保存（↩）"
     let action: () -> Void
 
     var body: some View {
@@ -99,13 +114,13 @@ private struct SaveButton: View {
         .buttonStyle(.plain)
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.4)
-        .help("保存（↩）")
-        .accessibilityLabel("保存名称")
+        .help(help)
+        .accessibilityLabel("保存")
     }
 }
 
 /// A plain square with a cross, as quiet as the row's other controls.
-private struct CancelButton: View {
+struct CancelButton: View {
     let size: CGFloat
     let action: () -> Void
 
@@ -120,7 +135,7 @@ private struct CancelButton: View {
         }
         .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
         .help("取消（Esc）")
-        .accessibilityLabel("取消重命名")
+        .accessibilityLabel("取消")
     }
 }
 

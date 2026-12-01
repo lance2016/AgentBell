@@ -112,6 +112,8 @@ enum BellLayout {
     static func sidebarWidth(for width: CGFloat) -> CGFloat {
         min(264, max(180, width * 0.36))
     }
+    /// The sidebar folded to its icons: a 36 pt row inside 10 pt edges.
+    static let collapsedSidebarWidth: CGFloat = 56
     static let groupRadius: CGFloat = 12
     /// Between the cards of open sessions beside the sidebar.
     static let cardGap: CGFloat = 8
@@ -259,9 +261,11 @@ struct BellButtonStyle: ButtonStyle {
     var radius = BellLayout.rowRadius
     /// Off when a surrounding row draws the hover itself, so the fill covers the whole row.
     var hovers = true
+    /// Keeps a quiet fill at rest, for the one action a row leads with.
+    var filled = false
 
     func makeBody(configuration: Configuration) -> some View {
-        Surface(label: configuration.label, pressed: configuration.isPressed, radius: radius, hovers: hovers)
+        Surface(label: configuration.label, pressed: configuration.isPressed, radius: radius, hovers: hovers, filled: filled)
     }
 
     private struct Surface<Label: View>: View {
@@ -269,13 +273,20 @@ struct BellButtonStyle: ButtonStyle {
         let pressed: Bool
         let radius: CGFloat
         let hovers: Bool
+        let filled: Bool
 
         @ViewState private var hovered = false
+
+        private var fillOpacity: Double {
+            if pressed { return 0.13 }
+            if hovers && hovered { return filled ? 0.1 : BellLayout.hoverOpacity }
+            return filled ? 0.065 : 0
+        }
 
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
             label
-                .background(Color.primary.opacity(pressed ? 0.13 : hovers && hovered ? BellLayout.hoverOpacity : 0), in: shape)
+                .background(Color.primary.opacity(fillOpacity), in: shape)
                 .contentShape(shape)
                 .onHover { hovered = $0 }
         }

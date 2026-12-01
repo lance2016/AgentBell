@@ -86,6 +86,7 @@ final class DesktopIconController: NSObject {
     private var celebration: Task<Void, Never>?
     private var showedDone = false
     private var terminalReaction: Task<Void, Never>?
+    private var gazeReturn: Task<Void, Never>?
     private var terminalPointer = TerminalPointerGesture()
     private var previousRoundStates: [String: RoundState] = [:]
     private var globalPointerMonitor: Any?
@@ -113,7 +114,7 @@ final class DesktopIconController: NSObject {
         panel.ignoresMouseEvents = false
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
-        bubbles = BubbleController(icon: panel)
+        bubbles = BubbleController(icon: panel, role: Entry.desktopRole)
         self.store = store
         super.init()
 
@@ -139,7 +140,7 @@ final class DesktopIconController: NSObject {
         mouse.onPressChanged = { [weak self] pressed in
             guard let self, self.mascot.role == .terminal else { return }
             self.mascot.terminalPressed = pressed
-            if pressed { self.terminalPointer.leave() }
+            if pressed { self.resetStroke() }
         }
         mouse.makeMenu = { [weak self] in self?.makeMenu() }
         mouse.onPointer = { [weak self] in self?.pointerMoved() }
@@ -189,7 +190,7 @@ final class DesktopIconController: NSObject {
             stopPointerMonitoring()
             cancelHover()
             cancelTerminalReaction()
-            terminalPointer.leave()
+            resetStroke()
             expanded = false
             mouse.resetDrag()
             mascot.dragTilt = nil
@@ -210,9 +211,10 @@ final class DesktopIconController: NSObject {
         if mascot.role != role {
             mascot.terminalPressed = false
             cancelTerminalReaction()
-            terminalPointer.leave()
+            resetStroke()
         }
         mascot.role = role
+        bubbles.role = role
         layoutDock()
         updatePointerMonitoring()
     }
@@ -291,6 +293,7 @@ final class DesktopIconController: NSObject {
     private func updateGaze() {
         guard mascot.isVisible else { return }
         let pointer = NSEvent.mouseLocation
+        if !panel.frame.contains(pointer) { resetStroke() }
         let canWatch = terminalCanReact && !mascot.inMeeting
         // The panel crops the sprite at the edge, but the eye still lives in the full sprite.
         let frame = hosting.frame.offsetBy(dx: panel.frame.minX, dy: panel.frame.minY)
@@ -299,7 +302,17 @@ final class DesktopIconController: NSObject {
         let watching = canWatch && (offset != .zero || panel.frame.contains(pointer))
         let gaze = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .zero : offset
         if watching != mascot.watchingPointer { mascot.watchingPointer = watching }
-        if gaze != mascot.gaze { mascot.gaze = gaze }
+        if watching || !canWatch || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            gazeReturn?.cancel()
+            gazeReturn = nil
+            if gaze != mascot.gaze { mascot.gaze = gaze }
+        } else if mascot.gaze != .zero && gazeReturn == nil {
+            gazeReturn = Task { [weak self] in
+                do { try await Task.sleep(for: .milliseconds(edge == nil ? 180 : 460)) } catch { return }
+                self?.mascot.gaze = .zero
+                self?.gazeReturn = nil
+            }
+        }
     }
 
     func applySize(_ points: Int) {
@@ -430,7 +443,7 @@ final class DesktopIconController: NSObject {
         mascot.onScreen = panel.occlusionState.contains(.visible)
         if !mascot.onScreen {
             cancelTerminalReaction()
-            terminalPointer.leave()
+            resetStroke()
         }
     }
 
@@ -494,9 +507,10 @@ final class DesktopIconController: NSObject {
         } else if inside != hoverTarget {
             cancelHover()
             hoverTarget = inside
+            let entryDelay = mascot.role == .terminal && mascot.appearance == .idle && !mascot.inMeeting ? 250 : 170
             hoverTask = Task { [weak self] in
                 do {
-                    try await Task.sleep(for: .milliseconds(inside ? 170 : 330))
+                    try await Task.sleep(for: .milliseconds(inside ? entryDelay : 330))
                 } catch { return }
                 guard let self else { return }
                 self.hoverTask = nil
@@ -527,16 +541,23 @@ final class DesktopIconController: NSObject {
             && mascot.dragTilt == nil && !mouse.isPressed
     }
 
+    private func resetStroke() {
+        terminalPointer.leave()
+        mascot.strokeTilt = 0
+    }
+
     private func observeTerminalPointer(at time: TimeInterval?) {
         guard let time, terminalCanReact, dock == nil || expanded, !mascot.inMeeting else {
-            terminalPointer.leave()
+            resetStroke()
             return
         }
         let pointer = NSEvent.mouseLocation
         let frame = hosting.frame.offsetBy(dx: panel.frame.minX, dy: panel.frame.minY)
         let position = CGPoint(x: (pointer.x - frame.minX) / frame.width,
                                y: (frame.maxY - pointer.y) / frame.height)
-        if terminalPointer.update(at: time, position: position), mascot.terminalReaction == nil {
+        let petted = terminalPointer.update(at: time, position: position)
+        mascot.strokeTilt = mascot.terminalReaction == nil ? Double(terminalPointer.strokeDirection) * 8 : 0
+        if petted, mascot.terminalReaction == nil {
             playTerminalReaction(.petted, duration: TerminalScreen.pettedDuration)
         }
     }
@@ -609,7 +630,7 @@ final class DesktopIconController: NSObject {
     private func updatePresentation() {
         if mascot.appearance != .idle || mascot.inMeeting {
             cancelTerminalReaction()
-            terminalPointer.leave()
+            resetStroke()
         }
         layoutDock()
         pointerMoved()

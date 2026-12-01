@@ -1,0 +1,116 @@
+import SwiftUI
+
+/// A task's next step or note: plain text until clicked, then a field with the same save
+/// and cancel squares as `RenameField`; ⌘↩ saves, as ↩ starts a new line. Nothing is saved until confirmed. Clicking elsewhere leaves the edit waiting, ring
+/// and buttons still showing, neither saved nor lost; the draft lives in `PanelState`.
+struct ConfirmableField: View {
+    let key: TaskDraftKey
+    let text: String
+    let placeholder: String
+    let font: Font
+    let state: PanelState
+    let tasks: TaskStore
+
+    @FocusState private var focused: Bool
+    @ViewState private var hovered = false
+    @ViewState private var flashing = false
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous)
+    }
+
+    var body: some View {
+        Group {
+            if state.taskDrafts[key] != nil { editor } else { reading }
+        }
+        // The text lines up with the labels around it; the surface reaches past it.
+        .padding(.horizontal, -6)
+        .onChange(of: focused) { _, focused in
+            if focused {
+                state.focusedDraft = key
+            } else if state.focusedDraft == key {
+                state.focusedDraft = nil
+            }
+        }
+        .onChange(of: state.draftToFocus, initial: true) { _, wanted in
+            guard wanted == key else { return }
+            state.draftToFocus = nil
+            // After the field is on screen, or the focus is lost.
+            Task { @MainActor in focused = true }
+        }
+        .onChange(of: state.savedDraft) { _, saved in
+            guard saved == key else { return }
+            flashing = true
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1))
+                withAnimation(.easeOut(duration: 0.4)) { flashing = false }
+                if state.savedDraft == key { state.savedDraft = nil }
+            }
+        }
+    }
+
+    private var reading: some View {
+        Button { state.beginDraft(key, from: text) } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(text.isEmpty ? placeholder : text)
+                    .font(font)
+                    .foregroundStyle(text.isEmpty ? .tertiary : .primary)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                // Says the text can be edited, where the pointer is.
+                Image(systemName: "pencil")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .opacity(hovered ? 1 : 0)
+                    .accessibilityHidden(true)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .background {
+            shape.fill(flashing ? Color.greenLamp.opacity(0.16)
+                       : Color.primary.opacity(hovered ? BellLayout.hoverOpacity : 0))
+        }
+        .onHover { hovered = $0 }
+        .help("点击编辑")
+        .accessibilityLabel(text.isEmpty ? placeholder : text)
+        .accessibilityHint("编辑")
+    }
+
+    private var editor: some View {
+        HStack(alignment: .top, spacing: 6) {
+            TextField(placeholder, text: Binding(
+                get: { state.taskDrafts[key] ?? "" },
+                // The field hands back its text once more as it loses the focus; after ✅ or
+                // ❌ that must not bring the draft back.
+                set: { if state.taskDrafts[key] != nil { state.taskDrafts[key] = $0 } }
+            ), axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(font)
+                .lineLimit(1...12)
+                .focused($focused)
+                .padding(.vertical, 4)
+            SaveButton(size: 22, enabled: true, help: "保存（⌘↩）") {
+                focused = false
+                state.commitDraft(key, to: tasks)
+            }
+            .padding(.top, 2)
+            CancelButton(size: 22) {
+                focused = false
+                state.cancelDraft(key)
+            }
+            .padding(.top, 2)
+        }
+        .padding(.leading, 6)
+        .padding(.trailing, 2)
+        .background(Color(nsColor: .textBackgroundColor), in: shape)
+        .overlay {
+            // A thin accent line while typing; amber while an edit waits unconfirmed.
+            shape.strokeBorder(focused ? Color.bellAccent.opacity(0.8) : Color.amberText.opacity(0.7), lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+    }
+}

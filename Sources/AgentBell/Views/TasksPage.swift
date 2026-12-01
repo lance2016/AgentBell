@@ -33,16 +33,41 @@ struct TasksPage: View {
     @ViewState private var newTitle = ""
     /// The folder a session from 新建会话 starts in, picked in the capture pane.
     @ViewState private var captureFolder: String?
+    /// The list's width, dragged at the divider and kept across launches.
+    @AppStorage("tasks.listWidth") private var listWidth: Double = 260
+    /// The width when the drag began; nil while not dragging.
+    @ViewState private var dragStartWidth: Double?
+    /// The status tab picked; nil for 全部.
+    @ViewState private var statusFilter: DevTask.Status?
+    /// The project the list is narrowed to: its name, `Self.noProject`, or nil for all.
+    @ViewState private var projectFilter: String?
+    /// The task whose 删除任务… was picked in the list's context menu.
+    @ViewState private var deleting: DevTask?
 
     private static let twoColumnWidth: CGFloat = 560
-    private static let listWidth: CGFloat = 230
+    private static let minListWidth: CGFloat = 200
+    private static let maxListWidth: CGFloat = 420
+    /// What the detail keeps however wide the list is dragged.
+    private static let minDetailWidth: CGFloat = 320
     /// Past this, lines get too long to read and controls drift far from their labels.
-    private static let detailMaxWidth: CGFloat = 760
+    private static let detailMaxWidth: CGFloat = 960
+    private static let noProject = ""
 
     private var tasks: TaskStore { store.tasks }
 
+    /// Searched and narrowed to the project, before the status tab: what the tabs count.
+    private var matching: [DevTask] {
+        tasks.tasks.filter { task in
+            guard task.matches(state.taskQuery) else { return false }
+            guard let projectFilter else { return true }
+            return projectFilter == Self.noProject
+                ? task.workspaces.isEmpty
+                : task.workspaces.contains { $0.projectName == projectFilter }
+        }
+    }
+
     private var shown: [DevTask] {
-        DevTask.listOrder(tasks.tasks.filter { $0.matches(state.taskQuery) })
+        DevTask.listOrder(matching.filter { statusFilter == nil || $0.status == statusFilter })
     }
 
     var body: some View {
@@ -51,8 +76,8 @@ struct TasksPage: View {
             Group {
                 if !narrow {
                     HStack(spacing: 0) {
-                        list.frame(width: Self.listWidth)
-                        Rectangle().fill(BellLayout.hairline.opacity(0.6)).frame(width: 1)
+                        list.frame(width: clampedListWidth(listWidth, total: geometry.size.width))
+                        divider(total: geometry.size.width)
                         if let capture = state.issueCapture {
                             capturePane(capture)
                         } else {
@@ -75,6 +100,36 @@ struct TasksPage: View {
         }
     }
 
+    private func clampedListWidth(_ width: Double, total: CGFloat) -> CGFloat {
+        let upper = max(Self.minListWidth, min(Self.maxListWidth, total - Self.minDetailWidth))
+        return min(max(CGFloat(width), Self.minListWidth), upper)
+    }
+
+    /// A hairline with a wider grip around it: drag to resize the list.
+    private func divider(total: CGFloat) -> some View {
+        Rectangle()
+            .fill(BellLayout.hairline.opacity(0.6))
+            .frame(width: 1)
+            .overlay {
+                Color.clear
+                    .frame(width: 9)
+                    .contentShape(Rectangle())
+                    .onHover { inside in
+                        if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+                    }
+                    .gesture(
+                        DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                            .onChanged { drag in
+                                let start = dragStartWidth ?? Double(clampedListWidth(listWidth, total: total))
+                                dragStartWidth = start
+                                listWidth = Double(clampedListWidth(start + drag.translation.width, total: total))
+                            }
+                            .onEnded { _ in dragStartWidth = nil }
+                    )
+            }
+            .accessibilityHidden(true)
+    }
+
     /// Beside the list: the task picked, or the first one when the search hides it.
     private func picked(in shown: [DevTask]) -> DevTask? {
         shown.first { $0.id == state.taskID } ?? shown.first
@@ -83,50 +138,136 @@ struct TasksPage: View {
     // MARK: - List
 
     private var list: some View {
-        let shown = shown
+        let matching = matching
+        let shown = DevTask.listOrder(matching.filter { statusFilter == nil || $0.status == statusFilter })
         let picked = state.tasksNarrow ? nil : picked(in: shown)?.id
         return VStack(spacing: 8) {
-            searchField
+            HStack(spacing: 6) {
+                searchField
+                projectMenu
+            }
+            statusTabs(matching)
             if state.addingTask { addField }
             ScrollView {
                 TimelineView(.everyMinute) { context in
-                    LazyVStack(alignment: .leading, spacing: 2) {
-                        // `shown` is already in status order, so each status is one run.
-                        ForEach(DevTask.Status.listOrder, id: \.self) { status in
-                            let group = shown.filter { $0.status == status }
-                            if !group.isEmpty {
-                                sectionHeader(status, count: group.count)
-                                ForEach(group) { task in
-                                    TaskRow(task: task, query: state.taskQuery, picked: task.id == picked,
-                                            now: context.date) {
-                                        state.issueCapture = nil
-                                        state.taskID = task.id
-                                    }
-                                }
+                    LazyVStack(spacing: 2) {
+                        ForEach(shown) { task in
+                            TaskRow(task: task, query: state.taskQuery, picked: task.id == picked,
+                                    now: context.date) {
+                                state.issueCapture = nil
+                                state.taskID = task.id
                             }
+                            .contextMenu { rowCommands(task) }
                         }
                     }
+                    .padding(.bottom, 12)
                 }
                 if shown.isEmpty { emptyList }
             }
         }
         .padding(.horizontal, 10)
         .padding(.top, 12)
+        .confirmationDialog("删除「\(deleting.map { $0.title.isEmpty ? "未命名任务" : $0.title } ?? "")」？",
+                            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                            presenting: deleting) { task in
+            Button("删除任务", role: .destructive) { delete(task.id) }
+            Button("取消", role: .cancel) {}
+        } message: { _ in
+            Text("任务文件夹会移到废纸篓，里面的下一步、说明、问题和关联的会话一起移走。终端里的会话不受影响。")
+        }
     }
 
-    /// Where it stands, said once above its tasks, so the rows need not repeat it.
-    private func sectionHeader(_ status: DevTask.Status, count: Int) -> some View {
-        HStack(spacing: 6) {
-            Text(status.title)
-            Text("\(count)").monospacedDigit()
+    /// The status changes the detail offers, and deleting.
+    @ViewBuilder private func rowCommands(_ task: DevTask) -> some View {
+        let next = task.status.nextStep
+        Button(next.title, systemImage: next.symbol) { setStatus(next.status, of: task.id) }
+        ForEach(DevTask.Status.allCases.filter { $0 != task.status && $0 != next.status }, id: \.self) { status in
+            Button("改为\(status.title)") { setStatus(status, of: task.id) }
         }
-        .font(.system(size: 11, weight: .semibold))
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 10)
-        .padding(.top, 12)
-        .padding(.bottom, 4)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
+        Divider()
+        Button("删除任务…", systemImage: "trash", role: .destructive) { deleting = task }
+    }
+
+    private func setStatus(_ status: DevTask.Status, of id: UUID) {
+        tasks.update(id) { current in
+            var next = current
+            next.status = status
+            return next
+        }
+    }
+
+    private func delete(_ id: UUID) {
+        tasks.remove(id)
+        state.taskDrafts = state.taskDrafts.filter { $0.key.task != id }
+        if state.taskID == id { state.taskID = nil }
+    }
+
+    /// 全部 and each status, with how many; the line under the one picked.
+    private func statusTabs(_ matching: [DevTask]) -> some View {
+        let tabs = HStack(spacing: 12) {
+            statusTab("全部", count: matching.count, picked: statusFilter == nil) { statusFilter = nil }
+            ForEach(DevTask.Status.listOrder, id: \.self) { status in
+                statusTab(status.title, count: matching.count { $0.status == status },
+                          picked: statusFilter == status) { statusFilter = status }
+            }
+        }
+        .padding(.horizontal, 2)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 0) {
+                tabs
+                Spacer(minLength: 0)
+            }
+            ScrollView(.horizontal, showsIndicators: false) { tabs }
+        }
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(BellLayout.hairline.opacity(0.6)).frame(height: 1)
+        }
+    }
+
+    private func statusTab(_ title: String, count: Int, picked: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                HStack(spacing: 3) {
+                    Text(title)
+                    Text("\(count)").monospacedDigit()
+                }
+                .font(.system(size: 12, weight: picked ? .semibold : .regular))
+                .foregroundStyle(picked ? Color.bellAccent : .secondary)
+                Rectangle()
+                    .fill(picked ? Color.bellAccent : .clear)
+                    .frame(height: 2)
+            }
+            .fixedSize()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(picked ? .isSelected : [])
+    }
+
+    /// Narrows the list to one project, or to tasks with none.
+    private var projectMenu: some View {
+        var projects: [String] = []
+        for name in tasks.tasks.flatMap({ $0.workspaces.map(\.projectName) }).sorted()
+            where !projects.contains(name) { projects.append(name) }
+        let hasUnlinked = tasks.tasks.contains { $0.workspaces.isEmpty }
+        return Menu {
+            Picker("项目", selection: $projectFilter) {
+                Text("全部项目").tag(String?.none)
+                ForEach(projects, id: \.self) { Text($0).tag(String?.some($0)) }
+                if hasUnlinked { Text("未关联工作区").tag(String?.some(Self.noProject)) }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Image(systemName: projectFilter == nil
+                  ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .frame(width: BellLayout.controlHeight, height: BellLayout.controlHeight)
+        .foregroundStyle(projectFilter == nil ? Color.secondary : Color.bellAccent)
+        .help(projectFilter.map { $0 == Self.noProject ? "只看未关联工作区的任务" : "只看 \($0)" } ?? "按项目筛选")
+        .accessibilityLabel("按项目筛选")
     }
 
     private var searchField: some View {
@@ -355,49 +496,61 @@ private struct TaskRow: View {
         return issue
     }
 
-    /// The projects it is in and what is left to deal with, or the issue a search found
-    /// it by. The status is the section's.
-    private var caption: String {
-        if let issue = matchedIssue {
-            return "问题：\(issue.title)"
-        }
-        var projects: [String] = []
-        for name in task.workspaces.map(\.projectName) where !projects.contains(name) { projects.append(name) }
-        var parts = [projects.isEmpty ? "未关联工作区" : projects.joined(separator: "、")]
-        let open = task.openIssues.count
-        if open > 0 { parts.append("\(open) 条待处理") }
-        return parts.joined(separator: " · ")
+    private var projects: [String] {
+        var names: [String] = []
+        for name in task.workspaces.map(\.projectName) where !names.contains(name) { names.append(name) }
+        return names
     }
 
-    /// The coming milestone first, red once it has passed.
-    private var captionLine: Text {
-        let rest = Text(caption).foregroundStyle(.secondary)
-        guard matchedIssue == nil, let milestone = task.headlineMilestone(now: now) else { return rest }
-        let overdue = milestone.daysLeft(from: now) < 0
-        let lead = Text("\(milestone.name) · \(milestone.countdown(from: now))")
-            .foregroundStyle(overdue ? Color.bellRed : .secondary)
-        return lead + Text(" · ").foregroundStyle(.secondary) + rest
+    /// The projects and how many workspaces, the coming milestone, and what is left to
+    /// deal with; the milestone red once it has passed.
+    private var meta: Text {
+        let count = task.workspaces.count
+        var text = Text(projects.isEmpty ? "未关联工作区" : "\(projects.joined(separator: "、")) · \(count) 个工作区")
+        if let milestone = task.headlineMilestone(now: now) {
+            let overdue = milestone.daysLeft(from: now) < 0
+            text = text + Text(" · ") + Text("\(milestone.name) \(milestone.countdown(from: now))")
+                .foregroundStyle(overdue ? Color.bellRed : .secondary)
+        }
+        let open = task.openIssues.count
+        if open > 0 { text = text + Text(" · \(open) 条待处理") }
+        return text
+    }
+
+    /// The issue a search found it by, or the first line of the note.
+    private var line: String? {
+        if let issue = matchedIssue { return "问题：\(issue.title)" }
+        return task.note.split(whereSeparator: \.isNewline).first.map(String.init)
     }
 
     var body: some View {
         Button(action: onPick) {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(task.title.isEmpty ? "未命名任务" : task.title)
                         .font(.rowTitle)
                         .foregroundStyle(task.status == .done ? .secondary : .primary)
-                        .strikethrough(task.status == .done)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .help(task.title)
+                    Spacer(minLength: 0)
+                    TaskStatusTag(status: task.status, onSelection: picked)
+                }
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    meta.lineLimit(1)
                     Spacer(minLength: 0)
                     Text(now.relativeLabel(since: task.updatedAt))
-                        .font(.rowTime)
                         .foregroundStyle(.tertiary)
                         .fixedSize()
                         .help("最近一次修改")
                 }
-                captionLine
-                    .font(.rowDetail)
-                    .lineLimit(1)
+                .font(.rowDetail)
+                .foregroundStyle(.secondary)
+                if let line {
+                    Text(line)
+                        .font(.rowDetail)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
@@ -412,15 +565,44 @@ private struct TaskRow: View {
     }
 }
 
+/// The status as a small tinted word: blue while in progress, green once done. The same
+/// in the list and the detail, so a status always looks one way.
+struct TaskStatusTag: View {
+    let status: DevTask.Status
+    /// On a selected row, whose tint would swallow the tag's: the tag sits on the card colour.
+    var onSelection = false
+
+    private var tint: Color {
+        switch status {
+        case .inProgress: .blueLamp
+        case .todo: .secondary
+        case .done: .greenLamp
+        }
+    }
+
+    var body: some View {
+        Text(status.title)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .background(onSelection ? BellLayout.cardFill : tint.opacity(0.12),
+                        in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .fixedSize()
+    }
+}
+
 extension DevTask.Status {
     /// The order of the list's sections, as `DevTask.listOrder` sorts them.
     static let listOrder: [DevTask.Status] = [.inProgress, .todo, .done]
 
-    var title: String {
+    /// The step people take from here, offered as the one status button in the detail:
+    /// 开始做, 标记完成, 重新打开. Other changes are in 更多.
+    var nextStep: (title: String, symbol: String, status: DevTask.Status) {
         switch self {
-        case .todo: "待做"
-        case .inProgress: "进行中"
-        case .done: "已完成"
+        case .todo: ("开始做", "play", .inProgress)
+        case .inProgress: ("标记完成", "checkmark", .done)
+        case .done: ("重新打开", "arrow.uturn.backward", .inProgress)
         }
     }
 }

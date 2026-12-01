@@ -19,23 +19,22 @@ struct TaskSummaryView: View {
 
     private var summaries: TaskSummaries { store.summaries }
     private var stage: TaskSummaries.Stage? { summaries.stages[task.id] }
-    /// With nothing written or under way, the card is its heading alone.
-    private var hasContent: Bool { stage != nil || !task.summary.isEmpty || focused }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            heading
-            if hasContent {
-                CardDivider()
+        TaskRecordRow(title: "小结") {
+            detail
+        } actions: {
+            headingActions
+        } content: {
+            if !idleAndEmpty {
+                CardDivider(leading: 12)
                 content
             }
             if let problems = summaries.problems[task.id], !problems.isEmpty {
-                CardDivider()
+                CardDivider(leading: 12)
                 problemsList(problems)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .modifier(SessionGroupSurface())
         .confirmationDialog("重新生成小结？", isPresented: $confirmingRegenerate) {
             Button("重新生成") { summaries.start(task.id) }
             Button("取消", role: .cancel) {}
@@ -52,33 +51,30 @@ struct TaskSummaryView: View {
 
     // MARK: - Heading
 
-    private var heading: some View {
-        HStack(spacing: 8) {
-            Text("小结").font(.groupName)
-            if let run = task.summaryRun, !task.summary.isEmpty {
-                Text(run.at.formatted(.dateTime.month().day().hour().minute()) + " 生成")
-                    .font(.rowDetail)
-                    .foregroundStyle(.secondary)
-            } else if !hasContent {
-                Text("还没有").font(.rowDetail).foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 8)
-            if stage?.running == true {
-                inlineButton("停止", symbol: "stop") { summaries.cancel(task.id) }
-                    .help("停止生成，不保存")
-            } else if task.summary.isEmpty {
-                inlineButton("生成小结", symbol: "doc.text") { summaries.start(task.id) }
-                    .help("读这个任务所有会话的提问和回答，写出改了什么、为什么、哪些没做，可以复制成 MR 描述。踩过的坑会单独列出来，确认后记成问题")
-            } else {
-                copyButton
-                    .help("把小结复制到剪贴板，贴进 MR 描述")
-                moreMenu
-            }
+    /// Nothing written and nothing running: the row is its hint alone.
+    /// Emptied while typing, the field stays until it loses focus.
+    private var idleAndEmpty: Bool { stage == nil && task.summary.isEmpty && !focused }
+
+    @ViewBuilder private var detail: some View {
+        if idleAndEmpty {
+            Text("从会话里整理出改了什么、为什么这么做，可以直接当 MR 描述")
+        } else if let run = task.summaryRun, !task.summary.isEmpty {
+            Text(run.at.formatted(.dateTime.month().day().hour().minute()) + " 生成")
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 8)
-        .frame(height: 40)
-        .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder private var headingActions: some View {
+        if stage?.running == true {
+            inlineButton("停止", symbol: "stop") { summaries.cancel(task.id) }
+                .help("停止生成，不保存")
+        } else if task.summary.isEmpty {
+            inlineButton("生成小结", symbol: "doc.text") { summaries.start(task.id) }
+                .help("读这个任务所有会话的提问和回答，写出改了什么、为什么、哪些没做")
+        } else {
+            copyButton
+                .help("把小结复制到剪贴板，贴进 MR 描述")
+            moreMenu
+        }
     }
 
     private var moreMenu: some View {
@@ -146,7 +142,6 @@ struct TaskSummaryView: View {
             }
             .padding(12)
         case nil:
-            // Emptied while typing, the field stays until it loses focus (`hasContent`).
             TextField("小结", text: Binding(get: { task.summary }, set: { setSummary($0) }), axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))

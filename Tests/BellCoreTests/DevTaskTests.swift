@@ -106,4 +106,43 @@ struct DevTaskTests {
         #expect(DevTask.listOrder([done, oldTodo, newTodo, doing]).map(\.title)
             == ["doing", "new todo", "old todo", "done"])
     }
+
+    // MARK: - What changed
+
+    @Test func changeNamesTheFieldEdited() {
+        let task = DevTask(title: "照片分享", createdAt: now)
+        var edited = task
+        edited.note = "背景"
+        #expect(DevTask.changeSummary(from: task, to: edited) == "修改了说明")
+        edited = task
+        edited.nextStep = "写测试"
+        #expect(DevTask.changeSummary(from: task, to: edited) == "修改了下一步")
+        edited = task
+        edited.title = "相册分享"
+        #expect(DevTask.changeSummary(from: task, to: edited) == "修改了标题")
+    }
+
+    @Test func changeOfStatusSaysTheNewOne() {
+        let task = DevTask(title: "照片分享", status: .inProgress, createdAt: now)
+        var done = task
+        done.status = .done
+        #expect(DevTask.changeSummary(from: task, to: done) == "标为已完成")
+    }
+
+    @Test func newIssueAndLinkedSessionAreNamed() {
+        let task = DevTask(title: "照片分享", status: .inProgress, createdAt: now)
+        #expect(DevTask.changeSummary(from: task, to: task.addingIssue(TaskIssue(title: "超时", createdAt: now)))
+            == "记了问题")
+        #expect(DevTask.changeSummary(from: task, to: task.linking(TaskWorkspace(session: web, at: now)))
+            == "关联了会话")
+    }
+
+    @Test func noChangeSaysNothing() {
+        let task = DevTask(title: "照片分享", createdAt: now)
+        #expect(DevTask.changeSummary(from: task, to: task) == nil)
+    }
+
+    @Test func statusesHaveTheirNames() {
+        #expect(DevTask.Status.allCases.map(\.title) == ["待开始", "进行中", "已完成"])
+    }
 }

@@ -800,6 +800,25 @@ final class PanelController {
         // A one-line field, or a multi-line box such as the one for a new issue.
         let editingText = editor?.isFieldEditor == true || editor?.isEditable == true
         if key.keyCode == 53 && (!key.modifiers.isEmpty || editor?.hasMarkedText() == true) { return false }
+        // A task's next step or note being edited: ⌘↩ confirms, ↩ starts a line, Esc cancels.
+        // Not while the input method is composing: ↩ then picks the candidate.
+        if let draft = state.focusedDraft, editingText, editor?.hasMarkedText() != true {
+            let returnKey = key.keyCode == 36 || key.keyCode == 76
+            if key.keyCode == 53 && key.modifiers.isEmpty {
+                state.cancelDraft(draft)
+                panel.makeFirstResponder(nil)
+                return true
+            }
+            if returnKey && key.modifiers == .command {
+                state.commitDraft(draft, to: store.tasks)
+                panel.makeFirstResponder(nil)
+                return true
+            }
+            if returnKey && key.modifiers.isEmpty {
+                editor?.insertNewlineIgnoringFieldEditor(nil)
+                return true
+            }
+        }
         let listNavigation = !inDetail && !editingText && key.modifiers.isEmpty
         let sidebar = PanelStyle.current == .sidebar && !state.showsResults && !state.needsAttentionOnly
             && !state.tasksVisible && state.reportPage == nil && listNavigation
@@ -815,6 +834,7 @@ final class PanelController {
         // Esc leaves the detail first, then puts the popover away. A window stays: it
         // closes as windows do, with ⌘W.
         case (53, _, _) where state.renamingID != nil: state.renamingID = nil
+        case (53, _, _) where state.renamingTask != nil: state.renamingTask = nil
         case (53, _, _) where state.detailID != nil: state.detailID = nil
         case (53, _, _) where state.addingTask: state.addingTask = false
         case (53, _, _) where state.issueCapture != nil: state.issueCapture = nil

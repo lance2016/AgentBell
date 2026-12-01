@@ -86,6 +86,17 @@ struct TaskArchiveTests {
         #expect(archive.load().tasks.first?.task.updatedAt == now.addingTimeInterval(300))
     }
 
+    @Test func savedTaskKeepsWhatChangedLast() throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let archive = TaskArchive(root: root)
+        var task = sampleTask()
+        task.lastChange = "修改了说明"
+        _ = try archive.save(task, over: nil)
+
+        #expect(archive.load().tasks.first?.task.lastChange == "修改了说明")
+    }
+
     /// Saved before tasks kept the time of their last change: the latest session linked
     /// is the best guess, and the task still loads.
     @Test func aRecordWithoutTheChangeTimeFallsBackToTheLatestSession() throws {

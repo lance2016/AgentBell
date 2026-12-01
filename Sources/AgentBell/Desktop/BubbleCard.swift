@@ -2,12 +2,9 @@ import AppKit
 import BellCore
 import SwiftUI
 
-/// One bubble. A small screen like the robot's says in the same pixel type what it is:
-/// ? for a question, ! for a failure, a tick when done, the time of a reminder. The words
-/// sit beside it; the top bubble has a tail pointing at the robot. A reminder every so
-/// often has no buttons: it fades once seen.
+/// One notification bubble with a status mark and a tail on the leading notice.
 struct BubbleCard: View {
-    static let width: CGFloat = 336
+    static let width: CGFloat = 304
 
     let notice: Notice
     /// The side the robot is on.
@@ -50,7 +47,8 @@ struct BubbleCard: View {
                 words
             }
         }
-        .padding(14)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
         .padding(tail == .trailing ? .trailing : .leading, BubbleShape.tailWidth)
         .frame(width: Self.width, alignment: .leading)
         // SwiftUI's materials blur only what is inside this transparent panel, which is
@@ -61,7 +59,7 @@ struct BubbleCard: View {
         .background(
             ZStack {
                 BubbleMaterial()
-                Color(nsColor: .textBackgroundColor).opacity(0.88)
+                Color(nsColor: .textBackgroundColor).opacity(0.92)
                 Color.primary.opacity(hovered ? 0.04 : 0)
             }
             .clipShape(shape)
@@ -82,7 +80,7 @@ struct BubbleCard: View {
                 .accessibilityLabel("关闭提醒")
             }
         }
-        .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
+        .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
         .contentShape(shape)
         .onTapGesture(perform: open)
         .animation(.easeOut(duration: 0.12), value: hovered)
@@ -103,9 +101,9 @@ struct BubbleCard: View {
     }
 
     private var words: some View {
-        HStack(alignment: .top, spacing: 12) {
-            BubbleScreen(kind: notice.kind, clock: notice.clock)
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(alignment: .top, spacing: 9) {
+            BubbleStatusMark(kind: notice.kind, clock: notice.clock)
+            VStack(alignment: .leading, spacing: 3) {
                 let taskTitle = notice.subtitle.flatMap { $0.isEmpty ? nil : $0 }
                 Text(taskTitle ?? notice.title)
                     .font(.system(size: 14, weight: .semibold))
@@ -115,7 +113,7 @@ struct BubbleCard: View {
                     // pointer; the lines below run the full width.
                     .padding(.trailing, closes ? 16 : 0)
                     // A title alone sits level with the screen.
-                    .frame(minHeight: lines == 1 ? BubbleScreen.height : nil)
+                    .frame(minHeight: lines == 1 ? BubbleStatusMark.height : nil)
                 if taskTitle != nil {
                     // Where and how long: meta, a step quieter than what was said.
                     Text(notice.title)
@@ -128,6 +126,7 @@ struct BubbleCard: View {
                         .font(.system(size: 13))
                         .foregroundStyle(bodyColor)
                         .lineLimit(3)
+                        .padding(.top, taskTitle == nil ? 0 : 1)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -151,7 +150,7 @@ struct BubbleCard: View {
         switch notice.kind {
         case .waiting: .amberText
         case .failed: .bellRed
-        case .done: .primary
+        case .done: .primary.opacity(0.86)
         case .reminder, .lightReminder: .secondary
         }
     }
@@ -172,77 +171,54 @@ struct BubbleCard: View {
     }
 }
 
-/// The robot's screen, small: dark glass with one glyph in its pixel type.
-struct BubbleScreen: View {
-    static let height: CGFloat = 32
+/// The desktop mascot already shows the task state, so the bubble uses a compact mark.
+private struct BubbleStatusMark: View {
+    static let height: CGFloat = 23
 
     let kind: Notice.Kind
-    /// A reminder's time, drawn in pixel digits.
     let clock: String?
 
-    /// The screen's glass, the same in light and dark.
-    private static let glass = Color(red: 0.12, green: 0.13, blue: 0.12)
-
     var body: some View {
-        Canvas { context, size in
-            context.fill(PixelGlyph.path(glyph, in: size), with: .color(ink))
+        Group {
+            if let clock {
+                Text(clock)
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+            } else {
+                Image(systemName: symbol)
+                    .font(.system(size: 11, weight: .bold))
+            }
         }
-        .padding(6)
-        .frame(width: clock == nil ? Self.height : 56, height: Self.height)
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Self.glass))
-        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.white.opacity(0.1), lineWidth: 0.5))
+        .foregroundStyle(ink)
+        .padding(.horizontal, clock == nil ? 0 : 6)
+        .frame(minWidth: Self.height, minHeight: Self.height)
+        .background(ink.opacity(0.13), in: RoundedRectangle(cornerRadius: 6))
         .accessibilityHidden(true)
     }
 
-    private var glyph: [String] {
+    private var symbol: String {
         switch kind {
-        case .waiting: DesktopMascotAppearance.waiting.glyph
-        case .failed: DesktopMascotAppearance.failed.glyph
-        case .done: DesktopMascotAppearance.completed.glyph
-        case .reminder, .lightReminder: clock.flatMap(PixelGlyph.clock) ?? PixelGlyph.bell
+        case .waiting: "questionmark"
+        case .failed: "exclamationmark"
+        case .done: "checkmark"
+        case .reminder, .lightReminder: "bell"
         }
     }
 
     private var ink: Color {
         switch kind {
-        case .waiting: .amberLamp
-        case .failed: .screenRed
-        case .done, .reminder, .lightReminder: .phosphor
+        case .waiting: .amberText
+        case .failed: .bellRed
+        case .done: Color(nsColor: .systemGreen)
+        case .reminder, .lightReminder: .secondary
         }
     }
-}
-
-extension PixelGlyph {
-    /// "11:45" in 3×5 digits, one dark column between characters; nil for anything else.
-    static func clock(_ text: String) -> [String]? {
-        let characters = text.map { digits[$0] }
-        guard !characters.isEmpty, characters.allSatisfy({ $0 != nil }) else { return nil }
-        return (0..<5).map { row in characters.map { $0![row] }.joined(separator: "0") }
-    }
-
-    /// For a reminder without a time.
-    static let bell = ["0001000", "0011100", "0111110", "0111110", "0111110", "1111111", "0001000"]
-
-    private static let digits: [Character: [String]] = [
-        "0": ["111", "101", "101", "101", "111"],
-        "1": ["010", "110", "010", "010", "111"],
-        "2": ["111", "001", "111", "100", "111"],
-        "3": ["111", "001", "111", "001", "111"],
-        "4": ["101", "101", "111", "001", "001"],
-        "5": ["111", "100", "111", "001", "111"],
-        "6": ["111", "100", "111", "101", "111"],
-        "7": ["111", "001", "001", "001", "001"],
-        "8": ["111", "101", "111", "101", "111"],
-        "9": ["111", "101", "111", "001", "111"],
-        ":": ["0", "1", "0", "1", "0"],
-    ]
 }
 
 /// A rounded card with a short tail on one side, level with the robot.
 struct BubbleShape: Shape {
     static let radius: CGFloat = 14
-    static let tailWidth: CGFloat = 8
-    static let tailHeight: CGFloat = 16
+    static let tailWidth: CGFloat = 7
+    static let tailHeight: CGFloat = 13
 
     let tail: HorizontalEdge
     let tailCenter: CGFloat?
@@ -262,8 +238,10 @@ struct BubbleShape: Shape {
         let bend = base + (tip - base) * 0.5
         var point = Path()
         point.move(to: CGPoint(x: base, y: y - half))
-        point.addQuadCurve(to: CGPoint(x: tip, y: y), control: CGPoint(x: bend, y: y - half * 0.4))
-        point.addQuadCurve(to: CGPoint(x: base, y: y + half), control: CGPoint(x: bend, y: y + half * 0.4))
+        let shoulder = tip + (base - tip) * 0.17
+        point.addQuadCurve(to: CGPoint(x: shoulder, y: y - 1.4), control: CGPoint(x: bend, y: y - half * 0.65))
+        point.addQuadCurve(to: CGPoint(x: shoulder, y: y + 1.4), control: CGPoint(x: tip, y: y))
+        point.addQuadCurve(to: CGPoint(x: base, y: y + half), control: CGPoint(x: bend, y: y + half * 0.65))
         point.closeSubpath()
         return body.union(point)
     }

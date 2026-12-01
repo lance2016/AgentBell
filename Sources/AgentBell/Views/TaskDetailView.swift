@@ -2,8 +2,10 @@ import AppKit
 import BellCore
 import SwiftUI
 
-/// One task, to pick it back up: the next step first, then each workspace with the way
-/// back to it, then the rest. Every field edits in place and saves as you type.
+/// One task, to pick it back up: its projects, the title with the step that moves it on,
+/// when it last changed, then the next step, the workspaces with the way back to them,
+/// and one card for the rest: note, milestones, summary, issues and reviews. The title,
+/// next step and note are saved only when confirmed (`ConfirmableField`).
 struct TaskDetailView: View {
     let task: DevTask
     let store: SessionStore
@@ -14,25 +16,17 @@ struct TaskDetailView: View {
     let didFocusTitle: () -> Void
     let onDelete: () -> Void
 
-    @FocusState private var titleFocused: Bool
-    @FocusState private var nextStepFocused: Bool
-    @FocusState private var noteFocused: Bool
-    /// The note's field is shown while empty only after 添加说明, until it loses focus.
-    @ViewState private var showsNote = false
     @ViewState private var confirmingDelete = false
     @ViewState private var removingWorkspace: TaskWorkspace?
 
     private var tasks: TaskStore { store.tasks }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 16) {
             heading
             nextStep
             workspaces
-            note
-            TaskSummaryView(task: task, store: store, actions: actions)
-            TaskIssuesView(task: task, store: store, state: state, actions: actions)
-            TaskReviewsView(task: task, tasks: tasks, actions: actions, state: state)
+            records
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .confirmationDialog("删除「\(task.title.isEmpty ? "未命名任务" : task.title)」？", isPresented: $confirmingDelete) {
@@ -51,82 +45,144 @@ struct TaskDetailView: View {
         }
         .onChange(of: focusTitle, initial: true) { _, focus in
             guard focus else { return }
-            // After the field is on screen, or the focus is lost.
-            Task { @MainActor in
-                titleFocused = true
-                didFocusTitle()
-            }
+            editTitle()
+            didFocusTitle()
         }
     }
 
-    private func binding(_ keyPath: WritableKeyPath<DevTask, String>) -> Binding<String> {
-        Binding(
-            get: { task[keyPath: keyPath] },
-            set: { value in
-                tasks.update(task.id) { current in
-                    var next = current
-                    next[keyPath: keyPath] = value
-                    return next
-                }
-            }
-        )
+    private func draftKey(_ field: TaskDraftKey.Field) -> TaskDraftKey {
+        TaskDraftKey(task: task.id, field: field)
     }
 
-    private var status: Binding<DevTask.Status> {
-        Binding(
-            get: { task.status },
-            set: { value in
-                tasks.update(task.id) { current in
-                    var next = current
-                    next.status = value
-                    return next
-                }
-            }
-        )
+    private func editTitle() {
+        state.renamingTask = task.id
+    }
+
+    private func setStatus(_ status: DevTask.Status) {
+        tasks.update(task.id) { current in
+            var next = current
+            next.status = status
+            return next
+        }
     }
 
     // MARK: - Heading
 
+    /// Its projects, then the title with the step that moves it on and ··· at its end (the
+    /// list already shows where it stands), then the facts in quiet text.
     private var heading: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                TextField("任务标题", text: binding(\.title))
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 17, weight: .semibold))
-                    .focused($titleFocused)
-                    .modifier(EditableFieldSurface(focused: titleFocused))
-                    .accessibilityLabel("任务标题")
-                moreMenu
-            }
-            HStack(spacing: 8) {
-                statusMenu
-                AddMilestoneMenu(task: task, tasks: tasks)
+        VStack(alignment: .leading, spacing: 6) {
+            context
+            HStack(alignment: .center, spacing: 12) {
+                title
                 Spacer(minLength: 8)
-                TimelineView(.everyMinute) { context in
-                    Text("\(context.date.relativeLabel(since: task.updatedAt))更新")
-                        .font(.rowDetail)
-                        .foregroundStyle(.secondary)
+                HStack(spacing: 4) {
+                    let next = task.status.nextStep
+                    Button { setStatus(next.status) } label: { controlLabel(next.title, symbol: next.symbol) }
+                        .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius, filled: true))
+                        .fixedSize()
+                    moreMenu
                 }
-                .help(task.updatedAt.formatted(.dateTime.month().day().hour().minute()))
             }
-            TaskMilestonesView(task: task, tasks: tasks)
+            facts
         }
     }
 
-    /// A pop-up button, which HIG gives to a flat list of mutually exclusive states: it
-    /// shows the current one and reads as a value, not as commands (a pull-down `Menu`)
-    /// or as switching views (a segmented control, like the session detail's tabs).
-    private var statusMenu: some View {
-        Picker("状态", selection: status) {
-            ForEach(DevTask.Status.allCases, id: \.self) { Text($0.title).tag($0) }
+    /// Where the task lives, above its title.
+    private var context: some View {
+        let projects = projectNames
+        return Label(projects.isEmpty ? "未关联项目" : projects.joined(separator: "、"), systemImage: "folder")
+            .labelStyle(TightLabelStyle())
+            .font(.rowDetail)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+    }
+
+    /// The label of every button in the heading and the workspace rows.
+    private func controlLabel(_ title: String, symbol: String) -> some View {
+        Label(title, systemImage: symbol)
+            .font(.rowDetail)
+            .padding(.horizontal, 8)
+            .frame(height: BellLayout.inlineControlSize)
+    }
+
+    /// Named and renamed as a session is in its detail: the name with a faint pencil, the
+    /// pencil opening `RenameField`.
+    @ViewBuilder private var title: some View {
+        if state.renamingTask == task.id {
+            RenameField(title: task.title, size: .heading, placeholder: "任务名称", help: "改任务的名字",
+                        onSave: { name in
+                            tasks.update(task.id) { current in
+                                var next = current
+                                next.title = name
+                                return next
+                            }
+                            state.renamingTask = nil
+                        },
+                        onCancel: { state.renamingTask = nil })
+        } else {
+            HStack(alignment: .center, spacing: 6) {
+                Text(task.title.isEmpty ? "未命名任务" : task.title)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(task.title.isEmpty ? .secondary : .primary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .accessibilityAddTraits(.isHeader)
+                RenameButton(title: task.title, action: editTitle)
+            }
         }
-        .pickerStyle(.menu)
+    }
+
+    /// The last change and the coming milestone.
+    private var facts: some View {
+        HStack(spacing: 12) {
+            TimelineView(.everyMinute) { context in
+                Text("\(context.date.relativeLabel(since: task.updatedAt))更新"
+                     + (task.lastChange.map { " · \($0)" } ?? ""))
+                    .lineLimit(1)
+            }
+            .help(task.updatedAt.formatted(.dateTime.year().month().day().hour().minute()))
+            if let milestone = task.headlineMilestone(now: Date()) {
+                let overdue = milestone.daysLeft(from: Date()) < 0
+                Text("\(milestone.name) \(milestone.countdown(from: Date()))")
+                    .foregroundStyle(overdue ? Color.bellRed : .secondary)
+                    .fixedSize()
+            }
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(.secondary)
+    }
+
+    private var projectNames: [String] {
+        var names: [String] = []
+        for name in task.workspaces.map(\.projectName) where !names.contains(name) { names.append(name) }
+        return names
+    }
+
+    private var addMilestoneMenu: some View {
+        Menu {
+            AddMilestoneItems(task: task, tasks: tasks)
+        } label: {
+            controlLabel("添加", symbol: "plus")
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
+        .foregroundStyle(.secondary)
         .fixedSize()
-        .help("任务状态")
+        .help("添加时间节点")
     }
 
+    /// The statuses the step button does not reach, as the list's context menu offers them,
+    /// then the rare commands.
     private var moreMenu: some View {
         Menu {
+            let next = task.status.nextStep.status
+            ForEach(DevTask.Status.allCases.filter { $0 != task.status && $0 != next }, id: \.self) { status in
+                Button("改为\(status.title)") { setStatus(status) }
+            }
+            Divider()
             if let folder = tasks.folder(of: task.id) {
                 Button("在访达中显示", systemImage: "folder") { actions.reveal(folder.path) }
                 Divider()
@@ -134,100 +190,105 @@ struct TaskDetailView: View {
             Button("删除任务…", systemImage: "trash", role: .destructive) { confirmingDelete = true }
         } label: {
             Image(systemName: "ellipsis")
+                .frame(width: BellLayout.inlineControlSize, height: BellLayout.inlineControlSize)
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)
-        .buttonStyle(.bordered)
+        .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
+        .foregroundStyle(.secondary)
         .fixedSize()
         .help("更多")
         .accessibilityLabel("更多操作")
     }
 
-    // MARK: - Next step and note
+    // MARK: - Next step
 
-    /// The one line to read when coming back, set off by an accent bar. Not green: green
-    /// means done.
+    /// The next step in a tinted box, the one thing on the page that stands out, as tall
+    /// as its text.
     private var nextStep: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("下一步").font(.groupName).accessibilityAddTraits(.isHeader)
-            TextField("回来后第一件要做的事", text: binding(\.nextStep), axis: .vertical)
-                .textFieldStyle(.plain)
-                .font(.system(size: 15))
-                .lineLimit(1...8)
-                .focused($nextStepFocused)
-                .modifier(EditableFieldSurface(focused: nextStepFocused))
-                .accessibilityLabel("下一步")
+        VStack(alignment: .leading, spacing: 2) {
+            Text("下一步")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Color.bellAccent)
+                .accessibilityAddTraits(.isHeader)
+            ConfirmableField(key: draftKey(.nextStep), text: task.nextStep, placeholder: "回来后第一件要做的事",
+                             font: .system(size: 15), state: state, tasks: tasks)
         }
-        .padding(.leading, 12)
+        .padding(.leading, 14)
+        .padding(.trailing, 10)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.bellAccent.opacity(0.06),
+                    in: RoundedRectangle(cornerRadius: BellLayout.groupRadius, style: .continuous))
         .overlay(alignment: .leading) {
-            Capsule().fill(Color.bellAccent).frame(width: 3)
+            Capsule().fill(Color.bellAccent).frame(width: 3).padding(.vertical, 10)
         }
     }
 
-    /// Folded to one button while empty, so an empty task is not a page of blank fields.
-    @ViewBuilder private var note: some View {
-        if task.note.isEmpty && !showsNote && !noteFocused {
-            Button {
-                showsNote = true
-                // After the field is on screen, or the focus is lost.
-                Task { @MainActor in noteFocused = true }
-            } label: {
-                Label("添加说明", systemImage: "plus")
-                    .font(.rowDetail)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .frame(height: BellLayout.inlineControlSize)
+    // MARK: - Records
+
+    /// The note, milestones, summary, issues and reviews as rows of one card: an empty one
+    /// is a single line with its hint and its action, a full one opens under its line.
+    private var records: some View {
+        TaskSection {
+            SectionTitle(title: "记录与跟进")
+            Spacer(minLength: 0)
+        } content: {
+            CardDivider()
+            TaskRecordRow(title: "说明") {
+                ConfirmableField(key: draftKey(.note), text: task.note, placeholder: "背景、链接、注意事项",
+                                 font: .system(size: 13), state: state, tasks: tasks)
+            } actions: {
+                EmptyView()
+            } content: {
+                EmptyView()
             }
-            .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
-            .padding(.leading, -6)
-            .help("背景、链接、注意事项")
-        } else {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("说明").font(.groupName).accessibilityAddTraits(.isHeader)
-                TextField("背景、链接、注意事项", text: binding(\.note), axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13))
-                    .lineLimit(1...12)
-                    .focused($noteFocused)
-                    .modifier(EditableFieldSurface(focused: noteFocused))
-                    .accessibilityLabel("说明")
+            CardDivider()
+            TaskRecordRow(title: "时间节点") {
+                if task.milestones.isEmpty {
+                    Text("联调、提测、上线这类日子，快到时提醒你")
+                }
+            } actions: {
+                addMilestoneMenu
+            } content: {
+                if !task.milestones.isEmpty {
+                    TaskMilestonesView(task: task, tasks: tasks)
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 10)
+                }
             }
-            .onChange(of: noteFocused) { _, focused in
-                if !focused { showsNote = false }
-            }
+            CardDivider()
+            TaskSummaryView(task: task, store: store, actions: actions)
+            CardDivider()
+            TaskIssuesView(task: task, store: store, state: state, actions: actions)
+            CardDivider()
+            TaskReviewsView(task: task, tasks: tasks, actions: actions, state: state)
         }
     }
 
     // MARK: - Workspaces
 
     private var workspaces: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Text("工作区").font(.groupName)
-                if !task.workspaces.isEmpty {
-                    Text("\(task.workspaces.count)").font(.rowDetail.monospacedDigit()).foregroundStyle(.secondary)
-                }
+        TaskSection {
+            SectionTitle(title: "工作区")
+            if !task.workspaces.isEmpty {
+                Text("\(task.workspaces.count)").font(.rowDetail.monospacedDigit()).foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 12)
-            .frame(height: 40)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
-            if !task.workspaces.isEmpty { CardDivider() }
+            Spacer(minLength: 0)
+        } content: {
             if task.workspaces.isEmpty {
+                CardDivider()
                 Text("还没有关联工作区。在会话详情里点「加入任务」，会带上项目、目录、分支和会话。")
                     .font(.rowDetail)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 12)
+                    .padding(12)
             }
-            ForEach(Array(task.workspaces.enumerated()), id: \.element.id) { index, workspace in
-                if index > 0 { CardDivider(leading: 12) }
+            ForEach(task.workspaces) { workspace in
+                CardDivider(leading: workspace.id == task.workspaces.first?.id ? 0 : 12)
                 workspaceRow(workspace)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .modifier(SessionGroupSurface())
     }
 
     private func workspaceRow(_ workspace: TaskWorkspace) -> some View {
@@ -235,17 +296,15 @@ struct TaskDetailView: View {
         // The path is what you look for here, so it is never cut: when it does not fit
         // beside the status and button, those move under it.
         return ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: 12) {
+            HStack(spacing: 16) {
                 workspaceFacts(workspace, live: live, fullPath: true)
                 Spacer(minLength: 8)
-                VStack(alignment: .trailing, spacing: 8) {
-                    sessionStatus(live, hasSession: workspace.sessionID != nil)
-                    HStack(spacing: 4) {
-                        workspaceButton(workspace, live: live)
-                        workspaceMenu(workspace, live: live)
-                    }
+                sessionStatus(live, hasSession: workspace.sessionID != nil)
+                    .fixedSize()
+                HStack(spacing: 4) {
+                    workspaceButton(workspace, live: live).fixedSize()
+                    workspaceMenu(workspace, live: live)
                 }
-                .fixedSize()
             }
             VStack(alignment: .leading, spacing: 10) {
                 workspaceFacts(workspace, live: live, fullPath: false)
@@ -257,8 +316,7 @@ struct TaskDetailView: View {
                 }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 12)
+        .padding(12)
         .contentShape(Rectangle())
         .contextMenu { workspaceCommands(workspace, live: live) }
         .accessibilityElement(children: .contain)
@@ -291,13 +349,14 @@ struct TaskDetailView: View {
     /// The way to the context menu's commands for those who never right-click.
     private func workspaceMenu(_ workspace: TaskWorkspace, live: Session?) -> some View {
         Menu { workspaceCommands(workspace, live: live) } label: {
-            Image(systemName: "ellipsis").font(.system(size: 13))
+            Image(systemName: "ellipsis")
+                .frame(width: BellLayout.inlineControlSize, height: BellLayout.inlineControlSize)
         }
-        .menuStyle(.borderlessButton)
+        .menuStyle(.button)
         .menuIndicator(.hidden)
-        .fixedSize()
+        .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
         .foregroundStyle(.secondary)
-        .frame(width: BellLayout.inlineControlSize, height: BellLayout.inlineControlSize)
+        .fixedSize()
         .help("更多")
         .accessibilityLabel("更多操作：\(workspace.projectName)")
     }
@@ -323,53 +382,59 @@ struct TaskDetailView: View {
                 .accessibilityLabel("目录 \(workspace.cwd)")
             let earlier = task.earlierSessions(in: workspace.cwd).count
             if earlier > 0 {
-                metaLine("之前还有 \(earlier) 个会话", symbol: "clock.arrow.circlepath")
+                metaLine("之前还有 \(earlier) 个会话", symbol: "clock.arrow.circlepath", monospaced: false)
                     .help("在 ··· 里可以恢复较早的会话")
             }
         }
     }
 
-    /// The lamp and word the session list uses, and how long it has run.
+    /// A green dot and how long it has run while the session is up; a ring once it is not.
     private func sessionStatus(_ live: Session?, hasSession: Bool) -> some View {
         TimelineView(.everyMinute) { context in
-            HStack(spacing: 6) {
-                LampView(kind: live.map(LampKind.init) ?? .faint)
-                Text(live.map { runningText($0, now: context.date) } ?? (hasSession ? "会话已关闭" : "还没有会话"))
-                    .font(.rowDetail.monospacedDigit())
-                    .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    if live != nil {
+                        Circle().fill(Color.greenLamp).frame(width: 8, height: 8).frame(width: 12, height: 12)
+                    } else {
+                        LampView(kind: .faint)
+                    }
+                    Text(live != nil ? "会话仍在运行" : hasSession ? "会话已关闭" : "还没有会话")
+                        .font(.rowDetail)
+                }
+                if let live {
+                    Text("运行时长：\(Copy.roundLength(context.date.timeIntervalSince(live.startedAt)))")
+                        .font(.rowDetail.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
             }
+            .accessibilityElement(children: .combine)
         }
     }
 
-    /// "空闲 · 已运行 32 分", or "在工作 · 刚开始" in its first minute.
-    private func runningText(_ session: Session, now: Date) -> String {
-        let elapsed = Copy.elapsed(now.timeIntervalSince(session.startedAt))
-        return "\(Copy.statusWord(session)) · " + (elapsed == "刚刚" ? "刚开始" : "已运行 \(elapsed)")
-    }
-
     @ViewBuilder private func workspaceButton(_ workspace: TaskWorkspace, live: Session?) -> some View {
+        let style = BellButtonStyle(radius: BellLayout.controlRadius, filled: true)
         if let live {
-            Button("回到终端", systemImage: "terminal") { actions.activate(live) }
-                .buttonStyle(.bordered)
+            Button { actions.activate(live) } label: { controlLabel("回到终端", symbol: "terminal") }
+                .buttonStyle(style)
         } else if workspace.sessionID == nil {
-            Button("新建会话", systemImage: "plus") { actions.resume(workspace) }
-                .buttonStyle(.bordered)
+            Button { actions.resume(workspace) } label: { controlLabel("新建会话", symbol: "plus") }
+                .buttonStyle(style)
                 .help("在这个目录开一个新的 Claude Code 会话")
         } else {
-            Button("在终端恢复", systemImage: "arrow.uturn.forward") { actions.resume(workspace) }
-                .buttonStyle(.bordered)
+            Button { actions.resume(workspace) } label: { controlLabel("在终端恢复", symbol: "arrow.uturn.forward") }
+                .buttonStyle(style)
                 .help("在原工作区恢复 Claude Code 会话")
         }
     }
 
-    private func metaLine(_ text: String, symbol: String, lines: Int = 1) -> some View {
+    private func metaLine(_ text: String, symbol: String, lines: Int = 1, monospaced: Bool = true) -> some View {
         Label {
             Text(text).lineLimit(lines).truncationMode(.middle)
         } icon: {
             Image(systemName: symbol).font(.system(size: 11)).frame(width: 14)
         }
         .labelStyle(TightLabelStyle())
-        .font(.system(size: 12, design: .monospaced))
+        .font(.system(size: 12, design: monospaced ? .monospaced : .default))
         .foregroundStyle(.secondary)
     }
 
@@ -387,26 +452,68 @@ struct TaskDetailView: View {
     }
 }
 
-/// A plain field that shows it can be edited: a faint fill on hover, the control fill and
-/// an accent ring while typing. Drawn outside the text, so the layout does not move.
-private struct EditableFieldSurface: ViewModifier {
-    let focused: Bool
+/// A section of a task's detail: its title and actions above, its rows in a box below,
+/// as System Settings sets its groups.
+struct TaskSection<Heading: View, Content: View>: View {
+    @ViewBuilder let heading: Heading
+    @ViewBuilder let content: Content
 
-    @ViewState private var hovered = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) { heading }
+                .frame(height: BellLayout.controlHeight)
+                // The buttons' text ends at the box's edge; their hover reaches past it.
+                .padding(.leading, 2)
+                .padding(.trailing, -6)
+                .accessibilityElement(children: .contain)
+            VStack(alignment: .leading, spacing: 0) { content }
+                // Each box's rows start with a divider, as they once did under a heading in
+                // the box; starting 1 pt up lets the box's clip hide that first one.
+                .padding(.top, -1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .modifier(SessionGroupSurface())
+        }
+    }
+}
 
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous)
-        content
-            .background {
-                shape
-                    .fill(focused ? BellLayout.controlFill : Color.primary.opacity(hovered ? BellLayout.hoverOpacity : 0))
-                    .overlay {
-                        shape.strokeBorder(focused ? BellLayout.focusRing : .clear, lineWidth: 2)
-                    }
-                    .padding(.horizontal, -6)
-                    .padding(.vertical, -3)
-                    .allowsHitTesting(false)
+/// One row of 记录与跟进: its name in a column of its own, a hint or a count beside it, its
+/// actions at the end, and what it holds under that line.
+struct TaskRecordRow<Detail: View, Actions: View, Content: View>: View {
+    let title: String
+    @ViewBuilder let detail: Detail
+    @ViewBuilder let actions: Actions
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                    .frame(width: 56, alignment: .leading)
+                    .accessibilityAddTraits(.isHeader)
+                detail
+                    .font(.rowDetail)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 4) { actions }
+                    .fixedSize()
             }
-            .onHover { hovered = $0 }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(minHeight: 44)
+            content
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// A section's title.
+struct SectionTitle: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(.system(size: 13, weight: .semibold))
+            .accessibilityAddTraits(.isHeader)
     }
 }

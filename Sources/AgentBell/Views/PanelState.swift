@@ -45,6 +45,17 @@ final class PanelState {
     var tasksNarrow = false
     /// Its title takes the focus when its detail shows.
     var taskToRename: UUID?
+    /// The task whose name is being edited, the way a session's is (`RenameField`).
+    var renamingTask: UUID?
+    /// Edits to a task's next step or note not yet confirmed with ✅. Kept here, not
+    /// in the view, so clicking elsewhere or opening another task loses nothing.
+    var taskDrafts: [TaskDraftKey: String] = [:]
+    /// The draft whose field has the focus, for ↩, ⌘↩ and Esc.
+    var focusedDraft: TaskDraftKey?
+    /// The field just confirmed, which flashes once to show it was saved.
+    var savedDraft: TaskDraftKey?
+    /// A field to put the cursor in once it shows, such as the title after 编辑.
+    var draftToFocus: TaskDraftKey?
     /// The 代码审查 or 周报 page, shown instead of sessions.
     private(set) var reportPage: ReportPage?
 
@@ -420,3 +431,42 @@ struct IssueCapture: Equatable {
     /// new one, and a session starts on it.
     var review = false
 }
+
+/// One of a task's longer texts, where ↩ starts a new line and ⌘↩ confirms.
+struct TaskDraftKey: Hashable {
+    enum Field: Hashable {
+        case nextStep, note
+    }
+
+    let task: UUID
+    let field: Field
+}
+
+extension PanelState {
+    /// Opens the field for editing with the cursor in it; an edit already waiting is kept.
+    func beginDraft(_ key: TaskDraftKey, from text: String) {
+        if taskDrafts[key] == nil { taskDrafts[key] = text }
+        draftToFocus = key
+    }
+
+    /// Writes the draft into the task.
+    func commitDraft(_ key: TaskDraftKey, to tasks: TaskStore) {
+        guard let text = taskDrafts.removeValue(forKey: key) else { return }
+        tasks.update(key.task) { current in
+            var next = current
+            switch key.field {
+            case .nextStep: next.nextStep = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            case .note: next.note = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            return next
+        }
+        if focusedDraft == key { focusedDraft = nil }
+        savedDraft = key
+    }
+
+    func cancelDraft(_ key: TaskDraftKey) {
+        taskDrafts[key] = nil
+        if focusedDraft == key { focusedDraft = nil }
+    }
+}
+

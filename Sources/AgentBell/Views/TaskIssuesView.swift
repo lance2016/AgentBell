@@ -21,10 +21,17 @@ struct TaskIssuesView: View {
     var body: some View {
         let open = task.issues.filter { $0.status == .open }
         let closed = task.issues.filter { $0.status != .open }
-        VStack(alignment: .leading, spacing: 0) {
-            heading(openCount: open.count)
+        TaskRecordRow(title: "问题") {
+            if task.issues.isEmpty && !adding {
+                Text("测试的 bug、评审意见、待跟进的事，都记在这里")
+            } else if open.count > 0 {
+                Text("\(open.count) 条待处理").monospacedDigit()
+            }
+        } actions: {
+            headingActions(openCount: open.count)
+        } content: {
             if adding {
-                CardDivider()
+                CardDivider(leading: 12)
                 IssueComposer(onSave: { issue, attachments in
                     tasks.addIssue(issue, attachments: attachments, to: task.id)
                     state.addingIssueTo = nil
@@ -32,7 +39,7 @@ struct TaskIssuesView: View {
                 .padding(12)
             }
             ForEach(open) { issue in
-                CardDivider(leading: open.first?.id == issue.id ? 0 : 12)
+                CardDivider(leading: 12)
                 if let picked {
                     pickRow(issue, picked: picked.contains(issue.number))
                 } else {
@@ -40,11 +47,11 @@ struct TaskIssuesView: View {
                 }
             }
             if let picked {
-                CardDivider()
+                CardDivider(leading: 12)
                 pickBar(picked)
             }
             if !closed.isEmpty {
-                CardDivider()
+                CardDivider(leading: 12)
                 closedToggle(count: closed.count)
                 if showsClosed {
                     ForEach(closed) { issue in
@@ -54,44 +61,29 @@ struct TaskIssuesView: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .modifier(SessionGroupSurface())
     }
 
-    private func heading(openCount: Int) -> some View {
-        HStack(spacing: 8) {
-            Text("问题").font(.groupName)
-            if openCount > 0 {
-                Text("\(openCount) 条待处理").font(.rowDetail.monospacedDigit()).foregroundStyle(.secondary)
-            } else if task.issues.isEmpty && !adding {
-                Text("还没有").font(.rowDetail).foregroundStyle(.secondary)
+    @ViewBuilder private func headingActions(openCount: Int) -> some View {
+        if openCount > 1 && picked == nil && !adding {
+            Button { picked = Set(task.openIssues.map(\.number)) } label: {
+                Label("开始处理…", systemImage: "play")
+                    .font(.rowDetail)
+                    .padding(.horizontal, 6)
+                    .frame(height: BellLayout.inlineControlSize)
             }
-            Spacer(minLength: 8)
-            if openCount > 1 && picked == nil && !adding {
-                Button { picked = Set(task.openIssues.map(\.number)) } label: {
-                    Label("开始处理…", systemImage: "play")
-                        .font(.rowDetail)
-                        .padding(.horizontal, 6)
-                        .frame(height: BellLayout.inlineControlSize)
-                }
-                .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
-                .help("挑几条待处理的问题，交给一个新会话")
-            }
-            if !adding && picked == nil {
-                Button { state.addingIssueTo = task.id } label: {
-                    Label("记一条", systemImage: "plus")
-                        .font(.rowDetail)
-                        .padding(.horizontal, 6)
-                        .frame(height: BellLayout.inlineControlSize)
-                }
-                .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
-                .help("测试提的 bug、评审意见、补充要求、待跟进的事：贴一段文字或拖进截图，记成一条问题")
-            }
+            .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
+            .help("挑几条待处理的问题，交给一个新会话")
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 8)
-        .frame(height: 40)
-        .accessibilityElement(children: .contain)
+        if !adding && picked == nil {
+            Button { state.addingIssueTo = task.id } label: {
+                Label("记一条", systemImage: "plus")
+                    .font(.rowDetail)
+                    .padding(.horizontal, 6)
+                    .frame(height: BellLayout.inlineControlSize)
+            }
+            .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
+            .help("贴一段文字或拖进截图，记成一条问题")
+        }
     }
 
     private func closedToggle(count: Int) -> some View {

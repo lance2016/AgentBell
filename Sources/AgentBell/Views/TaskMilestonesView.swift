@@ -81,25 +81,17 @@ struct TaskMilestonesView: View {
     }
 }
 
-/// 添加时间节点: the usual names, or one typed after.
-struct AddMilestoneMenu: View {
+/// 添加时间节点, as menu items: the usual names, or one typed after.
+struct AddMilestoneItems: View {
     let task: DevTask
     let tasks: TaskStore
 
     var body: some View {
-        Menu {
-            ForEach(TaskMilestone.presets, id: \.self) { name in
-                Button(name) { add(name) }
-            }
-            Divider()
-            Button("其他…") { add("") }
-        } label: {
-            Label("添加时间节点", systemImage: "flag")
+        ForEach(TaskMilestone.presets, id: \.self) { name in
+            Button(name) { add(name) }
         }
-        .menuStyle(.button)
-        .buttonStyle(.bordered)
-        .fixedSize()
-        .help("记下联调、提测、上线这类日子，快到时提醒你")
+        Divider()
+        Button("其他…") { add("") }
     }
 
     /// A week from today to start with; the date is changed in its row.

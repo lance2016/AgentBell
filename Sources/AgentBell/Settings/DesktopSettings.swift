@@ -177,6 +177,7 @@ private struct MascotInteractionPreview: View {
     @State private var landings = 0
     @State private var dizzies = 0
     @State private var screen = TerminalScreen.normal
+    @State private var strokeTilt = 0.0
     @State private var tilt = 0.0
     @State private var tucked = true
     @State private var previewPointer: CGPoint?
@@ -215,11 +216,16 @@ private struct MascotInteractionPreview: View {
                     switch phase {
                     case .active(let point):
                         previewPointer = point
-                        setTucked(false)
+                        if role != .terminal { setTucked(false) }
                     case .ended:
                         previewPointer = nil
                         setTucked(true)
                     }
+                }
+                .task(id: previewPointer != nil) {
+                    guard role == .terminal, previewPointer != nil else { return }
+                    do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                    setTucked(false)
                 }
                 .accessibilityHidden(true)
             } else {
@@ -240,6 +246,7 @@ private struct MascotInteractionPreview: View {
         .task(id: PreviewPlayback(replay: replay, reduceMotion: reduceMotion)) {
             guard interaction != .peek else { return }
             tilt = 0
+            strokeTilt = 0
             screen = .normal
             guard !reduceMotion else {
                 screen = switch interaction {
@@ -270,13 +277,22 @@ private struct MascotInteractionPreview: View {
                     try await Task.sleep(for: TerminalScreen.dizzyDuration)
                     screen = .normal
                 case .sleep:
+                    screen = .drowsy
+                    try await Task.sleep(for: .milliseconds(320))
+                    screen = .normal
+                    try await Task.sleep(for: .milliseconds(280))
                     screen = .sleeping
                     try await Task.sleep(for: .milliseconds(1500))
+                    screen = .sleepyPeek
+                    try await Task.sleep(for: .milliseconds(300))
                     landings += 1
                     screen = .waking
                     try await Task.sleep(for: .milliseconds(180))
                     screen = .normal
                 case .pet:
+                    strokeTilt = 8
+                    try await Task.sleep(for: .milliseconds(320))
+                    strokeTilt = 0
                     screen = .petted
                     try await Task.sleep(for: TerminalScreen.pettedDuration)
                     screen = .normal
@@ -296,7 +312,7 @@ private struct MascotInteractionPreview: View {
         DesktopMascotDrawing(
             artwork: artwork, appearance: .idle, size: previewSize, animates: !reduceMotion, openEyes: screen == .normal,
             gaze: peekGaze, terminalScreen: screen, terminalTucked: interaction == .peek && role == .terminal,
-            fruitTilt: reduceMotion ? 0 : -tilt * 0.75 + screen.fruitLean,
+            fruitTilt: reduceMotion ? 0 : -tilt * 0.75 + screen.fruitLean + strokeTilt,
             inMeeting: interaction == .meeting
         )
         .rotationEffect(.degrees(tilt))

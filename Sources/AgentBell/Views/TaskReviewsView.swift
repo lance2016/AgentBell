@@ -16,10 +16,15 @@ struct TaskReviewsView: View {
     @ViewState private var expanded: Int?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            heading
+        TaskRecordRow(title: "评审") {
+            detail
+        } actions: {
+            if !adding {
+                addButton { state.addingReviewTo = task.id }
+            }
+        } content: {
             if adding {
-                CardDivider()
+                CardDivider(leading: 12)
                 ReviewComposer(onSave: { text in
                     tasks.addReview(TaskReview(report: text, createdAt: Date()), to: task.id)
                     state.addingReviewTo = nil
@@ -28,12 +33,10 @@ struct TaskReviewsView: View {
             }
             // Newest round first: it is the one being worked on.
             ForEach(task.reviews.reversed()) { review in
-                CardDivider(leading: review.number == task.reviews.last?.number && !adding ? 0 : 12)
+                CardDivider(leading: 12)
                 row(review)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .modifier(SessionGroupSurface())
     }
 
     private func addButton(_ action: @escaping () -> Void) -> some View {
@@ -44,27 +47,16 @@ struct TaskReviewsView: View {
                 .frame(height: BellLayout.inlineControlSize)
         }
         .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
-        .help("贴进或读入一份评审报告，之后开会话逐条处理。审查窗口里的报告也可以「挂到任务」")
+        .help("贴进或读入一份评审报告，之后开会话逐条处理")
     }
 
-    private var heading: some View {
-        HStack(spacing: 8) {
-            Text("评审").font(.groupName)
-            let open = task.reviews.count { !$0.isHandled }
-            if open > 0 {
-                Text("\(open) 份待处理").font(.rowDetail.monospacedDigit()).foregroundStyle(.secondary)
-            } else if task.reviews.isEmpty && !adding {
-                Text("还没有").font(.rowDetail).foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 8)
-            if !adding {
-                addButton { state.addingReviewTo = task.id }
-            }
+    @ViewBuilder private var detail: some View {
+        let open = task.reviews.count { !$0.isHandled }
+        if task.reviews.isEmpty && !adding {
+            Text("挂上审查报告，或贴进别人发来的意见")
+        } else if open > 0 {
+            Text("\(open) 份待处理").monospacedDigit()
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 8)
-        .frame(height: 40)
-        .accessibilityElement(children: .contain)
     }
 
     @ViewBuilder private func row(_ review: TaskReview) -> some View {

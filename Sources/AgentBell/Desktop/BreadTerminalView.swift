@@ -6,7 +6,7 @@ enum BreadTerminalFruit: String, CaseIterable {
 
     init(appearance: DesktopMascotAppearance, screen: TerminalScreen) {
         self = switch appearance {
-        case .idle where screen == .sleeping: .plum
+        case .idle where screen == .sleeping || screen == .sleepyPeek: .plum
         case .idle where screen == .meeting: .grapes
         case .idle: .watermelon
         case .working: .mandarin
@@ -47,6 +47,8 @@ struct BreadTerminalArtwork {
 }
 
 struct BreadTerminalView: View {
+    static let bodyWidthFraction: CGFloat = 0.86
+
     let artwork: BreadTerminalArtwork
     let appearance: DesktopMascotAppearance
     let size: CGFloat
@@ -61,7 +63,7 @@ struct BreadTerminalView: View {
     var body: some View {
         let screen = appearance == .idle ? screen : .normal
         let fruit = BreadTerminalFruit(appearance: appearance, screen: screen)
-        let breadWidth = size * 0.86
+        let breadWidth = size * Self.bodyWidthFraction
         let breadHeight = breadWidth * artwork.body.size.height / artwork.body.size.width
         let breadTop = size * 0.96 - breadHeight
         let displayHeight = breadHeight * 0.39
@@ -72,10 +74,20 @@ struct BreadTerminalView: View {
                 .resizable()
                 .interpolation(.high)
                 .frame(width: breadWidth, height: breadHeight)
+                .overlay {
+                    LinearGradient(colors: [.brown.opacity(0.11), .clear, .clear],
+                                   startPoint: .top, endPoint: .bottom)
+                        .mask(Image(nsImage: artwork.body).resizable())
+                }
                 .scaleEffect(x: mirrored ? -1 : 1, y: 1)
                 .position(x: size / 2, y: breadTop + breadHeight / 2)
 
             if let topper = artwork.fruits[fruit] {
+                Ellipse()
+                    .fill(Color(red: 0.30, green: 0.13, blue: 0.04).opacity(0.30))
+                    .frame(width: topperSize * 0.58, height: size * 0.024)
+                    .blur(radius: size * 0.009)
+                    .position(x: size * (mirrored ? 0.34 : 0.66), y: breadTop + breadHeight * 0.085)
                 Image(nsImage: topper)
                     .resizable()
                     .interpolation(.high)
@@ -96,6 +108,13 @@ struct BreadTerminalView: View {
             .position(x: size / 2, y: breadTop + breadHeight * 0.53)
         }
         .frame(width: size, height: size)
+        .keyframeAnimator(initialValue: CGFloat(1), trigger: screen == .petted) { view, squash in
+            let scale = animates && screen == .petted ? squash : 1
+            view.scaleEffect(x: 1 + (1 - scale) * 0.45, y: scale, anchor: .bottom)
+        } keyframes: { _ in
+            CubicKeyframe(0.93, duration: 0.11)
+            SpringKeyframe(1, duration: 0.32, spring: .bouncy)
+        }
     }
 }
 
@@ -111,10 +130,16 @@ private struct BreadTerminalDisplay: View {
 
     var body: some View {
         switch screen {
-        case .pressed, .waking, .dizzy, .petted:
+        case .drowsy, .sleepyPeek, .pressed, .waking, .dizzy, .petted:
             TerminalInteractionScreen(screen: screen, ink: fruit.ink)
         case .normal, .sleeping, .meeting:
             content.foregroundStyle(fruit.ink)
+                .keyframeAnimator(initialValue: CGFloat.zero, trigger: fruit) { view, lift in
+                    view.offset(y: animates && fruit == .lemon ? -height * lift : 0)
+                } keyframes: { _ in
+                    CubicKeyframe(0.14, duration: 0.16)
+                    CubicKeyframe(0, duration: 0.22)
+                }
         }
     }
 

@@ -3,8 +3,10 @@ import SwiftUI
 
 extension PanelView {
     /// The pages, the cross-project inbox first, and the project list above the settings
-    /// button. Search is in the content header.
+    /// button. Search is in the content header. Folded, each item is its icon alone, a
+    /// project its initial, and the name shows on hover.
     var sidebar: some View {
+        let compact = sidebarCollapsed
         let projects = state.projects(store)
         let attentionPicked = state.needsAttentionOnly && !state.showsResults
         let tasksPicked = state.tasksVisible && state.detailID == nil
@@ -25,14 +27,20 @@ extension PanelView {
             .padding(.horizontal, 10)
             .padding(.top, inWindow ? 0 : 12)
             // The pages above, the projects below under their own heading, closer to
-            // its items than to the pages.
-            Text("项目")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 18)
-                .padding(.top, 16)
-                .padding(.bottom, 4)
-                .accessibilityAddTraits(.isHeader)
+            // its items than to the pages. Folded, a rule stands in for the heading.
+            if compact {
+                Divider()
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+            } else {
+                Text("项目")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 18)
+                    .padding(.top, 16)
+                    .padding(.bottom, 4)
+                    .accessibilityAddTraits(.isHeader)
+            }
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 2) {
@@ -40,7 +48,7 @@ extension PanelView {
                             let isPicked = project.id == picked
                             let pinned = store.pinnedProjects.contains(project.id)
                             ProjectPinRow(name: project.name, pinned: pinned,
-                                          radius: BellLayout.rowRadius + 2,
+                                          radius: BellLayout.rowRadius + 2, showsPin: !compact,
                                           toggle: { store.toggleProjectPin(project.id) },
                                           newSession: { actions.launchInProject(project.id) },
                                           newReview: reviewAction(for: project.id),
@@ -48,7 +56,8 @@ extension PanelView {
                                           handleReview: { state.captureIssue(project: project.id, review: true) },
                                           reveal: { actions.revealProject(project.id) },
                                           remove: project.live.isEmpty ? { store.forgetProject(project.id) } : nil) { hovering, pinRoom in
-                                ProjectItem(project: project, picked: isPicked, showCount: !hovering, trailingRoom: pinRoom) {
+                                ProjectItem(project: project, picked: isPicked, showCount: !hovering, compact: compact,
+                                            trailingRoom: pinRoom) {
                                     state.pick(project: project.id, store)
                                 }
                             }
@@ -72,15 +81,35 @@ extension PanelView {
             }
             .accessibilityLabel("项目")
             Divider().padding(.horizontal, 16)
-            HStack(spacing: 4) {
-                settingsButton
-                Spacer(minLength: 0)
+            Group {
+                if compact {
+                    VStack(spacing: 4) {
+                        toolButton("设置", symbol: "gearshape", note: "打开设置（⌘,）", action: actions.openSettings)
+                        sidebarToggle
+                    }
+                    .padding(.vertical, 10)
+                } else {
+                    HStack(spacing: 4) {
+                        settingsButton
+                        Spacer(minLength: 0)
+                        sidebarToggle
+                    }
+                    .frame(height: 48)
+                }
             }
             .font(.rowDetail)
             .foregroundStyle(.secondary)
             .padding(.horizontal, 10)
-            .frame(height: 48)
         }
+    }
+
+    /// Folds the sidebar to its icons and back, as ⌃⌘S does in Finder and Mail.
+    private var sidebarToggle: some View {
+        let title = sidebarCollapsed ? "展开侧边栏" : "收起侧边栏"
+        return toolButton(title, symbol: "sidebar.left", note: "\(title)（⌃⌘S）") {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { sidebarCollapsed.toggle() }
+        }
+        .keyboardShortcut("s", modifiers: [.control, .command])
     }
 
     /// Projects with only older sessions, folded under the rest; open while one is picked.
@@ -88,16 +117,21 @@ extension PanelView {
         let older = state.olderProjects(store)
         if !older.isEmpty {
             let expanded = state.olderProjectsExpanded || older.contains { $0.id == picked }
+            let compact = sidebarCollapsed
             Button { state.olderProjectsExpanded.toggle() } label: {
                 HStack(spacing: 8) {
-                    Text("更早的项目")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                    Spacer(minLength: 0)
-                    Text("\(older.count)")
-                        .font(.rowTime)
-                        .foregroundStyle(.secondary)
-                    disclosure(expanded)
+                    if compact {
+                        disclosure(expanded).frame(maxWidth: .infinity)
+                    } else {
+                        Text("更早的项目")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 0)
+                        Text("\(older.count)")
+                            .font(.rowTime)
+                            .foregroundStyle(.secondary)
+                        disclosure(expanded)
+                    }
                 }
                 .padding(.horizontal, 8)
                 .frame(height: 30)
@@ -105,11 +139,12 @@ extension PanelView {
             }
             .buttonStyle(BellButtonStyle(radius: BellLayout.rowRadius + 2))
             .padding(.top, 10)
-            .help("30 天内有会话、但最近没打开过的项目")
+            .help(compact ? "更早的项目（\(older.count) 个）" : "30 天内有会话、但最近没打开过的项目")
             .accessibilityValue(expanded ? "已展开" : "已折叠")
             if expanded {
                 ForEach(older) { project in
-                    ProjectItem(project: project, picked: project.id == picked, showCount: false, hovers: true) {
+                    ProjectItem(project: project, picked: project.id == picked, showCount: false, compact: compact,
+                                hovers: true) {
                         state.pick(project: project.id, store)
                     }
                     .background(project.id == picked ? BellLayout.selectionFill : .clear,
@@ -131,11 +166,10 @@ extension PanelView {
     private func sidebarAttention(picked: Bool) -> some View {
         let count = state.attentionSessions(store).count
         return sidebarPage("待处理", symbol: "tray", count: count, picked: picked,
-                           asksForYou: true) {
+                           asksForYou: true, note: "查看所有项目中待确认或出错的会话") {
             state.showAttention(true, store)
         }
         .accessibilityValue("\(count) 个待处理会话")
-        .help("查看所有项目中待确认或出错的会话")
     }
 
     /// Nothing to ask about without tasks, weekly reports or reviews.
@@ -146,21 +180,20 @@ extension PanelView {
     /// The count is what is not done yet.
     private func sidebarTasks(picked: Bool) -> some View {
         let count = store.tasks.tasks.count { $0.status != .done }
-        return sidebarPage("开发任务", symbol: "checklist", count: count, picked: picked) {
+        return sidebarPage("开发任务", symbol: "checklist", count: count, picked: picked,
+                           note: "记下做到哪、在哪个分支和会话，回来时一键恢复") {
             state.showTasks(true)
         }
         .accessibilityValue("\(count) 个未完成任务")
-        .help("记下做到哪、在哪个分支和会话，回来时一键恢复")
     }
 
     /// The count is what still runs; a failed one waits on the page, not as a badge.
     private func sidebarReport(_ page: ReportPage, picked: Bool) -> some View {
         let count = runningCount(page)
-        return sidebarPage(page.title, symbol: page.symbol, count: count, picked: picked) {
+        return sidebarPage(page.title, symbol: page.symbol, count: count, picked: picked, note: page.note) {
             state.showReportPage(page)
         }
         .accessibilityValue("\(count) 个进行中")
-        .help(page.note)
     }
 
     /// 新建审查 in a project's menu, only where there is a Git repository to review.
@@ -172,25 +205,40 @@ extension PanelView {
     /// A page above the projects, such as 待处理: picked like a project, with a count.
     /// A count that asks for you is a red badge, as System Settings marks an update.
     private func sidebarPage(_ title: String, symbol: String, count: Int, picked: Bool,
-                             asksForYou: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+                             asksForYou: Bool = false, note: String, action: @escaping () -> Void) -> some View {
+        let compact = sidebarCollapsed
+        return Button(action: action) {
             HStack(spacing: 8) {
-                SidebarIcon(symbol: symbol)
-                Text(title)
-                    .font(.system(size: 13))
-                Spacer(minLength: 0)
-                if count > 0 {
-                    SidebarCount(count: count, picked: picked, asksForYou: asksForYou)
+                if compact {
+                    // Folded, only what asks for you is marked, as a dot on the icon.
+                    SidebarIcon(symbol: symbol)
+                        .overlay(alignment: .topTrailing) {
+                            if asksForYou && count > 0 {
+                                Circle().fill(Color(nsColor: .systemRed)).frame(width: 7, height: 7).offset(x: 2, y: -1)
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                } else {
+                    SidebarIcon(symbol: symbol)
+                    Text(title)
+                        .font(.system(size: 13))
+                    Spacer(minLength: 0)
+                    if count > 0 {
+                        SidebarCount(count: count, picked: picked, asksForYou: asksForYou)
+                    }
                 }
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, compact ? 0 : 8)
             .frame(height: 34)
             .contentShape(Rectangle())
             .background(picked ? BellLayout.selectionFill : .clear,
                         in: RoundedRectangle(cornerRadius: BellLayout.rowRadius + 2, style: .continuous))
         }
         .buttonStyle(BellButtonStyle(radius: BellLayout.rowRadius + 2))
+        .accessibilityLabel(title)
         .accessibilityAddTraits(picked ? .isSelected : [])
+        // Folded, the tooltip is the only place the name is left.
+        .help(compact ? "\(title)：\(note)" : note)
     }
 
     /// One project in the content pane: its sessions on a card, and the closed ones
@@ -210,6 +258,8 @@ private struct ProjectItem: View {
     let project: ProjectEntry
     let picked: Bool
     let showCount: Bool
+    /// In the folded sidebar: the project's initial, its lamp on the corner.
+    var compact = false
     /// On where no surrounding row draws the hover, as under 更早的项目.
     var hovers = false
     /// Room kept clear at the end of the row for the pin laid over it.
@@ -229,31 +279,52 @@ private struct ProjectItem: View {
 
     var body: some View {
         Button(action: onPick) {
-            HStack(spacing: 8) {
-                SidebarIcon(symbol: "folder")
-                Text(project.name)
-                    .font(.system(size: 13))
-                    .foregroundStyle(project.live.isEmpty ? .secondary : .primary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer(minLength: 0)
-                if let lamp {
-                    LampView(kind: lamp)
-                }
-                if showCount && !project.live.isEmpty {
-                    SidebarCount(count: project.live.count, picked: picked)
-                }
+            Group {
+                if compact { initial } else { row }
             }
-            .padding(.horizontal, 8)
-            .padding(.trailing, trailingRoom)
             .frame(height: 34)
             .contentShape(Rectangle())
         }
         .buttonStyle(BellButtonStyle(radius: BellLayout.rowRadius + 2, hovers: hovers))
-        .help(project.id)
+        .help(compact ? project.name : project.id)
         .accessibilityLabel(project.name)
         .accessibilityValue(Copy.header(project.live) ?? "\(project.live.count) 个打开的会话")
         .accessibilityAddTraits(picked ? .isSelected : [])
+    }
+
+    /// The first letter on a quiet tile, dimmed like the name when nothing is open.
+    private var initial: some View {
+        Text(project.name.first.map { String($0).uppercased() } ?? "?")
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(project.live.isEmpty ? .secondary : .primary)
+            .frame(width: 22, height: 22)
+            .background(BellLayout.controlFill, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .overlay(alignment: .topTrailing) {
+                if let lamp {
+                    Circle().fill(lamp.color).frame(width: 7, height: 7).offset(x: 2, y: -2)
+                }
+            }
+            .frame(maxWidth: .infinity)
+    }
+
+    private var row: some View {
+        HStack(spacing: 8) {
+            SidebarIcon(symbol: "folder")
+            Text(project.name)
+                .font(.system(size: 13))
+                .foregroundStyle(project.live.isEmpty ? .secondary : .primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 0)
+            if let lamp {
+                LampView(kind: lamp)
+            }
+            if showCount && !project.live.isEmpty {
+                SidebarCount(count: project.live.count, picked: picked)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.trailing, trailingRoom)
     }
 }
 
@@ -289,6 +360,8 @@ struct ProjectPinRow<Content: View>: View {
     let name: String
     let pinned: Bool
     var radius = BellLayout.rowRadius
+    /// Off in the folded sidebar, too narrow for it; the context menu still pins.
+    var showsPin = true
     let toggle: () -> Void
     let newSession: () -> Void
     /// Nil where the project is no Git repository.
@@ -311,10 +384,10 @@ struct ProjectPinRow<Content: View>: View {
     private static var edge: CGFloat { 4 }
 
     var body: some View {
-        let showsPin = hovering || pinned
-        content(hovering, Self.edge + (showsPin ? BellLayout.inlineControlSize : 0))
+        let pinVisible = showsPin && (hovering || pinned)
+        content(hovering, showsPin ? Self.edge + (pinVisible ? BellLayout.inlineControlSize : 0) : 0)
             .overlay(alignment: .trailing) {
-                if showsPin { pin.padding(.trailing, Self.edge) }
+                if pinVisible { pin.padding(.trailing, Self.edge) }
             }
             .background(Color.primary.opacity(hovering ? BellLayout.hoverOpacity : 0),
                         in: RoundedRectangle(cornerRadius: radius, style: .continuous))
