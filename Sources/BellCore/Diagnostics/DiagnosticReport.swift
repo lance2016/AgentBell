@@ -1,7 +1,7 @@
 import Foundation
 
 /// The text a user hands over when something goes wrong: AgentBell's view of the machine
-/// (versions, terminals, permissions), then this run's log. The log viewer shows the same
+/// (versions, terminals, permissions), then the latest of its log. The log viewer shows the same
 /// lines, so what the user sees is what they send.
 public enum DiagnosticReport {
     public struct Line: Equatable, Sendable {
@@ -37,7 +37,7 @@ public enum DiagnosticReport {
             "== 环境 ==",
         ]
         let facts = environment.map { "\($0.0)：\($0.1)" }
-        let logHeader = ["", "== 日志（本次启动以来，\(lines.count) 条）=="]
+        let logHeader = ["", "== 日志（最近的 \(lines.count) 条）=="]
         let log = lines.isEmpty ? ["（没有日志）"] : format(lines, timeZone: timeZone)
         return (header + facts + logHeader + log).joined(separator: "\n") + "\n"
     }

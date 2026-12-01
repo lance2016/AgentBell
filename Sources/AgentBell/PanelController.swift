@@ -188,12 +188,16 @@ final class PanelController {
     }
 
     /// The desktop icon: brings the window forward, or closes it when it already is.
-    func toggleFromIcon() {
+    /// Brought forward for a session, it shows that session, whatever page was up.
+    func toggleFromIcon(focusing sessionID: String? = nil) {
         if isShown && panel.isKeyWindow && NSApp.isActive {
             panel.performClose(nil)
-        } else {
-            show()
+            return
         }
+        if let sessionID, let session = store.tracker.live[sessionID] {
+            if isShown { state.focus(on: session, store) } else { state.focusOnShow = session.id }
+        }
+        show()
     }
 
     /// A notification or bubble was clicked: back to that session's terminal. When the
@@ -656,6 +660,7 @@ final class PanelController {
     }
 
     private func launchAlert(_ message: String) {
+        AppLog("launch").error("launch failed: \(message)")
         dismiss()
         let alert = NSAlert()
         alert.messageText = "无法启动 Claude Code"

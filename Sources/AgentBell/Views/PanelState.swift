@@ -311,6 +311,7 @@ final class PanelState {
 
     /// Shows one session in its place: its project picked, its row selected.
     func focus(on session: Session, _ store: SessionStore) {
+        if detailID != session.id { detailID = nil }
         closeSearch()
         needsAttentionOnly = false
         tasksVisible = false

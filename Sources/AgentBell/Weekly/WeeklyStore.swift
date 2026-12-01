@@ -219,7 +219,10 @@ final class WeeklyStore {
         onFinish?(job.id, "\(job.period.kind)写好了", "\(job.title) · \(material.sessionCount) 个会话", false)
     }
 
+    private static let log = AppLog("weekly")
+
     private func fail(_ job: Job, _ message: String) {
+        Self.log.error("\(job.period.kind) failed: \(message)")
         runs[job.id] = nil
         update(job.id) { $0.stage = .failed(message) }
         onFinish?(job.id, "\(job.period.kind)没写成", message, true)

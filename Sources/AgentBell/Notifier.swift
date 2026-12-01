@@ -2,7 +2,6 @@ import AppKit
 import BellCore
 import Observation
 import UserNotifications
-import os
 
 /// Posts and withdraws the system notifications (DESIGN.md §3.5, UI_DESIGN.md §5).
 @MainActor
@@ -50,7 +49,7 @@ final class Notifier: NSObject {
     @ObservationIgnored private var checkCount = 0
     /// What came in during 会议模式, shown when it ends.
     @ObservationIgnored private var held = HeldNotices()
-    @ObservationIgnored private let log = Logger(subsystem: "com.agentbell.AgentBell", category: "notify")
+    @ObservationIgnored private let log = AppLog("notify")
 
     private var center: UNUserNotificationCenter { .current() }
 
@@ -99,7 +98,7 @@ final class Notifier: NSObject {
             // Dropped meanwhile: taken back, or replaced by a newer notice.
             let post = changes.post.filter { checking[$0.id] == check && !watched.contains($0.session) }
             for notice in changes.post where checking[notice.id] == check { checking[notice.id] = nil }
-            if !watched.isEmpty { log.notice("held back \(changes.post.count - post.count) for a watched terminal") }
+            if !watched.isEmpty { log.info("held back \(changes.post.count - post.count) for a watched terminal") }
             guard !post.isEmpty else { return }
             self.deliver(post, sound: post.contains { !$0.silent })
         }
@@ -107,14 +106,20 @@ final class Notifier: NSObject {
 
     /// To the bubbles and the banners; held instead while 会议模式 is on.
     private func deliver(_ notices: [Notice], sound: Bool) {
+        let kinds = notices.map(\.kind.rawValue).joined(separator: ",")
         if MeetingMode.shared.isOn {
+            log.info("held \(kinds) during a meeting")
             held.apply(Notices.Changes(post: notices))
             return
         }
         onChanges?(Notices.Changes(post: notices))
-        guard Self.isOn(Key.system) else { return }
+        guard Self.isOn(Key.system) else {
+            log.info("deliver \(kinds): bubbles only, system notifications off")
+            return
+        }
         let bubbleShows = Self.bubbleShowsIt
         let banners = notices.filter { Self.needsBanner($0, bubbleShows: bubbleShows) }
+        log.info("deliver \(kinds): bubble=\(Self.bubblesOn ? (bubbleShows ? "shown" : "away") : "off") banners=\(banners.count)")
         banners.forEach { post($0) }
         // The bubble is silent; keep the sound the banner would have made.
         if bubbleShows && sound && banners.isEmpty { NSSound.beep() }
@@ -124,7 +129,9 @@ final class Notifier: NSObject {
     /// so it goes to Notification Center, quietly; a session stays in the panel.
     func evicted(_ notices: [Notice]) {
         guard Self.isOn(Key.system) else { return }
-        notices.filter { $0.kind == .reminder }.forEach { post($0, quiet: true) }
+        let reminders = notices.filter { $0.kind == .reminder }
+        if !reminders.isEmpty { log.info("\(reminders.count) reminder(s) pushed out of the bubbles, sent to Notification Center") }
+        reminders.forEach { post($0, quiet: true) }
     }
 
     /// The bubble already shows it to someone at the computer, so a banner would say it
@@ -141,7 +148,7 @@ final class Notifier: NSObject {
     private func releaseHeld() {
         let notices = held.release()
         guard !notices.isEmpty else { return }
-        log.notice("meeting over, showing \(notices.count) held")
+        log.info("meeting over, showing \(notices.count) held")
         deliver(notices, sound: true)
     }
 
@@ -162,7 +169,7 @@ final class Notifier: NSObject {
             }
         }
         if let failure {
-            log.error("notification authorization failed: \(String(describing: failure), privacy: .public)")
+            log.error("notification authorization failed: \(String(describing: failure))")
         }
         await refresh()
     }
@@ -260,10 +267,10 @@ final class Notifier: NSObject {
         let kind = notice.kind.rawValue
         center.add(request) { [log] error in
             if let error {
-                log.error("posting \(kind, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+                log.error("posting \(kind) failed: \(String(describing: error))")
             }
         }
-        log.notice("posted \(kind, privacy: .public)")
+        log.debug("posted \(kind)")
     }
 }
 

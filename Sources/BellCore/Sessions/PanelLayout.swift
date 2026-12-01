@@ -30,6 +30,16 @@ public enum OverallStatus: Sendable, Equatable {
     case failed
 }
 
+/// Where a click on the desktop mascot goes: the session behind what it shows.
+public enum MascotClick: Sendable, Equatable {
+    /// Back to that session's terminal, as a click on its bubble does.
+    case jump(String)
+    /// The session window, on that session.
+    case show(String)
+    /// Nothing in particular: the window opens, or closes when it is in front.
+    case toggle
+}
+
 public enum PanelLayout {
     /// Groups live sessions by project. Waiting comes first, followed by failures,
     /// working sessions, and the rest. Waiting rows are oldest first. Other rows and
@@ -97,6 +107,20 @@ public enum PanelLayout {
     /// Where the jump shortcut goes: the session waiting longest, else the latest failure.
     public static func nextAttention(_ sessions: [Session]) -> Session? {
         attentionOrder(sessions.filter { !$0.isEnded && ($0.state == .waiting || $0.state == .failed) }).first
+    }
+
+    /// Follows the mascot's look: 等你 or 出错 goes to `nextAttention`, 完成 to the round
+    /// that finished last, 工作中 opens the window on the session busy most recently.
+    public static func mascotClick(_ sessions: [Session], celebrating: Bool) -> MascotClick {
+        if let session = nextAttention(sessions) { return .jump(session.id) }
+        let open = sessions.filter { !$0.isEnded }
+        if celebrating, let done = latest(open.filter { $0.state == .completed }) { return .jump(done.id) }
+        if let busy = latest(open.filter { $0.state == .working || $0.state == .background }) { return .show(busy.id) }
+        return .toggle
+    }
+
+    private static func latest(_ sessions: [Session]) -> Session? {
+        sessions.max { $0.stateSince < $1.stateSince }
     }
 
     public static func overallStatus(_ sessions: [Session]) -> OverallStatus {

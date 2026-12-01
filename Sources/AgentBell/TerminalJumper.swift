@@ -1,7 +1,6 @@
 import AppKit
 import BellCore
 import CoreServices
-import os
 
 /// Whether macOS lets AgentBell control a terminal (Automation).
 enum AutomationPermission: Equatable {
@@ -99,7 +98,7 @@ enum TerminalJumper {
             && UserDefaults.standard.bool(forKey: zoomSplitKey)
     }
 
-    private static let log = Logger(subsystem: "com.agentbell.AgentBell", category: "jump")
+    private static let log = AppLog("jump")
     private static var resuming: Set<String> = []
 
     /// - Parameter extraArguments: more of claude's own flags, after `--resume`.
@@ -124,7 +123,7 @@ enum TerminalJumper {
                 timeout: 60
             )
         } catch {
-            log.error("\(app.rawValue, privacy: .public) launch could not run: \(String(describing: error), privacy: .private)")
+            log.error("\(app.rawValue) launch could not run: \(String(describing: error))")
             throw LaunchError.failed(app)
         }
         guard output.exitCode == 0,
@@ -134,9 +133,11 @@ enum TerminalJumper {
             if AutomationPermission.of(app) == .denied || output.standardError.contains("(-1743)") {
                 throw LaunchError.permissionDenied(app)
             }
-            log.error("\(app.rawValue, privacy: .public) launch failed: \(output.standardError, privacy: .private)")
+            log.error("\(app.rawValue) launch failed: \(output.standardError)")
             throw LaunchError.failed(app)
         }
+        // Not the arguments: an initial prompt carries an issue's text.
+        log.info("launched claude in \(app.rawValue), resume=\(resumeSessionID != nil), extra arguments=\(extraArguments.count)")
         if let running = NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID).first {
             NSApp.yieldActivation(to: running)
             running.activate()
@@ -159,13 +160,13 @@ enum TerminalJumper {
             let permission = AutomationPermission.of(terminal)
             if permission == .notAsked { beforePrompt() }
             let outcome = await focus(terminal, tty: tty)
-            log.notice("jump \(terminal.rawValue, privacy: .public) permission=\(String(describing: permission), privacy: .public) outcome=\(String(describing: outcome), privacy: .public)")
+            log.info("jump \(terminal.rawValue) permission=\(String(describing: permission)) outcome=\(String(describing: outcome))")
             if outcome == .focused {
                 bringForward(app)
                 return .focusedTerminal
             }
         }
-        log.notice("jump has only app \(host, privacy: .public)")
+        log.warning("jump has only app \(host)")
         return .appOnly(hostPID)
     }
 
@@ -183,9 +184,13 @@ enum TerminalJumper {
         let pid = app.processIdentifier
         let plan = IDEJump.plan(hasTTY: ProcessInspector.ttyPath(of: session.pid) != nil, cwd: session.cwd,
                                 windows: IDEWindow.load(pid: pid))
-        log.notice("jump vscode plan=\(String(describing: plan), privacy: .public)")
+        log.info("jump vscode plan=\(String(describing: plan))")
         switch plan {
         case .openSession:
+            // Forward first: the first time, VS Code asks in its window whether the extension
+            // may open the link, and a VS Code left behind other windows looks like no reaction.
+            NSApp.yieldActivation(to: app)
+            app.activate()
             guard let url = IDEJump.sessionURL(session.id), NSWorkspace.shared.open(url) else { return .appOnly(pid) }
             return .focusedTerminal
         case .activate:
@@ -256,11 +261,11 @@ enum TerminalJumper {
                 output: String(decoding: output.standardOutput, as: UTF8.self)
             )
             if outcome == .failed {
-                log.error("\(terminal.rawValue, privacy: .public) focus failed: \(output.standardError, privacy: .public)")
+                log.error("\(terminal.rawValue) focus failed: \(output.standardError)")
             }
             return outcome
         } catch {
-            log.error("\(terminal.rawValue, privacy: .public) focus could not run: \(String(describing: error), privacy: .public)")
+            log.error("\(terminal.rawValue) focus could not run: \(String(describing: error))")
             return .failed
         }
     }

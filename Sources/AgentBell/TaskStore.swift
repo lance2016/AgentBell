@@ -1,7 +1,6 @@
 import BellCore
 import Foundation
 import Observation
-import os
 
 enum TaskPreference {
     /// Where task folders are kept; empty for `TaskArchive.defaultRoot`.
@@ -29,7 +28,7 @@ final class TaskStore {
     @ObservationIgnored private var reportedUnreadable: Set<URL> = []
     @ObservationIgnored private var pendingSave: Task<Void, Never>?
     @ObservationIgnored private var watcher: FolderWatcher?
-    @ObservationIgnored private let log = Logger(subsystem: "com.agentbell.AgentBell", category: "tasks")
+    @ObservationIgnored private let log = AppLog("tasks")
     private static let saveDelay: Duration = .milliseconds(500)
 
     var root: URL { archive.root }
@@ -38,10 +37,10 @@ final class TaskStore {
     func load() {
         do {
             if let count = try archive.migrate(legacy: TaskArchive.legacyFile) {
-                log.notice("moved \(count) tasks from tasks.json into folders")
+                log.info("moved \(count) tasks from tasks.json into folders")
             }
         } catch {
-            log.error("moving tasks.json into folders failed: \(String(describing: error), privacy: .public)")
+            log.error("moving tasks.json into folders failed: \(String(describing: error))")
         }
         reload()
         watch()
@@ -145,7 +144,7 @@ final class TaskStore {
                     names.append(try archive.attach(data: data, named: name, toIssue: number, in: folder))
                 }
             } catch {
-                log.error("attaching a file failed: \(String(describing: error), privacy: .public)")
+                log.error("attaching a file failed: \(String(describing: error))")
             }
         }
         updateIssue(number, of: id) { issue in
@@ -160,7 +159,7 @@ final class TaskStore {
             do {
                 try archive.discardAttachment(name, in: folder)
             } catch {
-                log.error("moving an attachment to the Trash failed: \(String(describing: error), privacy: .public)")
+                log.error("moving an attachment to the Trash failed: \(String(describing: error))")
             }
         }
         updateIssue(number, of: id) { issue in
@@ -288,7 +287,7 @@ final class TaskStore {
         do {
             try archive.remove(previous)
         } catch {
-            log.error("moving a task folder to the Trash failed: \(String(describing: error), privacy: .public)")
+            log.error("moving a task folder to the Trash failed: \(String(describing: error))")
         }
     }
 
@@ -304,7 +303,7 @@ final class TaskStore {
                 stored[id] = try archive.save(task, over: stored[id])
                 unsaved.remove(id)
             } catch {
-                log.error("saving a task failed: \(String(describing: error), privacy: .public)")
+                log.error("saving a task failed: \(String(describing: error))")
             }
         }
     }
@@ -328,7 +327,7 @@ final class TaskStore {
     private func reload() {
         let contents = archive.load()
         for folder in contents.unreadable where reportedUnreadable.insert(folder).inserted {
-            log.error("a task folder cannot be read and is left as it is: \(folder.lastPathComponent, privacy: .private)")
+            log.warning("a task folder from \(folder.lastPathComponent.prefix(10)) cannot be read and is left as it is")
         }
 
         var next: [DevTask] = []

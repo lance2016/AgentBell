@@ -1,7 +1,6 @@
 import BellCore
 import Foundation
 import Observation
-import os
 
 /// Owns the session list and the polling loop. Read-only towards Claude Code: it only
 /// runs `claude agents --json`.
@@ -57,7 +56,7 @@ final class SessionStore {
     @ObservationIgnored private var pollDelay: Task<Void, Never>?
     @ObservationIgnored private var pollRequested = false
     @ObservationIgnored private var claudePathRevision = 0
-    @ObservationIgnored private let log = Logger(subsystem: "com.agentbell.AgentBell", category: "store")
+    @ObservationIgnored private let log = AppLog("store")
     @ObservationIgnored private let overrideKey = "claudePathOverride"
     /// Transcript summaries by session id, re-read only when the file changes.
     @ObservationIgnored private var transcripts: [String: CachedTranscript] = [:]
@@ -127,7 +126,7 @@ final class SessionStore {
         do {
             try SavedState.save(next.titles, to: SavedState.titlesFile)
         } catch {
-            log.error("saving session names failed: \(String(describing: error), privacy: .public)")
+            log.error("saving session names failed: \(String(describing: error))")
             throw error
         }
         let before = tracker
@@ -170,10 +169,14 @@ final class SessionStore {
     /// A hook event: show it at once, and poll within 0.3 s so a session that just
     /// started or ended shows too. Events in a burst share one poll.
     func applyHook(_ event: HookEvent) {
-        log.notice("hook \(event.event, privacy: .public)")
+        log.debug("hook \(event.event) session \(AppLog.short(event.session))\(event.tool.map { " tool=" + $0 } ?? "")")
+        if event.event == "StopFailure" {
+            log.warning("session \(AppLog.short(event.session)) failed: \(event.error ?? "unknown")")
+        }
         hooks.noteEvent()
         let before = tracker
         tracker.applyHook(event)
+        logChanges(from: before.live)
         save(ifChangedFrom: before)
         // Before the first poll nothing is listed and nothing changes here.
         if tracker.live != before.live { notifier.update(tracker.live) }
@@ -184,6 +187,11 @@ final class SessionStore {
             hookPoll = nil
             pollNow()
         }
+    }
+
+    private func logChanges(from before: [String: Session]) {
+        guard before != tracker.live else { return }
+        SessionLog.changes(from: before, to: tracker.live).forEach { log.info($0) }
     }
 
     /// Keeps hook state and the session list across restarts. Each file is a few KB.
@@ -223,7 +231,7 @@ final class SessionStore {
                 sessionsChanged = false
             }
         } catch {
-            log.error("saving state failed: \(String(describing: error), privacy: .public)")
+            log.error("saving state failed: \(String(describing: error))")
         }
     }
 
@@ -294,6 +302,7 @@ final class SessionStore {
             if next != tracker {
                 let before = tracker
                 tracker = next
+                logChanges(from: before.live)
                 save(ifChangedFrom: before)
             }
             transcripts = transcripts.filter { tracker.live[$0.key] != nil }
@@ -303,7 +312,7 @@ final class SessionStore {
         } catch {
             guard !Task.isCancelled, revision == claudePathRevision else { return }
             tracker.invalidatePendingClosures()
-            log.error("claude agents failed: \(String(describing: error), privacy: .public)")
+            log.warning("claude agents failed: \(String(describing: error))")
             listFailed = true
         }
     }

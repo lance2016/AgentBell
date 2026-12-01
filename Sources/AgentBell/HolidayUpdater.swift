@@ -1,7 +1,6 @@
 import BellCore
 import Foundation
 import Observation
-import os
 
 /// Keeps China's holiday schedule current for 工作日 reminders: years the app does not
 /// ship are downloaded from the `chinese-days` package (a file under 2 KB a year, nothing
@@ -40,7 +39,7 @@ final class HolidayUpdater {
     /// After a failed download it is tried again on its own an hour later; the button any time.
     @ObservationIgnored private var failedAt: Date?
     private static let retryAfter: TimeInterval = 3600
-    @ObservationIgnored private let log = Logger(subsystem: "com.agentbell.AgentBell", category: "holidays")
+    @ObservationIgnored private let log = AppLog("holidays")
 
     init() {
         saved = SavedState.load(Saved.self, from: Self.file) ?? Saved()
@@ -63,7 +62,7 @@ final class HolidayUpdater {
                 if let text = try await Self.download(year) { next.years[String(year)] = text }
             }
         } catch {
-            log.error("holiday download failed: \(String(describing: error), privacy: .public)")
+            log.warning("holiday download failed: \(String(describing: error))")
             state = .failed("下载失败，请检查网络后重试")
             failedAt = now
             return
@@ -72,13 +71,13 @@ final class HolidayUpdater {
         do {
             try SavedState.save(next, to: Self.file)
         } catch {
-            log.error("saving holidays failed: \(String(describing: error), privacy: .public)")
+            log.error("saving holidays failed: \(String(describing: error))")
         }
         saved = next
         calendar = Self.calendar(next)
         state = .idle
         failedAt = nil
-        log.notice("holidays checked \(years, privacy: .public), last year \(self.calendar.lastYear ?? 0, privacy: .public)")
+        log.info("holidays checked \(years), last year \(self.calendar.lastYear ?? 0)")
     }
 
     /// The year's file, checked to be that year's; nil when it is not published yet.

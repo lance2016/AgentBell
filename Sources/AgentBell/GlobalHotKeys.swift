@@ -2,7 +2,6 @@ import AppKit
 import BellCore
 import Carbon.HIToolbox
 import Observation
-import os
 
 /// The system-wide shortcuts set in Settings › 通用. Carbon's hot keys need no
 /// accessibility permission, unlike watching every key press.
@@ -21,7 +20,7 @@ final class GlobalHotKeys {
     @ObservationIgnored private var handler: EventHandlerRef?
     /// While Settings records a new shortcut, so the old one does not fire instead.
     @ObservationIgnored private var paused = false
-    @ObservationIgnored private let log = Logger(subsystem: "com.agentbell.AgentBell", category: "shortcuts")
+    @ObservationIgnored private let log = AppLog("shortcuts")
 
     nonisolated private static let signature: OSType = 0x4167_426C // "AgBl"
 
@@ -50,7 +49,7 @@ final class GlobalHotKeys {
                 refs[shortcut] = ref
             } else {
                 taken.insert(shortcut)
-                log.error("registering \(shortcut.rawValue, privacy: .public) failed: \(status)")
+                log.error("registering \(shortcut.rawValue) failed: \(status)")
             }
         }
     }

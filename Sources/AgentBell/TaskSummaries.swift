@@ -134,7 +134,10 @@ final class TaskSummaries {
         onFinish?(id, "小结写好了", task.title.isEmpty ? "未命名任务" : task.title, false)
     }
 
+    private static let log = AppLog("summary")
+
     private func fail(_ id: UUID, _ message: String) {
+        Self.log.error("summary failed: \(message)")
         jobs[id] = nil
         stages[id] = .failed(message)
         onFinish?(id, "小结没写成", message, true)

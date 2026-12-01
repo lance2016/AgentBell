@@ -1,3 +1,4 @@
+import BellCore
 import SwiftUI
 
 /// Settings › 外观: where AgentBell shows up, how the panel is laid out, and the desktop role.
@@ -110,7 +111,7 @@ struct DesktopSettings: View {
                 .id(desktopRole)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 74), spacing: 8)], spacing: 8) {
                 ForEach(interactions) { interaction in
-                    guideTile(interaction.title, selected: selection == interaction) {
+                    guideTile(interaction.title(for: desktopRole), selected: selection == interaction) {
                         selectedInteraction = interaction
                     } icon: {
                         Image(systemName: interaction.symbol).font(.system(size: 17)).frame(height: tileIconHeight)
@@ -178,23 +179,47 @@ private struct MascotInteractionPreview: View {
     @State private var screen = TerminalScreen.normal
     @State private var tilt = 0.0
     @State private var tucked = true
+    @State private var previewPointer: CGPoint?
+    private let previewSize: CGFloat = 116
+
+    private var peekOffset: CGFloat {
+        let visible = CGRect(x: 0, y: 0, width: previewSize, height: previewSize)
+        let frame = DesktopPlacement.dockedIcon(.left, size: previewSize, y: 0, visible: visible,
+                                               expanded: !tucked, needsAttention: false, peeking: role == .terminal)
+        return frame.width - previewSize
+    }
+
+    private var peekGaze: CGSize {
+        guard interaction == .peek, role == .terminal, !reduceMotion else { return .zero }
+        let pointer = previewPointer ?? CGPoint(x: previewSize * 0.73, y: previewSize * 0.55)
+        guard previewPointer != nil || !tucked else { return .zero }
+        let icon = CGRect(x: peekOffset, y: 0, width: previewSize, height: previewSize)
+        return DesktopPlacement.mascotGaze(pointer: CGPoint(x: pointer.x, y: previewSize - pointer.y),
+                                           icon: icon, tuckedAt: .left)
+    }
 
     var body: some View {
         HStack(spacing: 16) {
             if interaction == .peek {
                 ZStack(alignment: .leading) {
                     Color.primary.opacity(0.035)
-                    mascot.offset(x: tucked ? -60 : 0)
+                    mascot.offset(x: peekOffset)
                     Rectangle()
                         .fill(Color.primary.opacity(0.20))
                         .frame(width: 1)
                         .padding(.vertical, 8)
                 }
-                .frame(width: 116, height: 116)
+                .frame(width: previewSize, height: previewSize)
                 .clipShape(.rect(cornerRadius: 10))
-                .onHover { inside in
-                    if reduceMotion { tucked = !inside }
-                    else { withAnimation(.easeInOut(duration: 0.18)) { tucked = !inside } }
+                .onContinuousHover { phase in
+                    switch phase {
+                    case .active(let point):
+                        previewPointer = point
+                        setTucked(false)
+                    case .ended:
+                        previewPointer = nil
+                        setTucked(true)
+                    }
                 }
                 .accessibilityHidden(true)
             } else {
@@ -202,12 +227,9 @@ private struct MascotInteractionPreview: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                guideDescription(interaction.title, interaction.explanation(for: role))
+                guideDescription(interaction.title(for: role), interaction.explanation(for: role))
                 if interaction == .peek {
-                    Button(tucked ? "试试探头" : "收回去") {
-                        if reduceMotion { tucked.toggle() }
-                        else { withAnimation(.easeInOut(duration: 0.18)) { tucked.toggle() } }
-                    }
+                    Button(tucked ? (role == .terminal ? "试试偷瞄" : "试试探头") : "收回去") { setTucked(!tucked) }
                     .controlSize(.small)
                 } else if !reduceMotion {
                     Button(interaction == .meeting ? "点点头" : "重播", systemImage: "play") { replay += 1 }
@@ -223,6 +245,7 @@ private struct MascotInteractionPreview: View {
                 screen = switch interaction {
                 case .sleep: .sleeping
                 case .meeting: .meeting
+                case .pet: .petted
                 case .drag: role == .terminal ? .dizzy : .normal
                 case .peek: .normal
                 }
@@ -253,6 +276,10 @@ private struct MascotInteractionPreview: View {
                     screen = .waking
                     try await Task.sleep(for: .milliseconds(180))
                     screen = .normal
+                case .pet:
+                    screen = .petted
+                    try await Task.sleep(for: TerminalScreen.pettedDuration)
+                    screen = .normal
                 case .meeting:
                     screen = .meeting
                 }
@@ -260,17 +287,24 @@ private struct MascotInteractionPreview: View {
         }
     }
 
+    private func setTucked(_ value: Bool) {
+        guard tucked != value else { return }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { tucked = value }
+    }
+
     private var mascot: some View {
         DesktopMascotDrawing(
-            artwork: artwork, appearance: .idle, size: 116, openEyes: screen == .normal,
-            terminalScreen: screen, terminalTucked: interaction == .peek && tucked,
-            fruitTilt: -tilt * 0.75 + (screen == .sleeping && !reduceMotion ? TerminalScreen.sleepingDroop : 0),
+            artwork: artwork, appearance: .idle, size: previewSize, animates: !reduceMotion, openEyes: screen == .normal,
+            gaze: peekGaze, terminalScreen: screen, terminalTucked: interaction == .peek && role == .terminal,
+            fruitTilt: reduceMotion ? 0 : -tilt * 0.75 + screen.fruitLean,
             inMeeting: interaction == .meeting
         )
         .rotationEffect(.degrees(tilt))
+        .rotationEffect(.degrees(interaction == .peek && role == .terminal && !tucked && !reduceMotion ? 4 : 0),
+                        anchor: .bottom)
         .modifier(TerminalLanding(trigger: landings, enabled: !reduceMotion))
         .modifier(TerminalDizzySway(trigger: dizzies, enabled: !reduceMotion))
-        .modifier(MeetingNod(enabled: screen == .meeting && !reduceMotion, size: 116))
+        .modifier(MeetingNod(enabled: screen == .meeting && !reduceMotion, size: previewSize))
         .id(interaction == .meeting ? replay : 0)
     }
 

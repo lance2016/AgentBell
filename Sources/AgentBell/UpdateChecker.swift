@@ -2,7 +2,6 @@ import AppKit
 import BellCore
 import Foundation
 import Observation
-import os
 
 /// Asks GitHub for the latest release once at launch and whenever the user asks, and
 /// installs it in place when the user says so. It only reads the public release list and
@@ -29,7 +28,7 @@ final class UpdateChecker {
     /// Nil when run outside the app bundle, such as `swift run`: no version to compare.
     let currentVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
 
-    @ObservationIgnored private let log = Logger(subsystem: "com.agentbell.AgentBell", category: "update")
+    @ObservationIgnored private let log = AppLog("update")
     @ObservationIgnored private var staged: UpdateInstaller.Staged?
 
     var available: Release? {
@@ -53,14 +52,14 @@ final class UpdateChecker {
                 return
             }
             guard status == 200, let release = ReleaseCheck.decode(data) else {
-                log.error("update check got status \(status, privacy: .public)")
+                log.warning("update check got status \(status)")
                 state = .failed(status == 200 ? "没读懂 GitHub 返回的版本信息" : "GitHub 返回了 \(status)")
                 return
             }
             state = ReleaseCheck.isNewer(release.version, than: currentVersion) ? .available(release) : .upToDate
-            log.notice("update check latest=\(release.version, privacy: .public) current=\(currentVersion, privacy: .public)")
+            log.info("update check latest=\(release.version) current=\(currentVersion)")
         } catch {
-            log.error("update check failed: \(String(describing: error), privacy: .public)")
+            log.warning("update check failed: \(String(describing: error))")
             state = .failed(error.localizedDescription)
         }
     }
@@ -81,9 +80,9 @@ final class UpdateChecker {
                 }
             }
             state = .ready(release)
-            log.notice("update \(release.version, privacy: .public) staged")
+            log.info("update \(release.version) staged")
         } catch {
-            log.error("update install failed: \(String(describing: error), privacy: .public)")
+            log.error("update install failed: \(String(describing: error))")
             let message = (error as? UpdateInstaller.Failure)?.message ?? "下载没有完成，检查网络后再试一次"
             state = .installFailed(release, message)
         }
@@ -96,7 +95,7 @@ final class UpdateChecker {
             try UpdateInstaller.swapAfterExit(staged, replacing: Bundle.main.bundleURL)
             NSApp.terminate(nil)
         } catch {
-            log.error("update swap failed to start: \(String(describing: error), privacy: .public)")
+            log.error("update swap failed to start: \(String(describing: error))")
             state = .installFailed(release, "没能自动重启，请从下载页手动安装")
         }
     }

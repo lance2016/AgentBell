@@ -1,6 +1,5 @@
 import AppKit
 import BellCore
-import os
 import ServiceManagement
 import SwiftUI
 
@@ -17,7 +16,7 @@ final class SettingsModel {
     private(set) var automation: [TerminalApp: AutomationPermission] = [:]
     private(set) var accessibilityAllowed = false
 
-    @ObservationIgnored private let log = Logger(subsystem: "com.agentbell.AgentBell", category: "settings")
+    @ObservationIgnored private let log = AppLog("settings")
 
     func refresh() {
         let status = SMAppService.mainApp.status
@@ -39,7 +38,7 @@ final class SettingsModel {
                 try SMAppService.mainApp.unregister()
             }
         } catch {
-            log.error("launch at login change failed: \(String(describing: error), privacy: .public)")
+            log.error("launch at login change failed: \(String(describing: error))")
         }
         refresh()
     }
@@ -531,6 +530,7 @@ struct AboutSettings: View {
     let store: SessionStore
 
     @AppStorage(DeveloperLogs.modeKey) private var developerMode = false
+    @AppStorage(AppLog.verboseKey) private var verboseLog = false
     @ViewState private var showsNotes = false
     @ViewState private var showsLogs = false
 
@@ -589,6 +589,8 @@ struct AboutSettings: View {
                     Text("开发者模式")
                     Text("查看和导出运行日志，排查问题时用")
                 }
+                // Hidden with developer mode, so it must not stay on unseen.
+                .onChange(of: developerMode) { _, on in if !on { verboseLog = false } }
                 if developerMode {
                     LabeledContent {
                         HStack(spacing: 8) {
@@ -597,7 +599,11 @@ struct AboutSettings: View {
                         }
                     } label: {
                         Text("运行日志")
-                        Text("本次启动以来的事件和错误，不含提问、回复和文件名")
+                        Text("最近 7 天的事件和错误，存在本机的「~/Library/Logs/AgentBell」，不含提问、回复和会话标题")
+                    }
+                    Toggle(isOn: $verboseLog) {
+                        Text("详细日志")
+                        Text("另外记下每个钩子事件和每条系统通知，排查状态不对时打开，查完记得关掉")
                     }
                 }
             }

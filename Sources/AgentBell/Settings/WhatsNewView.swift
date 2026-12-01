@@ -15,18 +15,18 @@ enum ReleaseNotes {
     }
 
     static let items = [
+        Item(symbol: "cursorarrow.click",
+             title: "点端端，直接去该去的地方",
+             detail: "它在等你或出错时，点一下回到那个会话；做完了回到刚做完的那个；忙着时打开会话窗口。"),
+        Item(symbol: "heart",
+             title: "摸摸头",
+             detail: "鼠标在端端头顶左右滑一下，它会眯眼笑。贴边时它先用眼睛跟着鼠标，再探出一点。"),
+        Item(symbol: "doc.text.magnifyingglass",
+             title: "日志查得到问题了",
+             detail: "保留最近 7 天，分级别、分颜色显示，打开不用等，也能手动清空。审查等失败时写明原因。"),
         Item(symbol: "chevron.left.forwardslash.chevron.right",
-             title: "VS Code 里的会话",
-             detail: "认得出在 VS Code 里跑的会话，点一下回到它所在的窗口。"),
-        Item(symbol: "face.smiling",
-             title: "端端和小夜",
-             detail: "桌面角色只留两个，也有了名字：水果面包终端叫端端，夜猫子叫小夜。"),
-        Item(symbol: "trash",
-             title: "删除前先问一句",
-             detail: "删除提醒、从任务里移除工作区之前会先确认。"),
-        Item(symbol: "wrench.and.screwdriver",
-             title: "两个问题修好了",
-             detail: "关掉菜单栏图标不再让 AgentBell 退出；全屏应用上也能右键桌面角色。"),
+             title: "VS Code 第一次打开不再像没反应",
+             detail: "打开 VS Code 里的会话时，先把 VS Code 带到前面，它的确认窗口看得见。"),
     ]
 }
 

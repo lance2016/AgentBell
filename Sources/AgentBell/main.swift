@@ -3,6 +3,7 @@ import BellCore
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private static let runningKey = "app.running"
     private let store = SessionStore()
     private var panel: PanelController?
     private var window: PanelController?
@@ -19,6 +20,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             handOver(to: running)
             return
         }
+        let info = Bundle.main.infoDictionary
+        let log = AppLog("app")
+        log.info("AgentBell \(info?["CFBundleShortVersionString"] as? String ?? "dev") started on macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
+        // Set until a clean quit: still set at launch, the last run crashed or was killed.
+        if UserDefaults.standard.bool(forKey: Self.runningKey) {
+            log.warning("the last run did not quit normally: it crashed or was force quit")
+        }
+        UserDefaults.standard.set(true, forKey: Self.runningKey)
         installMainMenu()
         let settings = SettingsWindowController(store: store)
         let reviews = ReviewStore(sessions: store)
@@ -56,7 +65,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.checkForUpdates = { [weak self] in self?.checkForUpdates() }
 
         let desktop = DesktopIconController(store: store)
-        desktop.onClick = { [weak window] in window?.toggleFromIcon() }
+        desktop.onClick = { [weak window] click in
+            switch click {
+            case .jump(let id): window?.open(sessionID: id)
+            case .show(let id): window?.toggleFromIcon(focusing: id)
+            case .toggle: window?.toggleFromIcon()
+            }
+        }
         desktop.openWindow = { [weak window] in window?.show() }
         desktop.openSettings = { settings.showAppearance() }
         desktop.openSession = { [weak window] id in window?.open(sessionID: id) }
@@ -194,6 +209,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Releases the socket, so the next launch finds no stale file, and writes the state
     /// still waiting to be saved.
     func applicationWillTerminate(_ notification: Notification) {
+        AppLog("app").info("AgentBell quit")
+        UserDefaults.standard.set(false, forKey: Self.runningKey)
         store.hooks.stop()
         store.saveNow()
     }

@@ -22,6 +22,7 @@ final class DesktopMascotState {
     var terminalLandings = 0
     var terminalDizzies = 0
     var terminalTucked = false
+    var terminalPeeking = false
     var terminalReaction: TerminalScreen?
     /// 会议模式 is on.
     var inMeeting = false
@@ -140,7 +141,7 @@ struct DesktopMascotView: View {
     private var canRest: Bool { terminal && state.isVisible && state.onScreen && state.appearance == .idle }
     private var shouldRest: Bool {
         canRest && !state.watchingPointer && !state.terminalPressed && state.dragTilt == nil && state.terminalReaction == nil
-            && !state.inMeeting
+            && !state.inMeeting && !state.terminalTucked
     }
 
     private var awake: Bool {
@@ -150,8 +151,10 @@ struct DesktopMascotView: View {
     private var terminalScreen: TerminalScreen {
         guard canRest else { return .normal }
         if state.terminalPressed { return .pressed }
-        if state.terminalTucked { return .normal }
-        return state.terminalReaction ?? (state.inMeeting ? .meeting : terminalRest)
+        if state.terminalTucked { return state.terminalReaction == .petted ? .petted : .normal }
+        if state.inMeeting { return .meeting }
+        if terminalRest != .normal { return terminalRest }
+        return state.terminalReaction ?? .normal
     }
 
     private var showsMeetingAction: Bool {
@@ -194,13 +197,15 @@ struct DesktopMascotView: View {
             mirrored: state.mirrored,
             terminalScreen: terminalScreen,
             terminalTucked: state.terminalTucked,
-            fruitTilt: terminal && moves ? -(state.dragTilt ?? 0) * 0.75 + sleepingDroop : 0,
+            fruitTilt: terminal && moves ? -(state.dragTilt ?? 0) * 0.75 + fruitLean : 0,
             inMeeting: state.inMeeting
         )
         .scaleEffect(x: terminal && moves && state.terminalPressed ? 1.035 : 1,
                      y: terminal && moves && state.terminalPressed ? 0.91 : 1, anchor: .bottom)
         .animation(moves ? (state.terminalPressed ? .easeOut(duration: 0.09) : MascotMotion.settle) : nil,
                    value: state.terminalPressed)
+        .rotationEffect(.degrees(moves && state.terminalPeeking ? (state.mirrored ? -4 : 4) : 0), anchor: .bottom)
+        .animation(moves ? .easeOut(duration: 0.20) : nil, value: state.terminalPeeking)
         .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
         .rotationEffect(.degrees(reduceMotion ? 0 : state.dragTilt ?? 0))
         // The sprite nearly fills the window. Leave room at the edges while it tilts.
@@ -220,8 +225,9 @@ struct DesktopMascotView: View {
                     try Task.checkCancellation()
                     terminalRest = .sleeping
                 } else if terminalRest != .normal {
-                    if moves { wakeHops += 1 }
-                    terminalRest = moves ? .waking : .normal
+                    let animateWake = moves && !state.terminalTucked
+                    if animateWake { wakeHops += 1 }
+                    terminalRest = animateWake ? .waking : .normal
                     try await Task.sleep(for: .milliseconds(180))
                     try Task.checkCancellation()
                     terminalRest = .normal
@@ -249,10 +255,9 @@ struct DesktopMascotView: View {
         let resting: Bool
     }
 
-    /// The fruit leans towards the outside shoulder while the terminal sleeps.
-    private var sleepingDroop: Double {
-        guard terminalScreen == .sleeping else { return 0 }
-        return state.mirrored ? -TerminalScreen.sleepingDroop : TerminalScreen.sleepingDroop
+    private var fruitLean: Double {
+        let lean = terminalScreen.fruitLean
+        return state.mirrored ? -lean : lean
     }
 
     private var dragAnimation: Animation {

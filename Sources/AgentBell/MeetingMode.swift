@@ -34,6 +34,7 @@ final class MeetingMode {
 
     func start(_ length: MeetingLength) {
         let end = length.end(from: Date())
+        AppLog("meeting").info("meeting mode on until \(end == .distantFuture ? "ended by hand" : end.formatted(date: .omitted, time: .shortened))")
         until = end
         UserDefaults.standard.set(end.timeIntervalSince1970, forKey: Self.untilKey)
         scheduleEnd()
@@ -41,6 +42,7 @@ final class MeetingMode {
 
     func end() {
         guard until != nil else { return }
+        AppLog("meeting").info("meeting mode off")
         timer?.cancel()
         timer = nil
         until = nil

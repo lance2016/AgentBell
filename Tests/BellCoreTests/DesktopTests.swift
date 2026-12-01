@@ -146,9 +146,15 @@ struct DesktopPlacementTests {
                                                     expanded: false, needsAttention: true)
         let expanded = DesktopPlacement.dockedIcon(.right, size: 88, y: 40, visible: visible,
                                                    expanded: true, needsAttention: true)
+        let leftPeeking = DesktopPlacement.dockedIcon(.left, size: 88, y: 40, visible: visible,
+                                                      expanded: true, needsAttention: false, peeking: true)
+        let rightPeeking = DesktopPlacement.dockedIcon(.right, size: 88, y: 40, visible: visible,
+                                                       expanded: true, needsAttention: false, peeking: true)
         #expect(peek == CGRect(x: -900, y: 50, width: 43, height: 88))
         #expect(attention == CGRect(x: -59, y: 50, width: 59, height: 88))
         #expect(expanded == CGRect(x: -88, y: 50, width: 88, height: 88))
+        #expect(leftPeeking == CGRect(x: -900, y: 50, width: 49, height: 88))
+        #expect(rightPeeking == CGRect(x: -49, y: 50, width: 49, height: 88))
     }
 
     @Test func mascotLooksOutsideItsWindowAndReturnsToCenter() {
@@ -158,6 +164,24 @@ struct DesktopPlacementTests {
         #expect(near.width > farther.width && farther.width > 0)
         #expect(near.height < farther.height && farther.height < 0)
         #expect(DesktopPlacement.mascotGaze(pointer: CGPoint(x: 400, y: 400), icon: icon) == .zero)
+    }
+
+    @Test func gazeTravelsWithMascotSizeAndFollowsBothEdges() {
+        let small = CGRect(x: 0, y: 0, width: 64, height: 64)
+        let large = CGRect(x: 0, y: 0, width: 128, height: 128)
+        let smallGaze = DesktopPlacement.mascotGaze(pointer: CGPoint(x: 56, y: 25.6), icon: small)
+        let largeGaze = DesktopPlacement.mascotGaze(pointer: CGPoint(x: 112, y: 51.2), icon: large)
+        #expect(smallGaze.width > 5)
+        #expect(largeGaze.width == smallGaze.width * 2)
+
+        let left = DesktopPlacement.mascotGaze(pointer: CGPoint(x: 54, y: 33), icon: small, tuckedAt: .left)
+        let right = DesktopPlacement.mascotGaze(pointer: CGPoint(x: 10, y: 33), icon: small, tuckedAt: .right)
+        #expect(left.width > 0 && right.width < 0)
+        #expect(abs(left.width + right.width) < 0.001)
+        #expect(left.height < 0 && right.height < 0)
+
+        let centered = DesktopPlacement.mascotGaze(pointer: CGPoint(x: 38.4, y: 25.6), icon: small, tuckedAt: .left)
+        #expect(abs(centered.width) < 0.001)
     }
 
     @Test func bubbleOpensTowardsTheMiddle() {
@@ -173,5 +197,37 @@ struct DesktopPlacementTests {
         let size = CGSize(width: 280, height: 220)
         let low = CGRect(x: 1300, y: 10, width: 72, height: 72)
         #expect(DesktopPlacement.bubbleFrame(size: size, icon: low, visible: screen).minY == 0)
+    }
+}
+
+struct TerminalPointerGestureTests {
+    @Test func approachAndHoverAloneDoNotTriggerAReaction() {
+        var gesture = TerminalPointerGesture()
+        let face = CGPoint(x: 0.5, y: 0.7)
+        #expect(gesture.update(at: 1, position: face) == false)
+        #expect(gesture.update(at: 2, position: face) == false)
+        gesture.leave()
+        #expect(gesture.update(at: 2.2, position: face) == false)
+    }
+
+    @Test func petsOnlyAfterAHorizontalRoundTripOverTheHead() {
+        var gesture = TerminalPointerGesture()
+        #expect(gesture.update(at: 1, position: CGPoint(x: 0.32, y: 0.24)) == false)
+        #expect(gesture.update(at: 1.1, position: CGPoint(x: 0.38, y: 0.25)) == false)
+        #expect(gesture.update(at: 1.2, position: CGPoint(x: 0.62, y: 0.24)) == false)
+        #expect(gesture.update(at: 1.3, position: CGPoint(x: 0.58, y: 0.24)) == false)
+        #expect(gesture.update(at: 1.4, position: CGPoint(x: 0.36, y: 0.24)) == true)
+    }
+
+    @Test func resetsStrokesOutsideTheHeadOrAfterAPause() {
+        var gesture = TerminalPointerGesture()
+        let left = CGPoint(x: 0.3, y: 0.24)
+        let right = CGPoint(x: 0.7, y: 0.24)
+        _ = gesture.update(at: 1, position: left)
+        _ = gesture.update(at: 1.2, position: right)
+        _ = gesture.update(at: 1.3, position: CGPoint(x: 0.5, y: 0.65))
+        #expect(gesture.update(at: 1.4, position: left) == false)
+        _ = gesture.update(at: 1.5, position: right)
+        #expect(gesture.update(at: 2.6, position: left) == false)
     }
 }

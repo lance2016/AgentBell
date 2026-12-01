@@ -33,7 +33,7 @@ struct DiagnosticReportTests {
         AgentBell：1.3.1 (42)
         Ghostty：1.2.3 · 已授权
 
-        == 日志（本次启动以来，2 条）==
+        == 日志（最近的 2 条）==
         2026-11-18 11:06:40.250 [notice] jump: jump has only app
         2026-11-18 11:06:41.250 [error] jump: focus failed
 
@@ -42,7 +42,7 @@ struct DiagnosticReportTests {
 
     @Test func saysSoWhenThereIsNoLog() {
         let text = DiagnosticReport.render(environment: [], lines: [], generatedAt: moment, timeZone: utc)
-        #expect(text.hasSuffix("== 日志（本次启动以来，0 条）==\n（没有日志）\n"))
+        #expect(text.hasSuffix("== 日志（最近的 0 条）==\n（没有日志）\n"))
     }
 
     @Test func namesTheFileByExportTime() {

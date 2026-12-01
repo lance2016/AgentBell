@@ -1,37 +1,17 @@
 import AppKit
 import BellCore
-import OSLog
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Settings › About › 开发者: this run's log, to look at or hand over. The log holds event
-/// kinds and errors, never prompts, replies or file names (DESIGN.md §5).
+/// Settings › About › 开发者: the last week's log, to look at or hand over. It holds
+/// event kinds and errors, never prompts, replies or session titles (DESIGN.md §5).
 enum LogReader {
     /// Enough to cover a reproduced problem without the viewer crawling.
-    private static let maxLines = 2000
+    static let maxLines = 3000
 
-    /// Only this process, since it started: the system keeps no earlier runs for us.
-    /// Reads off the main thread, since a long run holds many entries.
-    static func read() async throws -> [DiagnosticReport.Line] {
-        try await Task.detached(priority: .userInitiated) {
-            let store = try OSLogStore(scope: .currentProcessIdentifier)
-            let entries = try store.getEntries(matching: NSPredicate(format: "subsystem == %@", "com.agentbell.AgentBell"))
-            let lines = entries.compactMap { $0 as? OSLogEntryLog }.map {
-                DiagnosticReport.Line(date: $0.date, level: level($0.level), category: $0.category, message: $0.composedMessage)
-            }
-            return Array(lines.suffix(maxLines))
-        }.value
-    }
-
-    private static func level(_ level: OSLogEntryLog.Level) -> String {
-        switch level {
-        case .debug: "debug"
-        case .info: "info"
-        case .notice: "notice"
-        case .error: "error"
-        case .fault: "fault"
-        default: "undefined"
-        }
+    /// Off the main thread: the files can hold a few megabytes.
+    static func read() async -> [DiagnosticReport.Line] {
+        await Task.detached(priority: .userInitiated) { LogStore.shared.read(limit: maxLines) }.value
     }
 }
 
@@ -43,14 +23,8 @@ enum DeveloperLogs {
     static func export(model: SettingsModel, store: SessionStore) async {
         model.refresh()
         await store.notifier.refresh()
-        let environment = environment(model: model, store: store)
-        let text: String
-        do {
-            text = DiagnosticReport.render(environment: environment, lines: try await LogReader.read(), generatedAt: Date())
-        } catch {
-            text = DiagnosticReport.render(environment: environment + [("日志", "读取失败：\(error.localizedDescription)")],
-                                           lines: [], generatedAt: Date())
-        }
+        let text = DiagnosticReport.render(environment: environment(model: model, store: store),
+                                           lines: await LogReader.read(), generatedAt: Date())
 
         let panel = NSSavePanel()
         panel.title = "导出日志"
@@ -117,25 +91,44 @@ enum DeveloperLogs {
     }
 }
 
-/// This run's log, newest at the bottom, with the same lines the export writes.
+/// The last week's log, newest at the bottom, with the same lines the export writes.
 struct DeveloperLogsView: View {
     let model: SettingsModel
     let store: SessionStore
 
     @Environment(\.dismiss) private var dismiss
-    @ViewState private var lines: [String] = []
-    @ViewState private var problem: String?
+    @ViewState private var lines: [Row] = []
+    @ViewState private var size: Int64 = 0
     @ViewState private var loading = true
+    /// The lowest level shown.
+    @ViewState private var minimum = LogLevel.debug
+    @ViewState private var confirmingClear = false
+
+    private struct Row {
+        let text: String
+        let level: LogLevel
+    }
+
+    private var shown: [Row] { lines.filter { $0.level >= minimum } }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Text("运行日志").font(.headline)
-                Text(loading ? "正在读取…" : "本次启动以来 · \(lines.count) 条")
+                Text(loading ? "正在读取…" : "最近 \(LogLimits.standard.keepDays) 天 · \(lines.count) 条 · \(size.formatted(.byteCount(style: .file)))")
                     .foregroundStyle(.secondary)
                 Spacer()
+                Picker("显示", selection: $minimum) {
+                    Text("全部").tag(LogLevel.debug)
+                    Text("警告和错误").tag(LogLevel.warning)
+                    Text("只看错误").tag(LogLevel.error)
+                }
+                .labelsHidden()
+                .fixedSize()
                 Button("刷新") { Task { await load() } }
                     .disabled(loading)
+                Button("清空…") { confirmingClear = true }
+                    .disabled(loading || lines.isEmpty)
                 Button("导出…") { Task { await DeveloperLogs.export(model: model, store: store) } }
                 Button("完成") { dismiss() }
                     .keyboardShortcut(.defaultAction)
@@ -145,28 +138,49 @@ struct DeveloperLogsView: View {
             Divider()
             content
         }
-        .frame(width: 760, height: 480)
+        .frame(width: 820, height: 480)
         .task { await load() }
+        .confirmationDialog("清空运行日志？", isPresented: $confirmingClear) {
+            Button("清空", role: .destructive) {
+                LogStore.shared.clear()
+                Task { await load() }
+            }
+        } message: {
+            Text("删除最近 \(LogLimits.standard.keepDays) 天的日志文件。之后发生的事照常记录。")
+        }
     }
 
     @ViewBuilder private var content: some View {
-        if let problem {
-            placeholder("读取日志失败：\(problem)")
-        } else if !loading && lines.isEmpty {
-            placeholder("还没有日志")
+        if !loading && shown.isEmpty {
+            placeholder(minimum == .debug ? "还没有日志" : minimum == .warning ? "没有警告和错误" : "没有错误")
         } else {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
-                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                        Text(line)
-                            .font(.system(size: 11, design: .monospaced))
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+            let rows = shown
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(rows.indices, id: \.self) { index in
+                            Text(rows[index].text)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(Self.color(rows[index].level))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                     }
+                    .padding(12)
                 }
-                .padding(12)
+                // Opens at the newest line; a short log still starts at the top.
+                .onAppear { proxy.scrollTo(rows.indices.last, anchor: .bottom) }
+                .onChange(of: rows.count) { proxy.scrollTo(rows.indices.last, anchor: .bottom) }
             }
-            .defaultScrollAnchor(.bottom)
+        }
+    }
+
+    private static func color(_ level: LogLevel) -> Color {
+        switch level {
+        case .error: .bellRed
+        case .warning: .amberText
+        case .info: .primary
+        case .debug: .secondary
         }
     }
 
@@ -178,12 +192,9 @@ struct DeveloperLogsView: View {
 
     private func load() async {
         loading = true
-        do {
-            lines = DiagnosticReport.format(try await LogReader.read())
-            problem = nil
-        } catch {
-            problem = error.localizedDescription
-        }
+        let read = await LogReader.read()
+        lines = zip(read, DiagnosticReport.format(read)).map { Row(text: $1, level: LogLevel(rawValue: $0.level) ?? .info) }
+        size = await Task.detached { LogStore.shared.size() }.value
         loading = false
     }
 }

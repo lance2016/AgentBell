@@ -160,7 +160,10 @@ final class ReviewStore {
         onFinish?(job.id, "审查完成", "\(job.repositoryName) · \(plan.sourceBranch) → \(plan.targetBranch)", false)
     }
 
+    private static let log = AppLog("review")
+
     private func fail(_ job: Job, _ message: String) {
+        Self.log.error("review failed: \(message)")
         tasks[job.id] = nil
         update(job.id) { $0.stage = .failed(message) }
         onFinish?(job.id, "审查失败", "\(job.repositoryName) · \(message)", true)

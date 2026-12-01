@@ -1,7 +1,6 @@
 import BellCore
 import Foundation
 import Observation
-import os
 
 /// Connects Claude Code's hooks to AgentBell and listens for their events (DESIGN.md §3.3, §3.8).
 @MainActor
@@ -17,7 +16,7 @@ final class HookController {
     @ObservationIgnored private var server: HookServer?
     @ObservationIgnored private var onEvent: (@MainActor (HookEvent) -> Void)?
     var isReady: Bool { connection == .connected && isListening && problem == nil }
-    @ObservationIgnored private let log = Logger(subsystem: "com.agentbell.AgentBell", category: "hooks")
+    @ObservationIgnored private let log = AppLog("hooks")
 
     private var command: String { HookSettings.command(for: BellPaths.installedHook) }
 
@@ -50,10 +49,10 @@ final class HookController {
             listenerProblem = nil
         } catch HookServer.StartError.inUse {
             listenerProblem = "另一个 AgentBell 正在运行，这一个收不到会话提醒。请退出其中一个。"
-            log.error("hook socket is in use by another copy")
+            log.warning("hook socket is in use by another copy")
         } catch {
             listenerProblem = "无法启动事件监听，请重试。会话提醒暂不可用。"
-            log.error("hook socket failed to start: \(String(describing: error), privacy: .public)")
+            log.error("hook socket failed to start: \(String(describing: error))")
         }
     }
 
@@ -72,7 +71,7 @@ final class HookController {
             connection = try HookSettings.connection(at: BellPaths.claudeSettings, command: command)
         } catch {
             connection = .notConnected
-            log.error("reading settings.json failed: \(String(describing: error), privacy: .public)")
+            log.error("reading settings.json failed: \(String(describing: error))")
         }
     }
 
@@ -84,7 +83,7 @@ final class HookController {
             try HookSettings.connect(at: BellPaths.claudeSettings, command: command)
         } catch {
             problem = Self.describe(error)
-            log.error("connect failed: \(String(describing: error), privacy: .public)")
+            log.error("connect failed: \(String(describing: error))")
         }
         refresh()
     }
@@ -96,7 +95,7 @@ final class HookController {
             lastEventAt = nil
         } catch {
             problem = Self.describe(error)
-            log.error("disconnect failed: \(String(describing: error), privacy: .public)")
+            log.error("disconnect failed: \(String(describing: error))")
         }
         refresh()
     }

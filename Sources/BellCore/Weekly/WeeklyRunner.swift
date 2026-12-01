@@ -95,7 +95,7 @@ public enum WeeklyRunner {
         do {
             try WeeklyCheckout(days: days, prompt: firstLine, kind: kind).write(in: workspace)
             let answer = try await BackgroundClaude.run(
-                claude: claude, input: Data([prompt, context, material].joined(separator: "\n\n").utf8),
+                purpose: kind == "周报" ? "weekly report" : "monthly report", claude: claude, input: Data([prompt, context, material].joined(separator: "\n\n").utf8),
                 inputFile: workspace.appendingPathComponent("weekly-input.txt"), in: workspace, tools: [],
                 model: model, timeoutMessage: "Claude Code 写\(kind)超时，请稍后重试。"
             )

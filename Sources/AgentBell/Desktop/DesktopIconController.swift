@@ -55,10 +55,10 @@ private final class IconPanel: NSPanel {
 }
 
 /// The terminal mascot floating on the desktop, with session status on its screen. Dragged
-/// anywhere, it stays where it was left; a click opens the session window.
+/// anywhere, it stays where it was left; a click goes to the session behind what it shows.
 @MainActor
 final class DesktopIconController: NSObject {
-    var onClick: (() -> Void)?
+    var onClick: ((MascotClick) -> Void)?
     var openWindow: (() -> Void)?
     var openSettings: (() -> Void)?
     var openSession: ((String) -> Void)?
@@ -86,6 +86,7 @@ final class DesktopIconController: NSObject {
     private var celebration: Task<Void, Never>?
     private var showedDone = false
     private var terminalReaction: Task<Void, Never>?
+    private var terminalPointer = TerminalPointerGesture()
     private var previousRoundStates: [String: RoundState] = [:]
     private var globalPointerMonitor: Any?
     private var localPointerMonitor: Any?
@@ -121,7 +122,10 @@ final class DesktopIconController: NSObject {
         mouse.wantsLayer = true
         mouse.layer?.masksToBounds = true
         mouse.addSubview(hosting)
-        mouse.onClick = { [weak self] in self?.onClick?() }
+        mouse.onClick = { [weak self] in
+            guard let self else { return }
+            self.onClick?(PanelLayout.mascotClick(self.store.liveSessions, celebrating: self.mascot.appearance == .completed))
+        }
         mouse.onMoved = { [weak self] in self?.bubbles.reposition() }
         bubbles.onChange = { [weak self] in self?.bubblesChanged() }
         mouse.onDragStarted = { [weak self] in self?.undockForDrag() }
@@ -135,9 +139,11 @@ final class DesktopIconController: NSObject {
         mouse.onPressChanged = { [weak self] pressed in
             guard let self, self.mascot.role == .terminal else { return }
             self.mascot.terminalPressed = pressed
+            if pressed { self.terminalPointer.leave() }
         }
         mouse.makeMenu = { [weak self] in self?.makeMenu() }
         mouse.onPointer = { [weak self] in self?.pointerMoved() }
+        mouse.onPointerSample = { [weak self] time in self?.observeTerminalPointer(at: time) }
         mouse.onDragTilt = { [weak self] tilt in
             self?.mascot.dragTilt = tilt
             self?.updateGaze()
@@ -183,6 +189,7 @@ final class DesktopIconController: NSObject {
             stopPointerMonitoring()
             cancelHover()
             cancelTerminalReaction()
+            terminalPointer.leave()
             expanded = false
             mouse.resetDrag()
             mascot.dragTilt = nil
@@ -203,8 +210,10 @@ final class DesktopIconController: NSObject {
         if mascot.role != role {
             mascot.terminalPressed = false
             cancelTerminalReaction()
+            terminalPointer.leave()
         }
         mascot.role = role
+        layoutDock()
         updatePointerMonitoring()
     }
 
@@ -282,12 +291,13 @@ final class DesktopIconController: NSObject {
     private func updateGaze() {
         guard mascot.isVisible else { return }
         let pointer = NSEvent.mouseLocation
-        let canWatch = mascot.appearance == .idle && mascot.dragTilt == nil && (dock == nil || expanded)
-        let frame = panel.frame
-        let target = mascot.mirrored ? CGPoint(x: 2 * frame.midX - pointer.x, y: pointer.y) : pointer
-        let offset = canWatch ? DesktopPlacement.mascotGaze(pointer: target, icon: frame) : .zero
-        let gaze = CGSize(width: mascot.mirrored ? -offset.width : offset.width, height: offset.height)
-        let watching = canWatch && (gaze != .zero || panel.frame.contains(pointer))
+        let canWatch = terminalCanReact && !mascot.inMeeting
+        // The panel crops the sprite at the edge, but the eye still lives in the full sprite.
+        let frame = hosting.frame.offsetBy(dx: panel.frame.minX, dy: panel.frame.minY)
+        let edge = mascot.terminalTucked ? dock?.edge : nil
+        let offset = canWatch ? DesktopPlacement.mascotGaze(pointer: pointer, icon: frame, tuckedAt: edge) : .zero
+        let watching = canWatch && (offset != .zero || panel.frame.contains(pointer))
+        let gaze = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .zero : offset
         if watching != mascot.watchingPointer { mascot.watchingPointer = watching }
         if gaze != mascot.gaze { mascot.gaze = gaze }
     }
@@ -311,11 +321,17 @@ final class DesktopIconController: NSObject {
 
     private var iconSize: CGSize { CGSize(width: mascot.size, height: mascot.size) }
 
+    private var peeking: Bool {
+        dock != nil && expanded && mascot.role == .terminal && mascot.appearance == .idle
+            && !mascot.inMeeting && mascot.terminalReaction != .dizzy
+    }
+
     private func layoutIcon(_ frame: CGRect) {
         if frame != panel.frame { panel.setFrame(frame, display: panel.isVisible) }
         let crop = dock?.edge == .left ? frame.width - mascot.size : 0
         hosting.frame = CGRect(origin: CGPoint(x: crop, y: 0), size: iconSize)
-        mascot.terminalTucked = dock != nil && !expanded
+        mascot.terminalPeeking = peeking
+        mascot.terminalTucked = dock != nil && (!expanded || peeking)
         bubbles.reposition()
         // Docking and undocking land here.
         updatePointerMonitoring()
@@ -325,7 +341,7 @@ final class DesktopIconController: NSObject {
         guard let dock, let screen = NSScreen.screens.first(where: { displayID($0) == dock.display }) else { return }
         let frame = DesktopPlacement.dockedIcon(
             dock.edge, size: mascot.size, y: positionReference.minY, visible: screen.visibleFrame,
-            expanded: expanded, needsAttention: mascot.needsAttention
+            expanded: expanded, needsAttention: mascot.needsAttention, peeking: peeking
         )
         layoutIcon(frame)
     }
@@ -407,12 +423,14 @@ final class DesktopIconController: NSObject {
 
     @objc private func reduceMotionChanged() {
         updatePointerMonitoring()
+        updateGaze()
     }
 
     @objc private func occlusionChanged() {
         mascot.onScreen = panel.occlusionState.contains(.visible)
         if !mascot.onScreen {
             cancelTerminalReaction()
+            terminalPointer.leave()
         }
     }
 
@@ -509,22 +527,41 @@ final class DesktopIconController: NSObject {
             && mascot.dragTilt == nil && !mouse.isPressed
     }
 
+    private func observeTerminalPointer(at time: TimeInterval?) {
+        guard let time, terminalCanReact, dock == nil || expanded, !mascot.inMeeting else {
+            terminalPointer.leave()
+            return
+        }
+        let pointer = NSEvent.mouseLocation
+        let frame = hosting.frame.offsetBy(dx: panel.frame.minX, dy: panel.frame.minY)
+        let position = CGPoint(x: (pointer.x - frame.minX) / frame.width,
+                               y: (frame.maxY - pointer.y) / frame.height)
+        if terminalPointer.update(at: time, position: position), mascot.terminalReaction == nil {
+            playTerminalReaction(.petted, duration: TerminalScreen.pettedDuration)
+        }
+    }
+
     /// Shaken while dragged: spiral eyes and a sway, then back to normal.
     private func playDizzy() {
-        guard terminalCanReact else { return }
-        cancelTerminalReaction()
+        guard terminalCanReact, !mascot.inMeeting else { return }
         if mascot.terminalTucked {
             cancelHover()
             expanded = true
-            layoutDock()
         }
         mascot.terminalDizzies += 1
-        mascot.terminalReaction = .dizzy
+        playTerminalReaction(.dizzy, duration: TerminalScreen.dizzyDuration)
+        layoutDock()
+    }
+
+    private func playTerminalReaction(_ screen: TerminalScreen, duration: Duration) {
+        cancelTerminalReaction()
+        mascot.terminalReaction = screen
         terminalReaction = Task { [weak self] in
             do {
-                try await Task.sleep(for: TerminalScreen.dizzyDuration)
+                try await Task.sleep(for: duration)
                 self?.mascot.terminalReaction = nil
                 self?.terminalReaction = nil
+                self?.layoutDock()
                 self?.pointerMoved()
             } catch { }
         }
@@ -570,7 +607,10 @@ final class DesktopIconController: NSObject {
     }
 
     private func updatePresentation() {
-        if mascot.appearance != .idle { cancelTerminalReaction() }
+        if mascot.appearance != .idle || mascot.inMeeting {
+            cancelTerminalReaction()
+            terminalPointer.leave()
+        }
         layoutDock()
         pointerMoved()
         let status = mascot.appearance == .completed ? "刚完成一轮任务" : Copy.statusItemLabel(mascot.status)
@@ -621,6 +661,7 @@ private final class IconMouseView: NSView {
     var onDropped: ((Bool) -> Void)?
     var makeMenu: (() -> NSMenu?)?
     var onPointer: (() -> Void)?
+    var onPointerSample: ((TimeInterval?) -> Void)?
     var onDragTilt: ((Double?) -> Void)?
     var onPressChanged: ((Bool) -> Void)?
     private var pointerTracking: NSTrackingArea?
@@ -662,8 +703,17 @@ private final class IconMouseView: NSView {
         pointerTracking = tracking
     }
 
-    override func mouseEntered(with event: NSEvent) { onPointer?() }
-    override func mouseExited(with event: NSEvent) { onPointer?() }
+    override func mouseEntered(with event: NSEvent) {
+        onPointer?()
+        onPointerSample?(event.timestamp)
+    }
+
+    override func mouseMoved(with event: NSEvent) { onPointerSample?(event.timestamp) }
+
+    override func mouseExited(with event: NSEvent) {
+        onPointer?()
+        onPointerSample?(nil)
+    }
 
     override func mouseDown(with event: NSEvent) {
         // Control-click is the Mac's other way to ask for the context menu.

@@ -2,11 +2,11 @@ import AppKit
 import SwiftUI
 
 enum BreadTerminalFruit: String, CaseIterable {
-    case watermelon, mandarin, lemon, pear, strawberry, peach, grapes
+    case watermelon, mandarin, lemon, pear, strawberry, plum, grapes
 
     init(appearance: DesktopMascotAppearance, screen: TerminalScreen) {
         self = switch appearance {
-        case .idle where screen == .sleeping: .peach
+        case .idle where screen == .sleeping: .plum
         case .idle where screen == .meeting: .grapes
         case .idle: .watermelon
         case .working: .mandarin
@@ -24,7 +24,7 @@ enum BreadTerminalFruit: String, CaseIterable {
         case .lemon: 0xFFDB69
         case .pear: 0xCEE978
         case .strawberry: 0xFF7D76
-        case .peach: 0xF7B3BB
+        case .plum: 0x9FBFFF
         case .grapes: 0xD6A7EA
         }
         return Color(red: Double((rgb >> 16) & 255) / 255,
@@ -111,7 +111,7 @@ private struct BreadTerminalDisplay: View {
 
     var body: some View {
         switch screen {
-        case .pressed, .waking, .dizzy:
+        case .pressed, .waking, .dizzy, .petted:
             TerminalInteractionScreen(screen: screen, ink: fruit.ink)
         case .normal, .sleeping, .meeting:
             content.foregroundStyle(fruit.ink)
@@ -123,7 +123,7 @@ private struct BreadTerminalDisplay: View {
         case .watermelon:
             eyes
                 .offset(gaze)
-                .animation(animates ? .easeOut(duration: 0.15) : nil, value: gaze)
+                .animation(animates ? .easeOut(duration: 0.12) : nil, value: gaze)
         case .mandarin:
             if animates {
                 TimelineView(.periodic(from: .now, by: 0.55)) { frame in
@@ -143,7 +143,7 @@ private struct BreadTerminalDisplay: View {
                 Text("!").font(.system(size: height * 0.80, weight: .heavy, design: .rounded))
                 Circle().frame(width: height * 0.15, height: height * 0.15)
             }
-        case .peach, .grapes:
+        case .plum, .grapes:
             TerminalInteractionScreen(screen: screen, ink: fruit.ink)
         }
     }
@@ -151,17 +151,12 @@ private struct BreadTerminalDisplay: View {
     private var eyes: some View {
         Canvas { context, bounds in
             let centers = tucked ? [mirrored ? 0.29 : 0.71] : [0.29, 0.71]
-            let eyeHeight = bounds.height * (openEyes || tucked ? 0.50 : 0.11)
+            let eyeHeight = bounds.height * (openEyes ? (tucked ? 0.40 : 0.50) : 0.11)
             let width = bounds.height * 0.23
             for center in centers {
                 let rect = CGRect(x: bounds.width * center - width / 2, y: bounds.height * 0.45 - eyeHeight / 2,
                                   width: width, height: eyeHeight)
                 context.fill(Capsule().path(in: rect), with: .color(fruit.ink))
-            }
-            if !tucked {
-                let dot = bounds.height * 0.09
-                let mouth = CGRect(x: (bounds.width - dot) / 2, y: bounds.height * 0.73, width: dot, height: dot)
-                context.fill(Path(ellipseIn: mouth), with: .color(fruit.ink))
             }
         }
     }

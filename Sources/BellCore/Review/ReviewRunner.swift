@@ -231,7 +231,7 @@ public enum ReviewRunner {
             }
             // Reads inside the checkout are allowed; nothing else.
             let answer = try await BackgroundClaude.run(
-                claude: claude, input: data, inputFile: input, in: checkout, tools: ["Read", "Grep", "Glob"],
+                purpose: "review", claude: claude, input: data, inputFile: input, in: checkout, tools: ["Read", "Grep", "Glob"],
                 model: model, timeoutMessage: "Claude Code 审查超时，请缩小改动范围后重试。"
             )
             let metadata = [
@@ -349,9 +349,18 @@ public enum ReviewRunner {
         let output = try? await ProcessRunner.run(
             git, arguments: ["-C", directory.path] + arguments, environment: env, timeout: timeout
         )
-        guard let output, output.exitCode == 0 else { throw ReviewFailure(failure) }
+        guard let output, output.exitCode == 0 else {
+            // Clean-up calls pass no message: their failures are expected and not logged.
+            if !failure.isEmpty {
+                let stderr = output?.standardError.split(whereSeparator: \.isNewline).suffix(3).joined(separator: " | ") ?? ""
+                log.error("git \(arguments.joined(separator: " ")) failed with \(output.map { "\($0.exitCode)" } ?? "no exit"): \(stderr)")
+            }
+            throw ReviewFailure(failure)
+        }
         return output.standardOutput
     }
+
+    private static let log = AppLog("review")
 
     private static func removeRefs(_ git: URL, _ directory: URL, _ refs: [String]) async {
         for ref in refs {

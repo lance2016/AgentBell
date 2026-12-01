@@ -156,6 +156,29 @@ struct PanelLayoutTests {
         ])
         #expect(picked?.id == "older")
     }
+
+    /// A click on the mascot goes to the session behind what it shows.
+    @Test func mascotClickFollowsWhatTheMascotShows() {
+        #expect(PanelLayout.mascotClick([session("idle", root: "/p")], celebrating: false) == .toggle)
+        let waiting = session("wait", root: "/a", state: .waiting, since: 10)
+        let done = session("done", root: "/b", state: .completed, since: 50)
+        let work = session("work", root: "/c", state: .working, since: 40)
+        #expect(PanelLayout.mascotClick([done, work, waiting], celebrating: true) == .jump("wait"))
+        #expect(PanelLayout.mascotClick([work, done], celebrating: true) == .jump("done"))
+        #expect(PanelLayout.mascotClick([work, done], celebrating: false) == .show("work"))
+    }
+
+    @Test func mascotClickPicksTheLatestFinishedAndBusySession() {
+        let olderDone = session("olderDone", root: "/a", state: .completed, since: 10)
+        let newerDone = session("newerDone", root: "/b", state: .completed, since: 20)
+        #expect(PanelLayout.mascotClick([newerDone, olderDone], celebrating: true) == .jump("newerDone"))
+        let work = session("work", root: "/a", state: .working, since: 10)
+        let background = session("bg", root: "/b", state: .background, since: 20)
+        #expect(PanelLayout.mascotClick([work, background], celebrating: false) == .show("bg"))
+        var ended = session("ended", root: "/c", state: .completed, since: 30)
+        ended.endedAt = t0 + 40
+        #expect(PanelLayout.mascotClick([ended], celebrating: true) == .toggle)
+    }
 }
 
 struct CopyTests {

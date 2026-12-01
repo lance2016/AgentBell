@@ -24,11 +24,33 @@ public enum BackgroundClaude {
             + ["--tools", tools.joined(separator: ","), "--disallowedTools", "mcp__*"] + model.arguments
     }
 
+    private static let log = AppLog("claude")
+
     /// Writes `input` to `inputFile`, runs Claude in `directory` with it on stdin and
     /// removes the file again. Throws `ReviewFailure` with `timeoutMessage` on a timeout.
+    /// - Parameter purpose: what the run is for, in the log ("review", "summary").
     public static func run(
+        purpose: String, claude: URL, input: Data, inputFile: URL, in directory: URL, tools: [String],
+        model: ReviewModel, timeout: TimeInterval = 900, timeoutMessage: String
+    ) async throws -> Answer {
+        let modelName = model == .recommended ? "default" : model.rawValue
+        log.info("\(purpose) started: model=\(modelName) input=\(input.count / 1024) KB")
+        let started = Date()
+        let elapsed = { "\(Int(Date().timeIntervalSince(started))) s" }
+        do {
+            let answer = try await runOnce(claude: claude, input: input, inputFile: inputFile, in: directory,
+                                           tools: tools, model: model, timeout: timeout, timeoutMessage: timeoutMessage)
+            log.info("\(purpose) finished after \(elapsed()): \(answer.text.count) characters")
+            return answer
+        } catch {
+            log.error("\(purpose) failed after \(elapsed()): \(error.localizedDescription)")
+            throw error
+        }
+    }
+
+    private static func runOnce(
         claude: URL, input: Data, inputFile: URL, in directory: URL, tools: [String], model: ReviewModel,
-        timeout: TimeInterval = 900, timeoutMessage: String
+        timeout: TimeInterval, timeoutMessage: String
     ) async throws -> Answer {
         try input.write(to: inputFile)
         defer { try? FileManager.default.removeItem(at: inputFile) }
@@ -42,12 +64,30 @@ public enum BackgroundClaude {
         } catch ProcessRunnerError.timedOut {
             throw ReviewFailure(timeoutMessage)
         }
-        guard output.exitCode == 0,
-              let response = try? JSONDecoder().decode(Result.self, from: output.standardOutput),
-              !response.is_error, let text = response.result?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !text.isEmpty else {
-            throw ReviewFailure("Claude Code 未返回有效结果。请检查登录、模型配置及 CLI 版本。")
+        if output.exitCode != 0 {
+            let stderr = output.standardError.split(whereSeparator: \.isNewline).suffix(5).joined(separator: " | ")
+            log.error("claude exited with \(output.exitCode); stderr: \(stderr.isEmpty ? "(empty)" : stderr)")
         }
+        return try answer(from: output)
+    }
+
+    /// The answer, or a failure that says what Claude Code reported. A failed run still
+    /// prints its JSON, with a non-zero exit, so the JSON is read first.
+    static func answer(from output: ProcessOutput) throws -> Answer {
+        guard let response = try? JSONDecoder().decode(Result.self, from: output.standardOutput) else {
+            let reason = output.standardError.split(whereSeparator: \.isNewline)
+                .map { $0.trimmingCharacters(in: .whitespaces) }.last { !$0.isEmpty }
+            if let reason { throw ReviewFailure("Claude Code 出错：\(reason.prefix(300))") }
+            if output.exitCode != 0 { throw ReviewFailure("Claude Code 异常退出（退出码 \(output.exitCode)），没有输出原因。") }
+            throw ReviewFailure("读不懂 Claude Code 的输出。请检查 CLI 版本。")
+        }
+        let text = response.result?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if response.is_error {
+            if !text.isEmpty { throw ReviewFailure("Claude Code 出错：\(text.prefix(300))") }
+            if response.subtype == "error_max_turns" { throw ReviewFailure("Claude Code 达到最大轮数，还没写完。") }
+            throw ReviewFailure("Claude Code 出错（\(response.subtype ?? "原因不明")）。")
+        }
+        guard !text.isEmpty else { throw ReviewFailure("Claude Code 跑完了，但没有写出结果。可以重试一次。") }
         return Answer(text: text, sessionID: response.session_id)
     }
 
@@ -70,6 +110,7 @@ public enum BackgroundClaude {
     private struct Result: Decodable {
         let result: String?
         let is_error: Bool
+        let subtype: String?
         let session_id: String?
     }
 }

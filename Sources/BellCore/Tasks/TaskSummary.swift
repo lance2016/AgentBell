@@ -149,7 +149,7 @@ public enum TaskSummary {
         """
         do {
             let answer = try await BackgroundClaude.run(
-                claude: claude, input: Data([text.isEmpty ? defaultTemplate : text, context, material]
+                purpose: "summary", claude: claude, input: Data([text.isEmpty ? defaultTemplate : text, context, material]
                     .joined(separator: "\n\n").utf8),
                 inputFile: workspace.appendingPathComponent("summary-input.txt"), in: workspace, tools: [],
                 model: model, timeoutMessage: "Claude Code 写小结超时，请稍后重试。"

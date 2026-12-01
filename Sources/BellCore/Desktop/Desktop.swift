@@ -130,9 +130,14 @@ public enum DesktopPlacement {
 
     public static func dockedIcon(
         _ edge: DesktopEdge, size: CGFloat, y: CGFloat, visible: CGRect,
-        expanded: Bool, needsAttention: Bool
+        expanded: Bool, needsAttention: Bool, peeking: Bool = false
     ) -> CGRect {
-        let fraction: CGFloat = expanded ? 1 : (needsAttention ? 0.66 : 0.48)
+        let fraction: CGFloat = switch (expanded, needsAttention, peeking) {
+        case (true, false, true): 0.55
+        case (true, _, _): 1
+        case (false, true, _): 0.66
+        case (false, false, _): 0.48
+        }
         let width = min((size * fraction).rounded(.up), visible.width)
         let height = min(size, visible.height)
         return CGRect(
@@ -144,14 +149,21 @@ public enum DesktopPlacement {
 
     /// Eyes look towards nearby points and gradually return to center at the edge of range.
     /// Converts the vertical direction from screen coordinates to SwiftUI offsets.
-    public static func mascotGaze(pointer: CGPoint, icon: CGRect) -> CGSize {
-        let dx = pointer.x - icon.midX
+    public static func mascotGaze(pointer: CGPoint, icon: CGRect, tuckedAt edge: DesktopEdge? = nil) -> CGSize {
+        // The single visible eye is about a tenth of the uncropped width off center.
+        let eyeOffset: CGFloat = switch edge {
+        case .left: 0.10
+        case .right: -0.10
+        case nil: 0
+        }
+        let dx = pointer.x - (icon.midX + icon.width * eyeOffset)
         let dy = pointer.y - (icon.minY + icon.height * 0.40)
         let distance = hypot(dx, dy)
-        let strength = min(1, max(0, (92 - distance) / 44))
-        let distanceForFullTurn = max(distance, 25)
-        return CGSize(width: 2.5 * dx / distanceForFullTurn * strength,
-                      height: -1.7 * dy / distanceForFullTurn * strength)
+        let range = max(92, icon.width * 1.4)
+        let strength = min(1, max(0, (range - distance) / (range * 0.48)))
+        let distanceForFullTurn = max(distance, icon.width * 0.36, 1)
+        return CGSize(width: icon.width * 0.085 * dx / distanceForFullTurn * strength,
+                      height: -icon.height * 0.062 * dy / distanceForFullTurn * strength)
     }
 
     /// The bubbles sit on the side of the icon facing the middle of the screen.
