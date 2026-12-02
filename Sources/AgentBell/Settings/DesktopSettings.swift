@@ -177,7 +177,6 @@ private struct MascotInteractionPreview: View {
     @State private var landings = 0
     @State private var dizzies = 0
     @State private var screen = TerminalScreen.normal
-    @State private var strokeTilt = 0.0
     @State private var tilt = 0.0
     @State private var tucked = true
     @State private var previewPointer: CGPoint?
@@ -246,13 +245,11 @@ private struct MascotInteractionPreview: View {
         .task(id: PreviewPlayback(replay: replay, reduceMotion: reduceMotion)) {
             guard interaction != .peek else { return }
             tilt = 0
-            strokeTilt = 0
             screen = .normal
             guard !reduceMotion else {
                 screen = switch interaction {
                 case .sleep: .sleeping
                 case .meeting: .meeting
-                case .pet: .petted
                 case .drag: role == .terminal ? .dizzy : .normal
                 case .peek: .normal
                 }
@@ -289,13 +286,6 @@ private struct MascotInteractionPreview: View {
                     screen = .waking
                     try await Task.sleep(for: .milliseconds(180))
                     screen = .normal
-                case .pet:
-                    strokeTilt = 8
-                    try await Task.sleep(for: .milliseconds(320))
-                    strokeTilt = 0
-                    screen = .petted
-                    try await Task.sleep(for: TerminalScreen.pettedDuration)
-                    screen = .normal
                 case .meeting:
                     screen = .meeting
                 }
@@ -312,7 +302,7 @@ private struct MascotInteractionPreview: View {
         DesktopMascotDrawing(
             artwork: artwork, appearance: .idle, size: previewSize, animates: !reduceMotion, openEyes: screen == .normal,
             gaze: peekGaze, terminalScreen: screen, tuckedEdge: interaction == .peek && role == .terminal ? .left : nil,
-            fruitTilt: reduceMotion ? 0 : -tilt * 0.75 + screen.fruitLean + strokeTilt,
+            fruitTilt: reduceMotion ? 0 : -tilt * 0.75 + screen.fruitLean,
             inMeeting: interaction == .meeting
         )
         .rotationEffect(.degrees(tilt))

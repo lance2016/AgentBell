@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The gestures and modes available in the desktop mascot guide.
 enum MascotInteraction: String, CaseIterable, Identifiable {
-    case peek, drag, pet, sleep, meeting
+    case peek, drag, sleep, meeting
 
     var id: Self { self }
 
@@ -10,7 +10,6 @@ enum MascotInteraction: String, CaseIterable, Identifiable {
         switch self {
         case .peek: role == .terminal ? "贴边偷瞄" : "贴边探头"
         case .drag: "拖一拖"
-        case .pet: "摸摸头"
         case .sleep: "打盹"
         case .meeting: "开会"
         }
@@ -20,7 +19,6 @@ enum MascotInteraction: String, CaseIterable, Identifiable {
         switch self {
         case .peek: "rectangle.righthalf.filled"
         case .drag: "hand.draw"
-        case .pet: "heart"
         case .sleep: "moon.zzz"
         case .meeting: "person.2"
         }
@@ -40,7 +38,6 @@ enum MascotInteraction: String, CaseIterable, Identifiable {
             role == .terminal
                 ? "拖着它走会微微歪着身子。左右猛晃几下再松手，它会晕一会儿。"
                 : "拖着角色移动时，身子会跟着微微倾斜，松手后回正。"
-        case .pet: "待机时轻划头顶，西瓜会顺着手势歪一下。反向摸回来，面包轻轻回弹，端端眯眼笑。"
         case .sleep: "待机 45 秒没人理它，就顶着雾蓝西梅闭眼打盹。鼠标经过时它微微睁眼，停留片刻，它才亮屏醒来。"
         case .meeting:
             switch role {
@@ -54,18 +51,16 @@ enum MascotInteraction: String, CaseIterable, Identifiable {
 enum TerminalScreen {
     /// `waking` is the old-TV power-on line; `dizzy` follows a drag shaken back and forth;
     /// `meeting` is a headset, for 会议模式.
-    case normal, pressed, drowsy, sleepyPeek, sleeping, waking, dizzy, meeting, petted
+    case normal, pressed, drowsy, sleepyPeek, sleeping, waking, dizzy, meeting
 
     var fruitLean: Double {
         switch self {
         case .sleeping, .sleepyPeek: 6
-        case .petted: 10
         default: 0
         }
     }
 
     static let dizzyDuration = Duration.milliseconds(1200)
-    static let pettedDuration = Duration.milliseconds(1100)
 }
 
 struct TerminalInteractionScreen: View {
@@ -90,20 +85,6 @@ struct TerminalInteractionScreen: View {
                                style: StrokeStyle(lineWidth: size.height * 0.095, lineCap: .round))
             case .meeting:
                 Self.drawHeadset(in: context, size: size, ink: ink)
-            case .petted:
-                let height = size.height
-                var smile = Path()
-                for center in [0.30, 0.70] {
-                    let x = size.width * center
-                    smile.move(to: CGPoint(x: x - height * 0.19, y: height * 0.46))
-                    smile.addQuadCurve(to: CGPoint(x: x + height * 0.19, y: height * 0.46),
-                                       control: CGPoint(x: x, y: height * 0.01))
-                }
-                let center = size.width / 2
-                smile.move(to: CGPoint(x: center - height * 0.12, y: height * 0.64))
-                smile.addQuadCurve(to: CGPoint(x: center + height * 0.12, y: height * 0.64),
-                                   control: CGPoint(x: center, y: height * 0.92))
-                context.stroke(smile, with: .color(ink), style: StrokeStyle(lineWidth: height * 0.08, lineCap: .round))
             case .dizzy:
                 // Eyes, so drawn in strokes like the others; square pixel spirals read as letters.
                 context.stroke(Self.spirals(in: size), with: .color(ink),

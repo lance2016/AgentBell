@@ -106,13 +106,6 @@ struct BreadTerminalView: View {
             .position(x: size / 2, y: breadTop + breadHeight * 0.53)
         }
         .frame(width: size, height: size)
-        .keyframeAnimator(initialValue: CGFloat(1), trigger: screen == .petted) { view, squash in
-            let scale = animates && screen == .petted ? squash : 1
-            view.scaleEffect(x: 1 + (1 - scale) * 0.45, y: scale, anchor: .bottom)
-        } keyframes: { _ in
-            CubicKeyframe(0.93, duration: 0.11)
-            SpringKeyframe(1, duration: 0.32, spring: .bouncy)
-        }
     }
 }
 
@@ -127,7 +120,7 @@ private struct BreadTerminalDisplay: View {
 
     var body: some View {
         switch screen {
-        case .drowsy, .sleepyPeek, .pressed, .waking, .dizzy, .petted:
+        case .drowsy, .sleepyPeek, .pressed, .waking, .dizzy:
             TerminalInteractionScreen(screen: screen, ink: fruit.ink)
         case .normal, .sleeping, .meeting:
             content.foregroundStyle(fruit.ink)

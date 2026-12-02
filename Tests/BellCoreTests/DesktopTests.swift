@@ -212,37 +212,3 @@ struct DesktopPlacementTests {
         #expect(abs(layout.frame.maxY - layout.tailLevel - (low.maxY - low.height * 0.59)) < 0.001)
     }
 }
-
-struct TerminalPointerGestureTests {
-    @Test func approachAndHoverAloneDoNotTriggerAReaction() {
-        var gesture = TerminalPointerGesture()
-        let face = CGPoint(x: 0.5, y: 0.7)
-        #expect(gesture.update(at: 1, position: face) == false)
-        #expect(gesture.update(at: 2, position: face) == false)
-        gesture.leave()
-        #expect(gesture.update(at: 2.2, position: face) == false)
-    }
-
-    @Test func petsOnlyAfterAHorizontalRoundTripOverTheHead() {
-        var gesture = TerminalPointerGesture()
-        #expect(gesture.update(at: 1, position: CGPoint(x: 0.32, y: 0.24)) == false)
-        #expect(gesture.update(at: 1.1, position: CGPoint(x: 0.38, y: 0.25)) == false)
-        #expect(gesture.update(at: 1.2, position: CGPoint(x: 0.62, y: 0.24)) == false)
-        #expect(gesture.strokeDirection == 1)
-        #expect(gesture.update(at: 1.3, position: CGPoint(x: 0.58, y: 0.24)) == false)
-        #expect(gesture.update(at: 1.4, position: CGPoint(x: 0.36, y: 0.24)) == true)
-        #expect(gesture.strokeDirection == 0)
-    }
-
-    @Test func resetsStrokesOutsideTheHeadOrAfterAPause() {
-        var gesture = TerminalPointerGesture()
-        let left = CGPoint(x: 0.3, y: 0.24)
-        let right = CGPoint(x: 0.7, y: 0.24)
-        _ = gesture.update(at: 1, position: left)
-        _ = gesture.update(at: 1.2, position: right)
-        _ = gesture.update(at: 1.3, position: CGPoint(x: 0.5, y: 0.65))
-        #expect(gesture.update(at: 1.4, position: left) == false)
-        _ = gesture.update(at: 1.5, position: right)
-        #expect(gesture.update(at: 2.6, position: left) == false)
-    }
-}

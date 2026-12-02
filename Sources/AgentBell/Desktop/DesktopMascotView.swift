@@ -19,7 +19,6 @@ final class DesktopMascotState {
     var dragTilt: Double?
     var celebrating = false
     var terminalPressed = false
-    var strokeTilt = 0.0
     var terminalLandings = 0
     var terminalDizzies = 0
     var tuckedEdge: DesktopEdge?
@@ -153,7 +152,7 @@ struct DesktopMascotView: View {
     private var terminalScreen: TerminalScreen {
         guard canRest else { return .normal }
         if state.terminalPressed { return .pressed }
-        if state.terminalTucked { return state.terminalReaction == .petted ? .petted : .normal }
+        if state.terminalTucked { return .normal }
         if state.inMeeting { return .meeting }
         if terminalRest != .normal { return terminalRest }
         return state.terminalReaction ?? .normal
@@ -199,7 +198,7 @@ struct DesktopMascotView: View {
             gaze: moves ? state.gaze : .zero,
             terminalScreen: terminalScreen,
             tuckedEdge: state.tuckedEdge,
-            fruitTilt: terminal && moves ? -(state.dragTilt ?? 0) * 0.75 + terminalScreen.fruitLean + (terminalScreen == .normal ? state.strokeTilt : 0) : 0,
+            fruitTilt: terminal && moves ? -(state.dragTilt ?? 0) * 0.75 + terminalScreen.fruitLean : 0,
             inMeeting: state.inMeeting
         )
         .scaleEffect(x: terminal && moves && state.terminalPressed ? 1.035 : 1,
