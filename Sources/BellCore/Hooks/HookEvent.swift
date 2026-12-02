@@ -17,7 +17,8 @@ public struct HookEvent: Codable, Sendable, Equatable {
     public var woke: Bool?
     /// The first line of Claude's reply (Stop).
     public var reply: String?
-    /// The turn ended with work still running in the background (Stop).
+    /// The turn ended with work still running in the background (Stop); watches such as
+    /// monitors do not count (`isWatch`).
     public var background: Bool?
     /// What that work is, for the log (`backgroundShape`): field names and kind values,
     /// never a description, command or output.
@@ -82,7 +83,7 @@ public struct HookEvent: Codable, Sendable, Equatable {
             event.reply = (input["last_assistant_message"] as? String)
                 .flatMap(Transcript.replyLine)
             if let tasks = input["background_tasks"] as? [Any], !tasks.isEmpty {
-                event.background = true
+                event.background = tasks.contains(where: { !isWatch($0) }) ? true : nil
                 event.backgroundTasks = tasks.prefix(maxBackgroundTasks).map(backgroundShape)
             }
         }
@@ -117,6 +118,15 @@ public struct HookEvent: Codable, Sendable, Equatable {
     static let maxBackgroundTasks = 5
     /// The fields that say what kind of work a background task is.
     static let backgroundKindKeys = ["type", "kind", "task_type", "status", "source"]
+
+    /// Kinds of background task that only wait to be told something, such as an artifact
+    /// subscription. They never end on their own, so a turn left with only these is done.
+    static let watchKinds: Set<String> = ["monitor"]
+
+    /// Anything without a kind it can be told by counts as work still running.
+    static func isWatch(_ task: Any) -> Bool {
+        ((task as? [String: Any])?["type"] as? String).map(watchKinds.contains) ?? false
+    }
 
     /// A background task as the log keeps it: the kind fields whose values look like
     /// identifiers (anything else shows as …), then all its field names.

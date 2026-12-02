@@ -239,6 +239,17 @@ struct HookEventTests {
         #expect(parse(#"{"hook_event_name":"Stop","session_id":"abc-1","background_tasks":[]}"#)?.backgroundTasks == nil)
     }
 
+    @Test func watchesAloneDoNotKeepTheTurnRunning() {
+        let watching = parse(#"{"hook_event_name":"Stop","session_id":"abc-1","background_tasks":[{"id":"m1","type":"monitor","status":"running","description":"artifact"}]}"#)
+        #expect(watching?.background == nil)
+        // Still logged, so it shows why the turn looked busy before.
+        #expect(watching?.backgroundTasks?.first?.hasPrefix("type=monitor") == true)
+        let working = parse(#"{"hook_event_name":"Stop","session_id":"abc-1","background_tasks":[{"type":"monitor"},{"type":"local_bash","status":"running"}]}"#)
+        #expect(working?.background == true)
+        let unknown = parse(#"{"hook_event_name":"Stop","session_id":"abc-1","background_tasks":[{"id":1}]}"#)
+        #expect(unknown?.background == true)
+    }
+
     @Test func wakeUpAndSubagent() {
         let woke = parse(#"{"hook_event_name":"UserPromptSubmit","session_id":"abc-1","prompt":"<task-notification>done</task-notification>"}"#)
         #expect(woke?.woke == true)
