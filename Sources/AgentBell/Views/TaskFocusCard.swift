@@ -23,22 +23,24 @@ struct TaskFocusCard: View {
     var body: some View {
         let stage = task.stage
         let quiet = stage == .done
+        let shape = RoundedRectangle(cornerRadius: BellLayout.groupRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 8) {
-            Text(stage.title)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(quiet ? Color.secondary : Color.bellAccent)
-                .accessibilityAddTraits(.isHeader)
+            // Only the stages inside 进行中 say more than the status tag above the card.
+            if stage != .notStarted && !quiet {
+                Text(stage.title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.bellAccent)
+                    .accessibilityAddTraits(.isHeader)
+            }
             content(stage)
             if showsNextStep && !quiet { nextStep }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(BellLayout.cardFill, in: RoundedRectangle(cornerRadius: BellLayout.groupRadius))
+        .background(BellLayout.cardFill, in: shape)
         .overlay {
-            RoundedRectangle(cornerRadius: BellLayout.groupRadius)
-                .strokeBorder(BellLayout.hairline)
-                .allowsHitTesting(false)
+            shape.strokeBorder(BellLayout.hairline).allowsHitTesting(false)
         }
         .accessibilityElement(children: .contain)
         .task(id: stage == .delivering ? deliveryDirectory : nil) {
@@ -64,7 +66,8 @@ struct TaskFocusCard: View {
     @ViewBuilder private func content(_ stage: TaskStage) -> some View {
         switch stage {
         case .notStarted:
-            headline("可在会话菜单中选择「加入任务」。")
+            headline("还没有关联会话")
+            meta(Text("在会话的右键菜单或详情里选「加入任务」，会话就记到这里"))
         case .developing:
             developing
         case .delivering:
@@ -340,15 +343,12 @@ struct TaskFocusCard: View {
             .fixedSize()
     }
 
+    /// A plain push button beside the prominent one: the same size and shape, so the pair
+    /// reads as two choices rather than a button and a link (HIG).
     private func secondary(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: symbol)
-                .font(.rowDetail)
-                .padding(.horizontal, 8)
-                .frame(height: BellLayout.controlHeight)
-        }
-        .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
-        .fixedSize()
+        Button(action: action) { Label(title, systemImage: symbol) }
+            .buttonStyle(.bordered)
+            .fixedSize()
     }
 
     // MARK: - Data

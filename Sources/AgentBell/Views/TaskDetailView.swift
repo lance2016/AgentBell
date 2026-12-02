@@ -380,13 +380,14 @@ private struct TaskReferenceView: View {
     var body: some View {
         VStack(spacing: 8) {
             TaskRecordRow(title: "备忘") {
-                if task.memos.isEmpty && state.addingMemoTo != task.id {
+                if !task.memos.isEmpty {
+                    Text("\(task.memos.count) 条").monospacedDigit()
+                } else if state.addingMemoTo != task.id {
                     Text("保存 SQL、命令或链接")
                 }
             } actions: {
                 if state.addingMemoTo != task.id {
-                    Button("写备忘", systemImage: "plus") { state.addingMemoTo = task.id }
-                        .controlSize(.small)
+                    RecordActionButton(title: "添加备忘", symbol: "plus") { state.addingMemoTo = task.id }
                 }
             } content: {
                 if !task.memos.isEmpty || state.addingMemoTo == task.id {
@@ -401,10 +402,10 @@ private struct TaskReferenceView: View {
                     Text("记录联调、提测或上线日期")
                 }
             } actions: {
-                Button(addingMilestone ? "取消" : "添加日期", systemImage: addingMilestone ? "xmark" : "plus") {
+                RecordActionButton(title: addingMilestone ? "取消" : "添加日期",
+                                   symbol: addingMilestone ? "xmark" : "plus") {
                     addingMilestone.toggle()
                 }
-                .controlSize(.small)
                 .accessibilityValue(addingMilestone ? "已展开" : "已收起")
             } content: {
                 if addingMilestone || !task.milestones.isEmpty {
@@ -434,6 +435,24 @@ private extension DevTask {
             parts.append("\(milestones.count) 个时间节点")
         }
         return parts.isEmpty ? nil : parts.joined(separator: "，")
+    }
+}
+
+/// An action at the end of a `TaskRecordRow`'s heading: icon and word, borderless, as
+/// 添加问题 and 生成小结 are, so every card's heading offers its actions one way.
+struct RecordActionButton: View {
+    let title: String
+    let symbol: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .font(.rowDetail)
+                .padding(.horizontal, 6)
+                .frame(height: BellLayout.inlineControlSize)
+        }
+        .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
     }
 }
 

@@ -43,13 +43,17 @@ struct TaskMemosView: View {
                 .buttonStyle(BellButtonStyle(radius: 0))
                 .accessibilityHint(isExpanded ? "收起" : "展开编辑")
                 if !memo.body.isEmpty {
+                    // An inline control, sized as the other row buttons (UI_DESIGN.md §2.4).
                     Button { copy(memo.body) } label: {
                         Image(systemName: "doc.on.doc")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .frame(width: BellLayout.inlineControlSize, height: BellLayout.inlineControlSize)
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
                     .help("复制内容")
                     .accessibilityLabel("复制内容")
-                    .padding(.trailing, 12)
+                    .padding(.trailing, 8)
                 }
             }
             if isExpanded {

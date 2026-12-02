@@ -213,21 +213,25 @@ struct TasksPage: View {
         if state.taskID == id { state.taskID = nil }
     }
 
-    /// 全部 and each status, with how many; the one picked on a wash of the accent.
+    /// 全部 and each status, with how many; the one picked on a wash of the accent. At the
+    /// list's default width the pills close up before they scroll, so 已完成 is not cut off.
     private func statusTabs(_ matching: [DevTask]) -> some View {
-        let tabs = HStack(spacing: 4) {
-            FilterPill(title: "全部", count: matching.count, picked: statusFilter == nil) { statusFilter = nil }
-            ForEach(DevTask.Status.listOrder, id: \.self) { status in
-                FilterPill(title: status.title, count: matching.count { $0.status == status },
-                           picked: statusFilter == status) { statusFilter = status }
+        func tabs(spacing: CGFloat) -> some View {
+            HStack(spacing: spacing) {
+                FilterPill(title: "全部", count: matching.count, picked: statusFilter == nil) { statusFilter = nil }
+                ForEach(DevTask.Status.listOrder, id: \.self) { status in
+                    FilterPill(title: status.title, count: matching.count { $0.status == status },
+                               picked: statusFilter == status) { statusFilter = status }
+                }
             }
         }
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 0) {
-                tabs
+                tabs(spacing: 4)
                 Spacer(minLength: 0)
             }
-            ScrollView(.horizontal, showsIndicators: false) { tabs }
+            tabs(spacing: 0)
+            ScrollView(.horizontal, showsIndicators: false) { tabs(spacing: 0) }
         }
     }
 
@@ -539,11 +543,13 @@ private struct TaskRow: View {
         return names
     }
 
-    /// The projects and how many workspaces, the coming milestone, and what is left to
-    /// deal with; the milestone red once it has passed.
+    /// The projects, how many workspaces when more than one, the coming milestone, and
+    /// what is left to deal with; the milestone red once it has passed. A lone workspace
+    /// goes unsaid, so the milestone is not the part cut off.
     private var meta: Text {
         let count = task.workspaces.count
-        var text = Text(projects.isEmpty ? "未关联工作区" : "\(projects.joined(separator: "、")) · \(count) 个工作区")
+        let place = projects.joined(separator: "、") + (count > 1 ? " · \(count) 个工作区" : "")
+        var text = Text(projects.isEmpty ? "未关联工作区" : place)
         if let milestone = task.headlineMilestone(now: now) {
             let overdue = milestone.daysLeft(from: now) < 0
             text = text + Text(" · ") + Text("\(milestone.name) \(milestone.countdown(from: now))")
