@@ -9,6 +9,7 @@ enum EntryMenu {
     struct Actions {
         let open: () -> Void
         let openSession: (String) -> Void
+        let openQuickLinks: () -> Void
         let openSettings: () -> Void
         let checkForUpdates: () -> Void
     }
@@ -18,6 +19,7 @@ enum EntryMenu {
     static func make(store: SessionStore, actions: Actions, mascot: [NSMenuItem] = [], hide: NSMenuItem? = nil) -> NSMenu {
         let menu = NSMenu()
         menu.addItem(ActionItem("打开面板", run: actions.open))
+        menu.addItem(ActionItem("快捷链接…", run: actions.openQuickLinks))
         if PanelLayout.nextAttention(store.liveSessions) != nil {
             menu.addItem(ActionItem("回到等你的会话") { [weak store] in
                 guard let store, let session = PanelLayout.nextAttention(store.liveSessions) else { return }

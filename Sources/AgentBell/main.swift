@@ -73,6 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         desktop.openWindow = { [weak window] in window?.show() }
+        desktop.openQuickLinks = { [weak window] in window?.openQuickLinks() }
         desktop.openSettings = { settings.showAppearance() }
         desktop.openSession = { [weak window] id in window?.open(sessionID: id) }
         desktop.checkForUpdates = { [weak self] in self?.checkForUpdates() }

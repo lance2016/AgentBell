@@ -1,0 +1,203 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct QuickLinkEditor: View {
+    let store: QuickLinkStore
+    let existing: QuickLink?
+    let project: String?
+    let close: () -> Void
+
+    @State private var draft: QuickLink
+    @State private var choosingImage = false
+    @State private var confirmingDelete = false
+    @State private var fetchingIcon = false
+    @State private var iconMessage: String?
+    @FocusState private var nameFocused: Bool
+
+    private static let symbols = [
+        "link", "globe", "chevron.left.forwardslash.chevron.right", "terminal", "server.rack",
+        "doc.text", "chart.bar", "ant", "gearshape", "books.vertical", "shippingbox", "point.3.connected.trianglepath.dotted"
+    ]
+
+    init(store: QuickLinkStore, existing: QuickLink?, project: String?, close: @escaping () -> Void) {
+        self.store = store
+        self.existing = existing
+        self.project = project
+        self.close = close
+        _draft = State(initialValue: existing ?? QuickLink(project: project))
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Form {
+                Section {
+                    TextField("名称", text: $draft.name, prompt: Text("例如 Phoenix 日志"))
+                        .focused($nameFocused)
+                    Picker("显示范围", selection: $draft.project) {
+                        Text("通用").tag(nil as String?)
+                        ForEach(Array(Set([project, existing?.project].compactMap { $0 })).sorted(), id: \.self) { root in
+                            Text((root as NSString).lastPathComponent).tag(Optional(root))
+                        }
+                    }
+                }
+                Section("网址") {
+                    ForEach($draft.destinations) { $destination in
+                        HStack(spacing: 8) {
+                            if draft.usesEnvironmentButtons {
+                                TextField("环境名", text: $destination.environment, prompt: Text("开发 / 测试"))
+                                    .labelsHidden()
+                                    .frame(width: 78)
+                            }
+                            TextField("网址", text: $destination.address, prompt: Text("https://…"))
+                                .labelsHidden()
+                            if draft.destinations.count > 1 {
+                                Button("移除地址", systemImage: "minus.circle") {
+                                    draft.destinations.removeAll { $0.id == destination.id }
+                                }
+                                .labelStyle(.iconOnly)
+                                .buttonStyle(.borderless)
+                            }
+                        }
+                    }
+                    Button("添加环境", systemImage: "plus") {
+                        draft.destinations.append(.init())
+                    }
+                    .buttonStyle(.borderless)
+                }
+                Section("图标") {
+                    Picker("来源", selection: $draft.icon) {
+                        ForEach(QuickLink.Icon.allCases, id: \.self) { icon in
+                            Text(icon.label).tag(icon)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    HStack(spacing: 10) {
+                        QuickLinkIcon(link: draft, size: 24)
+                        switch draft.icon {
+                        case .website:
+                            Button("读取网站图标", action: fetchIcon)
+                                .disabled(fetchingIcon || draft.iconURLs.isEmpty)
+                            if fetchingIcon { ProgressView().controlSize(.small) }
+                        case .symbol:
+                            Picker("系统图标", selection: $draft.symbol) {
+                                ForEach(Self.symbols, id: \.self) { symbol in
+                                    Image(systemName: symbol).accessibilityLabel(symbol).tag(symbol)
+                                }
+                            }
+                            .labelsHidden()
+                        case .image:
+                            Button("选择图片…") { choosingImage = true }
+                        }
+                    }
+                    if let iconMessage { Text(iconMessage).font(.caption).foregroundStyle(.secondary) }
+                }
+            }
+            .formStyle(.grouped)
+            Divider()
+            HStack {
+                if let error = store.error {
+                    Text(error).font(.caption).foregroundStyle(.red)
+                }
+                if existing != nil {
+                    Button("删除…", role: .destructive) { confirmingDelete = true }
+                }
+                Spacer()
+                Button("取消", role: .cancel, action: close).keyboardShortcut(.cancelAction)
+                Button("保存", action: save)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(draft.validated == nil)
+            }
+            .padding(12)
+        }
+        .onAppear { nameFocused = true }
+        .onChange(of: draft.icon) {
+            draft.iconData = nil
+            iconMessage = nil
+        }
+        .onChange(of: draft.iconURLs) {
+            if draft.icon == .website { draft.iconData = nil }
+            iconMessage = nil
+        }
+        .fileImporter(isPresented: $choosingImage, allowedContentTypes: [.image]) { result in
+            if let url = try? result.get(), let image = WebsiteIcon.importImage(url) {
+                draft.iconData = image
+                iconMessage = nil
+            } else {
+                iconMessage = "无法读取图片，请选择 12 MB 以内的 PNG、JPEG 或其他常用图片。"
+            }
+        }
+        .alert("删除「\(draft.name)」？", isPresented: $confirmingDelete) {
+            Button("取消", role: .cancel) {}
+            Button("删除", role: .destructive) {
+                if store.remove(draft.id) { close() }
+            }
+        }
+    }
+
+    private func fetchIcon() {
+        let source = draft
+        fetchingIcon = true
+        iconMessage = nil
+        Task {
+            let data = await WebsiteIcon.find(in: source.iconURLs)
+            fetchingIcon = false
+            guard draft.matchesWebsiteIcon(of: source) else { return }
+            if let data {
+                draft.iconData = data
+            } else {
+                iconMessage = "没找到可用的网站图标，可以选系统图标或本地图片。"
+            }
+        }
+    }
+
+    private func save() {
+        guard let link = draft.validated, store.save(link) else { return }
+        if link.icon == .website, link.iconData == nil {
+            store.fetchWebsiteIcon(for: link)
+        }
+        close()
+    }
+}
+
+@MainActor
+final class QuickLinksWindow {
+    static let shared = QuickLinksWindow()
+    let store = QuickLinkStore()
+    private var window: NSWindow?
+
+    func show(project: String?) {
+        present(QuickLinksView(store: store, project: project, open: { [weak self] url in
+            self?.close()
+            NSWorkspace.shared.open(url)
+        }, edit: { [weak self] link in
+            self?.edit(link, project: project, returnToList: true)
+        }), size: NSSize(width: 360, height: 160), fitting: true)
+    }
+
+    func edit(_ link: QuickLink?, project: String?, returnToList: Bool = false) {
+        present(QuickLinkEditor(store: store, existing: link, project: project) { [weak self] in
+            if returnToList { self?.show(project: project) } else { self?.close() }
+        }, size: NSSize(width: 460, height: 455))
+    }
+
+    private func present<V: View>(_ view: V, size: NSSize, fitting: Bool = false) {
+        let window = window ?? NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        let wasVisible = window.isVisible
+        window.title = "快捷链接"
+        window.isReleasedWhenClosed = false
+        window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        let host = NSHostingController(rootView: view)
+        window.contentViewController = host
+        window.setContentSize(fitting ? host.sizeThatFits(in: NSSize(width: size.width, height: 420)) : size)
+        if !wasVisible { window.center() }
+        self.window = window
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    private func close() {
+        window?.close()
+        window = nil
+    }
+}

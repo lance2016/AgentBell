@@ -222,6 +222,10 @@ final class PanelController {
         state.openTask(id)
     }
 
+    func openQuickLinks() {
+        QuickLinksWindow.shared.show(project: state.currentProject(store))
+    }
+
     func hide() {
         guard panel.isVisible else { return }
         panel.orderOut(nil)

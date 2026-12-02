@@ -1,0 +1,132 @@
+import Foundation
+import Observation
+
+struct QuickLink: Codable, Identifiable, Equatable {
+    struct Destination: Codable, Identifiable, Equatable {
+        var id = UUID()
+        var environment = ""
+        var address = ""
+
+        var url: URL? {
+            let value = address.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let components = URLComponents(string: value),
+                  let scheme = components.scheme?.lowercased(), ["https", "http"].contains(scheme),
+                  let host = components.host, !host.isEmpty
+            else { return nil }
+            return components.url
+        }
+
+        var label: String {
+            if !environment.isEmpty { return environment }
+            return url?.host ?? address
+        }
+    }
+
+    enum Icon: String, Codable, CaseIterable {
+        case website, symbol, image
+
+        var label: String {
+            switch self {
+            case .website: "网站图标"
+            case .symbol: "系统图标"
+            case .image: "本地图片"
+            }
+        }
+    }
+
+    var id = UUID()
+    var name = ""
+    /// ProjectInfo.root, shared by the main checkout and linked worktrees.
+    var project: String?
+    var destinations: [Destination] = [Destination()]
+    var icon: Icon = .website
+    var symbol = "link"
+    var iconData: Data?
+
+    var usesEnvironmentButtons: Bool {
+        destinations.count > 1 || destinations.first?.environment.isEmpty == false
+    }
+
+    var iconURLs: [URL] { destinations.compactMap(\.url) }
+
+    func matchesWebsiteIcon(of other: QuickLink) -> Bool {
+        icon == .website && other.icon == .website && iconURLs == other.iconURLs
+    }
+
+    var validated: Self? {
+        var link = self
+        link.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        for index in link.destinations.indices {
+            link.destinations[index].environment = destinations[index].environment.trimmingCharacters(in: .whitespacesAndNewlines)
+            link.destinations[index].address = destinations[index].address.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard !link.name.isEmpty, !link.destinations.isEmpty, link.destinations.allSatisfy({ $0.url != nil }),
+              icon != .image || iconData != nil else { return nil }
+        let labels = link.destinations.map { $0.environment.lowercased() }
+        if labels.count > 1 {
+            guard labels.allSatisfy({ !$0.isEmpty }), Set(labels).count == labels.count else { return nil }
+        }
+        return link
+    }
+}
+
+@MainActor
+@Observable
+final class QuickLinkStore {
+    private(set) var links: [QuickLink] = []
+    private(set) var error: String?
+    @ObservationIgnored private let file: URL
+    @ObservationIgnored private var unreadable = false
+
+    init(file: URL = .applicationSupportDirectory.appending(path: "AgentBell/Quick Links.json")) {
+        self.file = file
+        do {
+            links = try JSONDecoder().decode([QuickLink].self, from: Data(contentsOf: file))
+        } catch CocoaError.fileReadNoSuchFile {
+            // No links saved yet.
+        } catch {
+            unreadable = true
+            self.error = "无法读取已保存的快捷链接。"
+        }
+    }
+
+    @discardableResult
+    func save(_ link: QuickLink) -> Bool {
+        var updated = links
+        if let index = updated.firstIndex(where: { $0.id == link.id }) {
+            updated[index] = link
+        } else {
+            updated.append(link)
+        }
+        return write(updated)
+    }
+
+    func remove(_ id: UUID) -> Bool {
+        write(links.filter { $0.id != id })
+    }
+
+    private func write(_ updated: [QuickLink]) -> Bool {
+        guard !unreadable else { return false }
+        do {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(updated).write(to: file, options: .atomic)
+            links = updated
+            error = nil
+            return true
+        } catch {
+            self.error = "无法保存快捷链接。"
+            return false
+        }
+    }
+
+    func fetchWebsiteIcon(for link: QuickLink) {
+        Task {
+            guard let data = await WebsiteIcon.find(in: link.iconURLs),
+                  var current = links.first(where: { $0.id == link.id }),
+                  current.matchesWebsiteIcon(of: link), current.iconData == nil
+            else { return }
+            current.iconData = data
+            save(current)
+        }
+    }
+}

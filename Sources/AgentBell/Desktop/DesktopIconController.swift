@@ -60,6 +60,7 @@ private final class IconPanel: NSPanel {
 final class DesktopIconController: NSObject {
     var onClick: ((MascotClick) -> Void)?
     var openWindow: (() -> Void)?
+    var openQuickLinks: (() -> Void)?
     var openSettings: (() -> Void)?
     var openSession: ((String) -> Void)?
     var checkForUpdates: (() -> Void)?
@@ -663,6 +664,7 @@ final class DesktopIconController: NSObject {
         let actions = EntryMenu.Actions(
             open: { [weak self] in self?.openWindow?() },
             openSession: { [weak self] id in self?.openSession?(id) },
+            openQuickLinks: { [weak self] in self?.openQuickLinks?() },
             openSettings: { [weak self] in self?.openSettings?() },
             checkForUpdates: { [weak self] in self?.checkForUpdates?() }
         )

@@ -86,6 +86,7 @@ final class StatusItemController: NSObject {
         let actions = EntryMenu.Actions(
             open: { [weak self] in self?.panel.show { self?.buttonFrame() } },
             openSession: { [weak self] id in self?.panel.open(sessionID: id) },
+            openQuickLinks: { [weak self] in self?.panel.openQuickLinks() },
             openSettings: { [weak self] in self?.openSettings?() },
             checkForUpdates: { [weak self] in self?.checkForUpdates?() }
         )

@@ -134,6 +134,7 @@ struct PanelView: View {
                 Spacer(minLength: 0)
                 searchButton
             }
+            QuickLinksButton(project: state.currentProject(store))
             if detail == nil { headerAction }
         }
         .padding(.leading, inWindow ? BellLayout.trafficLightsWidth : 16)
@@ -192,10 +193,11 @@ struct PanelView: View {
                         searchButton
                     }
                 }
-                // A narrow header gives the open field the new session's room.
-                if roomy || !(sessionPage && state.searchVisible) {
-                    headerAction
-                }
+            }
+            QuickLinksButton(project: state.currentProject(store))
+            // A narrow header gives the open field the new session's room.
+            if detail == nil && (roomy || !(sessionPage && state.searchVisible)) {
+                headerAction
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
