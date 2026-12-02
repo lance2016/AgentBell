@@ -105,6 +105,7 @@ public struct TaskArchive: Sendable {
             reviews: reviews,
             summary: summaryFile.trimmingCharacters(in: .whitespacesAndNewlines),
             summaryRun: fields.summary,
+            mergeRequest: fields.mergeRequest,
             createdAt: fields.createdAt,
             updatedAt: fields.updatedAt ?? ([fields.createdAt] + fields.sessions.map(\.linkedAt)).max(),
             lastChange: fields.lastChange
@@ -132,7 +133,8 @@ public struct TaskArchive: Sendable {
 
         let document = TaskDocument.render(task)
         let fields = TaskRecord(id: task.id, status: task.status, createdAt: task.createdAt, updatedAt: task.updatedAt,
-                                lastChange: task.lastChange, sessions: task.sessions, summary: task.summaryRun)
+                                lastChange: task.lastChange, sessions: task.sessions, summary: task.summaryRun,
+                                mergeRequest: task.mergeRequest)
         let record = try Self.encoder.encode(fields)
         try Data(document.utf8).write(to: folder.appendingPathComponent(Self.documentName), options: .atomic)
         try record.write(to: folder.appendingPathComponent(Self.recordName), options: .atomic)
@@ -310,9 +312,10 @@ private struct TaskRecord: Codable {
     let lastChange: String?
     let sessions: [TaskWorkspace]
     let summary: SummaryRun?
+    let mergeRequest: TaskMergeRequest?
 
     init(id: UUID, status: DevTask.Status, createdAt: Date, updatedAt: Date, lastChange: String?,
-         sessions: [TaskWorkspace], summary: SummaryRun?) {
+         sessions: [TaskWorkspace], summary: SummaryRun?, mergeRequest: TaskMergeRequest?) {
         self.id = id
         self.status = status
         self.createdAt = createdAt
@@ -320,6 +323,7 @@ private struct TaskRecord: Codable {
         self.lastChange = lastChange
         self.sessions = sessions
         self.summary = summary
+        self.mergeRequest = mergeRequest
     }
 
     /// Where the summary came from only helps to go on in a terminal: a value that does
@@ -333,6 +337,7 @@ private struct TaskRecord: Codable {
         lastChange = try? container.decodeIfPresent(String.self, forKey: .lastChange)
         sessions = try container.decode([TaskWorkspace].self, forKey: .sessions)
         summary = try? container.decodeIfPresent(SummaryRun.self, forKey: .summary)
+        mergeRequest = try? container.decodeIfPresent(TaskMergeRequest.self, forKey: .mergeRequest)
     }
 }
 

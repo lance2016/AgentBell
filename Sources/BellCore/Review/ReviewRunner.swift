@@ -303,7 +303,7 @@ public enum ReviewRunner {
         return rendered
     }
 
-    private static func locateGlab() -> URL? {
+    static func locateGlab() -> URL? {
         let paths = [
             "/opt/homebrew/bin/glab", "/usr/local/bin/glab",
             FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/glab").path
@@ -326,7 +326,7 @@ public enum ReviewRunner {
         return mr
     }
 
-    private static func originProject(_ git: URL, _ directory: URL) async throws -> ReviewProject? {
+    static func originProject(_ git: URL, _ directory: URL) async throws -> ReviewProject? {
         let origin = try await runGit(
             git, directory, ["config", "--get", "remote.origin.url"],
             failure: "当前仓库缺少 origin，请选择该 MR 对应的本地仓库。"
@@ -334,14 +334,14 @@ public enum ReviewRunner {
         return ReviewProject(remote: string(origin))
     }
 
-    private static func gitExecutable() throws -> URL {
+    static func gitExecutable() throws -> URL {
         guard let path = GitSnapshot.gitCandidates.first(where: FileManager.default.isExecutableFile(atPath:)) else {
             throw ReviewFailure("找不到 Git。请安装 Xcode 命令行工具或 Git。")
         }
         return URL(fileURLWithPath: path)
     }
 
-    private static func runGit(
+    static func runGit(
         _ git: URL, _ directory: URL, _ arguments: [String], failure: String, timeout: TimeInterval = 10
     ) async throws -> Data {
         var env = ClaudeCLI.environment(for: git)
@@ -378,7 +378,7 @@ public enum ReviewRunner {
         return String(cString: resolved)
     }
 
-    private static func string(_ data: Data) -> String {
+    static func string(_ data: Data) -> String {
         String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

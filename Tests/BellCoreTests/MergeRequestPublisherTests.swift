@@ -1,0 +1,179 @@
+import Foundation
+import Testing
+@testable import BellCore
+
+struct MergeRequestPublisherTests {
+    private let link = "https://gitlab.example.org/platform/team/robot/-/merge_requests/12"
+
+    @Test func readsUsernamesHoweverTheyAreSeparated() {
+        #expect(MergeRequestPublisher.usernames(" @zhang.san, li.si，wang、 zhao ") == ["zhang.san", "li.si", "wang", "zhao"])
+        #expect(MergeRequestPublisher.usernames("  ").isEmpty)
+    }
+
+    @Test func findsMembersByUsernameOrName() {
+        let member = MergeRequestPublisher.Member(username: "tianpei.zu", name: "祖天培")
+        #expect(member.matches("TIANPEI"))
+        #expect(member.matches("天培"))
+        #expect(member.matches(""))
+        #expect(!member.matches("huang"))
+    }
+
+    @Test func findsTheLinkInWhatGlabPrints() {
+        let printed = "Creating merge request for feat/x into main in platform/team/robot\n\n!12 Retry (feat/x)\n \(link)\n"
+        #expect(MergeRequestPublisher.mergeRequestURL(in: printed) == link)
+        #expect(MergeRequestPublisher.mergeRequestURL(in: "nothing here") == nil)
+    }
+
+    @Test func createsOrUpdatesWithValuesThatCannotBecomeFlags() throws {
+        let project = try #require(ReviewProject(remote: "git@gitlab.example.org:platform/team/robot.git"))
+        let draft = MergeRequestPublisher.Draft(title: "-rf", description: "## 改了什么", targetBranch: "main",
+                                                assignees: ["me"], reviewers: [], pushFirst: false)
+        let fresh = check(project: project, existing: nil)
+        #expect(MergeRequestPublisher.arguments(for: draft, check: fresh) == [
+            "mr", "create", "--source-branch=feat/x", "--repo=https://gitlab.example.org/platform/team/robot",
+            "--target-branch=main", "--title=-rf", "--description=## 改了什么", "--yes", "--assignee=me"
+        ])
+        let open = TaskMergeRequest(url: link, sourceBranch: "feat/x", targetBranch: "main", at: Date())
+        let update = MergeRequestPublisher.arguments(for: draft, check: check(project: project, existing: open))
+        #expect(update.prefix(3) == ["mr", "update", "12"])
+        #expect(!update.contains { $0.hasPrefix("--source-branch") })
+    }
+
+    @Test func checksTheBranchThenPushesAndCreatesTheMR() async throws {
+        let repo = try await Repository()
+        defer { repo.remove() }
+        try await repo.git(["switch", "-c", "feat/x"])
+        try repo.write("retry\n", to: "app.txt")
+        try await repo.git(["commit", "-am", "feature"])
+        try repo.write("not committed\n", to: "app.txt")
+        let calls = repo.root.appendingPathComponent("calls.txt")
+        let glab = try repo.fakeGlab("""
+        if [ "$1" = api ]; then
+          case "$4" in
+            user) printf '%s' '{"username":"me"}' ;;
+            'projects/platform%2Fteam%2Frobot') printf '%s' '{"default_branch":"develop"}' ;;
+            'projects/platform%2Fteam%2Frobot/merge_requests?state=opened&source_branch=feat%2Fx') printf '[]' ;;
+            'projects/platform%2Fteam%2Frobot/members/all?per_page=100&page=1')
+              printf '%s' '[{"username":"root","name":"Administrator","state":"active"},{"username":"tianpei.zu","name":"祖天培","state":"active"},{"username":"gone","name":"离职","state":"blocked"},{"username":"max.huang","name":"黄波浪","state":"active"}]' ;;
+            *) exit 10 ;;
+          esac
+          exit 0
+        fi
+        for argument in "$@"; do printf '%s\\n' "$argument" >> '\(calls.path)'; done
+        printf '%s\\n' '!12 Retry (feat/x)' ' \(link)'
+        """)
+
+        let dirty = try await MergeRequestPublisher.check(directory: repo.clone, glab: glab)
+        #expect(dirty.branch == "feat/x")
+        #expect(dirty.username == "me")
+        #expect(dirty.defaultTarget == "develop")
+        #expect(dirty.existing == nil)
+        #expect(dirty.hasUncommittedChanges)
+        #expect(dirty.push == .notOnRemote)
+        #expect(dirty.members.map(\.username) == ["max.huang", "tianpei.zu"])
+
+        try await repo.git(["checkout", "app.txt"])
+        let check = try await MergeRequestPublisher.check(directory: repo.clone, glab: glab)
+        #expect(!check.hasUncommittedChanges)
+        var draft = MergeRequestPublisher.Draft(title: "Retry", description: "## 改了什么\n重试", targetBranch: "develop",
+                                                assignees: ["me"], reviewers: ["li.si", "wang"], pushFirst: false)
+        await #expect(throws: ReviewFailure.self) {
+            try await MergeRequestPublisher.publish(draft, check: check, glab: glab, now: Date())
+        }
+
+        draft.pushFirst = true
+        let made = try await MergeRequestPublisher.publish(draft, check: check, glab: glab, now: Date())
+        #expect(made.url == link)
+        #expect(made.sourceBranch == "feat/x")
+        #expect(made.targetBranch == "develop")
+        let pushed = try await repo.git(["ls-remote", "--heads", "origin", "refs/heads/feat/x"])
+        #expect(!pushed.isEmpty)
+        let arguments = try String(contentsOf: calls, encoding: .utf8)
+        #expect(arguments.contains("--reviewer=li.si,wang\n"))
+        #expect(arguments.contains("--assignee=me\n"))
+        #expect(arguments.contains("--description=## 改了什么\n重试\n"))
+
+        try repo.write("more\n", to: "app.txt")
+        try await repo.git(["commit", "-am", "more"])
+        let ahead = try await MergeRequestPublisher.check(directory: repo.clone, glab: glab)
+        #expect(ahead.push == .ahead(1))
+    }
+
+    @Test func refusesABranchThatOriginHasMovedOn() async throws {
+        let repo = try await Repository()
+        defer { repo.remove() }
+        try await repo.git(["switch", "-c", "feat/x"])
+        try await repo.git(["push", "-q", "origin", "feat/x"])
+        // Someone else pushes to the same branch from their own clone.
+        let other = repo.root.appendingPathComponent("other")
+        try await repo.git(["clone", "-q", "-b", "feat/x", repo.root.appendingPathComponent("remote.git").path, other.path], in: repo.root)
+        try Data("theirs\n".utf8).write(to: other.appendingPathComponent("app.txt"))
+        try await repo.git(["-c", "user.email=o@example.test", "-c", "user.name=O", "commit", "-qam", "theirs"], in: other)
+        try await repo.git(["push", "-q", "origin", "feat/x"], in: other)
+        try repo.write("mine\n", to: "app.txt")
+        try await repo.git(["commit", "-qam", "mine"])
+        let glab = try repo.fakeGlab("exit 10")
+
+        let error = await #expect(throws: ReviewFailure.self) {
+            try await MergeRequestPublisher.check(directory: repo.clone, glab: glab)
+        }
+        #expect(error?.message.contains("本地没有的提交") == true)
+    }
+
+    // MARK: - Helpers
+
+    private func check(project: ReviewProject, existing: TaskMergeRequest?) -> MergeRequestPublisher.Check {
+        MergeRequestPublisher.Check(
+            directory: URL(fileURLWithPath: "/tmp"), project: project, branch: "feat/x", defaultTarget: "main",
+            username: "me", existing: existing, hasUncommittedChanges: false, push: .pushed, lastCommitAt: Date(),
+            members: []
+        )
+    }
+
+    /// A clone on `main` with one commit, whose GitLab origin points at a local bare repository.
+    private struct Repository {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("bell-mr-\(UUID().uuidString)")
+        var clone: URL { root.appendingPathComponent("clone") }
+        let gitURL: URL
+
+        init() async throws {
+            let path = try #require(GitSnapshot.gitCandidates.first(where: FileManager.default.isExecutableFile(atPath:)))
+            gitURL = URL(fileURLWithPath: path)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            let remote = root.appendingPathComponent("remote.git")
+            let origin = "https://gitlab.example.org/platform/team/robot.git"
+            try await git(["init", "-q", "--bare", remote.path], in: root)
+            try await git(["init", "-q", "-b", "main", clone.path], in: root)
+            for setting in [["user.email", "mr@example.test"], ["user.name", "MR Test"], ["commit.gpgsign", "false"],
+                            ["url.\(remote.path).insteadOf", origin]] {
+                try await git(["config"] + setting)
+            }
+            try await git(["remote", "add", "origin", origin])
+            try write("initial\n", to: "app.txt")
+            try await git(["add", "app.txt"])
+            try await git(["commit", "-qm", "base"])
+            try await git(["push", "-q", "origin", "main"])
+        }
+
+        @discardableResult
+        func git(_ arguments: [String], in folder: URL? = nil) async throws -> String {
+            let directory = folder ?? clone
+            let output = try await ProcessRunner.run(gitURL, arguments: arguments, currentDirectory: directory)
+            try #require(output.exitCode == 0, "git \(arguments): \(output.standardError)")
+            return String(decoding: output.standardOutput, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        func write(_ text: String, to name: String) throws {
+            try Data(text.utf8).write(to: clone.appendingPathComponent(name))
+        }
+
+        func fakeGlab(_ body: String) throws -> URL {
+            let url = root.appendingPathComponent("glab")
+            try Data("#!/bin/sh\n\(body)\n".utf8).write(to: url)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
+            return url
+        }
+
+        func remove() { try? FileManager.default.removeItem(at: root) }
+    }
+}

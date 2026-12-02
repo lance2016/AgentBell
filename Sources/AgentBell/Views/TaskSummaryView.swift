@@ -17,10 +17,14 @@ struct TaskSummaryView: View {
     @ViewState private var confirmingDelete = false
     /// Problems left unticked; all are ticked to start with.
     @ViewState private var unpicked: Set<String> = []
-    @ViewState private var copied = false
 
     private var summaries: TaskSummaries { store.summaries }
     private var stage: TaskSummaries.Stage? { summaries.stages[task.id] }
+    private var mergeRequestStage: TaskMergeRequests.Stage? { store.mergeRequests.stages[task.id] }
+    /// The latest linked directory still on disk: where the MR's branch is read.
+    private var mergeRequestDirectory: String? {
+        task.workspaces.map(\.cwd).last { FileManager.default.fileExists(atPath: $0) }
+    }
 
     var body: some View {
         TaskRecordRow(title: "小结") {
@@ -35,6 +39,12 @@ struct TaskSummaryView: View {
             if let problems = summaries.problems[task.id], !problems.isEmpty {
                 CardDivider(leading: 12)
                 problemsList(problems)
+            }
+        }
+        .sheet(isPresented: Binding(get: { mergeRequestStage != nil },
+                                    set: { if !$0 { store.mergeRequests.close(task.id) } })) {
+            if let mergeRequestStage {
+                MergeRequestSheet(task: task, stage: mergeRequestStage, mergeRequests: store.mergeRequests)
             }
         }
         .confirmationDialog("重新生成小结？", isPresented: $confirmingRegenerate) {
@@ -60,8 +70,15 @@ struct TaskSummaryView: View {
     @ViewBuilder private var detail: some View {
         if idleAndEmpty {
             Text("从会话里整理出改了什么、为什么这么做，可以直接当 MR 描述")
-        } else if let run = task.summaryRun, !task.summary.isEmpty {
-            Text(run.at.formatted(.dateTime.month().day().hour().minute()) + " 生成")
+        } else if !task.summary.isEmpty {
+            if let run = task.summaryRun {
+                Text(run.at.formatted(.dateTime.month().day().hour().minute()) + " 生成")
+            }
+            if let mergeRequest = task.mergeRequest, let url = URL(string: mergeRequest.url) {
+                if task.summaryRun != nil { Text(" · ") }
+                Link("MR" + (mergeRequest.number.map { " !\($0)" } ?? ""), destination: url)
+                    .help(mergeRequest.url)
+            }
         }
     }
 
@@ -78,14 +95,24 @@ struct TaskSummaryView: View {
         } else {
             inlineButton("编辑", symbol: "pencil") { editing = true }
                 .help("改小结的 Markdown 原文，边改边保存")
-            copyButton
-                .help("把小结复制到剪贴板，贴进 MR 描述")
+            inlineButton(task.mergeRequest == nil ? "提交 MR" : "更新 MR", symbol: "arrow.triangle.pull") {
+                if let mergeRequestDirectory { store.mergeRequests.open(task.id, directory: mergeRequestDirectory) }
+            }
+            .disabled(mergeRequestDirectory == nil)
+            .help(mergeRequestDirectory == nil
+                  ? "任务没有关联的工作区，不知道提交哪个分支"
+                  : "检查分支后，用小结作描述提交 GitLab MR，可以指定指派人和评审人")
             moreMenu
         }
     }
 
     private var moreMenu: some View {
         Menu {
+            Button("复制为 MR 描述", systemImage: "doc.on.doc") { copy(task.summary) }
+            if let mergeRequest = task.mergeRequest, let url = URL(string: mergeRequest.url) {
+                Button("打开 MR", systemImage: "safari") { NSWorkspace.shared.open(url) }
+            }
+            Divider()
             Button("重新生成…", systemImage: "arrow.clockwise") { confirmingRegenerate = true }
             if let run = task.summaryRun, run.sessionID != nil {
                 Button("在终端继续", systemImage: "terminal") { actions.continueSummary(run) }
@@ -102,24 +129,6 @@ struct TaskSummaryView: View {
         .frame(width: BellLayout.inlineControlSize, height: BellLayout.inlineControlSize)
         .help("更多")
         .accessibilityLabel("小结的更多操作")
-    }
-
-    /// Keeps the width of its longer label while it says 已复制, so the heading never shifts.
-    private var copyButton: some View {
-        Button { copy(task.summary) } label: {
-            ZStack {
-                Label("复制为 MR 描述", systemImage: "doc.on.doc")
-                    .opacity(copied ? 0 : 1)
-                    .accessibilityHidden(copied)
-                Label("已复制", systemImage: "checkmark")
-                    .opacity(copied ? 1 : 0)
-                    .accessibilityHidden(!copied)
-            }
-            .font(.rowDetail)
-            .padding(.horizontal, 6)
-            .frame(height: BellLayout.inlineControlSize)
-        }
-        .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
     }
 
     // MARK: - Content
@@ -230,10 +239,5 @@ struct TaskSummaryView: View {
     private func copy(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
-        copied = true
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(2))
-            copied = false
-        }
     }
 }

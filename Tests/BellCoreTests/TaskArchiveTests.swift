@@ -97,6 +97,20 @@ struct TaskArchiveTests {
         #expect(archive.load().tasks.first?.task.lastChange == "修改了说明")
     }
 
+    @Test func savedTaskKeepsItsMergeRequest() throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let archive = TaskArchive(root: root)
+        var task = sampleTask()
+        task.mergeRequest = TaskMergeRequest(url: "https://gitlab.example.org/team/web/-/merge_requests/42",
+                                             sourceBranch: "feat/share", targetBranch: "main", at: now)
+        _ = try archive.save(task, over: nil)
+
+        let loaded = try #require(archive.load().tasks.first?.task.mergeRequest)
+        #expect(loaded == task.mergeRequest)
+        #expect(loaded.number == 42)
+    }
+
     /// Saved before tasks kept the time of their last change: the latest session linked
     /// is the best guess, and the task still loads.
     @Test func aRecordWithoutTheChangeTimeFallsBackToTheLatestSession() throws {

@@ -34,6 +34,8 @@ public struct DevTask: Sendable, Equatable, Identifiable {
     public var summary: String
     /// The session that wrote the summary.
     public var summaryRun: SummaryRun?
+    /// The merge request submitted from the task. Nil until one is.
+    public var mergeRequest: TaskMergeRequest?
     public let createdAt: Date
     /// The last change made in the app; the creation time until then.
     public var updatedAt: Date
@@ -52,6 +54,7 @@ public struct DevTask: Sendable, Equatable, Identifiable {
         reviews: [TaskReview] = [],
         summary: String = "",
         summaryRun: SummaryRun? = nil,
+        mergeRequest: TaskMergeRequest? = nil,
         createdAt: Date,
         updatedAt: Date? = nil,
         lastChange: String? = nil
@@ -67,6 +70,7 @@ public struct DevTask: Sendable, Equatable, Identifiable {
         self.reviews = reviews
         self.summary = summary
         self.summaryRun = summaryRun
+        self.mergeRequest = mergeRequest
         self.createdAt = createdAt
         self.updatedAt = updatedAt ?? createdAt
         self.lastChange = lastChange
@@ -84,6 +88,7 @@ public struct DevTask: Sendable, Equatable, Identifiable {
         if old.issues != new.issues { return "更新了问题" }
         if old.reviews != new.reviews { return "更新了评审" }
         if old.summary != new.summary || old.summaryRun != new.summaryRun { return "更新了小结" }
+        if old.mergeRequest != new.mergeRequest { return "提交了 MR" }
         if new.sessions.count > old.sessions.count { return "关联了会话" }
         if old.sessions != new.sessions { return "更新了工作区" }
         return nil

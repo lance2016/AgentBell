@@ -35,6 +35,8 @@ final class SessionStore {
     @ObservationIgnored let history = HistoryStore()
     /// Summaries being written for tasks.
     @ObservationIgnored private(set) lazy var summaries = TaskSummaries(sessions: self)
+    /// Merge requests being checked or submitted from tasks.
+    @ObservationIgnored private(set) lazy var mergeRequests = TaskMergeRequests(tasks: tasks)
 
     /// Polls faster while a panel is visible: the menu bar's, the window, or both.
     @ObservationIgnored private var openPanels = 0

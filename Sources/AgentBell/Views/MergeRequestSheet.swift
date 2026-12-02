@@ -1,0 +1,256 @@
+import BellCore
+import SwiftUI
+
+/// 提交 MR, as a sheet over the task: the branch is checked first, then a form already
+/// filled in (title from the task, assignee yourself, the default or last reviewers) is
+/// sent with the summary as the description. Nothing leaves the Mac until 创建 MR.
+struct MergeRequestSheet: View {
+    let task: DevTask
+    let stage: TaskMergeRequests.Stage
+    let mergeRequests: TaskMergeRequests
+
+    static let width: CGFloat = 400
+    /// Fits the menu bar panel (520 pt) with room for its arrow.
+    static let maxHeight: CGFloat = 480
+
+    var body: some View {
+        Group {
+            switch stage {
+            case .checking:
+                message {
+                    ProgressView().controlSize(.small)
+                    Text("正在检查分支和 GitLab…").foregroundStyle(.secondary)
+                } buttons: {
+                    Button("取消") { mergeRequests.close(task.id) }
+                        .keyboardShortcut(.cancelAction)
+                }
+            case .failed(let directory, let text):
+                message {
+                    Text(text)
+                        .foregroundStyle(Color.bellRed)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                } buttons: {
+                    Button("关闭") { mergeRequests.close(task.id) }
+                        .keyboardShortcut(.cancelAction)
+                    Button("重试") { mergeRequests.open(task.id, directory: directory) }
+                        .keyboardShortcut(.defaultAction)
+                }
+            // One case, so the fields keep what was typed while it is being sent.
+            case .ready(let check), .submitting(let check):
+                MergeRequestForm(task: task, check: check, submitting: isSubmitting, mergeRequests: mergeRequests)
+                    .id(check.directory.path + "\n" + check.branch)
+            }
+        }
+        .frame(width: Self.width)
+        .interactiveDismissDisabled(isSubmitting)
+    }
+
+    private var isSubmitting: Bool {
+        if case .submitting = stage { return true }
+        return false
+    }
+
+    private func message<Content: View, Buttons: View>(
+        @ViewBuilder _ content: () -> Content, @ViewBuilder buttons: () -> Buttons
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("提交 MR").font(.headline)
+            HStack(alignment: .firstTextBaseline, spacing: 8) { content() }
+                .font(.system(size: 13))
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                buttons()
+            }
+        }
+        .padding(20)
+    }
+}
+
+private struct MergeRequestForm: View {
+    let task: DevTask
+    let check: MergeRequestPublisher.Check
+    let submitting: Bool
+    let mergeRequests: TaskMergeRequests
+
+    @ViewState private var title: String
+    @ViewState private var target: String
+    @ViewState private var assignees: [String]
+    @ViewState private var reviewers: [String]
+    /// Pushing is sent to origin: ticked by hand, never by default.
+    @ViewState private var pushFirst = false
+
+    init(task: DevTask, check: MergeRequestPublisher.Check, submitting: Bool, mergeRequests: TaskMergeRequests) {
+        self.task = task
+        self.check = check
+        self.submitting = submitting
+        self.mergeRequests = mergeRequests
+        _title = ViewState(initialValue: task.title)
+        _target = ViewState(initialValue: check.existing?.targetBranch ?? check.defaultTarget)
+        _assignees = ViewState(initialValue: [check.username])
+        _reviewers = ViewState(initialValue: TaskMergeRequests.initialReviewers(for: check.project)
+            .filter { $0 != check.username })
+    }
+
+    /// The task's directories still on disk; a task over several repositories picks one.
+    private var directories: [String] {
+        task.workspaces.map(\.cwd).filter { FileManager.default.fileExists(atPath: $0) }
+    }
+
+    private var needsPush: Bool { check.push != .pushed }
+
+    private var canSubmit: Bool {
+        !submitting && !check.hasUncommittedChanges && (!needsPush || pushFirst) && !task.summary.isEmpty
+            && !title.trimmingCharacters(in: .whitespaces).isEmpty
+            && !target.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    /// Commits made after the summary was written may be missing from it.
+    private var summaryIsOlder: Bool {
+        task.summaryRun.map { check.lastCommitAt > $0.at } ?? false
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Form {
+                Section {
+                    if directories.count > 1 {
+                        Picker("工作区", selection: Binding(
+                            get: { check.directory.path },
+                            set: { mergeRequests.open(task.id, directory: $0) }
+                        )) {
+                            ForEach(directories, id: \.self) {
+                                Text(($0 as NSString).lastPathComponent).tag($0)
+                            }
+                        }
+                    }
+                    LabeledContent("分支") {
+                        Text(check.branch).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                    }
+                    TextField("合并到", text: $target, prompt: Text(check.defaultTarget))
+                    TextField("标题", text: $title, prompt: Text("MR 标题"))
+                } header: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(heading)
+                        Text(check.project.path)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.head)
+                    }
+                }
+                Section {
+                    peopleRow("指派给") {
+                        PeoplePicker(selection: $assignees, members: check.members, prompt: "搜索成员")
+                    }
+                    peopleRow("评审人") {
+                        PeoplePicker(
+                            selection: $reviewers, members: check.members, prompt: "搜索成员，姓名或用户名",
+                            excluded: [check.username],
+                            suggestions: TaskMergeRequests.recentReviewers(for: check.project)
+                        )
+                    }
+                } footer: {
+                    if check.members.isEmpty {
+                        Text("没能读到项目成员，直接输入 GitLab 用户名后回车。")
+                    }
+                }
+                Section {
+                    DisclosureGroup {
+                        ScrollView {
+                            MarkdownReport(task.summary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: 200)
+                    } label: {
+                        Text(summaryLabel)
+                    }
+                } header: {
+                    Text("描述")
+                } footer: {
+                    if summaryIsOlder {
+                        Text("小结生成之后又有新的提交，描述可能没写到。需要的话先关掉这里，重新生成小结。")
+                            .foregroundStyle(Color.amberText)
+                    }
+                }
+                if check.hasUncommittedChanges || needsPush {
+                    Section { checks }
+                }
+            }
+            .formStyle(.grouped)
+            .disabled(submitting)
+
+            Divider()
+            HStack(spacing: 8) {
+                if submitting {
+                    ProgressView().controlSize(.small)
+                    Text("正在提交…").font(.rowDetail).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                Button("取消") { mergeRequests.close(task.id) }
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(submitting)
+                Button(check.existing == nil ? "创建 MR" : "更新 MR", action: submit)
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!canSubmit)
+                    .help("⌘↩")
+            }
+            .padding(16)
+        }
+        .frame(maxHeight: MergeRequestSheet.maxHeight)
+    }
+
+    private var heading: String {
+        guard let existing = check.existing else { return "提交 MR" }
+        return "更新 MR" + (existing.number.map { " !\($0)" } ?? "")
+    }
+
+    private var summaryLabel: String {
+        guard let run = task.summaryRun else { return "任务小结" }
+        return "任务小结 · " + run.at.formatted(.dateTime.month().day().hour().minute()) + " 生成"
+    }
+
+    @ViewBuilder private var checks: some View {
+        if check.hasUncommittedChanges {
+            HStack {
+                Text("工作区有未提交的改动，先提交再创建 MR。")
+                    .foregroundStyle(Color.bellRed)
+                Spacer(minLength: 8)
+                Button("重新检查") { mergeRequests.open(task.id, directory: check.directory.path) }
+                    .controlSize(.small)
+            }
+        }
+        if needsPush {
+            Toggle(isOn: $pushFirst) {
+                Text("先推送到 origin")
+                Text(check.push == .notOnRemote ? "远端还没有这个分支" : pushedCount)
+            }
+            .toggleStyle(.checkbox)
+        }
+    }
+
+    private var pushedCount: String {
+        if case .ahead(let count) = check.push { return "有 \(count) 个提交还没推送" }
+        return ""
+    }
+
+    private func peopleRow<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label)
+            content()
+        }
+    }
+
+    private func submit() {
+        guard canSubmit else { return }
+        mergeRequests.submit(task.id, draft: MergeRequestPublisher.Draft(
+            title: title.trimmingCharacters(in: .whitespaces),
+            description: task.summary,
+            targetBranch: target.trimmingCharacters(in: .whitespaces),
+            assignees: assignees,
+            reviewers: reviewers,
+            pushFirst: pushFirst
+        ))
+    }
+}

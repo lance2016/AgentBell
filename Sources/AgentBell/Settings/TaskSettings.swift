@@ -9,6 +9,7 @@ struct TaskSettings: View {
     @AppStorage(TaskPreference.folder) private var folder = ""
     @AppStorage(SummaryPreference.template) private var template = TaskSummary.defaultTemplate
     @AppStorage(SummaryPreference.model) private var model = ReviewModel.recommended
+    @AppStorage(MergeRequestPreference.defaultReviewers) private var defaultReviewers = ""
 
     var body: some View {
         Section("开发任务") {
@@ -19,6 +20,10 @@ struct TaskSettings: View {
                 title: "小结模板", text: $template, defaultText: TaskSummary.defaultTemplate,
                 variables: "没有变量。任务的下一步、说明、已记录的问题和每个会话的提问与回答会附在模板后面。「开发中遇到的问题」一节会单独拿出来，确认后记成问题。"
             )
+            TextField(text: $defaultReviewers, prompt: Text("GitLab 用户名，多个用逗号隔开")) {
+                Text("默认评审人")
+                Text("提交 MR 时预先填上。留空时用这个项目上次填的评审人。")
+            }
             LabeledContent {
                 FolderMenu(
                     folder: TaskPreference.root,
