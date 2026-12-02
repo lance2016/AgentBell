@@ -34,12 +34,14 @@ public enum BackgroundClaude {
         model: ReviewModel, timeout: TimeInterval = 900, timeoutMessage: String
     ) async throws -> Answer {
         let modelName = model == .recommended ? "default" : model.rawValue
-        log.info("\(purpose) started: model=\(modelName) input=\(input.count / 1024) KB")
+        let proxy = await ClaudeProxy.resolve()
+        log.info("\(purpose) started: model=\(modelName) proxy=\(proxy.source?.rawValue ?? "none") input=\(input.count / 1024) KB")
         let started = Date()
         let elapsed = { "\(Int(Date().timeIntervalSince(started))) s" }
         do {
             let answer = try await runOnce(claude: claude, input: input, inputFile: inputFile, in: directory,
-                                           tools: tools, model: model, timeout: timeout, timeoutMessage: timeoutMessage)
+                                           tools: tools, model: model, proxy: proxy, timeout: timeout,
+                                           timeoutMessage: timeoutMessage)
             log.info("\(purpose) finished after \(elapsed()): \(answer.text.count) characters")
             return answer
         } catch {
@@ -50,7 +52,7 @@ public enum BackgroundClaude {
 
     private static func runOnce(
         claude: URL, input: Data, inputFile: URL, in directory: URL, tools: [String], model: ReviewModel,
-        timeout: TimeInterval, timeoutMessage: String
+        proxy: ClaudeProxy.Resolved, timeout: TimeInterval, timeoutMessage: String
     ) async throws -> Answer {
         try input.write(to: inputFile)
         defer { try? FileManager.default.removeItem(at: inputFile) }
@@ -58,7 +60,7 @@ public enum BackgroundClaude {
         do {
             output = try await ProcessRunner.run(
                 claude, arguments: arguments(tools: tools, model: model),
-                environment: ClaudeCLI.environment(for: claude), timeout: timeout,
+                environment: ClaudeProxy.environment(for: claude, proxy: proxy), timeout: timeout,
                 currentDirectory: directory, inputFile: inputFile
             )
         } catch ProcessRunnerError.timedOut {
@@ -77,18 +79,25 @@ public enum BackgroundClaude {
         guard let response = try? JSONDecoder().decode(Result.self, from: output.standardOutput) else {
             let reason = output.standardError.split(whereSeparator: \.isNewline)
                 .map { $0.trimmingCharacters(in: .whitespaces) }.last { !$0.isEmpty }
-            if let reason { throw ReviewFailure("Claude Code 出错：\(reason.prefix(300))") }
+            if let reason { throw failure(reporting: reason) }
             if output.exitCode != 0 { throw ReviewFailure("Claude Code 异常退出（退出码 \(output.exitCode)），没有输出原因。") }
             throw ReviewFailure("读不懂 Claude Code 的输出。请检查 CLI 版本。")
         }
         let text = response.result?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if response.is_error {
-            if !text.isEmpty { throw ReviewFailure("Claude Code 出错：\(text.prefix(300))") }
+            if !text.isEmpty { throw failure(reporting: text) }
             if response.subtype == "error_max_turns" { throw ReviewFailure("Claude Code 达到最大轮数，还没写完。") }
             throw ReviewFailure("Claude Code 出错（\(response.subtype ?? "原因不明")）。")
         }
         guard !text.isEmpty else { throw ReviewFailure("Claude Code 跑完了，但没有写出结果。可以重试一次。") }
         return Answer(text: text, sessionID: response.session_id)
+    }
+
+    /// What Claude Code reported, in Chinese when the request was refused by region.
+    static func failure(reporting reason: some StringProtocol) -> ReviewFailure {
+        ClaudeProxy.isRegionBlocked(reason)
+            ? ReviewFailure(ClaudeProxy.blockedMessage)
+            : ReviewFailure("Claude Code 出错：\(reason.prefix(300))")
     }
 
     /// A folder of its own under `root`, only the user can enter.

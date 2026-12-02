@@ -30,10 +30,11 @@ public enum SessionBranch {
         projects: URL = Transcript.projectsDirectory
     ) async throws -> String {
         let output: ProcessOutput
+        let proxy = await ClaudeProxy.resolve()
         do {
             output = try await ProcessRunner.run(
                 claude, arguments: arguments(sessionID: sessionID, replyUUID: replyUUID, name: name),
-                environment: ClaudeCLI.environment(for: claude), timeout: timeout,
+                environment: ClaudeProxy.environment(for: claude, proxy: proxy), timeout: timeout,
                 currentDirectory: URL(fileURLWithPath: directory)
             )
         } catch ProcessRunnerError.timedOut {
@@ -51,14 +52,14 @@ public enum SessionBranch {
     static func branchID(from output: ProcessOutput) throws -> String {
         if let response = try? JSONDecoder().decode(Result.self, from: output.standardOutput) {
             if !response.is_error, let id = response.session_id { return id }
-            throw ReviewFailure("Claude Code 出错：\((response.result ?? "原因不明").prefix(300))")
+            throw BackgroundClaude.failure(reporting: response.result ?? "原因不明")
         }
         let reason = output.standardError.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }.last { !$0.isEmpty }
         if let reason, reason.hasPrefix("No message found") {
             throw ReviewFailure("对话记录里找不到这一轮了。")
         }
-        if let reason { throw ReviewFailure("Claude Code 出错：\(reason.prefix(300))") }
+        if let reason { throw BackgroundClaude.failure(reporting: reason) }
         throw ReviewFailure("Claude Code 没有建出分支（退出码 \(output.exitCode)）。")
     }
 

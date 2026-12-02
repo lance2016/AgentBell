@@ -416,6 +416,29 @@ public enum LoginShell {
         return path(in: String(decoding: output.standardOutput, as: UTF8.self))
     }
 
+    /// The proxy variables a terminal would have, read afresh each time. Only those names
+    /// are printed, so nothing else from the shell's environment is read.
+    public static func proxyVariables() async -> [String: String] {
+        let script = "printf '\(marker)'; for n in \(ClaudeProxy.names.joined(separator: " ")); do "
+            + #"v=$(printenv "$n") && printf '%s=%s\n' "$n" "$v"; done; "#
+            + "printf '\(marker)'"
+        guard let output = try? await ProcessRunner.run(shell, arguments: ["-ilc", script], timeout: 10),
+              output.exitCode == 0 else { return [:] }
+        return variables(in: String(decoding: output.standardOutput, as: UTF8.self))
+    }
+
+    /// `name=value` lines between the markers.
+    static func variables(in printed: String) -> [String: String] {
+        let parts = printed.components(separatedBy: marker)
+        guard parts.count >= 3 else { return [:] }
+        var variables: [String: String] = [:]
+        for line in parts[1].split(whereSeparator: \.isNewline) {
+            let pair = line.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            if pair.count == 2 { variables[String(pair[0])] = String(pair[1]) }
+        }
+        return variables
+    }
+
     /// The PATH between the markers, whatever the shell's startup files printed around it.
     static func path(in printed: String) -> String? {
         let parts = printed.components(separatedBy: marker)
