@@ -315,11 +315,11 @@ struct RecentTurnsTests {
 struct ConversationTests {
     @Test func pairsEachFullPromptWithTheLastReplyOfItsRound() {
         let text = """
-        {"type":"assistant","message":{"content":[{"type":"text","text":"reply before any prompt"}]}}
+        {"type":"assistant","uuid":"a0","message":{"content":[{"type":"text","text":"reply before any prompt"}]}}
         {"type":"user","timestamp":"2026-11-26T06:39:28.481Z","message":{"content":"第一行问题\\n第二行补充[Image #2]"}}
-        {"type":"assistant","message":{"content":[{"type":"text","text":"先看代码。"},{"type":"tool_use","name":"Read"}]}}
+        {"type":"assistant","uuid":"a1","message":{"content":[{"type":"text","text":"先看代码。"},{"type":"tool_use","name":"Read"}]}}
         {"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}}
-        {"type":"assistant","message":{"content":[{"type":"text","text":"## 结论\\n能做。"}]}}
+        {"type":"assistant","uuid":"a2","message":{"content":[{"type":"text","text":"## 结论\\n能做。"}]}}
         {"type":"user","isMeta":true,"message":{"content":[{"type":"text","text":"[Image: source: /tmp/x.png]"}]}}
         {"type":"user","message":{"content":"<command-name>/model</command-name>"}}
         {"type":"user","message":{"content":"<task-notification>\\n<task-id>b1</task-id>"}}
@@ -330,6 +330,7 @@ struct ConversationTests {
         let turns = Transcript.conversation(Data(text.utf8))
         #expect(turns.map(\.prompt) == ["第一行问题\n第二行补充", "继续"])
         #expect(turns.map(\.reply) == ["## 结论\n能做。", ""])
+        #expect(turns.map(\.replyUUID) == ["a2", nil])
         #expect(turns.first?.at == ISO8601DateFormatter.withFraction.date(from: "2026-11-26T06:39:28.481Z"))
     }
 

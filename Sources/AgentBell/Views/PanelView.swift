@@ -7,6 +7,9 @@ struct PanelActions {
     /// Ends the session's `claude` process; asked for only after it was confirmed.
     let closeSession: (Session) -> Void
     let reveal: (Session) -> Void
+    /// A new session with the conversation up to the end of this round, in a terminal;
+    /// returns once it opened or failed.
+    let branch: (Session, ConversationTurn) async -> Void
     let revealProject: (String) -> Void
     let launchInProject: (String) -> Void
     let launchInFolder: () -> Void
@@ -939,6 +942,7 @@ struct PanelView: View {
                     onCopy: { actions.copyResume(session) },
                     onReveal: { actions.reveal(session) },
                     onClose: session.isEnded ? nil : { state.closingID = session.id },
+                    onBranch: { await actions.branch(session, $0) },
                     renaming: Binding(
                         get: { state.renamingID == session.id },
                         set: { state.renamingID = $0 ? session.id : nil }

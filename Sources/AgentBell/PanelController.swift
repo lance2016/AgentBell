@@ -292,6 +292,7 @@ final class PanelController {
             copyResume: { [weak self] in self?.copyResume($0, message: "已复制恢复命令") },
             closeSession: { [weak self] in self?.closeSession($0) },
             reveal: { [weak self] in self?.revealDirectory($0.project.worktree ?? $0.cwd) },
+            branch: { [weak self] in await self?.branchSession($0, after: $1) },
             revealProject: { [weak self] in self?.revealDirectory($0) },
             launchInProject: { [weak self] in self?.launchClaude(project: $0) },
             launchInFolder: { [weak self] in self?.launchClaude(project: nil) },
@@ -709,6 +710,51 @@ final class PanelController {
             }
             await launchClaude(executable: executable, directory: session.cwd, resumeSessionID: session.id)
         }
+    }
+
+    /// A new session with this one's conversation up to the end of `turn`, opened in a
+    /// terminal in the folder the session ran in. This session is only read.
+    private func branchSession(_ session: Session, after turn: ConversationTurn) async {
+        guard launchTask == nil, let replyUUID = turn.replyUUID else { return }
+        let task = Task {
+            defer { launchTask = nil }
+            guard case .ready(let executable) = store.claude,
+                  FileManager.default.isExecutableFile(atPath: executable.path) else {
+                launchAlert("请在 AgentBell 设置中选择可用的 Claude Code 可执行文件。")
+                return
+            }
+            guard Self.isDirectory(session.cwd) else {
+                launchAlert("会话的工作目录已移除，无法从这一轮开分支。")
+                return
+            }
+            do {
+                let branch = try await SessionBranch.create(
+                    claude: executable, sessionID: session.id, replyUUID: replyUUID,
+                    name: SessionBranch.name(for: session.title), in: session.cwd
+                )
+                await launchClaude(executable: executable, directory: session.cwd, resumeSessionID: branch)
+            } catch {
+                AppLog("launch").error("branch failed: \(error.localizedDescription)")
+                guard confirmWholeCopy(because: error.localizedDescription) else { return }
+                await launchClaude(executable: executable, directory: session.cwd, resumeSessionID: session.id,
+                                   extraArguments: ["--fork-session"])
+            }
+        }
+        launchTask = task
+        await task.value
+    }
+
+    /// The way left when the cut fails: the whole conversation in a new session, wound
+    /// back to the round by hand.
+    private func confirmWholeCopy(because reason: String) -> Bool {
+        dismiss()
+        let alert = NSAlert()
+        alert.messageText = "没能从这一轮开分支"
+        alert.informativeText = reason + "\n\n可以复制整段对话开一个新会话，进去后按两次 Esc 回到这一轮。原会话不受影响。"
+        alert.addButton(withTitle: "复制整段对话")
+        alert.addButton(withTitle: "取消")
+        NSApp.activate()
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     private func showTerminalFallback(for session: Session, pid: pid_t?) {

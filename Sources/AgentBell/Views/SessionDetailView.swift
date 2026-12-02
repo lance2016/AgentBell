@@ -18,6 +18,8 @@ struct SessionDetailView: View {
     let onReveal: () -> Void
     /// Nil once the session has ended: there is no process left to close.
     let onClose: (() -> Void)?
+    /// A new session from the end of this round; returns once it opened or failed.
+    let onBranch: (ConversationTurn) async -> Void
     /// The title is open for editing, from the pencil beside it.
     @Binding var renaming: Bool
     let onRename: (String) throws -> Void
@@ -54,6 +56,8 @@ struct SessionDetailView: View {
     @ViewState private var workspaceRequest = 0
     @ViewState private var completedWorkspaceRequest = 0
     @ViewState private var completedConversationRequest = 0
+    /// The round a branch is being made from, until its terminal opens.
+    @ViewState private var branchingID: String?
     /// "已复制会话 ID" and the like, from the ··· menu.
     @ViewState private var copied: String?
     @Environment(\.colorScheme) private var colorScheme
@@ -535,7 +539,8 @@ struct SessionDetailView: View {
                 (id: turn.sourceOffset.map { "offset-\($0)" } ?? "summary-\(index)", turn: turn, newest: index == 0)
             }
             ForEach(entries, id: \.id) { entry in
-                TurnCard(turn: entry.turn, now: now, standing: entry.newest ? standing : nil)
+                TurnCard(turn: entry.turn, now: now, standing: entry.newest ? standing : nil,
+                         branch: branchState(entry.turn, id: entry.id, newest: entry.newest))
             }
             if shown.count < rounds.count || conversationWindow?.hasEarlier == true {
                 quietButton(loadingConversation ? "正在读取…" : "加载更早的对话") {
@@ -545,6 +550,20 @@ struct SessionDetailView: View {
                     }
                 }
                 .disabled(loadingConversation)
+            }
+        }
+    }
+
+    /// Only a round read from the transcript, with a reply to cut after, can be branched
+    /// from; the newest one not while Claude is still at it.
+    private func branchState(_ turn: ConversationTurn, id: String, newest: Bool) -> TurnCard.Branch? {
+        guard turn.replyUUID != nil,
+              !(newest && !session.isEnded && [.working, .waiting].contains(session.state)) else { return nil }
+        return TurnCard.Branch(running: branchingID == id, enabled: branchingID == nil) {
+            branchingID = id
+            Task {
+                await onBranch(turn)
+                branchingID = nil
             }
         }
     }
@@ -774,9 +793,20 @@ private struct TurnCard: View {
         let text: String?
     }
 
+    /// 「从这轮后开分支」 under the round.
+    struct Branch {
+        /// This round's branch is being made.
+        let running: Bool
+        /// False while another round's branch is being made.
+        let enabled: Bool
+        let start: () -> Void
+    }
+
     let turn: ConversationTurn
     let now: Date
     let standing: Standing?
+    /// Nil for a round that cannot be branched from.
+    let branch: Branch?
 
     @ViewState private var expanded = false
 
@@ -830,6 +860,9 @@ private struct TurnCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
+            if let branch {
+                branchButton(branch)
+            }
         }
         .padding(.leading, 12)
         .padding(.trailing, 8)
@@ -856,6 +889,30 @@ private struct TurnCard: View {
         .disabled(!hasMore)
         .accessibilityHidden(!hasMore)
         .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+    }
+
+    /// Quiet, like the detail's other text actions; the system's link style would paint
+    /// every round in the accent colour. Pulled left so its text lines up with the card's.
+    private func branchButton(_ branch: Branch) -> some View {
+        Button(action: branch.start) {
+            HStack(spacing: 4) {
+                if branch.running {
+                    ProgressView().controlSize(.mini)
+                    Text("正在开分支…")
+                } else {
+                    Image(systemName: "arrow.triangle.branch")
+                    Text("从这轮后开分支")
+                }
+            }
+            .font(.rowDetail)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 6)
+            .frame(height: 24)
+        }
+        .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
+        .disabled(!branch.enabled)
+        .padding(.leading, -6)
+        .help("新会话带上到这一轮为止的对话，在终端打开。原会话不变，代码保持现在的状态。")
     }
 
     /// Bold, code and links render; block syntax such as headings stays as typed.

@@ -45,6 +45,9 @@ public struct ConversationTurn: Sendable, Equatable {
     public var reply: String
     public let at: Date?
     public internal(set) var sourceOffset: UInt64?
+    /// The transcript line `reply` came from: where a branch after this round cuts the
+    /// conversation, for `--resume-session-at`. Nil while Claude has said nothing.
+    public internal(set) var replyUUID: String?
 
     public init(prompt: String, reply: String = "", at: Date? = nil) {
         self.prompt = prompt
@@ -225,6 +228,7 @@ public enum Transcript {
                     turns.append(turn)
                 } else if type == "assistant", !turns.isEmpty, let reply = replyText(object) {
                     turns[turns.count - 1].reply = reply
+                    turns[turns.count - 1].replyUUID = object["uuid"] as? String
                 }
             }
         }
