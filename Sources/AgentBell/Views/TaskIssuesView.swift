@@ -66,7 +66,7 @@ struct TaskIssuesView: View {
     @ViewBuilder private func headingActions(openCount: Int) -> some View {
         if openCount > 1 && picked == nil && !adding {
             Button { picked = Set(task.openIssues.map(\.number)) } label: {
-                Label("开始处理…", systemImage: "play")
+                Label("交给新会话…", systemImage: "play")
                     .font(.rowDetail)
                     .padding(.horizontal, 6)
                     .frame(height: BellLayout.inlineControlSize)
@@ -130,7 +130,7 @@ struct TaskIssuesView: View {
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             Button("取消") { picked = nil }
-            Button("开始处理 \(numbers.count) 条") {
+            Button("交给新会话（\(numbers.count) 条）") {
                 actions.startIssues(task.id, numbers.sorted())
                 picked = nil
             }
@@ -241,13 +241,7 @@ private struct IssueEditor: View {
                 .lineLimit(2...12)
                 .accessibilityLabel("描述")
             HStack(spacing: 8) {
-                Picker("来源", selection: sourceBinding) {
-                    ForEach(TaskIssue.Source.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .fixedSize()
-                .help("来源")
+                sourceMenu
                 statusMenu
                 Spacer(minLength: 0)
             }
@@ -288,7 +282,7 @@ private struct IssueEditor: View {
             HStack {
                 AttachMenu { tasks.attach($0, toIssue: issue.number, of: task.id) }
                 if issue.status == .open {
-                    Button("开始处理", systemImage: "play") { actions.startIssues(task.id, [issue.number]) }
+                    Button("交给新会话", systemImage: "play") { actions.startIssues(task.id, [issue.number]) }
                         .help("在任务的工作区开一个新会话，带上任务说明和这条问题")
                 }
                 Spacer(minLength: 0)
@@ -376,11 +370,11 @@ private struct IssueEditor: View {
                 }
             }
         } label: {
-            Text(issue.status.title)
+            Text("状态：\(issue.status.title)")
         }
         .menuStyle(.button)
         .fixedSize()
-        .help("状态")
+        .help("待处理、已解决或不处理")
     }
 
     private var attachmentList: some View {
@@ -435,17 +429,24 @@ private struct IssueEditor: View {
         )
     }
 
-    private var sourceBinding: Binding<TaskIssue.Source> {
-        Binding(
-            get: { issue.source },
-            set: { value in
-                tasks.updateIssue(issue.number, of: task.id) { current in
-                    var next = current
-                    next.source = value
-                    return next
+    /// A menu like 状态 beside it, named in its label, so the two read as a pair.
+    private var sourceMenu: some View {
+        Menu {
+            ForEach(TaskIssue.Source.allCases, id: \.self) { source in
+                Button(source.title) {
+                    tasks.updateIssue(issue.number, of: task.id) { current in
+                        var next = current
+                        next.source = source
+                        return next
+                    }
                 }
             }
-        )
+        } label: {
+            Text("来源：\(issue.source.title)")
+        }
+        .menuStyle(.button)
+        .fixedSize()
+        .help("问题从哪里来")
     }
 
     private func set(_ status: TaskIssue.Status, reason: String = "") {

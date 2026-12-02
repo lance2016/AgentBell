@@ -41,6 +41,8 @@ final class PanelState {
     var addingIssueTo: UUID?
     /// The task whose detail shows the box for a review report.
     var addingReviewTo: UUID?
+    /// The task whose detail shows the box for a new memo.
+    var addingMemoTo: UUID?
     /// Set by the page: one column, the list or a detail.
     var tasksNarrow = false
     /// Its title takes the focus when its detail shows.
@@ -185,6 +187,7 @@ final class PanelState {
         issueCapture = nil
         addingIssueTo = nil
         addingReviewTo = nil
+        addingMemoTo = nil
     }
 
     /// The tasks page with the box for a new issue open, for a project when given. With
@@ -337,6 +340,7 @@ final class PanelState {
         issueCapture = nil
         addingIssueTo = nil
         addingReviewTo = nil
+        addingMemoTo = nil
         let target = focusOnShow.flatMap { id in
             store.tracker.live[id] ?? store.tracker.recent.first { $0.id == id }
         }

@@ -22,6 +22,8 @@ public struct DevTask: Sendable, Equatable, Identifiable {
     public var status: Status
     /// Dates to meet, such as 提测, in the order written. Optional.
     public var milestones: [TaskMilestone]
+    /// SQL, commands and the like kept for reference, in the order written. `memos.md`.
+    public var memos: [TaskMemo]
     /// Every session ever linked, in the order they were linked. Kept even after a later
     /// session in the same directory, so the task remembers all the work done for it.
     public private(set) var sessions: [TaskWorkspace]
@@ -49,6 +51,7 @@ public struct DevTask: Sendable, Equatable, Identifiable {
         nextStep: String = "",
         status: Status = .todo,
         milestones: [TaskMilestone] = [],
+        memos: [TaskMemo] = [],
         sessions: [TaskWorkspace] = [],
         issues: [TaskIssue] = [],
         reviews: [TaskReview] = [],
@@ -65,6 +68,7 @@ public struct DevTask: Sendable, Equatable, Identifiable {
         self.nextStep = nextStep
         self.status = status
         self.milestones = milestones
+        self.memos = memos
         self.sessions = sessions
         self.issues = issues
         self.reviews = reviews
@@ -83,6 +87,7 @@ public struct DevTask: Sendable, Equatable, Identifiable {
         if old.title != new.title { return "修改了标题" }
         if old.nextStep != new.nextStep { return "修改了下一步" }
         if old.note != new.note { return "修改了说明" }
+        if old.memos != new.memos { return "修改了备忘" }
         if old.milestones != new.milestones { return "修改了时间节点" }
         if new.issues.count > old.issues.count { return "记了问题" }
         if old.issues != new.issues { return "更新了问题" }
@@ -130,6 +135,28 @@ public struct DevTask: Sendable, Equatable, Identifiable {
         guard status == .done, issue.status == .open else { return self }
         var copy = self
         copy.status = .inProgress
+        return copy
+    }
+
+    // MARK: - Memos
+
+    public func adding(_ memo: TaskMemo) -> DevTask {
+        var copy = self
+        copy.memos.append(memo)
+        return copy
+    }
+
+    public func updatingMemo(at index: Int, _ change: (TaskMemo) -> TaskMemo) -> DevTask {
+        guard memos.indices.contains(index) else { return self }
+        var copy = self
+        copy.memos[index] = change(memos[index])
+        return copy
+    }
+
+    public func removingMemo(at index: Int) -> DevTask {
+        guard memos.indices.contains(index) else { return self }
+        var copy = self
+        copy.memos.remove(at: index)
         return copy
     }
 
@@ -182,7 +209,7 @@ public struct DevTask: Sendable, Equatable, Identifiable {
     public func matches(_ query: String) -> Bool {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return true }
-        let fields = [title, nextStep, note, summary] + reviews.flatMap { [$0.title, $0.disposition] } + sessions.flatMap { [$0.projectName, $0.branch].compactMap { $0 } }
+        let fields = [title, nextStep, note, summary] + memos.flatMap { [$0.title, $0.body] } + reviews.flatMap { [$0.title, $0.disposition] } + sessions.flatMap { [$0.projectName, $0.branch].compactMap { $0 } }
         return fields.contains { $0.localizedStandardContains(term) } || matchingIssue(query) != nil
     }
 

@@ -11,13 +11,15 @@ public struct StoredTask: Sendable, Equatable {
     let issueFiles: [String: String]
     /// `summary.md`, empty when there is none.
     let summaryFile: String
+    /// `memos.md`, empty when there is none.
+    let memoFile: String
     /// Each review's Markdown, by file name in `reviews/`.
     let reviewFiles: [String: String]
 
     /// True when the files hold the same text as `other`'s.
     public func hasSameFiles(as other: StoredTask) -> Bool {
         document == other.document && record == other.record && issueFiles == other.issueFiles
-            && summaryFile == other.summaryFile && reviewFiles == other.reviewFiles
+            && summaryFile == other.summaryFile && memoFile == other.memoFile && reviewFiles == other.reviewFiles
     }
 }
 
@@ -93,6 +95,8 @@ public struct TaskArchive: Sendable {
         let (reviews, reviewFiles) = readReviews(in: folder)
         let summaryFile = (try? String(contentsOf: folder.appendingPathComponent(TaskSummary.fileName),
                                        encoding: .utf8)) ?? ""
+        let memoFile = (try? String(contentsOf: folder.appendingPathComponent(TaskMemo.fileName),
+                                    encoding: .utf8)) ?? ""
         let task = DevTask(
             id: fields.id,
             title: parts.title ?? Self.titleFromFolderName(folder.lastPathComponent),
@@ -100,6 +104,7 @@ public struct TaskArchive: Sendable {
             nextStep: parts.nextStep,
             status: fields.status,
             milestones: parts.milestones,
+            memos: TaskMemo.parse(memoFile),
             sessions: fields.sessions,
             issues: issues,
             reviews: reviews,
@@ -111,7 +116,7 @@ public struct TaskArchive: Sendable {
             lastChange: fields.lastChange
         )
         return StoredTask(task: task, folder: folder, document: document, record: record, issueFiles: issueFiles,
-                          summaryFile: summaryFile, reviewFiles: reviewFiles)
+                          summaryFile: summaryFile, memoFile: memoFile, reviewFiles: reviewFiles)
     }
 
     // MARK: - Writing
@@ -140,9 +145,10 @@ public struct TaskArchive: Sendable {
         try record.write(to: folder.appendingPathComponent(Self.recordName), options: .atomic)
         let issueFiles = try writeIssues(task.issues, in: folder, previous: previous)
         let summaryFile = try writeSummary(task.summary, in: folder, previous: previous)
+        let memoFile = try writeMemos(task.memos, in: folder, previous: previous)
         let reviewFiles = try writeReviews(task.reviews, in: folder, previous: previous)
         return StoredTask(task: task, folder: folder, document: document, record: record, issueFiles: issueFiles,
-                          summaryFile: summaryFile, reviewFiles: reviewFiles)
+                          summaryFile: summaryFile, memoFile: memoFile, reviewFiles: reviewFiles)
     }
 
     /// Written while there is one, and only when it changed. Emptied in the app, the file
@@ -155,6 +161,21 @@ public struct TaskArchive: Sendable {
         }
         let text = summary + "\n"
         if text != previous?.summaryFile {
+            try Data(text.utf8).write(to: url, options: .atomic)
+        }
+        return text
+    }
+
+    /// Like the summary: written while there are some, and only when they changed; with
+    /// the last one removed in the app, the file goes to the Trash.
+    private func writeMemos(_ memos: [TaskMemo], in folder: URL, previous: StoredTask?) throws -> String {
+        let url = folder.appendingPathComponent(TaskMemo.fileName)
+        if memos.isEmpty {
+            if FileManager.default.fileExists(atPath: url.path) { try discard(url) }
+            return ""
+        }
+        let text = TaskMemo.render(memos)
+        if text != previous?.memoFile {
             try Data(text.utf8).write(to: url, options: .atomic)
         }
         return text

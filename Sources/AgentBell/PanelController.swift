@@ -893,6 +893,7 @@ final class PanelController {
         case (53, _, _) where state.issueCapture != nil: state.issueCapture = nil
         case (53, _, _) where state.addingIssueTo != nil: state.addingIssueTo = nil
         case (53, _, _) where state.addingReviewTo != nil: state.addingReviewTo = nil
+        case (53, _, _) where state.addingMemoTo != nil: state.addingMemoTo = nil
         // In a field on the tasks page, such as a task's title or next step, Esc ends the
         // editing; what was typed is already kept. A second Esc then leaves as before.
         case (53, _, _) where state.tasksVisible && editingText: panel.makeFirstResponder(nil)

@@ -4,7 +4,7 @@ import SwiftUI
 
 /// One task, to pick it back up: its projects, the title with the step that moves it on,
 /// when it last changed, then the next step, the workspaces with the way back to them,
-/// and one card for the rest: note, milestones, summary, issues and reviews. The title,
+/// and one card for the rest: note, memos, milestones, summary, issues and reviews. The title,
 /// next step and note are saved only when confirmed (`ConfirmableField`).
 struct TaskDetailView: View {
     let task: DevTask
@@ -251,7 +251,7 @@ struct TaskDetailView: View {
 
     // MARK: - Records
 
-    /// The note, milestones, summary, issues and reviews as rows of one card: an empty one
+    /// The note, memos, milestones, summary, issues and reviews as rows of one card: an empty one
     /// is a single line with its hint and its action, a full one opens under its line.
     private var records: some View {
         TaskSection {
@@ -267,6 +267,8 @@ struct TaskDetailView: View {
             } content: {
                 EmptyView()
             }
+            CardDivider()
+            TaskMemosView(task: task, tasks: tasks, state: state)
             CardDivider()
             TaskRecordRow(title: "时间节点") {
                 if task.milestones.isEmpty {
@@ -367,9 +369,9 @@ struct TaskDetailView: View {
         }
         Button("复制目录路径", systemImage: "doc.on.clipboard") { copy(workspace.cwd) }
         Button("在访达中显示", systemImage: "folder") { actions.reveal(workspace.cwd) }
+        Button("推送前检查…", systemImage: "checklist") { settingCheck = workspace.cwd }
         let earlier = task.earlierSessions(in: workspace.cwd)
         if !earlier.isEmpty {
-        Button("推送前检查…", systemImage: "checklist") { settingCheck = workspace.cwd }
             Menu("较早的会话") {
                 ForEach(earlier, id: \.sessionID) { session in
                     Button(earlierSessionTitle(session)) { actions.resume(session) }
