@@ -15,6 +15,9 @@ enum ReleaseNotes {
     }
 
     static let items = [
+        Item(symbol: "network",
+             title: "后台任务走代理",
+             detail: "评审、小结和周报会读取终端里配置的代理，不再因为直连被拦。连接诊断里能查看、填写代理并测试连接。"),
         Item(symbol: "checklist",
              title: "任务页的细节",
              detail: "筛选不再被截断，列表先露出时间节点，焦点卡不重复说状态，各页的按钮样式统一。"),
@@ -24,9 +27,6 @@ enum ReleaseNotes {
         Item(symbol: "arrow.up.arrow.down",
              title: "导入和导出",
              detail: "快捷链接和常用命令都能导出成 JSON 发给同事，导入时跳过重复内容。"),
-        Item(symbol: "square.and.pencil",
-             title: "写一半不会丢",
-             detail: "问题、评审报告和备忘写到一半切走再回来还在，Esc 取消。选文件时面板不再关掉。"),
     ]
 }
 
