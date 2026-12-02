@@ -15,18 +15,18 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "rectangle.split.3x1",
-             title: "任务详情分页",
-             detail: "概览、问题、交付、备查四页，一次只看一件事。概览里一行一页，点一下就切过去。"),
-        Item(symbol: "scope",
-             title: "按阶段停在对的那页",
-             detail: "开发中看会话，交付和处理评审看交付，等合并时看问题。手动切过的页同一阶段内不变。"),
-        Item(symbol: "link",
-             title: "快捷链接成了一页",
-             detail: "从侧栏打开，在面板里切换团队目录和我的链接，宽的时候分两列放。"),
-        Item(symbol: "checkmark.circle",
-             title: "做完就是做完",
-             detail: "只剩一直等待的 monitor 任务时，会话算做完，不再显示「后台在跑」。"),
+        Item(symbol: "terminal",
+             title: "常用命令",
+             detail: "存放带变量的终端命令和查询表达式，填好变量一键复制。可以是通用的，也可以只属于一个项目。"),
+        Item(symbol: "arrow.up.arrow.down",
+             title: "导入和导出",
+             detail: "快捷链接和常用命令都能导出成 JSON 发给同事，导入时跳过重复内容。"),
+        Item(symbol: "square.and.pencil",
+             title: "写一半不会丢",
+             detail: "问题、评审报告和备忘写到一半切走再回来还在，Esc 取消。选文件时面板不再关掉。"),
+        Item(symbol: "text.bubble",
+             title: "用词更直白",
+             detail: "「备查」改叫「备忘」，按钮写明保存的是什么。"),
     ]
 }
 
