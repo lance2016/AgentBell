@@ -38,7 +38,7 @@ if [ -n "$LOCAL_LINKS" ]; then
   APP="$ROOT/build/local/AgentBell.app"
 fi
 BUNDLE_ID="com.agentbell.AgentBell"
-VERSION="2.9.0"
+VERSION="2.10.0"
 
 cd "$ROOT"
 

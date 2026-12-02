@@ -15,18 +15,18 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "arrow.up.circle",
-             title: "在任务里提交、推送、提 MR",
-             detail: "工作区下面写着分支和 origin 的关系，提交、推送前先跑检查。小结写好就能提交 MR。"),
-        Item(symbol: "arrow.triangle.branch",
-             title: "从任意一轮开分支",
-             detail: "会话详情的对话里，每一轮都能分出一个新会话接着聊，原来的会话不动。"),
-        Item(symbol: "note.text",
-             title: "备忘",
-             detail: "SQL、命令、配置记在任务的「备忘」里，点一下复制。它不算待处理的问题。"),
-        Item(symbol: "link",
-             title: "快捷链接",
-             detail: "按项目存常用网址，开发、测试几个环境放在一起，从面板标题栏打开。"),
+        Item(symbol: "scope",
+             title: "任务按阶段给出重点",
+             detail: "焦点卡写明任务走到了哪一步，只放一个醒目的按钮。其他部分按阶段展开或收起。"),
+        Item(symbol: "arrow.triangle.merge",
+             title: "MR 合并了没有",
+             detail: "提交 MR 后，打开任务就查一次 GitLab，合并后提醒你标记完成。"),
+        Item(symbol: "rectangle.stack",
+             title: "分得清多个会话",
+             detail: "会话按目录分组，写明是处理问题、评审还是写小结。更早的会话在原地展开恢复。"),
+        Item(symbol: "macwindow",
+             title: "小结在单独窗口里看",
+             detail: "小结平时收成一行，打开后在单独窗口里看全文和编辑，可以和终端并排放。"),
     ]
 }
 
