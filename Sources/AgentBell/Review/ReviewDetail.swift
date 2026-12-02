@@ -302,7 +302,8 @@ struct MarkdownReport: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private static func inline(_ text: String) -> AttributedString {
+    /// Inline styles only (code, bold, links), for one-line titles as well.
+    static func inline(_ text: String) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
     }

@@ -3,7 +3,7 @@ import BellCore
 import SwiftUI
 
 /// 小结: what changed, why, and what was left out, written by Claude from the task's
-/// sessions on request and editable in place. The problems it found wait under it until
+/// sessions on request. Shown as rendered Markdown; 编辑 turns it into a field in place. The problems it found wait under it until
 /// they are kept as issues or dismissed.
 struct TaskSummaryView: View {
     let task: DevTask
@@ -11,6 +11,8 @@ struct TaskSummaryView: View {
     let actions: TaskActions
 
     @FocusState private var focused: Bool
+    /// The Markdown source is in a field; ends with 完成, Esc or a click elsewhere.
+    @ViewState private var editing = false
     @ViewState private var confirmingRegenerate = false
     @ViewState private var confirmingDelete = false
     /// Problems left unticked; all are ticked to start with.
@@ -52,8 +54,8 @@ struct TaskSummaryView: View {
     // MARK: - Heading
 
     /// Nothing written and nothing running: the row is its hint alone.
-    /// Emptied while typing, the field stays until it loses focus.
-    private var idleAndEmpty: Bool { stage == nil && task.summary.isEmpty && !focused }
+    /// Emptied while typing, the field stays until editing ends.
+    private var idleAndEmpty: Bool { stage == nil && task.summary.isEmpty && !editing }
 
     @ViewBuilder private var detail: some View {
         if idleAndEmpty {
@@ -67,10 +69,15 @@ struct TaskSummaryView: View {
         if stage?.running == true {
             inlineButton("停止", symbol: "stop") { summaries.cancel(task.id) }
                 .help("停止生成，不保存")
+        } else if editing {
+            inlineButton("完成", symbol: "checkmark") { editing = false }
+                .help("结束编辑（Esc）")
         } else if task.summary.isEmpty {
             inlineButton("生成小结", symbol: "doc.text") { summaries.start(task.id) }
                 .help("读这个任务所有会话的提问和回答，写出改了什么、为什么、哪些没做")
         } else {
+            inlineButton("编辑", symbol: "pencil") { editing = true }
+                .help("改小结的 Markdown 原文，边改边保存")
             copyButton
                 .help("把小结复制到剪贴板，贴进 MR 描述")
             moreMenu
@@ -141,14 +148,23 @@ struct TaskSummaryView: View {
                 .controlSize(.small)
             }
             .padding(12)
-        case nil:
+        case nil where editing:
             TextField("小结", text: Binding(get: { task.summary }, set: { setSummary($0) }), axis: .vertical)
                 .textFieldStyle(.plain)
-                .font(.system(size: 13))
+                .font(.system(size: 13, design: .monospaced))
                 .lineLimit(1...40)
                 .focused($focused)
+                .onExitCommand { editing = false }
+                .onChange(of: focused) { _, isFocused in
+                    if !isFocused { editing = false }
+                }
+                // After the field is on screen.
+                .onAppear { Task { @MainActor in focused = true } }
                 .padding(12)
                 .accessibilityLabel("小结")
+        case nil:
+            MarkdownReport(task.summary)
+                .padding(12)
         }
     }
 
@@ -165,8 +181,8 @@ struct TaskSummaryView: View {
                     }
                 )) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(problem.title).font(.rowTitle)
-                        Text(problem.isSolved ? problem.resolution : "未解决，记成待处理")
+                        Text(MarkdownReport.inline(problem.title)).font(.rowTitle)
+                        Text(MarkdownReport.inline(problem.isSolved ? problem.resolution : "未解决，记成待处理"))
                             .font(.rowDetail)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)

@@ -531,7 +531,8 @@ struct TaskRecordRow<Detail: View, Actions: View, Content: View>: View {
                     .font(.system(size: 13, weight: .medium))
                     .frame(width: 56, alignment: .leading)
                     .accessibilityAddTraits(.isHeader)
-                detail
+                // A stack even when there is no detail, so the actions stay at the end.
+                HStack(spacing: 0) { detail }
                     .font(.rowDetail)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)

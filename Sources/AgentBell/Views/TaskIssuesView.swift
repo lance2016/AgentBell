@@ -112,7 +112,7 @@ struct TaskIssuesView: View {
                 if on { picked?.insert(issue.number) } else { picked?.remove(issue.number) }
             }
         )) {
-            Text(issue.title.isEmpty ? "未命名问题" : issue.title)
+            Text(MarkdownReport.inline(issue.title.isEmpty ? "未命名问题" : issue.title))
                 .font(.rowTitle)
                 .lineLimit(1)
         }
@@ -170,7 +170,7 @@ private struct IssueSummary: View {
                 .frame(width: 14)
                 .accessibilityLabel(issue.status.title)
             VStack(alignment: .leading, spacing: 2) {
-                Text(issue.title.isEmpty ? "未命名问题" : issue.title)
+                Text(MarkdownReport.inline(issue.title.isEmpty ? "未命名问题" : issue.title))
                     .font(.rowTitle)
                     .foregroundStyle(issue.status == .open ? .primary : .secondary)
                     .lineLimit(expanded ? 3 : 1)
