@@ -15,18 +15,18 @@ enum ReleaseNotes {
     }
 
     static let items = [
+        Item(symbol: "rectangle.split.3x1",
+             title: "任务详情分页",
+             detail: "概览、问题、交付、备查四页，一次只看一件事。概览里一行一页，点一下就切过去。"),
         Item(symbol: "scope",
-             title: "任务按阶段给出重点",
-             detail: "焦点卡写明任务走到了哪一步，只放一个醒目的按钮。其他部分按阶段展开或收起。"),
-        Item(symbol: "arrow.triangle.merge",
-             title: "MR 合并了没有",
-             detail: "提交 MR 后，打开任务就查一次 GitLab，合并后提醒你标记完成。"),
-        Item(symbol: "rectangle.stack",
-             title: "分得清多个会话",
-             detail: "会话按目录分组，写明是处理问题、评审还是写小结。更早的会话在原地展开恢复。"),
-        Item(symbol: "macwindow",
-             title: "小结在单独窗口里看",
-             detail: "小结平时收成一行，打开后在单独窗口里看全文和编辑，可以和终端并排放。"),
+             title: "按阶段停在对的那页",
+             detail: "开发中看会话，交付和处理评审看交付，等合并时看问题。手动切过的页同一阶段内不变。"),
+        Item(symbol: "link",
+             title: "快捷链接成了一页",
+             detail: "从侧栏打开，在面板里切换团队目录和我的链接，宽的时候分两列放。"),
+        Item(symbol: "checkmark.circle",
+             title: "做完就是做完",
+             detail: "只剩一直等待的 monitor 任务时，会话算做完，不再显示「后台在跑」。"),
     ]
 }
 
