@@ -58,7 +58,7 @@ extension PanelView {
                                           reveal: { actions.revealProject(project.id) },
                                           remove: project.live.isEmpty ? { store.forgetProject(project.id) } : nil) {
                                 ProjectItem(project: project, picked: isPicked, showCount: true, compact: compact,
-                                            pinned: pinned) {
+                                            pinned: pinned, newSession: { actions.launchInProject(project.id) }) {
                                     state.pick(project: project.id, store)
                                 }
                             }
@@ -145,7 +145,7 @@ extension PanelView {
             if expanded {
                 ForEach(older) { project in
                     ProjectItem(project: project, picked: project.id == picked, showCount: false, compact: compact,
-                                hovers: true) {
+                                hovers: true, newSession: { actions.launchInProject(project.id) }) {
                         state.pick(project: project.id, store)
                     }
                     .background(project.id == picked ? BellLayout.selectionFill : .clear,
@@ -265,7 +265,13 @@ private struct ProjectItem: View {
     var hovers = false
     /// A quiet pin mark after the name when pinned.
     var pinned = false
+    /// Shown as a + at the row's end on hover, in place of the count.
+    let newSession: () -> Void
     let onPick: () -> Void
+    @ViewState private var hovering = false
+
+    /// Folded, the row has no room for it; ⌘N and the context menu still start one.
+    private var showsNewSession: Bool { hovering && !compact }
 
     /// What wants you most: an answer, a failure, a finished round to read, then work
     /// still running. An idle project has no lamp, its count says the rest.
@@ -287,6 +293,23 @@ private struct ProjectItem: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(BellButtonStyle(radius: BellLayout.rowRadius + 2, hovers: hovers))
+        // Over the row, not in it: a button inside the row's button would not get the click.
+        .overlay(alignment: .trailing) {
+            if showsNewSession {
+                Button(action: newSession) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 11, weight: .semibold))
+                        .frame(width: Self.newSessionSize, height: Self.newSessionSize)
+                }
+                .buttonStyle(BellButtonStyle(radius: 5))
+                .foregroundStyle(.secondary)
+                .padding(.trailing, 8)
+                .help("在 \(project.name) 里新建会话")
+                // The row's own 新建会话 action already says it.
+                .accessibilityHidden(true)
+            }
+        }
+        .onHover { hovering = $0 }
         .help(compact ? project.name : project.id)
         .accessibilityLabel(project.name)
         .accessibilityValue(Copy.header(project.live) ?? "\(project.live.count) 个打开的会话")
@@ -321,12 +344,17 @@ private struct ProjectItem: View {
             if let lamp {
                 LampView(kind: lamp)
             }
-            if showCount && !project.live.isEmpty {
+            if showsNewSession {
+                // Room for the + drawn over the row.
+                Color.clear.frame(width: Self.newSessionSize)
+            } else if showCount && !project.live.isEmpty {
                 SidebarCount(count: project.live.count, picked: picked)
             }
         }
         .padding(.horizontal, 8)
     }
+
+    private static let newSessionSize: CGFloat = 22
 }
 
 

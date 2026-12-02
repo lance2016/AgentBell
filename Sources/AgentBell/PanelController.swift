@@ -862,6 +862,9 @@ final class PanelController {
                 copyResume($0, message: "已复制恢复命令")
             }
         case (_, true, "i") where !inDetail && !editingText && key.modifiers == .command: state.detailID = selectedSession()?.id
+        case (_, true, "n") where key.modifiers == .command:
+            guard let project = state.currentProject(store) else { return false }
+            launchClaude(project: project)
         case (_, true, ","):
             openSettings?()
             dismiss()

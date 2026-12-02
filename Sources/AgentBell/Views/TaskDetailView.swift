@@ -401,10 +401,27 @@ struct TaskDetailView: View {
                 .fixedSize(horizontal: fullPath, vertical: false)
                 .help(workspace.cwd)
                 .accessibilityLabel("目录 \(workspace.cwd)")
-            let earlier = task.earlierSessions(in: workspace.cwd).count
-            if earlier > 0 {
-                metaLine("之前还有 \(earlier) 个会话", symbol: "clock.arrow.circlepath", monospaced: false)
-                    .help("在 ··· 里可以恢复较早的会话")
+            let earlier = task.earlierSessions(in: workspace.cwd)
+            if !earlier.isEmpty {
+                // The count is the way to them: a click lists them, a pick resumes one.
+                Menu {
+                    ForEach(earlier, id: \.sessionID) { session in
+                        Button(earlierSessionTitle(session)) { actions.resume(session) }
+                    }
+                } label: {
+                    HStack(spacing: 2) {
+                        metaLine("之前还有 \(earlier.count) 个会话", symbol: "clock.arrow.circlepath", monospaced: false)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.trailing, 4)
+                }
+                .menuStyle(.button)
+                .menuIndicator(.hidden)
+                .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
+                .fixedSize()
+                .help("选一个在原目录恢复")
             }
         }
     }
@@ -459,12 +476,14 @@ struct TaskDetailView: View {
         .foregroundStyle(.secondary)
     }
 
-    /// When it was linked, and its branch when that differs from the latest session's.
+    /// Its title while the session is still known, when it was linked, and its branch
+    /// when that differs from the latest session's.
     private func earlierSessionTitle(_ session: TaskWorkspace) -> String {
         let time = session.linkedAt.formatted(.dateTime.month().day().hour().minute())
+        let title = session.sessionID.flatMap { state.session($0, in: store)?.title }
         let latestBranch = task.workspaces.first { $0.cwd == session.cwd }?.branch
-        guard let branch = session.branch, branch != latestBranch else { return time }
-        return "\(time) · \(branch)"
+        let branch = session.branch.flatMap { $0 == latestBranch ? nil : $0 }
+        return [title, time, branch].compactMap { $0 }.joined(separator: " · ")
     }
 
     private func copy(_ text: String) {

@@ -237,7 +237,10 @@ struct PanelView: View {
         } else if let page = state.reportPage {
             newReportButton(page)
         } else {
-            newSessionMenu
+            HStack(spacing: 4) {
+                newSessionMenu
+                moreMenu
+            }
         }
     }
 
@@ -319,17 +322,44 @@ struct PanelView: View {
         .help(page.note)
     }
 
+    /// A click starts a session in the current project; the arrow picks another one.
+    /// Where no one project is shown, a click opens the list.
     private var newSessionMenu: some View {
+        let current = state.currentProject(store)
+        // macOS draws a menu's label itself and keeps only its icon and text, so
+        // the text and the indicator have to say what it does.
+        let label = Label("新建会话", systemImage: "plus")
+        return Group {
+            if let current {
+                Menu { launchPlaces } label: { label } primaryAction: { actions.launchInProject(current) }
+                    .help("在 \((current as NSString).lastPathComponent) 里新建会话（⌘N），点箭头换个项目")
+            } else {
+                Menu { launchPlaces } label: { label }
+                    .help("选一个项目新建 Claude 会话")
+            }
+        }
+        // The page's one main action: filled with the system accent the user picked.
+        .menuStyle(.button)
+        .buttonStyle(.borderedProminent)
+        .menuIndicator(.visible)
+        .fixedSize()
+    }
+
+    @ViewBuilder private var launchPlaces: some View {
         let pinned = store.pinnedProjects
         let recent = state.projects(store).map(\.id).filter { !pinned.contains($0) }
-        return Menu {
-            if !pinned.isEmpty {
-                Section("置顶项目") { launchProjectButtons(pinned) }
-            }
-            if !recent.isEmpty {
-                Section("最近项目") { launchProjectButtons(Array(recent.prefix(8))) }
-            }
-            Button("选择文件夹…", systemImage: "folder", action: actions.launchInFolder)
+        if !pinned.isEmpty {
+            Section("置顶项目") { launchProjectButtons(pinned) }
+        }
+        if !recent.isEmpty {
+            Section("最近项目") { launchProjectButtons(Array(recent.prefix(8))) }
+        }
+        Button("选择文件夹…", systemImage: "folder", action: actions.launchInFolder)
+    }
+
+    /// What else starts from the header, kept out of 新建会话 so it only makes sessions.
+    private var moreMenu: some View {
+        Menu {
             Button("带着一段文字开会话…", systemImage: "text.bubble") {
                 state.captureIssue(project: nil, startsSession: true)
             }
@@ -339,16 +369,16 @@ struct PanelView: View {
             Divider()
             Button("新建代码审查…", systemImage: "text.magnifyingglass") { actions.newReview(nil) }
         } label: {
-            // macOS draws a menu's label itself and keeps only its icon and text, so
-            // the text and the indicator have to say what it does.
-            Label("新建会话", systemImage: "plus")
+            Image(systemName: "ellipsis")
+                .frame(width: BellLayout.controlHeight, height: BellLayout.controlHeight)
         }
-        // The page's one main action: filled with the system accent the user picked.
         .menuStyle(.button)
-        .buttonStyle(.borderedProminent)
-        .menuIndicator(.visible)
+        .menuIndicator(.hidden)
+        .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
+        .foregroundStyle(.secondary)
         .fixedSize()
-        .help("在项目里新建 Claude 会话")
+        .help("更多")
+        .accessibilityLabel("更多操作")
     }
 
     private func launchProjectButtons(_ paths: [String]) -> some View {

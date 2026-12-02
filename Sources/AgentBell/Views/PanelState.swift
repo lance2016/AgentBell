@@ -224,6 +224,16 @@ final class PanelState {
             ?? projects.first
     }
 
+    /// Where 新建会话 and ⌘N start a session: the open detail's project, else the project
+    /// shown (the sidebar's pick, or the selected row's in the list). Nil where the page
+    /// shows no one project, such as search, 待处理 or the tasks.
+    func currentProject(_ store: SessionStore) -> String? {
+        if let detail = detailSession(store) { return detail.project.root }
+        guard canBrowse(store), !tasksVisible, reportPage == nil, !showsResults, !needsAttentionOnly else { return nil }
+        if PanelStyle.current == .sidebar { return pickedEntry(store)?.id }
+        return selectableSessions(store).first { $0.id == selectedID }?.project.root
+    }
+
     /// Projects with sessions saved on disk but none open or closed lately, the latest
     /// first. One taken off the list stays off until it has a newer session.
     func olderProjects(_ store: SessionStore) -> [ProjectEntry] {
