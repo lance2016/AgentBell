@@ -19,6 +19,7 @@ enum TaskPreference {
 @Observable
 final class TaskStore {
     private(set) var tasks: [DevTask] = []
+    private(set) var attachmentFailures: [UUID: String] = [:]
 
     @ObservationIgnored private var archive = TaskArchive(root: TaskPreference.root)
     /// Each task as last read or written, by id.
@@ -143,10 +144,14 @@ final class TaskStore {
 
     /// Copied beside the issue's Markdown at once; the task is written first when new.
     func attach(_ attachments: [IssueAttachment], toIssue number: Int, of id: UUID) {
-        guard !attachments.isEmpty else { return }
+        guard !attachments.isEmpty, task(id)?.issues.contains(where: { $0.number == number }) == true else { return }
         if stored[id] == nil { saveNow() }
-        guard let folder = stored[id]?.folder else { return }
+        guard let folder = stored[id]?.folder else {
+            attachmentFailures[id] = "无法写入任务目录，附件未添加。"
+            return
+        }
         var names: [String] = []
+        var failed: [String] = []
         for attachment in attachments {
             do {
                 switch attachment {
@@ -156,6 +161,7 @@ final class TaskStore {
                     names.append(try archive.attach(data: data, named: name, toIssue: number, in: folder))
                 }
             } catch {
+                failed.append(attachment.name)
                 log.error("attaching a file failed: \(String(describing: error))")
             }
         }
@@ -164,6 +170,11 @@ final class TaskStore {
             next.attachments += names
             return next
         }
+        attachmentFailures[id] = failed.isEmpty ? nil : "无法添加附件：\(failed.joined(separator: "、"))"
+    }
+
+    func dismissAttachmentFailure(of id: UUID) {
+        attachmentFailures[id] = nil
     }
 
     func removeAttachment(_ name: String, fromIssue number: Int, of id: UUID) {

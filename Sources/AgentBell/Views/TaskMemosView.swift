@@ -3,13 +3,14 @@ import BellCore
 import SwiftUI
 
 /// 备忘: SQL, commands and the like kept with the task to look up and copy again, under
-/// 资料. No status, so nothing here counts as open. Each opens in place to edit; edits
+/// 备忘. No status, so nothing here counts as open. Each opens in place to edit; edits
 /// save as you type.
 struct TaskMemosView: View {
     let task: DevTask
     let tasks: TaskStore
     /// Holds whether the box for a memo is open, so Esc closes the box, not the page.
     let state: PanelState
+    @Binding var draft: String
 
     @ViewState private var expanded: Int?
     private var adding: Bool { state.addingMemoTo == task.id }
@@ -20,7 +21,8 @@ struct TaskMemosView: View {
                 MemoComposer(onSave: { memo in
                     tasks.update(task.id) { $0.adding(memo) }
                     state.addingMemoTo = nil
-                }, onCancel: { state.addingMemoTo = nil })
+                    draft = ""
+                }, onCancel: { _ = state.cancelTaskForm(in: task) }, text: $draft)
                 .padding(12)
             }
             ForEach(task.memos.indices, id: \.self) { index in
@@ -145,7 +147,7 @@ private struct MemoComposer: View {
     let onSave: (TaskMemo) -> Void
     let onCancel: () -> Void
 
-    @ViewState private var text = ""
+    @Binding var text: String
     @FocusState private var focused: Bool
 
     private var canSave: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -157,7 +159,7 @@ private struct MemoComposer: View {
                 Spacer(minLength: 0)
                 Button("取消", action: onCancel)
                     .help("Esc")
-                Button("记下") { if canSave { onSave(TaskMemo(text: text)) } }
+                Button("保存备忘") { if canSave { onSave(TaskMemo(text: text)) } }
                     .keyboardShortcut(.return, modifiers: .command)
                     .buttonStyle(.borderedProminent)
                     .disabled(!canSave)
@@ -176,7 +178,7 @@ private struct MemoComposer: View {
                 .focused($focused)
                 .accessibilityLabel("备忘内容")
             if text.isEmpty {
-                Text("第一行作标题，下面贴 SQL、命令或配置。")
+                Text("第一行写标题，下方填写备忘内容")
                     .font(.system(size: 13))
                     .foregroundStyle(.tertiary)
                     .padding(.leading, 5)
@@ -187,6 +189,6 @@ private struct MemoComposer: View {
         .frame(minHeight: 72, maxHeight: 200)
         .padding(6)
         .background(BellLayout.controlFill, in: shape)
-        .overlay { shape.strokeBorder(focused ? BellLayout.focusRing : .clear, lineWidth: 2) }
+        .overlay { shape.strokeBorder(focused ? BellLayout.focusRing : BellLayout.hairline).allowsHitTesting(false) }
     }
 }

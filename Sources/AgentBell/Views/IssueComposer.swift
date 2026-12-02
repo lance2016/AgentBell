@@ -3,25 +3,30 @@ import BellCore
 import SwiftUI
 import UniformTypeIdentifiers
 
+struct IssueDraft {
+    let id = UUID()
+    var text = ""
+    var source = TaskIssue.Source.bug
+    var attachments: [IssueAttachment] = []
+}
+
 /// The box for a new issue: paste the text, drop in screenshots or files, say where it
 /// came from. The first line becomes the title, so recording one takes seconds.
 struct IssueComposer: View {
     /// A line above the box, such as which project a new task is for.
     var context: String?
-    var saveTitle = "记下"
+    var saveTitle = "保存问题"
     /// Something else still missing, such as the folder to start a session in.
     var blocked = false
     let onSave: (TaskIssue, [IssueAttachment]) -> Void
     let onCancel: () -> Void
 
-    @ViewState private var text = ""
-    @ViewState private var source = TaskIssue.Source.bug
-    @ViewState private var attachments: [IssueAttachment] = []
+    @Binding var draft: IssueDraft
     @ViewState private var dropTargeted = false
     @FocusState private var focused: Bool
 
     private var canSave: Bool {
-        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
+        !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draft.attachments.isEmpty
     }
 
     var body: some View {
@@ -29,44 +34,28 @@ struct IssueComposer: View {
             if let context {
                 Text(context).font(.rowDetail).foregroundStyle(.secondary)
             }
+            IssueSourceControl(source: $draft.source)
             editor
-            if !attachments.isEmpty {
-                AttachmentChips(names: attachments.map(\.name)) { index in attachments.remove(at: index) }
+            if !draft.attachments.isEmpty {
+                AttachmentChips(names: draft.attachments.map(\.name)) { index in
+                    draft.attachments.remove(at: index)
+                }
             }
-            // One row where it fits, else the buttons go under the options.
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    options
-                    Spacer(minLength: 0)
-                    buttons
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    options
-                    HStack(spacing: 8) {
-                        Spacer(minLength: 0)
-                        buttons
-                    }
-                }
+            AttachmentControls { draft.attachments += $0 }
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                buttons
             }
         }
         .onDrop(of: [.fileURL, .image], isTargeted: $dropTargeted) { providers in
-            IssueAttachment.load(providers) { attachments += $0 }
+            let current = draft
+            draft = current
+            IssueAttachment.load(providers) {
+                if draft.id == current.id { draft.attachments += $0 }
+            }
             return true
         }
         .onAppear { focused = true }
-    }
-
-    private var options: some View {
-        HStack(spacing: 8) {
-            Picker("来源", selection: $source) {
-                ForEach(TaskIssue.Source.allCases, id: \.self) { Text($0.title).tag($0) }
-            }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .fixedSize()
-            .help("问题从哪里来")
-            AttachMenu { attachments += $0 }
-        }
     }
 
     private var buttons: some View {
@@ -85,16 +74,17 @@ struct IssueComposer: View {
     private var editor: some View {
         let shape = RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous)
         return ZStack(alignment: .topLeading) {
-            TextEditor(text: $text)
+            TextEditor(text: $draft.text)
                 .font(.system(size: 13))
                 .scrollContentBackground(.hidden)
                 .focused($focused)
                 .accessibilityLabel("问题描述")
-            if text.isEmpty {
-                Text("贴进问题描述，第一行作标题。截图和文件可以直接拖进来。")
+            if draft.text.isEmpty {
+                Text("第一行写标题，下方补充描述或复现步骤")
                     .font(.system(size: 13))
                     .foregroundStyle(.tertiary)
                     .padding(.leading, 5)
+                    .padding(.top, 2)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -103,53 +93,103 @@ struct IssueComposer: View {
         .padding(6)
         .background(BellLayout.controlFill, in: shape)
         .overlay {
-            shape.strokeBorder(focused || dropTargeted ? BellLayout.focusRing : .clear, lineWidth: 2)
+            shape.strokeBorder(focused || dropTargeted ? BellLayout.focusRing : BellLayout.hairline)
+                .allowsHitTesting(false)
         }
     }
 
     private func save() {
         guard canSave, !blocked else { return }
-        var issue = TaskIssue(text: text, source: source, createdAt: Date())
-        if issue.title.isEmpty { issue.title = attachments.first?.name ?? "未命名问题" }
-        onSave(issue, attachments)
+        var issue = TaskIssue(text: draft.text, source: draft.source, createdAt: Date())
+        if issue.title.isEmpty { issue.title = draft.attachments.first?.name ?? "未命名问题" }
+        onSave(issue, draft.attachments)
     }
 }
 
-/// Adding files to an issue: pick them, or paste a screenshot from the clipboard.
-struct AttachMenu: View {
-    let add: ([IssueAttachment]) -> Void
+/// The same source control for a draft and for an existing issue. It opens inside
+/// the form so it can be used in both the window and the menu bar panel.
+struct IssueSourceControl: View {
+    @Binding var source: TaskIssue.Source
+    @State private var expanded = false
 
     var body: some View {
-        Menu {
-            Button("选择文件…", systemImage: "doc") { add(Self.chooseFiles()) }
-            // Always enabled: the clipboard changes without the view knowing.
-            Button("粘贴截图", systemImage: "doc.on.clipboard") {
-                if let image = IssueAttachment.pastedImage() {
-                    add([image])
-                } else {
-                    NSSound.beep()
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                expanded.toggle()
+            } label: {
+                HStack(spacing: 6) {
+                    Text("来源").foregroundStyle(.secondary)
+                    Text(source.title)
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                        .accessibilityHidden(true)
                 }
             }
-        } label: {
-            Image(systemName: "paperclip")
+            .accessibilityValue(expanded ? "已展开" : "已收起")
+            if expanded {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 82), alignment: .leading)], spacing: 6) {
+                    ForEach(TaskIssue.Source.allCases, id: \.self) { option in
+                        Button {
+                            source = option
+                            expanded = false
+                        } label: {
+                            if option == source {
+                                Label(option.title, systemImage: "checkmark")
+                            } else {
+                                Text(option.title)
+                            }
+                        }
+                        .accessibilityAddTraits(option == source ? .isSelected : [])
+                    }
+                }
+            }
         }
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
-        .buttonStyle(.bordered)
-        .fixedSize()
-        .help("添加截图或文件，也可以直接拖进来")
-        .accessibilityLabel("添加附件")
+        .font(.rowDetail)
+    }
+}
+
+struct AttachmentControls: View {
+    let add: ([IssueAttachment]) -> Void
+
+    @Environment(\.presentTaskOpenPanel) private var presentOpenPanel
+    @State private var pasteFailed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Button("添加附件…", systemImage: "paperclip", action: chooseFiles)
+                    .help("选择文件，也可以直接拖到编辑区")
+                Button("粘贴截图") {
+                    let image = IssueAttachment.pastedImage()
+                    pasteFailed = image == nil
+                    if let image { add([image]) }
+                }
+            }
+            if pasteFailed {
+                Text("剪贴板里没有图片").font(.rowMeta).foregroundStyle(.secondary)
+            }
+        }
+        .controlSize(.small)
     }
 
-    @MainActor private static func chooseFiles() -> [IssueAttachment] {
+    private func chooseFiles() {
         let panel = NSOpenPanel()
         panel.title = "添加附件"
         panel.prompt = "添加"
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = true
-        guard panel.runModal() == .OK else { return [] }
-        return panel.urls.map(IssueAttachment.file)
+        pasteFailed = false
+        presentOpenPanel(panel) { urls in add(urls.map(IssueAttachment.file)) }
+    }
+}
+
+/// Present file pickers on the window that owns the task, even in the menu bar panel.
+extension EnvironmentValues {
+    @Entry var presentTaskOpenPanel: @MainActor (NSOpenPanel, @escaping @MainActor ([URL]) -> Void) -> Void = { panel, complete in
+        panel.begin { response in
+            if response == .OK { complete(panel.urls) }
+        }
     }
 }
 
@@ -218,7 +258,7 @@ extension IssueAttachment {
 extension TaskIssue.Source {
     var title: String {
         switch self {
-        case .bug: "测试 bug"
+        case .bug: "测试缺陷"
         case .jira: "Jira"
         case .review: "评审意见"
         case .request: "需求补充"

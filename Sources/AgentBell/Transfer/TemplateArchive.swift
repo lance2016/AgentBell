@@ -1,0 +1,93 @@
+import Foundation
+
+protocol TemplateTransferItem: Codable, Identifiable where ID == UUID {
+    static var archiveKind: String { get }
+    var id: UUID { get set }
+    var project: String? { get set }
+    var validated: Self? { get }
+    func duplicates(_ other: Self) -> Bool
+}
+
+struct TemplateImportResult {
+    let added: Int
+    let skipped: Int
+    let projectItemsMovedToGeneral: Int
+
+    var message: String {
+        var lines = ["已导入 \(added) 条"]
+        if skipped > 0 { lines.append("跳过 \(skipped) 条重复内容") }
+        if projectItemsMovedToGeneral > 0 {
+            lines.append("\(projectItemsMovedToGeneral) 条项目内容已放到通用")
+        }
+        return lines.joined(separator: "\n")
+    }
+}
+
+enum TemplateArchiveError: LocalizedError {
+    case wrongKind, unsupportedVersion, invalidItem(Int), cannotSave, tooLarge
+
+    var errorDescription: String? {
+        switch self {
+        case .wrongKind: "这个文件属于另一个工具。请在对应页面导入。"
+        case .unsupportedVersion: "这个文件使用了当前版本无法读取的格式。"
+        case .invalidItem(let index): "第 \(index) 条内容无效，请检查文件后重试。"
+        case .cannotSave: "无法保存导入内容。"
+        case .tooLarge: "文件超过 64 MB。"
+        }
+    }
+}
+
+struct TemplateArchive<Item: TemplateTransferItem>: Codable {
+    private struct Entry: Codable {
+        let projectScoped: Bool
+        let item: Item
+    }
+
+    private let version: Int
+    private let kind: String
+    private let entries: [Entry]
+
+    init(items: [Item]) {
+        version = 1
+        kind = Item.archiveKind
+        entries = items.map { item in
+            var portable = item
+            portable.project = nil
+            return Entry(projectScoped: item.project != nil, item: portable)
+        }
+    }
+
+    static func decode(_ data: Data) throws -> Self {
+        let decoder = JSONDecoder()
+        let header = try decoder.decode(TemplateArchiveHeader.self, from: data)
+        guard header.kind == Item.archiveKind else { throw TemplateArchiveError.wrongKind }
+        guard header.version == 1 else { throw TemplateArchiveError.unsupportedVersion }
+        return try decoder.decode(Self.self, from: data)
+    }
+
+    func merge(with existing: [Item], project: String?) throws -> (items: [Item], result: TemplateImportResult) {
+        var updated = existing
+        var ids = Set(existing.map(\.id))
+        var skipped = 0
+        var moved = 0
+        for (index, entry) in entries.enumerated() {
+            var item = entry.item
+            item.project = entry.projectScoped ? project : nil
+            guard var valid = item.validated else { throw TemplateArchiveError.invalidItem(index + 1) }
+            if updated.contains(where: { $0.duplicates(valid) }) {
+                skipped += 1
+                continue
+            }
+            while !ids.insert(valid.id).inserted { valid.id = UUID() }
+            updated.append(valid)
+            if entry.projectScoped && project == nil { moved += 1 }
+        }
+        return (updated, TemplateImportResult(added: updated.count - existing.count, skipped: skipped,
+                                             projectItemsMovedToGeneral: moved))
+    }
+}
+
+private struct TemplateArchiveHeader: Decodable {
+    let version: Int
+    let kind: String
+}

@@ -9,6 +9,7 @@ struct TaskIssuesView: View {
     let store: SessionStore
     let state: PanelState
     let actions: TaskActions
+    @Binding var draft: IssueDraft
 
     @ViewState private var expanded: Int?
     @ViewState private var showsClosed = false
@@ -23,19 +24,31 @@ struct TaskIssuesView: View {
         let closed = task.issues.filter { $0.status != .open }
         TaskRecordRow(title: "问题") {
             if task.issues.isEmpty && !adding {
-                Text("测试的 bug、评审意见、待跟进的事，都记在这里")
+                Text("暂无问题")
             } else if open.count > 0 {
                 Text("\(open.count) 条待处理").monospacedDigit()
             }
         } actions: {
             headingActions(openCount: open.count)
         } content: {
+            if let failure = tasks.attachmentFailures[task.id] {
+                HStack {
+                    Label(failure, systemImage: "exclamationmark.circle")
+                        .foregroundStyle(Color.bellRed)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("关闭提示") { tasks.dismissAttachmentFailure(of: task.id) }
+                }
+                .font(.rowDetail)
+                .padding(12)
+            }
             if adding {
                 CardDivider(leading: 12)
                 IssueComposer(onSave: { issue, attachments in
                     tasks.addIssue(issue, attachments: attachments, to: task.id)
                     state.addingIssueTo = nil
-                }, onCancel: { state.addingIssueTo = nil })
+                    draft = IssueDraft()
+                }, onCancel: { _ = state.cancelTaskForm(in: task) }, draft: $draft)
                 .padding(12)
             }
             ForEach(open) { issue in
@@ -78,7 +91,7 @@ struct TaskIssuesView: View {
         }
         if !adding && picked == nil {
             Button { state.addingIssueTo = task.id } label: {
-                Label("记一条", systemImage: "plus")
+                Label("添加问题", systemImage: "plus")
                     .font(.rowDetail)
                     .padding(.horizontal, 6)
                     .frame(height: BellLayout.inlineControlSize)
@@ -242,11 +255,8 @@ private struct IssueEditor: View {
                 .modifier(IssueFieldStyle())
                 .lineLimit(2...12)
                 .accessibilityLabel("描述")
-            HStack(spacing: 8) {
-                sourceMenu
-                statusMenu
-                Spacer(minLength: 0)
-            }
+            sourceMenu
+            statusMenu
             if issue.status == .open && !issue.sessionIDs.isEmpty {
                 backfill
             }
@@ -281,8 +291,8 @@ private struct IssueEditor: View {
                     }
                 }
             attachmentList
+            AttachmentControls { tasks.attach($0, toIssue: issue.number, of: task.id) }
             HStack {
-                AttachMenu { tasks.attach($0, toIssue: issue.number, of: task.id) }
                 if issue.status == .open {
                     Button("交给新会话", systemImage: "play") { actions.startIssues(task.id, [issue.number]) }
                         .help("在任务的工作区开一个新会话，带上任务说明和这条问题")
@@ -324,7 +334,7 @@ private struct IssueEditor: View {
                 HStack {
                     Spacer(minLength: 0)
                     Button("取消") { outcome = nil }
-                    Button("确认回填") {
+                    Button("保存解决办法") {
                         tasks.resolveIssue(issue.number, of: task.id, with: current)
                         outcome = nil
                         collapse()
@@ -338,7 +348,7 @@ private struct IssueEditor: View {
                         in: RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous))
         } else {
             HStack(spacing: 8) {
-                Button("回填解决办法…", systemImage: "arrow.down.doc") {
+                Button("填写解决办法…", systemImage: "arrow.down.doc") {
                     if let reply = tasks.lastReply(forIssue: issue.number, of: task.id) {
                         noReply = false
                         outcome = reply
@@ -431,24 +441,14 @@ private struct IssueEditor: View {
         )
     }
 
-    /// A menu like 状态 beside it, named in its label, so the two read as a pair.
     private var sourceMenu: some View {
-        Menu {
-            ForEach(TaskIssue.Source.allCases, id: \.self) { source in
-                Button(source.title) {
-                    tasks.updateIssue(issue.number, of: task.id) { current in
-                        var next = current
-                        next.source = source
-                        return next
-                    }
-                }
+        IssueSourceControl(source: Binding(get: { issue.source }, set: { source in
+            tasks.updateIssue(issue.number, of: task.id) { current in
+                var next = current
+                next.source = source
+                return next
             }
-        } label: {
-            Text("来源：\(issue.source.title)")
-        }
-        .menuStyle(.button)
-        .fixedSize()
-        .help("问题从哪里来")
+        }))
     }
 
     private func set(_ status: TaskIssue.Status, reason: String = "") {

@@ -9,6 +9,7 @@ struct TaskFocusCard: View {
     let store: SessionStore
     let state: PanelState
     let actions: TaskActions
+    let showsNextStep: Bool
 
     private enum GitSheet: String, Identifiable {
         case commit, push
@@ -22,22 +23,22 @@ struct TaskFocusCard: View {
     var body: some View {
         let stage = task.stage
         let quiet = stage == .done
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             Text(stage.title)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(quiet ? Color.secondary : Color.bellAccent)
                 .accessibilityAddTraits(.isHeader)
             content(stage)
-            if !quiet { nextStep }
+            if showsNextStep && !quiet { nextStep }
         }
-        .padding(.leading, 18)
-        .padding(.trailing, 12)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(quiet ? AnyShapeStyle(BellLayout.cardFill) : AnyShapeStyle(Color.bellAccent.opacity(0.07)),
-                    in: RoundedRectangle(cornerRadius: BellLayout.groupRadius, style: .continuous))
-        .overlay(alignment: .leading) {
-            Capsule().fill(quiet ? Color.secondary.opacity(0.5) : Color.bellAccent).frame(width: 3).padding(.vertical, 12).padding(.leading, 7)
+        .background(BellLayout.cardFill, in: RoundedRectangle(cornerRadius: BellLayout.groupRadius))
+        .overlay {
+            RoundedRectangle(cornerRadius: BellLayout.groupRadius)
+                .strokeBorder(BellLayout.hairline)
+                .allowsHitTesting(false)
         }
         .accessibilityElement(children: .contain)
         .task(id: stage == .delivering ? deliveryDirectory : nil) {
@@ -63,7 +64,7 @@ struct TaskFocusCard: View {
     @ViewBuilder private func content(_ stage: TaskStage) -> some View {
         switch stage {
         case .notStarted:
-            headline("还没有会话。在会话的「加入任务」菜单里选这个任务，会带上项目、目录、分支和会话")
+            headline("可在会话菜单中选择「加入任务」。")
         case .developing:
             developing
         case .delivering:
@@ -201,7 +202,11 @@ struct TaskFocusCard: View {
             if task.mergeRequest != nil { mergeRequestLine }
             buttons {
                 primary("开会话处理", symbol: "play") { actions.startReview(task.id, review.number) }
-                secondary("看报告", symbol: "text.bubble") { state.show(.delivery, of: task) }
+                secondary("查看报告", symbol: "text.bubble") {
+                    state.show(.delivery, of: task)
+                    state.setSummaryOpen(false, of: task)
+                    state.reviewToOpen = TaskReviewSelection(taskID: task.id, number: review.number)
+                }
             }
         }
     }
@@ -210,7 +215,7 @@ struct TaskFocusCard: View {
         if let mergeRequest = task.mergeRequest {
             headline(mergedLine(mergeRequest))
             if !task.openIssues.isEmpty {
-                meta(Text("还有 \(task.openIssues.count) 条问题没关，完成前看一眼").foregroundStyle(Color.amberText))
+                meta(Text("还有 \(task.openIssues.count) 条问题待处理").foregroundStyle(Color.amberText))
             }
             buttons {
                 primary("标记完成", symbol: "checkmark") { setStatus(.done) }
@@ -251,7 +256,7 @@ struct TaskFocusCard: View {
                     .truncationMode(.middle)
                 if refreshing {
                     ProgressView().controlSize(.mini)
-                    Text("正在查 GitLab…")
+                    Text("正在同步…")
                 } else if let failure {
                     Text(failure).foregroundStyle(Color.bellRed).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 } else {
@@ -259,14 +264,14 @@ struct TaskFocusCard: View {
                         Text(stateText(mergeRequest, now: context.date))
                     }
                 }
-                if !refreshing {
+                if failure != nil && !refreshing {
                     Button { store.mergeRequests.refresh(task.id) } label: {
                         Image(systemName: "arrow.clockwise")
                             .frame(width: BellLayout.inlineControlSize, height: BellLayout.inlineControlSize)
                     }
                     .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
-                    .help("重新查 MR 状态")
-                    .accessibilityLabel("重新查 MR 状态")
+                    .help("重试同步 MR 状态")
+                    .accessibilityLabel("重试同步 MR 状态")
                 }
             }
             .font(.rowDetail)
@@ -280,8 +285,8 @@ struct TaskFocusCard: View {
         case .closed: "已关闭"
         case .opened, nil: "待合并"
         }
-        guard let checked = mergeRequest.checkedAt else { return state + "，还没查过" }
-        return state + "，\(now.relativeLabel(since: checked))查过"
+        guard let checked = mergeRequest.checkedAt else { return state }
+        return state + "，\(now.relativeLabel(since: checked))同步"
     }
 
     private func openMergeRequestButton(prominent: Bool) -> some View {
@@ -306,7 +311,7 @@ struct TaskFocusCard: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
                 ConfirmableField(key: TaskDraftKey(task: task.id, field: .nextStep), text: task.nextStep,
-                                 placeholder: "回来后第一件要做的事", font: .system(size: 13), state: state, tasks: store.tasks)
+                                 placeholder: "添加下一步…", font: .system(size: 13), state: state, tasks: store.tasks)
             }
         }
     }

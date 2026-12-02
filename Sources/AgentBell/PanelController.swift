@@ -54,6 +54,7 @@ final class PanelController {
     private let panel: NSWindow
     private let shape: PanelShapeView
     private var anchor: (() -> NSRect?)?
+    private var showingTaskOpenPanel = false
     private var outsideClickMonitor: Any?
     private var keyMonitor: Any?
     private var jumpTask: Task<Void, Never>?
@@ -85,7 +86,7 @@ final class PanelController {
                 forName: NSWindow.didResignKeyNotification, object: panel, queue: .main
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    self?.hide()
+                    self?.hidePopoverUnlessPresentingSheet()
                 }
             }
         case .window:
@@ -363,8 +364,24 @@ final class PanelController {
             )
         )
         let root = PanelView(store: store, reviews: reviews, weekly: weekly, state: state, actions: actions, inWindow: presentation == .window)
-        shape.install(FirstClickHostingView(rootView: root))
+        shape.install(FirstClickHostingView(rootView: root.environment(\.presentTaskOpenPanel) { [weak self] picker, complete in
+            self?.presentTaskOpenPanel(picker, complete: complete)
+        }))
         return shape
+    }
+
+    private func presentTaskOpenPanel(_ picker: NSOpenPanel, complete: @escaping @MainActor ([URL]) -> Void) {
+        guard !showingTaskOpenPanel, panel.attachedSheet == nil else { return }
+        showingTaskOpenPanel = true
+        picker.beginSheetModal(for: panel) { [weak self] response in
+            self?.showingTaskOpenPanel = false
+            if response == .OK { complete(picker.urls) }
+        }
+    }
+
+    private func hidePopoverUnlessPresentingSheet() {
+        guard !showingTaskOpenPanel, panel.attachedSheet == nil else { return }
+        hide()
     }
 
     // MARK: - Actions
@@ -822,7 +839,7 @@ final class PanelController {
                 matching: [.leftMouseDown, .rightMouseDown]
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    self?.hide()
+                    self?.hidePopoverUnlessPresentingSheet()
                 }
             }
         }
@@ -875,7 +892,8 @@ final class PanelController {
                 return true
             }
         }
-        let listNavigation = !inDetail && !state.quickLinksVisible && !editingText && key.modifiers.isEmpty
+        let sessionPage = !state.tasksVisible && state.reportPage == nil && state.toolPage == nil
+        let listNavigation = !inDetail && sessionPage && !editingText && key.modifiers.isEmpty
         let sidebar = PanelStyle.current == .sidebar && !state.showsResults && !state.needsAttentionOnly
             && !state.tasksVisible && state.reportPage == nil && listNavigation
         switch (key.keyCode, key.command, key.characters) {
@@ -894,30 +912,29 @@ final class PanelController {
         case (53, _, _) where state.detailID != nil: state.detailID = nil
         case (53, _, _) where state.addingTask: state.addingTask = false
         case (53, _, _) where state.issueCapture != nil: state.issueCapture = nil
-        case (53, _, _) where state.addingIssueTo != nil: state.addingIssueTo = nil
-        case (53, _, _) where state.addingReviewTo != nil: state.addingReviewTo = nil
-        case (53, _, _) where state.addingMemoTo != nil: state.addingMemoTo = nil
+        case (53, _, _) where state.tasksVisible && state.visibleTaskID.flatMap(store.tasks.task).map(state.cancelTaskForm) == true:
+            break
         // In a field on the tasks page, such as a task's title or next step, Esc ends the
         // editing; what was typed is already kept. A second Esc then leaves as before.
         case (53, _, _) where state.tasksVisible && editingText: panel.makeFirstResponder(nil)
         case (53, _, _) where state.tasksVisible && state.tasksNarrow && state.taskID != nil: state.taskID = nil
         case (53, _, _) where state.tasksVisible: state.showTasks(false)
         case (53, _, _) where state.reportPage != nil: state.showReportPage(nil)
-        case (53, _, _) where state.quickLinksVisible && editingText: panel.makeFirstResponder(nil)
-        case (53, _, _) where state.quickLinksVisible: state.showQuickLinks(false, store)
+        case (53, _, _) where state.toolPage != nil && editingText: panel.makeFirstResponder(nil)
+        case (53, _, _) where state.toolPage != nil: state.showToolPage(nil, store)
         case (53, _, _) where state.searchVisible: state.closeSearch()
         case (53, _, _) where state.needsAttentionOnly: state.showAttention(false, store)
         case (53, _, _) where presentation == .popover: hide()
-        case (_, true, "f") where !inDetail && !state.quickLinksVisible && !state.tasksVisible && state.reportPage == nil && key.modifiers == .command:
+        case (_, true, "f") where !inDetail && state.toolPage == nil && !state.tasksVisible && state.reportPage == nil && key.modifiers == .command:
             guard state.canBrowse(store) else { return false }
             state.showSearch()
         // With text focused (the search field, or selected words of the conversation),
         // ⌘C copies that text, not the resume command.
-        case (_, true, "c") where editor == nil && key.modifiers == .command:
+        case (_, true, "c") where sessionPage && editor == nil && key.modifiers == .command:
             (state.detailSession(store) ?? selectedSession()).map {
                 copyResume($0, message: "已复制恢复命令")
             }
-        case (_, true, "i") where !inDetail && !editingText && key.modifiers == .command: state.detailID = selectedSession()?.id
+        case (_, true, "i") where sessionPage && !inDetail && !editingText && key.modifiers == .command: state.detailID = selectedSession()?.id
         case (_, true, "n") where key.modifiers == .command:
             guard let project = state.currentProject(store) else { return false }
             launchClaude(project: project)

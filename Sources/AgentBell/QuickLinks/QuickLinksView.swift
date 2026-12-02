@@ -162,17 +162,18 @@ struct QuickLinksView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if showTitle || !sections.isEmpty {
-                HStack {
-                    if showTitle { Text("快捷链接").font(.headline) }
-                    Spacer()
-                    if !sections.isEmpty {
-                        Button(managing ? "完成" : "管理") { managing.toggle() }
-                            .buttonStyle(.borderless)
-                    }
+            HStack(spacing: 8) {
+                if showTitle { Text("快捷链接").font(.headline) }
+                Spacer()
+                TemplateTransferMenu(filename: "AgentBell 快捷链接", visibleItems: sections.flatMap(\.links)) {
+                    try store.importArchive($0, project: project)
                 }
-                .padding(12)
+                if !sections.isEmpty {
+                    Button(managing ? "完成" : "管理") { managing.toggle() }
+                        .buttonStyle(.borderless)
+                }
             }
+            .padding(12)
 
             if let error = store.error {
                 Text(error).font(.caption).foregroundStyle(.red).padding(.horizontal, 12)
@@ -182,7 +183,6 @@ struct QuickLinksView: View {
                 Text("还没有快捷链接")
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 12)
-                    .padding(.top, showTitle ? 0 : 12)
                     .padding(.bottom, 12)
             } else if embedded {
                 ScrollView { linkList }

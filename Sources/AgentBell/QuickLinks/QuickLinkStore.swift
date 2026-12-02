@@ -1,7 +1,8 @@
 import Foundation
 import Observation
 
-struct QuickLink: Codable, Identifiable, Equatable {
+struct QuickLink: TemplateTransferItem, Equatable {
+    static let archiveKind = "agentbell.quick-links"
     struct Destination: Codable, Identifiable, Equatable {
         var id = UUID()
         var environment = ""
@@ -68,6 +69,17 @@ struct QuickLink: Codable, Identifiable, Equatable {
         }
         return link
     }
+
+    func duplicates(_ other: Self) -> Bool {
+        name == other.name && project == other.project
+            && destinations.count == other.destinations.count
+            && destinations.allSatisfy { destination in
+                other.destinations.contains {
+                    $0.environment.caseInsensitiveCompare(destination.environment) == .orderedSame
+                        && $0.url == destination.url
+                }
+            }
+    }
 }
 
 @MainActor
@@ -103,6 +115,12 @@ final class QuickLinkStore {
 
     func remove(_ id: UUID) -> Bool {
         write(links.filter { $0.id != id })
+    }
+
+    func importArchive(_ archive: TemplateArchive<QuickLink>, project: String?) throws -> TemplateImportResult {
+        let merge = try archive.merge(with: links, project: project)
+        if merge.result.added > 0 && !write(merge.items) { throw TemplateArchiveError.cannotSave }
+        return merge.result
     }
 
     private func write(_ updated: [QuickLink]) -> Bool {

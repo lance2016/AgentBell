@@ -125,8 +125,8 @@ struct PanelView: View {
                 pageBar("开发任务") { state.showTasks(false) }
             } else if let page = state.reportPage {
                 pageBar(page.title) { state.showReportPage(nil) }
-            } else if state.quickLinksVisible {
-                pageBar("快捷链接") { state.showQuickLinks(false, store) }
+            } else if let page = state.toolPage {
+                pageBar(page.title) { state.showToolPage(nil, store) }
             } else if state.searchVisible {
                 BellAppIcon(size: 28)
                 searchField
@@ -137,7 +137,7 @@ struct PanelView: View {
                 searchButton
             }
             if detail != nil { QuickLinksButton(project: state.currentProject(store)) }
-            if detail == nil && !state.quickLinksVisible { headerAction }
+            if detail == nil && state.toolPage == nil { headerAction }
         }
         .padding(.leading, inWindow ? BellLayout.trafficLightsWidth : 16)
         .padding(.trailing, 16)
@@ -153,7 +153,7 @@ struct PanelView: View {
     }
 
     private func contentHeader(detail: Session?, width: CGFloat, leading: CGFloat) -> some View {
-        let sessionPage = !state.quickLinksVisible && !state.tasksVisible && state.reportPage == nil
+        let sessionPage = state.toolPage == nil && !state.tasksVisible && state.reportPage == nil
         // Wide enough for the field beside the title; narrower, a button opens it.
         let roomy = width >= BellLayout.headerSearchWidth
         return HStack(spacing: 10) {
@@ -163,8 +163,8 @@ struct PanelView: View {
                 pageTitle("开发任务")
             } else if let page = state.reportPage {
                 pageTitle(page.title)
-            } else if state.quickLinksVisible {
-                pageTitle("快捷链接")
+            } else if let page = state.toolPage {
+                pageTitle(page.title)
             } else if state.showsResults {
                 pageTitle("搜索")
             } else if state.needsAttentionOnly {
@@ -200,7 +200,7 @@ struct PanelView: View {
             }
             if detail != nil { QuickLinksButton(project: state.currentProject(store)) }
             // A narrow header gives the open field the new session's room.
-            if detail == nil && !state.quickLinksVisible && (roomy || !(sessionPage && state.searchVisible)) {
+            if detail == nil && state.toolPage == nil && (roomy || !(sessionPage && state.searchVisible)) {
                 headerAction
             }
         }
@@ -290,14 +290,14 @@ struct PanelView: View {
         .help("记一条任务，只填标题也行")
     }
 
-    private var tasksButton: some View {
+    private func tasksButton(compact: Bool) -> some View {
         Button { state.showTasks(true) } label: {
             Label("任务", systemImage: "checklist")
                 .labelStyle(TightLabelStyle())
                 .font(.rowDetail)
                 .lineLimit(1)
                 .fixedSize()
-                .padding(.horizontal, 8)
+                .padding(.horizontal, compact ? 4 : 8)
                 .frame(height: BellLayout.controlHeight)
         }
         .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
@@ -313,7 +313,7 @@ struct PanelView: View {
     }
 
     /// The page's short name and icon, and a number while something runs.
-    private func reportButton(_ page: ReportPage) -> some View {
+    private func reportButton(_ page: ReportPage, compact: Bool) -> some View {
         let running = runningCount(page)
         return Button { state.showReportPage(page) } label: {
             HStack(spacing: 4) {
@@ -322,7 +322,7 @@ struct PanelView: View {
             }
             .font(.rowDetail)
             .fixedSize()
-            .padding(.horizontal, 8)
+            .padding(.horizontal, compact ? 4 : 8)
             .frame(height: BellLayout.controlHeight)
         }
         .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
@@ -461,9 +461,12 @@ struct PanelView: View {
     private var contentPane: some View {
         let session = state.detailSession(store)
         return Group {
-            if state.quickLinksVisible {
-                QuickLinksPage(project: state.quickLinksProject)
-            } else if state.canBrowse(store) || session != nil {
+            if let page = state.toolPage {
+                switch page {
+                case .links: QuickLinksPage(project: state.toolProject)
+                case .commands: CommandTemplatesPage(project: state.toolProject)
+                }
+            } else if state.tasksVisible || state.canBrowse(store) || session != nil {
                 ZStack {
                     browser
                         .opacity(session == nil ? 1 : 0)
@@ -1019,28 +1022,41 @@ struct PanelView: View {
     /// Settings with its key on the left, the other pages on the right. Quitting is in
     /// the menu bar icon's and the desktop icon's menus, and on ⌘Q.
     private var footer: some View {
-        HStack(spacing: 4) {
-            settingsButton
-            Spacer(minLength: 4)
-            tasksButton
-            reportButton(.reviews)
-            reportButton(.weekly)
-            Button { state.showQuickLinks(true, store) } label: {
-                Label("快捷链接", systemImage: "link")
-                    .labelStyle(TightLabelStyle())
-                    .fixedSize()
-                    .padding(.horizontal, 8)
-                    .frame(height: BellLayout.controlHeight)
-                    .background(state.quickLinksVisible ? BellLayout.selectionFill : .clear,
-                                in: RoundedRectangle(cornerRadius: BellLayout.controlRadius))
-            }
-            .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
-            .accessibilityAddTraits(state.quickLinksVisible ? .isSelected : [])
+        ViewThatFits(in: .horizontal) {
+            footerItems(compact: false)
+            footerItems(compact: true)
         }
         .font(.rowDetail)
         .foregroundStyle(.secondary)
         .padding(.horizontal, 8)
         .frame(height: 40)
+    }
+
+    private func footerItems(compact: Bool) -> some View {
+        HStack(spacing: 4) {
+            if compact {
+                toolButton("设置", symbol: "gearshape", note: "打开设置（⌘,）", action: actions.openSettings)
+            } else {
+                settingsButton.fixedSize()
+            }
+            Spacer(minLength: 4)
+            tasksButton(compact: compact)
+            reportButton(.reviews, compact: compact)
+            reportButton(.weekly, compact: compact)
+            ForEach(ToolPage.allCases, id: \.self) { page in
+                Button { state.showToolPage(page, store) } label: {
+                    Label(page.title, systemImage: page.symbol)
+                        .labelStyle(TightLabelStyle())
+                        .fixedSize()
+                        .padding(.horizontal, compact ? 6 : 8)
+                        .frame(height: BellLayout.controlHeight)
+                        .background(state.toolPage == page ? BellLayout.selectionFill : .clear,
+                                    in: RoundedRectangle(cornerRadius: BellLayout.controlRadius))
+                }
+                .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
+                .accessibilityAddTraits(state.toolPage == page ? .isSelected : [])
+            }
+        }
     }
 
     /// The way into Settings, its shortcut shown as a keycap rather than in a tooltip.

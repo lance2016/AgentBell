@@ -23,7 +23,6 @@ struct TaskSummaryView: View {
 
     private var summaries: TaskSummaries { store.summaries }
     private var stage: TaskSummaries.Stage? { summaries.stages[task.id] }
-    private var mergeRequestStage: TaskMergeRequests.Stage? { store.mergeRequests.stages[task.id] }
     /// The latest linked directory still on disk: where the MR's branch is read.
     private var mergeRequestDirectory: String? {
         task.workspaces.map(\.cwd).last { FileManager.default.fileExists(atPath: $0) }
@@ -42,12 +41,6 @@ struct TaskSummaryView: View {
             if let problems = summaries.problems[task.id], !problems.isEmpty {
                 CardDivider(leading: 12)
                 problemsList(problems)
-            }
-        }
-        .sheet(isPresented: Binding(get: { mergeRequestStage != nil },
-                                    set: { if !$0 { store.mergeRequests.close(task.id) } })) {
-            if let mergeRequestStage {
-                MergeRequestSheet(task: task, stage: mergeRequestStage, mergeRequests: store.mergeRequests)
             }
         }
         .confirmationDialog("重新生成小结？", isPresented: $confirmingRegenerate) {

@@ -12,7 +12,7 @@ extension PanelView {
         // A session's detail opened from a task still belongs to the tasks page.
         let tasksPicked = state.tasksVisible
         let reportPicked = state.detailID == nil ? state.reportPage : nil
-        let picked = attentionPicked || tasksPicked || reportPicked != nil || state.quickLinksVisible
+        let picked = attentionPicked || tasksPicked || reportPicked != nil || state.toolPage != nil
             || (state.showsResults && state.detailID == nil)
             ? nil : state.detailSession(store)?.project.root ?? state.pickedEntry(store)?.id
 
@@ -25,9 +25,11 @@ extension PanelView {
                 sidebarTasks(picked: tasksPicked)
                 sidebarReport(.reviews, picked: reportPicked == .reviews)
                 sidebarReport(.weekly, picked: reportPicked == .weekly)
-                sidebarPage("快捷链接", symbol: "link", count: 0, picked: state.quickLinksVisible,
-                            note: "打开环境链接和自己保存的网站") {
-                    state.showQuickLinks(true, store)
+                ForEach(ToolPage.allCases, id: \.self) { page in
+                    sidebarPage(page.title, symbol: page.symbol, count: 0, picked: state.toolPage == page,
+                                note: page.title) {
+                        state.showToolPage(page, store)
+                    }
                 }
             }
             .padding(.horizontal, 10)

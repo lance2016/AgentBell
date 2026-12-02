@@ -31,7 +31,7 @@ struct TaskMilestonesView: View {
             TextField("节点", text: nameBinding(index))
                 .textFieldStyle(.plain)
                 .font(.system(size: 13, weight: .medium))
-                .fixedSize()
+                .frame(maxWidth: 180)
                 .accessibilityLabel("节点名称")
             DatePicker("日期", selection: dayBinding(index), displayedComponents: .date)
                 .datePickerStyle(.field)
@@ -81,17 +81,21 @@ struct TaskMilestonesView: View {
     }
 }
 
-/// 添加时间节点, as menu items: the usual names, or one typed after.
-struct AddMilestoneItems: View {
+/// Preset names for a new date; the name and date can be edited in its row.
+struct AddMilestoneButtons: View {
     let task: DevTask
     let tasks: TaskStore
 
+    let onAdd: () -> Void
+
     var body: some View {
-        ForEach(TaskMilestone.presets, id: \.self) { name in
-            Button(name) { add(name) }
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 58), alignment: .leading)], spacing: 6) {
+            ForEach(TaskMilestone.presets, id: \.self) { name in
+                Button(name) { add(name) }
+            }
+            Button("自定义") { add("新节点") }
         }
-        Divider()
-        Button("其他…") { add("") }
+        .controlSize(.small)
     }
 
     /// A week from today to start with; the date is changed in its row.
@@ -99,8 +103,9 @@ struct AddMilestoneItems: View {
         let day = Calendar.current.date(byAdding: .day, value: 7, to: Calendar.current.startOfDay(for: Date())) ?? Date()
         tasks.update(task.id) { current in
             var next = current
-            next.milestones.append(TaskMilestone(name: name.isEmpty ? "节点" : name, day: day))
+            next.milestones.append(TaskMilestone(name: name, day: day))
             return next
         }
+        onAdd()
     }
 }

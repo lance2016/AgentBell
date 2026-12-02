@@ -6,6 +6,7 @@
 #   scripts/build-app.sh --install     replace the installed copy and launch it
 #   scripts/build-app.sh --no-launch   build, package and sign without opening the app
 #   scripts/build-app.sh --local-links FILE   bundle a private link catalog in build/local
+#   scripts/build-app.sh --local-commands FILE   seed private command templates in build/local
 #
 # Notifications only work from inside an app bundle, so run the .app rather than
 # `swift run` when testing anything beyond the panel.
@@ -15,6 +16,7 @@ set -euo pipefail
 INSTALL=0
 LAUNCH=1
 LOCAL_LINKS=""
+LOCAL_COMMANDS=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --install) INSTALL=1 ;;
@@ -27,6 +29,14 @@ while [ "$#" -gt 0 ]; do
       LOCAL_LINKS="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
       shift
       ;;
+    --local-commands)
+      if [ "$#" -lt 2 ] || [ ! -f "$2" ]; then
+        echo "--local-commands requires an existing templates file" >&2
+        exit 2
+      fi
+      LOCAL_COMMANDS="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
+      shift
+      ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -34,7 +44,7 @@ done
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP="$ROOT/build/AgentBell.app"
-if [ -n "$LOCAL_LINKS" ]; then
+if [ -n "$LOCAL_LINKS" ] || [ -n "$LOCAL_COMMANDS" ]; then
   APP="$ROOT/build/local/AgentBell.app"
 fi
 BUNDLE_ID="com.agentbell.AgentBell"
@@ -59,6 +69,9 @@ cp -R "$ROOT/Resources/DesktopMascot" "$APP/Contents/Resources/DesktopMascot"
 cp -R "$ROOT/Resources/Donate" "$APP/Contents/Resources/Donate"
 if [ -n "$LOCAL_LINKS" ]; then
   cp "$LOCAL_LINKS" "$APP/Contents/Resources/QuickLinkCatalog.json"
+fi
+if [ -n "$LOCAL_COMMANDS" ]; then
+  cp "$LOCAL_COMMANDS" "$APP/Contents/Resources/CommandTemplates.json"
 fi
 
 cat > "$APP/Contents/Info.plist" <<PLIST

@@ -2,6 +2,12 @@ import BellCore
 import Foundation
 import Observation
 
+struct TaskFormDraft {
+    var issue = IssueDraft()
+    var memo = ""
+    var review = ""
+}
+
 /// View state of the panel that is not session data: selection, the open detail, the
 /// project picked in the sidebar, and the fold of closed sessions.
 @MainActor
@@ -43,6 +49,9 @@ final class PanelState {
     var addingReviewTo: UUID?
     /// The task whose detail shows the box for a new memo.
     var addingMemoTo: UUID?
+    var taskForms: [UUID: TaskFormDraft] = [:]
+    var visibleTaskID: UUID?
+    var reviewToOpen: TaskReviewSelection?
     /// Set by the page: one column, the list or a detail.
     var tasksNarrow = false
     /// Its title takes the focus when its detail shows.
@@ -60,8 +69,8 @@ final class PanelState {
     var draftToFocus: TaskDraftKey?
     /// The 代码审查 or 周报 page, shown instead of sessions.
     private(set) var reportPage: ReportPage?
-    private(set) var quickLinksVisible = false
-    private(set) var quickLinksProject: String?
+    private(set) var toolPage: ToolPage?
+    private(set) var toolProject: String?
     /// The tab of a task's detail picked by hand, with the stage the task was in then:
     /// once it moves on, the detail opens on the new stage's tab.
     private var detailTabs: [UUID: (stage: TaskStage, tab: TaskDetailTab)] = [:]
@@ -78,6 +87,23 @@ final class PanelState {
 
     func show(_ tab: TaskDetailTab, of task: DevTask) {
         detailTabs[task.id] = (task.stage, tab)
+    }
+
+    func cancelTaskForm(in task: DevTask) -> Bool {
+        switch detailTab(of: task) {
+        case .issues where addingIssueTo == task.id:
+            taskForms[task.id]?.issue = IssueDraft()
+            addingIssueTo = nil
+        case .delivery where addingReviewTo == task.id:
+            taskForms[task.id]?.review = ""
+            addingReviewTo = nil
+        case .reference where addingMemoTo == task.id:
+            taskForms[task.id]?.memo = ""
+            addingMemoTo = nil
+        default:
+            return false
+        }
+        return true
     }
 
     func summaryOpen(of task: DevTask) -> Bool {
@@ -131,7 +157,7 @@ final class PanelState {
         selectionBeforeSearch = selectedID
         tasksVisible = false
         reportPage = nil
-        quickLinksVisible = false
+        toolPage = nil
         searchVisible = true
         selectedID = nil
     }
@@ -200,7 +226,7 @@ final class PanelState {
         closeSearch()
         tasksVisible = false
         reportPage = nil
-        quickLinksVisible = false
+        toolPage = nil
         needsAttentionOnly = show
         attentionFilter = nil
         selectFirst(store)
@@ -211,13 +237,15 @@ final class PanelState {
         closeSearch()
         needsAttentionOnly = false
         reportPage = nil
-        quickLinksVisible = false
+        toolPage = nil
         tasksVisible = show
         addingTask = false
         issueCapture = nil
         addingIssueTo = nil
         addingReviewTo = nil
         addingMemoTo = nil
+        taskForms.removeAll()
+        reviewToOpen = nil
     }
 
     /// The tasks page with the box for a new issue open, for a project when given. With
@@ -235,16 +263,16 @@ final class PanelState {
         closeSearch()
         needsAttentionOnly = false
         tasksVisible = false
-        quickLinksVisible = false
+        toolPage = nil
         reportPage = page
     }
 
-    func showQuickLinks(_ show: Bool, _ store: SessionStore) {
-        if show && !quickLinksVisible {
-            quickLinksProject = currentProject(store)
+    func showToolPage(_ page: ToolPage?, _ store: SessionStore) {
+        if page != nil && toolPage == nil {
+            toolProject = currentProject(store)
             showTasks(false)
         }
-        quickLinksVisible = show
+        toolPage = page
     }
 
     /// Opens one task, its title ready to edit when it was just made from a session.
@@ -271,7 +299,7 @@ final class PanelState {
     /// shows no one project, such as search, 待处理 or the tasks.
     func currentProject(_ store: SessionStore) -> String? {
         if let detail = detailSession(store) { return detail.project.root }
-        if quickLinksVisible { return quickLinksProject }
+        if toolPage != nil { return toolProject }
         guard canBrowse(store), !tasksVisible, reportPage == nil, !showsResults, !needsAttentionOnly else { return nil }
         if PanelStyle.current == .sidebar { return pickedEntry(store)?.id }
         return selectableSessions(store).first { $0.id == selectedID }?.project.root
@@ -350,7 +378,7 @@ final class PanelState {
 
     /// Rows in display order, which is also keyboard order.
     func selectableSessions(_ store: SessionStore) -> [Session] {
-        if quickLinksVisible || tasksVisible || reportPage != nil { return [] }
+        if toolPage != nil || tasksVisible || reportPage != nil { return [] }
         if showsResults {
             return PanelLayout.groups(store.liveSessions.filter { matches($0) }, pinned: store.pinnedProjects).flatMap(\.sessions)
                 + PanelLayout.listed(store.tracker.recent).filter { matches($0) }
@@ -376,12 +404,14 @@ final class PanelState {
         closeSearch()
         tasksVisible = false
         reportPage = nil
-        quickLinksVisible = false
+        toolPage = nil
         addingTask = false
         issueCapture = nil
         addingIssueTo = nil
         addingReviewTo = nil
         addingMemoTo = nil
+        taskForms.removeAll()
+        reviewToOpen = nil
         let target = focusOnShow.flatMap { id in
             store.tracker.live[id] ?? store.tracker.recent.first { $0.id == id }
         }
@@ -401,7 +431,7 @@ final class PanelState {
         needsAttentionOnly = false
         tasksVisible = false
         reportPage = nil
-        quickLinksVisible = false
+        toolPage = nil
         selectedID = session.id
         preserveSelection(afterSwitchTo: PanelStyle.current, store)
     }
@@ -414,7 +444,7 @@ final class PanelState {
         needsAttentionOnly = false
         tasksVisible = false
         reportPage = nil
-        quickLinksVisible = false
+        toolPage = nil
         pickedProject = project
         selectFirst(store)
     }
@@ -457,6 +487,25 @@ final class PanelState {
             try? await Task.sleep(for: .seconds(1.5))
             guard !Task.isCancelled else { return }
             feedback = nil
+        }
+    }
+}
+
+enum ToolPage: CaseIterable {
+    case links
+    case commands
+
+    var title: String {
+        switch self {
+        case .links: "快捷链接"
+        case .commands: "常用命令"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .links: "link"
+        case .commands: "terminal"
         }
     }
 }

@@ -3,6 +3,11 @@ import BellCore
 import SwiftUI
 import UniformTypeIdentifiers
 
+struct TaskReviewSelection: Equatable {
+    let taskID: UUID
+    let number: Int
+}
+
 /// 评审: the review reports hung on a task, a round each. A report opens in place to read
 /// it, hand it to a new session, fill in what was done, and copy that back to the reviewer.
 struct TaskReviewsView: View {
@@ -11,6 +16,7 @@ struct TaskReviewsView: View {
     let actions: TaskActions
     /// Holds whether the box for a report is open, so Esc closes the box, not the page.
     let state: PanelState
+    @Binding var draft: String
 
     private var adding: Bool { state.addingReviewTo == task.id }
     @ViewState private var expanded: Int?
@@ -28,7 +34,8 @@ struct TaskReviewsView: View {
                 ReviewComposer(onSave: { text in
                     tasks.addReview(TaskReview(report: text, createdAt: Date()), to: task.id)
                     state.addingReviewTo = nil
-                }, onCancel: { state.addingReviewTo = nil })
+                    draft = ""
+                }, onCancel: { _ = state.cancelTaskForm(in: task) }, text: $draft)
                 .padding(12)
             }
             // Newest round first: it is the one being worked on.
@@ -37,11 +44,16 @@ struct TaskReviewsView: View {
                 row(review)
             }
         }
+        .onChange(of: state.reviewToOpen, initial: true) { _, selection in
+            guard let selection, selection.taskID == task.id else { return }
+            expanded = selection.number
+            state.reviewToOpen = nil
+        }
     }
 
     private func addButton(_ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label("挂评审报告", systemImage: "text.badge.checkmark")
+            Label("添加评审报告", systemImage: "text.badge.checkmark")
                 .font(.rowDetail)
                 .padding(.horizontal, 6)
                 .frame(height: BellLayout.inlineControlSize)
@@ -53,7 +65,7 @@ struct TaskReviewsView: View {
     @ViewBuilder private var detail: some View {
         let open = task.reviews.count { !$0.isHandled }
         if task.reviews.isEmpty && !adding {
-            Text("挂上审查报告，或贴进别人发来的意见")
+            Text("添加报告或粘贴评审意见")
         } else if open > 0 {
             Text("\(open) 份待处理").monospacedDigit()
         }
@@ -94,7 +106,7 @@ struct TaskReviewsView: View {
         var parts = ["第 \(review.number) 轮", review.createdAt.formatted(.dateTime.month().day())]
         if let head = review.head { parts.append(String(head.prefix(8))) }
         if review.isHandled {
-            parts.append("已处置")
+            parts.append("已处理")
         } else if !review.sessionIDs.isEmpty {
             parts.append("已交给会话处理")
         }
@@ -188,7 +200,7 @@ private struct ReviewEditor: View {
 
     private var backfillButton: some View {
         HStack(spacing: 8) {
-            Button(review.isHandled ? "重新回填处置…" : "回填处置…", systemImage: "arrow.down.doc") {
+            Button(review.isHandled ? "重新填写处理结果…" : "填写处理结果…", systemImage: "arrow.down.doc") {
                 if let reply = tasks.lastReply(forReview: review.number, of: task.id) {
                     noReply = false
                     outcome = reply
@@ -217,7 +229,7 @@ private struct ReviewEditor: View {
             HStack {
                 Spacer(minLength: 0)
                 Button("取消") { outcome = nil }
-                Button("确认回填") {
+                Button("保存处理结果") {
                     tasks.dispose(review.number, of: task.id, with: current)
                     outcome = nil
                 }
@@ -260,13 +272,15 @@ private struct ReviewEditor: View {
 /// The box for a review report: paste it, or read it in from a file.
 struct ReviewComposer: View {
     var context: String?
-    var saveTitle = "挂上"
+    var saveTitle = "保存评审报告"
     /// Something else still missing, such as the folder to start a session in.
     var blocked = false
     let onSave: (String) -> Void
     let onCancel: () -> Void
 
-    @ViewState private var text = ""
+    @Binding var text: String
+    @Environment(\.presentTaskOpenPanel) private var presentOpenPanel
+    @State private var readError = false
     @FocusState private var focused: Bool
 
     private var canSave: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !blocked }
@@ -277,8 +291,13 @@ struct ReviewComposer: View {
                 Text(context).font(.rowDetail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             editor
+            if readError {
+                Text("无法读取文件，请选择 UTF-8 文本或 Markdown 文件。")
+                    .font(.rowMeta)
+                    .foregroundStyle(Color.bellRed)
+            }
             HStack(spacing: 8) {
-                Button("从文件读入…", systemImage: "doc") { readFile() }
+                Button("导入文件…", systemImage: "doc") { readFile() }
                     .help("读入一份 Markdown 或文本格式的报告")
                 Spacer(minLength: 0)
                 Button("取消", action: onCancel).help("Esc")
@@ -312,7 +331,7 @@ struct ReviewComposer: View {
         .frame(minHeight: 120, maxHeight: 240)
         .padding(6)
         .background(BellLayout.controlFill, in: shape)
-        .overlay { shape.strokeBorder(focused ? BellLayout.focusRing : .clear, lineWidth: 2) }
+        .overlay { shape.strokeBorder(focused ? BellLayout.focusRing : BellLayout.hairline).allowsHitTesting(false) }
     }
 
     private func readFile() {
@@ -320,8 +339,14 @@ struct ReviewComposer: View {
         panel.title = "选择评审报告"
         panel.allowedContentTypes = [.plainText, UTType(filenameExtension: "md") ?? .plainText]
         panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let url = panel.url,
-              let contents = try? String(contentsOf: url, encoding: .utf8) else { return }
-        text = contents
+        presentOpenPanel(panel) { urls in
+            guard let url = urls.first else { return }
+            guard let contents = try? String(contentsOf: url, encoding: .utf8) else {
+                readError = true
+                return
+            }
+            readError = false
+            text = contents
+        }
     }
 }

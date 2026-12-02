@@ -33,6 +33,9 @@ struct TasksPage: View {
     @FocusState private var addFocused: Bool
     @FocusState private var searchFocused: Bool
     @ViewState private var newTitle = ""
+    @State private var captureIssueDraft = IssueDraft()
+    @State private var captureReviewDraft = ""
+    @Environment(\.presentTaskOpenPanel) private var presentOpenPanel
     /// The folder a session from 新建会话 starts in, picked in the capture pane.
     @ViewState private var captureFolder: String?
     /// An open task an issue from 记问题 goes to; nil makes a task of its own.
@@ -281,6 +284,7 @@ struct TasksPage: View {
         .overlay {
             RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous)
                 .strokeBorder(searchFocused ? BellLayout.focusRing : .clear, lineWidth: 2)
+                .allowsHitTesting(false)
         }
     }
 
@@ -297,6 +301,8 @@ struct TasksPage: View {
                 .onSubmit {
                     guard let task = tasks.add(title: newTitle) else { return }
                     state.taskQuery = ""
+                    statusFilter = nil
+                    projectFilter = nil
                     state.addingTask = false
                     if !state.tasksNarrow { state.taskID = task.id }
                 }
@@ -307,6 +313,7 @@ struct TasksPage: View {
         .overlay {
             RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous)
                 .strokeBorder(addFocused ? BellLayout.focusRing : .clear, lineWidth: 2)
+                .allowsHitTesting(false)
         }
         .help("回车保存，Esc 取消")
     }
@@ -334,21 +341,23 @@ struct TasksPage: View {
                     }, onCancel: {
                         state.issueCapture = nil
                         captureFolder = nil
-                    })
+                    }, text: $captureReviewDraft)
                     .padding(12)
                     .modifier(SessionGroupSurface())
                 } else {
-                    IssueComposer(context: context, saveTitle: capture.startsSession ? "开始处理" : "记下",
+                    IssueComposer(context: context, saveTitle: capture.startsSession ? "开始处理" : "保存问题",
                                   blocked: capture.startsSession && folder == nil,
                                   onSave: { issue, attachments in
                         if let target {
                             tasks.addIssue(issue, attachments: attachments, to: target.id)
-                            state.openTask(target.id)
+                            revealCapturedTask(target.id)
+                            if let updated = tasks.task(target.id) { state.show(.issues, of: updated) }
                             captureTask = nil
                             return
                         }
                         let task = tasks.addTask(for: issue, attachments: attachments, project: folder)
-                        state.openTask(task.id)
+                        revealCapturedTask(task.id)
+                        state.show(.issues, of: task)
                         if capture.startsSession, let number = task.issues.first?.number {
                             actions.startIssues(task.id, [number])
                         }
@@ -357,7 +366,7 @@ struct TasksPage: View {
                         state.issueCapture = nil
                         captureFolder = nil
                         captureTask = nil
-                    })
+                    }, draft: $captureIssueDraft)
                     .padding(12)
                     .modifier(SessionGroupSurface())
                 }
@@ -371,7 +380,12 @@ struct TasksPage: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Esc leaves without the cancel button: the next issue starts on a new task again.
-        .onDisappear { captureTask = nil }
+        .onDisappear {
+            captureTask = nil
+            captureFolder = nil
+            captureIssueDraft = IssueDraft()
+            captureReviewDraft = ""
+        }
     }
 
     /// Where 记问题 puts the issue: a task of its own, or one still open.
@@ -411,9 +425,15 @@ struct TasksPage: View {
             id = task.id
             number = task.reviews.last?.number
         }
-        state.openTask(id)
+        revealCapturedTask(id)
         captureFolder = nil
         if let number { actions.startReview(id, number) }
+    }
+
+    private func revealCapturedTask(_ id: UUID) {
+        statusFilter = nil
+        projectFilter = nil
+        state.openTask(id)
     }
 
     /// Where the session starts: a known project, or any folder.
@@ -435,7 +455,7 @@ struct TasksPage: View {
                     panel.canChooseFiles = false
                     panel.canChooseDirectories = true
                     panel.allowsMultipleSelection = false
-                    if panel.runModal() == .OK, let url = panel.url { captureFolder = url.path }
+                    presentOpenPanel(panel) { urls in captureFolder = urls.first?.path }
                 }
             } label: {
                 Text(folder.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? "选择目录")
