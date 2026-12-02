@@ -15,6 +15,9 @@ enum ReleaseNotes {
     }
 
     static let items = [
+        Item(symbol: "checklist",
+             title: "任务页的细节",
+             detail: "筛选不再被截断，列表先露出时间节点，焦点卡不重复说状态，各页的按钮样式统一。"),
         Item(symbol: "terminal",
              title: "常用命令",
              detail: "存放带变量的终端命令和查询表达式，填好变量一键复制。可以是通用的，也可以只属于一个项目。"),
@@ -24,9 +27,6 @@ enum ReleaseNotes {
         Item(symbol: "square.and.pencil",
              title: "写一半不会丢",
              detail: "问题、评审报告和备忘写到一半切走再回来还在，Esc 取消。选文件时面板不再关掉。"),
-        Item(symbol: "text.bubble",
-             title: "用词更直白",
-             detail: "「备查」改叫「备忘」，按钮写明保存的是什么。"),
     ]
 }
 
