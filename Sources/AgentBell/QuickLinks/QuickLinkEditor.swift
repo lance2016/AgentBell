@@ -164,6 +164,7 @@ struct QuickLinkEditor: View {
 final class QuickLinksWindow {
     static let shared = QuickLinksWindow()
     let store = QuickLinkStore()
+    let catalog = QuickLinkCatalog.load()
     private var window: NSWindow?
 
     func show(project: String?) {
@@ -172,7 +173,19 @@ final class QuickLinksWindow {
             NSWorkspace.shared.open(url)
         }, edit: { [weak self] link in
             self?.edit(link, project: project, returnToList: true)
+        }, catalogTitle: catalog?.title, showCatalog: { [weak self] in
+            self?.showCatalog(project: project)
         }), size: NSSize(width: 360, height: 160), fitting: true)
+    }
+
+    private func showCatalog(project: String?) {
+        guard let catalog else { return }
+        present(QuickLinkCatalogView(catalog: catalog, open: { [weak self] url in
+            self?.close()
+            NSWorkspace.shared.open(url)
+        }, back: { [weak self] in
+            self?.show(project: project)
+        }), size: NSSize(width: 360, height: 450), fitting: true)
     }
 
     func edit(_ link: QuickLink?, project: String?, returnToList: Bool = false) {
@@ -189,7 +202,7 @@ final class QuickLinksWindow {
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         let host = NSHostingController(rootView: view)
         window.contentViewController = host
-        window.setContentSize(fitting ? host.sizeThatFits(in: NSSize(width: size.width, height: 420)) : size)
+        window.setContentSize(fitting ? host.sizeThatFits(in: NSSize(width: size.width, height: 480)) : size)
         if !wasVisible { window.center() }
         self.window = window
         NSApp.activate()

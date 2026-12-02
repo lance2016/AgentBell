@@ -5,6 +5,7 @@
 #   scripts/build-app.sh            build release into build/AgentBell.app and launch it
 #   scripts/build-app.sh --install     replace the installed copy and launch it
 #   scripts/build-app.sh --no-launch   build, package and sign without opening the app
+#   scripts/build-app.sh --local-links FILE   bundle a private link catalog in build/local
 #
 # Notifications only work from inside an app bundle, so run the .app rather than
 # `swift run` when testing anything beyond the panel.
@@ -13,16 +14,29 @@ set -euo pipefail
 
 INSTALL=0
 LAUNCH=1
-for arg in "$@"; do
-  case "$arg" in
+LOCAL_LINKS=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
     --install) INSTALL=1 ;;
     --no-launch) LAUNCH=0 ;;
-    *) echo "unknown option: $arg" >&2; exit 2 ;;
+    --local-links)
+      if [ "$#" -lt 2 ] || [ ! -f "$2" ]; then
+        echo "--local-links requires an existing catalog file" >&2
+        exit 2
+      fi
+      LOCAL_LINKS="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
+      shift
+      ;;
+    *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
+  shift
 done
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP="$ROOT/build/AgentBell.app"
+if [ -n "$LOCAL_LINKS" ]; then
+  APP="$ROOT/build/local/AgentBell.app"
+fi
 BUNDLE_ID="com.agentbell.AgentBell"
 VERSION="2.9.0"
 
@@ -43,6 +57,9 @@ cp "$BIN_DIR/agent-bell-hook" "$APP/Contents/MacOS/agent-bell-hook"
 cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 cp -R "$ROOT/Resources/DesktopMascot" "$APP/Contents/Resources/DesktopMascot"
 cp -R "$ROOT/Resources/Donate" "$APP/Contents/Resources/Donate"
+if [ -n "$LOCAL_LINKS" ]; then
+  cp "$LOCAL_LINKS" "$APP/Contents/Resources/QuickLinkCatalog.json"
+fi
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
