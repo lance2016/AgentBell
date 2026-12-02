@@ -65,6 +65,7 @@ final class TaskMergeRequests {
         // Not cancelled by closing: a push or an MR half sent is worse than one finished.
         jobs[id] = Task { [weak self] in
             do {
+                if draft.pushFirst && check.push != .pushed { try await Self.runProjectCheck(in: check.directory.path) }
                 let made = try await MergeRequestPublisher.publish(draft, check: check)
                 self?.tasks.update(id) { current in
                     var next = current
@@ -77,6 +78,16 @@ final class TaskMergeRequests {
             }
             self?.jobs[id] = nil
         }
+    }
+
+    /// The repository's 推送前检查, when it has one, before 先推送 sends the branch.
+    private static func runProjectCheck(in directory: String) async throws {
+        guard let status = await WorkspaceGit.status(cwd: directory),
+              let command = ProjectChecks.command(for: status.repositoryKey) else { return }
+        let result = try await WorkspaceGit.runCheck(command, status: status)
+        guard !result.passed else { return }
+        let tail = result.output.split(separator: "\n", omittingEmptySubsequences: false).suffix(30).joined(separator: "\n")
+        throw WorkspaceGit.Failure("推送前检查没通过，没有推送，也没有提交 MR。\n\n" + tail)
     }
 
     // MARK: - Reviewers

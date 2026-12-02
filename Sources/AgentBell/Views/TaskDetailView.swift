@@ -18,6 +18,8 @@ struct TaskDetailView: View {
 
     @ViewState private var confirmingDelete = false
     @ViewState private var removingWorkspace: TaskWorkspace?
+    /// The workspace whose 推送前检查 is being set.
+    @ViewState private var settingCheck: String?
 
     private var tasks: TaskStore { store.tasks }
 
@@ -42,6 +44,11 @@ struct TaskDetailView: View {
             Button("取消", role: .cancel) {}
         } message: { workspace in
             Text("\((workspace.cwd as NSString).abbreviatingWithTildeInPath) 和它的会话记录不再挂在这个任务下。目录和终端里的会话不受影响。")
+        }
+        .sheet(isPresented: Binding(get: { settingCheck != nil }, set: { if !$0 { settingCheck = nil } })) {
+            if let settingCheck {
+                ProjectCheckSheet(cwd: settingCheck) { self.settingCheck = nil }
+            }
         }
         .onChange(of: focusTitle, initial: true) { _, focus in
             guard focus else { return }
@@ -310,9 +317,20 @@ struct TaskDetailView: View {
 
     private func workspaceRow(_ workspace: TaskWorkspace) -> some View {
         let live = workspace.sessionID.flatMap { store.tracker.live[$0] }
-        // The path is what you look for here, so it is never cut: when it does not fit
-        // beside the status and button, those move under it.
-        return ViewThatFits(in: .horizontal) {
+        return VStack(alignment: .leading, spacing: 10) {
+            workspaceSummary(workspace, live: live)
+            WorkspaceGitBar(cwd: workspace.cwd, live: live, actions: actions)
+        }
+        .padding(12)
+        .contentShape(Rectangle())
+        .contextMenu { workspaceCommands(workspace, live: live) }
+        .accessibilityElement(children: .contain)
+    }
+
+    /// The path is what you look for here, so it is never cut: when it does not fit
+    /// beside the status and button, those move under it.
+    private func workspaceSummary(_ workspace: TaskWorkspace, live: Session?) -> some View {
+        ViewThatFits(in: .horizontal) {
             HStack(spacing: 16) {
                 workspaceFacts(workspace, live: live, fullPath: true)
                 Spacer(minLength: 8)
@@ -333,10 +351,6 @@ struct TaskDetailView: View {
                 }
             }
         }
-        .padding(12)
-        .contentShape(Rectangle())
-        .contextMenu { workspaceCommands(workspace, live: live) }
-        .accessibilityElement(children: .contain)
     }
 
     /// Everything else a workspace offers, the same in its ··· menu and its context menu.
@@ -355,6 +369,7 @@ struct TaskDetailView: View {
         Button("在访达中显示", systemImage: "folder") { actions.reveal(workspace.cwd) }
         let earlier = task.earlierSessions(in: workspace.cwd)
         if !earlier.isEmpty {
+        Button("推送前检查…", systemImage: "checklist") { settingCheck = workspace.cwd }
             Menu("较早的会话") {
                 ForEach(earlier, id: \.sessionID) { session in
                     Button(earlierSessionTitle(session)) { actions.resume(session) }

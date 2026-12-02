@@ -1,0 +1,196 @@
+import Foundation
+import Testing
+@testable import BellCore
+
+struct WorkspaceGitTests {
+    @Test func protectsTheDefaultAndLongLivedBranches() {
+        #expect(WorkspaceGit.isProtected("main", defaultBranch: "develop"))
+        #expect(WorkspaceGit.isProtected("trunk-x", defaultBranch: "trunk-x"))
+        #expect(WorkspaceGit.isProtected("release/2.8", defaultBranch: "main"))
+        #expect(WorkspaceGit.isProtected(nil, defaultBranch: "main"))
+        #expect(!WorkspaceGit.isProtected("fix/builtin-skill-seed-once", defaultBranch: "main"))
+    }
+
+    @Test func readsThePathBetweenTheMarkers() {
+        let printed = "welcome!\n__AGENTBELL_PATH__/opt/homebrew/bin:/usr/bin__AGENTBELL_PATH__"
+        #expect(LoginShell.path(in: printed) == "/opt/homebrew/bin:/usr/bin")
+        #expect(LoginShell.path(in: "no markers") == nil)
+    }
+
+    @Test func suggestsTheRepositorysOwnCheck() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("bell-check-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        #expect(WorkspaceGit.suggestedCheck(root: root.path) == nil)
+        try Data(#"{"scripts":{"lint":"eslint ."}}"#.utf8).write(to: root.appendingPathComponent("package.json"))
+        #expect(WorkspaceGit.suggestedCheck(root: root.path) == "npm run lint")
+        try Data("repos: []\n".utf8).write(to: root.appendingPathComponent(".pre-commit-config.yaml"))
+        #expect(WorkspaceGit.suggestedCheck(root: root.path)?.hasPrefix("pre-commit run --from-ref \"$BASE_SHA\"") == true)
+    }
+
+    @Test func pushesANewBranchToItsOwnNameNotItsUpstream() async throws {
+        let repo = try await Repository()
+        defer { repo.remove() }
+        // Branched from origin/main, so its upstream is main: a plain `git push` could go there.
+        try await repo.git(["switch", "-q", "-c", "feat/x", "--track", "origin/main"])
+        try repo.write("feature\n", to: "app.txt")
+        try await repo.git(["commit", "-qam", "feature"])
+
+        let status = try #require(await WorkspaceGit.status(cwd: repo.clone.path))
+        #expect(status.sync == .notOnRemote)
+        #expect(status.defaultBranch == "main")
+        let plan = try await WorkspaceGit.preparePush(cwd: repo.clone.path)
+        #expect(!plan.force)
+        #expect(plan.refusal == nil)
+        #expect(plan.outgoing.map(\.subject) == ["feature"])
+        #expect(plan.commandLine == "git push -u origin refs/heads/feat/x:refs/heads/feat/x")
+
+        let mainBefore = try await repo.git(["rev-parse", "main"], in: repo.remote)
+        try await WorkspaceGit.push(plan)
+        #expect(try await repo.git(["rev-parse", "main"], in: repo.remote) == mainBefore)
+        #expect(try await repo.git(["rev-parse", "feat/x"], in: repo.remote) == repo.git(["rev-parse", "HEAD"]))
+        #expect(await WorkspaceGit.status(cwd: repo.clone.path)?.sync == .synced)
+    }
+
+    @Test func forcePushesAnAmendedCommitWithALease() async throws {
+        let repo = try await Repository()
+        defer { repo.remove() }
+        try await repo.git(["switch", "-q", "-c", "fix/y"])
+        try repo.write("long line\n", to: "app.txt")
+        try await repo.git(["commit", "-qam", "fix"])
+        try await repo.git(["push", "-q", "-u", "origin", "fix/y"])
+        try repo.write("short\n", to: "app.txt")
+        try await WorkspaceGit.commit(cwd: repo.clone.path, message: "fix", amend: true)
+
+        let status = try #require(await WorkspaceGit.status(cwd: repo.clone.path))
+        #expect(status.sync == .diverged(ahead: 1, behind: 1))
+        #expect(status.changes == 0)
+        let plan = try await WorkspaceGit.preparePush(cwd: repo.clone.path)
+        #expect(plan.force)
+        #expect(plan.refusal == nil)
+        #expect(plan.overwritten.count == 1)
+        #expect(plan.commandLine.contains("--force-with-lease=refs/heads/fix/y:\(plan.remoteHead ?? "?")"))
+
+        try await WorkspaceGit.push(plan)
+        #expect(await WorkspaceGit.status(cwd: repo.clone.path)?.sync == .synced)
+    }
+
+    @Test func doesNotOverwriteWhatOriginGotAfterThePlan() async throws {
+        let repo = try await Repository()
+        defer { repo.remove() }
+        try await repo.git(["switch", "-q", "-c", "fix/z"])
+        try repo.write("one\n", to: "app.txt")
+        try await repo.git(["commit", "-qam", "one"])
+        try await repo.git(["push", "-q", "-u", "origin", "fix/z"])
+        try await repo.git(["commit", "-q", "--amend", "-m", "one again"])
+        let plan = try await WorkspaceGit.preparePush(cwd: repo.clone.path)
+        #expect(plan.force && plan.refusal == nil)
+
+        // Pushed by the same person from elsewhere after the plan was read.
+        let other = try await repo.secondClone(email: "mr@example.test")
+        try await repo.git(["switch", "-q", "fix/z"], in: other)
+        try Data("two\n".utf8).write(to: other.appendingPathComponent("app.txt"))
+        try await repo.git(["commit", "-qam", "two"], in: other)
+        try await repo.git(["push", "-q", "origin", "fix/z"], in: other)
+        let originAfter = try await repo.git(["rev-parse", "fix/z"], in: repo.remote)
+
+        await #expect(throws: WorkspaceGit.Failure.self) { try await WorkspaceGit.push(plan) }
+        #expect(try await repo.git(["rev-parse", "fix/z"], in: repo.remote) == originAfter)
+    }
+
+    @Test func refusesToDropSomeoneElsesCommits() async throws {
+        let repo = try await Repository()
+        defer { repo.remove() }
+        try await repo.git(["switch", "-q", "-c", "shared"])
+        try await repo.git(["push", "-q", "-u", "origin", "shared"])
+        let other = try await repo.secondClone(email: "colleague@example.test")
+        try await repo.git(["switch", "-q", "shared"], in: other)
+        try Data("theirs\n".utf8).write(to: other.appendingPathComponent("app.txt"))
+        try await repo.git(["commit", "-qam", "theirs"], in: other)
+        try await repo.git(["push", "-q", "origin", "shared"], in: other)
+        try repo.write("mine\n", to: "app.txt")
+        try await repo.git(["commit", "-qam", "mine"])
+
+        let plan = try await WorkspaceGit.preparePush(cwd: repo.clone.path)
+        #expect(plan.force)
+        #expect(plan.refusal?.contains("别人的提交") == true)
+        await #expect(throws: WorkspaceGit.Failure.self) { try await WorkspaceGit.push(plan) }
+    }
+
+    @Test func neverForcePushesMain() async throws {
+        let repo = try await Repository()
+        defer { repo.remove() }
+        try await repo.git(["commit", "-q", "--amend", "-m", "base rewritten"])
+        let plan = try await WorkspaceGit.preparePush(cwd: repo.clone.path)
+        #expect(plan.force && plan.isProtected)
+        #expect(plan.refusal?.contains("不会强制推送") == true)
+
+        // Even a plan that says nothing against it is checked again when pushing.
+        let forced = WorkspaceGit.PushPlan(
+            directory: plan.directory, branch: "main", head: plan.head, remoteHead: plan.remoteHead, force: true,
+            isProtected: false, outgoing: [], overwritten: [], fetchWarning: nil, refusal: nil
+        )
+        let before = try await repo.git(["rev-parse", "main"], in: repo.remote)
+        await #expect(throws: WorkspaceGit.Failure.self) { try await WorkspaceGit.push(forced) }
+        #expect(try await repo.git(["rev-parse", "main"], in: repo.remote) == before)
+    }
+
+    @Test func seesAMissingPreCommitHook() async throws {
+        let repo = try await Repository()
+        defer { repo.remove() }
+        #expect(await WorkspaceGit.status(cwd: repo.clone.path)?.preCommitHookMissing == false)
+        try repo.write("repos: []\n", to: ".pre-commit-config.yaml")
+        #expect(await WorkspaceGit.status(cwd: repo.clone.path)?.preCommitHookMissing == true)
+        let hook = repo.clone.appendingPathComponent(".git/hooks/pre-commit")
+        try Data("#!/bin/sh\n".utf8).write(to: hook)
+        #expect(await WorkspaceGit.status(cwd: repo.clone.path)?.preCommitHookMissing == false)
+    }
+
+    private struct Repository {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("bell-push-\(UUID().uuidString)")
+        var clone: URL { root.appendingPathComponent("clone") }
+        var remote: URL { root.appendingPathComponent("remote.git") }
+        let gitURL: URL
+
+        init() async throws {
+            let path = try #require(GitSnapshot.gitCandidates.first(where: FileManager.default.isExecutableFile(atPath:)))
+            gitURL = URL(fileURLWithPath: path)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            try await git(["init", "-q", "--bare", "-b", "main", remote.path], in: root)
+            try await git(["init", "-q", "-b", "main", clone.path], in: root)
+            try await configure(clone, email: "mr@example.test")
+            try await git(["remote", "add", "origin", remote.path])
+            try write("initial\n", to: "app.txt")
+            try await git(["add", "app.txt"])
+            try await git(["commit", "-qm", "base"])
+            try await git(["push", "-q", "-u", "origin", "main"])
+            try await git(["remote", "set-head", "origin", "main"])
+        }
+
+        func secondClone(email: String) async throws -> URL {
+            let other = root.appendingPathComponent("other")
+            try await git(["clone", "-q", remote.path, other.path], in: root)
+            try await configure(other, email: email)
+            return other
+        }
+
+        private func configure(_ folder: URL, email: String) async throws {
+            for setting in [["user.email", email], ["user.name", email], ["commit.gpgsign", "false"]] {
+                try await git(["config"] + setting, in: folder)
+            }
+        }
+
+        @discardableResult
+        func git(_ arguments: [String], in folder: URL? = nil) async throws -> String {
+            let output = try await ProcessRunner.run(gitURL, arguments: arguments, currentDirectory: folder ?? clone)
+            try #require(output.exitCode == 0, "git \(arguments): \(output.standardError)")
+            return String(decoding: output.standardOutput, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        func write(_ text: String, to name: String) throws {
+            try Data(text.utf8).write(to: clone.appendingPathComponent(name))
+        }
+
+        func remove() { try? FileManager.default.removeItem(at: root) }
+    }
+}

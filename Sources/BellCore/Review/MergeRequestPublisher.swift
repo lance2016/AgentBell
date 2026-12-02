@@ -152,7 +152,7 @@ public enum MergeRequestPublisher {
               let count = Int(ReviewRunner.string(try await ReviewRunner.runGit(
                   git, directory, ["rev-list", "--count", "\(remote)..\(head)"], failure: "无法比较本地和 origin 的提交。"
               ))) else {
-            throw ReviewFailure("origin 上的 \(branch) 有本地没有的提交，请先拉取合并，再提交 MR。")
+            throw ReviewFailure("origin 上的 \(branch) 有本地没有的提交：可能是你修改过已经推送的提交，也可能是别人推的。请先在任务的工作区里点推送按钮查看（会先拉取 origin 的最新状态），自己的旧版本可以覆盖，别人的提交要先在终端合并，再提交 MR。")
         }
         return .ahead(count)
     }

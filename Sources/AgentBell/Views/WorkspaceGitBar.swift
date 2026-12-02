@@ -1,0 +1,161 @@
+import BellCore
+import SwiftUI
+
+/// Under a workspace in a task: where its branch stands against origin, with 提交… and
+/// 推送… (强制推送… once the branches have split), and a hint when the repository has a
+/// pre-commit config but no hook installed. Read from git every few seconds, so what is
+/// done in a terminal shows here too.
+struct WorkspaceGitBar: View {
+    let cwd: String
+    let live: Session?
+    let actions: TaskActions
+
+    private enum GitSheet: String, Identifiable {
+        case commit, push
+        var id: String { rawValue }
+    }
+
+    @ViewState private var status: WorkspaceGit.Status?
+    @ViewState private var sheet: GitSheet?
+    @ViewState private var installing = false
+    @ViewState private var installError: String?
+
+    var body: some View {
+        Group {
+            if let status, status.branch != nil {
+                VStack(alignment: .leading, spacing: 8) {
+                    syncLine(status)
+                    if status.preCommitHookMissing { hookHint(status) }
+                }
+            }
+        }
+        .task(id: cwd) {
+            while !Task.isCancelled {
+                await refresh()
+                try? await Task.sleep(for: .seconds(10))
+            }
+        }
+        .sheet(item: $sheet, onDismiss: { Task { await refresh() } }) { sheet in
+            if let status {
+                switch sheet {
+                case .commit:
+                    CommitSheet(status: status, live: live, actions: actions) { self.sheet = nil }
+                case .push:
+                    PushSheet(cwd: cwd, live: live, actions: actions) { self.sheet = nil }
+                }
+            }
+        }
+    }
+
+    private func refresh() async {
+        status = await WorkspaceGit.status(cwd: cwd)
+    }
+
+    // MARK: - Sync
+
+    private func syncLine(_ status: WorkspaceGit.Status) -> some View {
+        let (text, symbol, color) = describe(status)
+        return HStack(alignment: .center, spacing: 8) {
+            Label(text, systemImage: symbol)
+                .labelStyle(TightLabelStyle())
+                .font(.rowDetail)
+                .foregroundStyle(color)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            if status.changes > 0 {
+                button("提交…", symbol: "checkmark.circle") { sheet = .commit }
+                    .help("把 \(status.changes) 个改动提交到本地的 \(status.branch ?? "")")
+            }
+            switch status.sync {
+            case .notOnRemote, .ahead:
+                button("推送…", symbol: "arrow.up") { sheet = .push }
+                    .help("推送到 origin/\(status.branch ?? "")，推送前会先确认")
+            case .diverged where !status.isProtected:
+                button("强制推送…", symbol: "exclamationmark.triangle") { sheet = .push }
+                    .foregroundStyle(Color.bellRed)
+                    .help("用本地的提交覆盖 origin/\(status.branch ?? "")，推送前会列出被覆盖的提交")
+            default:
+                EmptyView()
+            }
+        }
+    }
+
+    private func describe(_ status: WorkspaceGit.Status) -> (String, String, Color) {
+        let branch = status.branch ?? ""
+        let changes = status.changes > 0 ? " · \(status.changes) 个文件未提交" : ""
+        switch status.sync {
+        case .detached:
+            return ("不在任何分支上" + changes, "questionmark.circle", .secondary)
+        case .noOrigin:
+            return ("仓库没有 origin" + changes, "icloud.slash", .secondary)
+        case .notOnRemote:
+            return ("还没推送到 origin" + changes, "arrow.up.circle", .amberText)
+        case .synced:
+            return ("和 origin/\(branch) 一致" + changes, "checkmark.circle", .secondary)
+        case .ahead(let count):
+            return ("有 \(count) 个提交没推送" + changes, "arrow.up.circle", .amberText)
+        case .behind(let count):
+            return ("origin/\(branch) 比本地多 \(count) 个提交" + changes, "arrow.down.circle", .secondary)
+        case .diverged(let ahead, let behind):
+            let tail = status.isProtected ? "，长期分支请在终端处理" : ""
+            return ("和 origin 已分叉：本地多 \(ahead) 个，origin 多 \(behind) 个\(tail)" + changes,
+                    "arrow.triangle.branch", .amberText)
+        }
+    }
+
+    // MARK: - pre-commit
+
+    private func hookHint(_ status: WorkspaceGit.Status) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .center, spacing: 8) {
+                Label("仓库配了 pre-commit，本机没装提交钩子，提交时不会检查格式", systemImage: "exclamationmark.circle")
+                    .labelStyle(TightLabelStyle())
+                    .font(.rowDetail)
+                    .foregroundStyle(Color.amberText)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                if installing {
+                    ProgressView().controlSize(.small)
+                } else {
+                    button("安装钩子", symbol: "arrow.down.circle") { install(status.root) }
+                        .help("在仓库里运行 pre-commit install，之后每次提交都会先跑检查")
+                }
+            }
+            if let installError {
+                Text(installError)
+                    .font(.rowMeta)
+                    .foregroundStyle(Color.bellRed)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+        }
+    }
+
+    private func install(_ root: String) {
+        installing = true
+        installError = nil
+        Task {
+            do {
+                try await WorkspaceGit.installPreCommitHook(root: root)
+            } catch let failure as WorkspaceGit.Failure {
+                installError = ([failure.message, failure.output].filter { !$0.isEmpty }).joined(separator: "\n")
+            } catch {
+                installError = error.localizedDescription
+            }
+            installing = false
+            await refresh()
+        }
+    }
+
+    private func button(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .font(.rowDetail)
+                .padding(.horizontal, 8)
+                .frame(height: BellLayout.inlineControlSize)
+        }
+        .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
+        .fixedSize()
+    }
+}
