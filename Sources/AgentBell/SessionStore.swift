@@ -175,6 +175,10 @@ final class SessionStore {
         if event.event == "StopFailure" {
             log.warning("session \(AppLog.short(event.session)) failed: \(event.error ?? "unknown")")
         }
+        // Which work keeps a finished turn showing 后台在跑, to tell real work from watches.
+        if let tasks = event.backgroundTasks {
+            log.info("session \(AppLog.short(event.session)) ended its turn with background tasks: \(tasks.joined(separator: " | "))")
+        }
         hooks.noteEvent()
         let before = tracker
         tracker.applyHook(event)

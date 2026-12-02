@@ -19,6 +19,9 @@ public struct HookEvent: Codable, Sendable, Equatable {
     public var reply: String?
     /// The turn ended with work still running in the background (Stop).
     public var background: Bool?
+    /// What that work is, for the log (`backgroundShape`): field names and kind values,
+    /// never a description, command or output.
+    public var backgroundTasks: [String]?
     public var error: String?
     public var notification: String?
     /// Sent by a subagent of the session.
@@ -27,7 +30,8 @@ public struct HookEvent: Codable, Sendable, Equatable {
     public init(
         event: String, session: String, at: Double, tool: String? = nil, detail: String? = nil,
         prompt: String? = nil, woke: Bool? = nil, reply: String? = nil, background: Bool? = nil,
-        error: String? = nil, notification: String? = nil, subagent: Bool? = nil
+        error: String? = nil, notification: String? = nil, subagent: Bool? = nil,
+        backgroundTasks: [String]? = nil
     ) {
         self.event = event
         self.session = session
@@ -38,6 +42,7 @@ public struct HookEvent: Codable, Sendable, Equatable {
         self.woke = woke
         self.reply = reply
         self.background = background
+        self.backgroundTasks = backgroundTasks
         self.error = error
         self.notification = notification
         self.subagent = subagent
@@ -76,7 +81,10 @@ public struct HookEvent: Codable, Sendable, Equatable {
         if name == "Stop" {
             event.reply = (input["last_assistant_message"] as? String)
                 .flatMap(Transcript.replyLine)
-            event.background = ((input["background_tasks"] as? [Any])?.isEmpty == false) ? true : nil
+            if let tasks = input["background_tasks"] as? [Any], !tasks.isEmpty {
+                event.background = true
+                event.backgroundTasks = tasks.prefix(maxBackgroundTasks).map(backgroundShape)
+            }
         }
         if let error = input["error"] as? String {
             event.error = cut(error, maxNameChars)
@@ -104,6 +112,23 @@ public struct HookEvent: Codable, Sendable, Equatable {
               event.at > 0
         else { return nil }
         return event
+    }
+
+    static let maxBackgroundTasks = 5
+    /// The fields that say what kind of work a background task is.
+    static let backgroundKindKeys = ["type", "kind", "task_type", "status", "source"]
+
+    /// A background task as the log keeps it: the kind fields whose values look like
+    /// identifiers (anything else shows as …), then all its field names.
+    static func backgroundShape(_ task: Any) -> String {
+        guard let fields = task as? [String: Any] else { return "(not an object)" }
+        let kinds = backgroundKindKeys.compactMap { key -> String? in
+            guard let value = fields[key] as? String else { return nil }
+            let plain = !value.isEmpty && value.count <= 40
+                && value.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) && $0.isASCII || "_-.:".unicodeScalars.contains($0) }
+            return "\(key)=\(plain ? value : "…")"
+        }
+        return cut((kinds + ["keys: " + fields.keys.sorted().joined(separator: ",")]).joined(separator: " "), 200)
     }
 
     /// The file name a tool works on, or its step in Claude's words. Never the command.

@@ -222,6 +222,23 @@ struct HookEventTests {
         #expect(parse(#"{"hook_event_name":"StopFailure","session_id":"abc-1","error":{"type":"server_error"}}"#)?.error == "server_error")
     }
 
+    @Test func backgroundTasksKeepOnlyTheirShape() {
+        let stop = parse(#"{"hook_event_name":"Stop","session_id":"abc-1","background_tasks":[{"id":"t1","type":"local_bash","status":"running","command":"rm -rf build","description":"清理构建目录"},{"type":"Artifact watch","id":2},"loose"]}"#)
+        #expect(stop?.background == true)
+        #expect(stop?.backgroundTasks == [
+            "type=local_bash status=running keys: command,description,id,status,type",
+            "type=… keys: id,type",
+            "(not an object)",
+        ])
+        let line = String(decoding: stop?.line() ?? Data(), as: UTF8.self)
+        #expect(!line.contains("rm -rf"))
+        #expect(!line.contains("清理"))
+        let many = (1...8).map { #"{"id":\#($0)}"# }.joined(separator: ",")
+        let crowded = parse(#"{"hook_event_name":"Stop","session_id":"abc-1","background_tasks":["# + many + "]}")
+        #expect(crowded?.backgroundTasks?.count == HookEvent.maxBackgroundTasks)
+        #expect(parse(#"{"hook_event_name":"Stop","session_id":"abc-1","background_tasks":[]}"#)?.backgroundTasks == nil)
+    }
+
     @Test func wakeUpAndSubagent() {
         let woke = parse(#"{"hook_event_name":"UserPromptSubmit","session_id":"abc-1","prompt":"<task-notification>done</task-notification>"}"#)
         #expect(woke?.woke == true)
