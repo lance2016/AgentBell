@@ -62,22 +62,32 @@ final class PanelState {
     private(set) var reportPage: ReportPage?
     private(set) var quickLinksVisible = false
     private(set) var quickLinksProject: String?
-    /// The parts of a task's detail opened or closed by hand, with the stage the task was
-    /// in then: once it moves on, its parts open as the new stage sets them.
-    private var recordFolds: [UUID: (stage: TaskStage, open: Set<TaskRecordKind>)] = [:]
+    /// The tab of a task's detail picked by hand, with the stage the task was in then:
+    /// once it moves on, the detail opens on the new stage's tab.
+    private var detailTabs: [UUID: (stage: TaskStage, tab: TaskDetailTab)] = [:]
+    /// The summary folded or unfolded by hand, kept the same way.
+    private var summaryFolds: [UUID: (stage: TaskStage, open: Bool)] = [:]
 
     var isFiltering: Bool { !searchTerm.isEmpty }
 
-    func openRecords(of task: DevTask) -> Set<TaskRecordKind> {
+    func detailTab(of task: DevTask) -> TaskDetailTab {
         let stage = task.stage
-        if let fold = recordFolds[task.id], fold.stage == stage { return fold.open }
-        return stage.openRecords
+        if let picked = detailTabs[task.id], picked.stage == stage { return picked.tab }
+        return stage.detailTab
     }
 
-    func setRecord(_ kind: TaskRecordKind, of task: DevTask, open: Bool) {
-        var records = openRecords(of: task)
-        if open { records.insert(kind) } else { records.remove(kind) }
-        recordFolds[task.id] = (task.stage, records)
+    func show(_ tab: TaskDetailTab, of task: DevTask) {
+        detailTabs[task.id] = (task.stage, tab)
+    }
+
+    func summaryOpen(of task: DevTask) -> Bool {
+        let stage = task.stage
+        if let fold = summaryFolds[task.id], fold.stage == stage { return fold.open }
+        return stage.opensSummary
+    }
+
+    func setSummaryOpen(_ open: Bool, of task: DevTask) {
+        summaryFolds[task.id] = (task.stage, open)
     }
 
     /// Results take the page's place while a search shows. Beside the sidebar only once

@@ -11,13 +11,12 @@ struct TaskReviewsView: View {
     let actions: TaskActions
     /// Holds whether the box for a report is open, so Esc closes the box, not the page.
     let state: PanelState
-    let fold: RecordFold
 
     private var adding: Bool { state.addingReviewTo == task.id }
     @ViewState private var expanded: Int?
 
     var body: some View {
-        TaskRecordRow(title: "评审", fold: fold) {
+        TaskRecordRow(title: "评审") {
             detail
         } actions: {
             if !adding {

@@ -10,7 +10,8 @@ struct TaskSummaryView: View {
     let task: DevTask
     let store: SessionStore
     let actions: TaskActions
-    let fold: RecordFold
+    /// Nil while there is nothing to fold: no summary, none being written.
+    let fold: RecordFold?
 
     @FocusState private var focused: Bool
     /// The Markdown source is in a field; ends with 完成, Esc or a click elsewhere.
@@ -114,7 +115,7 @@ struct TaskSummaryView: View {
     private var moreMenu: some View {
         Menu {
             Button("在这里编辑", systemImage: "pencil") {
-                fold.set(true)
+                fold?.set(true)
                 editing = true
             }
             Button("复制为 MR 描述", systemImage: "doc.on.doc") { copy(task.summary) }

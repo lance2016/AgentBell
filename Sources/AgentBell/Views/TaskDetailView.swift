@@ -3,9 +3,9 @@ import BellCore
 import SwiftUI
 
 /// One task, to pick it back up: its projects, the title, when it last changed and the
-/// note, then the focus for the stage it is in (`TaskFocusCard`), then its parts in a
-/// fixed order: sessions, summary, issues, reviews, and the memos and milestones. The
-/// stage decides which parts start open; the others are a line each. The title, next
+/// note, then the focus for the stage it is in (`TaskFocusCard`), then its parts in tabs:
+/// 概览 (sessions, and a line for each other tab), 问题, 交付 (summary and reviews) and
+/// 备查 (memos and milestones). The stage picks the tab it opens on. The title, next
 /// step and note are saved only when confirmed (`ConfirmableField`).
 struct TaskDetailView: View {
     let task: DevTask
@@ -25,7 +25,9 @@ struct TaskDetailView: View {
         VStack(alignment: .leading, spacing: 12) {
             heading
             TaskFocusCard(task: task, store: store, state: state, actions: actions)
-            records
+            tabPicker
+                .padding(.top, 8)
+            tabContent
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .confirmationDialog("删除「\(task.title.isEmpty ? "未命名任务" : task.title)」？", isPresented: $confirmingDelete) {
@@ -41,10 +43,16 @@ struct TaskDetailView: View {
         }
         // Only once an MR is submitted, and not again within a minute (`refreshIfDue`).
         .task(id: task.id) { store.mergeRequests.refreshIfDue(task) }
-        // What is being added shows, and stays open once added.
-        .onChange(of: state.addingIssueTo) { _, id in if id == task.id { state.setRecord(.issues, of: task, open: true) } }
-        .onChange(of: state.addingReviewTo) { _, id in if id == task.id { state.setRecord(.reviews, of: task, open: true) } }
-        .onChange(of: state.addingMemoTo) { _, id in if id == task.id { state.setRecord(.reference, of: task, open: true) } }
+        // What is being added shows in its tab, which stays picked once added.
+        .onChange(of: state.addingIssueTo) { _, id in if id == task.id { state.show(.issues, of: task) } }
+        .onChange(of: state.addingReviewTo) { _, id in if id == task.id { state.show(.delivery, of: task) } }
+        .onChange(of: state.addingMemoTo) { _, id in if id == task.id { state.show(.reference, of: task) } }
+        // A summary started from the focus is followed into 交付, where its progress shows.
+        .onChange(of: store.summaries.stages[task.id]?.running == true) { _, running in
+            guard running else { return }
+            state.show(.delivery, of: task)
+            state.setSummaryOpen(true, of: task)
+        }
     }
 
     private func draftKey(_ field: TaskDraftKey.Field) -> TaskDraftKey {
@@ -189,105 +197,151 @@ struct TaskDetailView: View {
         .accessibilityLabel("更多操作")
     }
 
-    // MARK: - Records
+    // MARK: - Tabs
 
-    /// Each part a card of its own, shown once it holds something; the empty ones are
-    /// offered in one line at the end.
-    private var records: some View {
-        let open = state.openRecords(of: task)
-        return VStack(alignment: .leading, spacing: 8) {
-            if !task.workspaces.isEmpty {
-                TaskSessionsView(task: task, store: store, state: state, actions: actions,
-                                 fold: fold(.sessions, open))
-                    .modifier(SessionGroupSurface())
+    /// Segmented, as the tabs of a session's detail are; 问题 counts what is still open.
+    private var tabPicker: some View {
+        Picker("查看", selection: Binding(get: { state.detailTab(of: task) }, set: { state.show($0, of: task) })) {
+            ForEach(TaskDetailTab.allCases, id: \.self) { tab in
+                Text(tab == .issues && !task.openIssues.isEmpty
+                     ? "\(Self.name(of: tab)) \(task.openIssues.count)" : Self.name(of: tab))
+                    .tag(tab)
             }
-            if showsSummary {
-                TaskSummaryView(task: task, store: store, actions: actions, fold: fold(.summary, open))
-                    .modifier(SessionGroupSurface())
-            }
-            if !task.issues.isEmpty || state.addingIssueTo == task.id {
-                TaskIssuesView(task: task, store: store, state: state, actions: actions,
-                               fold: fold(.issues, open, adding: state.addingIssueTo == task.id))
-                    .modifier(SessionGroupSurface())
-            }
-            if !task.reviews.isEmpty || state.addingReviewTo == task.id {
-                TaskReviewsView(task: task, tasks: tasks, actions: actions, state: state,
-                                fold: fold(.reviews, open, adding: state.addingReviewTo == task.id))
-                    .modifier(SessionGroupSurface())
-            }
-            if showsReference {
-                TaskReferenceView(task: task, tasks: tasks, state: state,
-                                  fold: fold(.reference, open, adding: state.addingMemoTo == task.id))
-                    .modifier(SessionGroupSurface())
-            }
-            if task.status != .done { additions }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .controlSize(.large)
+        .fixedSize()
+    }
+
+    private static func name(of tab: TaskDetailTab) -> String {
+        switch tab {
+        case .overview: "概览"
+        case .issues: "问题"
+        case .delivery: "交付"
+        case .reference: "备查"
         }
     }
 
-    private func fold(_ kind: TaskRecordKind, _ open: Set<TaskRecordKind>, adding: Bool = false) -> RecordFold {
-        RecordFold(isOpen: adding || open.contains(kind)) { state.setRecord(kind, of: task, open: $0) }
+    @ViewBuilder private var tabContent: some View {
+        switch state.detailTab(of: task) {
+        case .overview:
+            overview
+        case .issues:
+            TaskIssuesView(task: task, store: store, state: state, actions: actions)
+                .modifier(SessionGroupSurface())
+        case .delivery:
+            delivery
+        case .reference:
+            TaskReferenceView(task: task, tasks: tasks, state: state)
+                .modifier(SessionGroupSurface())
+        }
     }
 
+    // MARK: - Overview
+
+    /// The sessions, then a line for each other tab saying what is in it.
+    private var overview: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if task.workspaces.isEmpty {
+                Text("还没有关联会话。在会话详情里点「加入任务」，会话就挂到这里。")
+                    .font(.rowDetail)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+            } else {
+                TaskSessionsView(task: task, store: store, state: state, actions: actions)
+                    .modifier(SessionGroupSurface())
+            }
+            VStack(spacing: 0) {
+                jumpRow(.issues, detail: issuesLine)
+                CardDivider(leading: 12)
+                jumpRow(.delivery, detail: deliveryLine)
+                CardDivider(leading: 12)
+                jumpRow(.reference, detail: Text(task.referenceLine(now: Date()) ?? TaskReferenceView.hint))
+            }
+            .modifier(SessionGroupSurface())
+        }
+    }
+
+    private func jumpRow(_ tab: TaskDetailTab, detail: Text) -> some View {
+        Button { state.show(tab, of: task) } label: {
+            HStack(spacing: 8) {
+                Text(Self.name(of: tab))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .frame(width: 30, alignment: .leading)
+                detail
+                    .font(.rowDetail)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 40)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(BellButtonStyle(radius: BellLayout.groupRadius))
+        .help("切到「\(Self.name(of: tab))」")
+    }
+
+    private var issuesLine: Text {
+        let open = task.openIssues.count
+        if task.issues.isEmpty { return Text("还没有记问题") }
+        if open > 0 { return Text("\(open) 条待处理").foregroundStyle(Color.amberText) }
+        return Text("\(task.issues.count) 条都已处理")
+    }
+
+    /// The summary, the MR and the review rounds, in the order they happen.
+    private var deliveryLine: Text {
+        var parts: [Text] = []
+        switch store.summaries.stages[task.id] {
+        case .reading?, .writing?: parts.append(Text("正在生成小结"))
+        case .failed?: parts.append(Text("小结生成失败").foregroundStyle(Color.bellRed))
+        case nil: parts.append(Text(task.summary.isEmpty ? "还没有小结" : "小结已写好"))
+        }
+        if let mergeRequest = task.mergeRequest {
+            let number = mergeRequest.number.map { "!\($0) " } ?? "MR "
+            let status = switch mergeRequest.state {
+            case .merged?: "已合并"
+            case .closed?: "已关闭"
+            case .opened?, nil: "待合并"
+            }
+            parts.append(Text(number + status))
+        }
+        let pending = task.reviews.count { !$0.isHandled }
+        if pending > 0 {
+            parts.append(Text("\(pending) 份评审待处理").foregroundStyle(Color.amberText))
+        } else if !task.reviews.isEmpty {
+            parts.append(Text("评审 \(task.reviews.count) 轮"))
+        }
+        return parts.dropFirst().reduce(parts[0]) { $0 + Text("，") + $1 }
+    }
+
+    // MARK: - Delivery
+
+    /// The summary, folded outside the stages it matters in, then the review rounds.
+    private var delivery: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TaskSummaryView(task: task, store: store, actions: actions,
+                            fold: showsSummary ? RecordFold(isOpen: state.summaryOpen(of: task)) {
+                                state.setSummaryOpen($0, of: task)
+                            } : nil)
+                .modifier(SessionGroupSurface())
+            if !task.reviews.isEmpty || state.addingReviewTo == task.id || !task.sessions.isEmpty {
+                TaskReviewsView(task: task, tasks: tasks, actions: actions, state: state)
+                    .modifier(SessionGroupSurface())
+            }
+        }
+    }
+
+    /// Something to fold: a summary written, being written, or problems it left.
     private var showsSummary: Bool {
         !task.summary.isEmpty || store.summaries.stages[task.id] != nil
             || !(store.summaries.problems[task.id]?.isEmpty ?? true)
-    }
-
-    private var showsReference: Bool {
-        !task.memos.isEmpty || !task.milestones.isEmpty || state.addingMemoTo == task.id
-    }
-
-    /// The parts with nothing in them yet, to start one. 生成小结 is in the focus while
-    /// developing, so it is offered here only in other stages.
-    private var additions: some View {
-        HStack(spacing: 4) {
-            Text("还可以记")
-                .font(.rowDetail)
-                .foregroundStyle(.secondary)
-                .padding(.trailing, 4)
-            if !showsSummary && !task.sessions.isEmpty && task.stage != .developing {
-                addButton("小结", symbol: "doc.text", help: "读这个任务所有会话的提问和回答，写出改了什么、为什么、哪些没做") {
-                    store.summaries.start(task.id)
-                }
-            }
-            if task.issues.isEmpty && state.addingIssueTo != task.id {
-                addButton("问题", symbol: "plus", help: "贴一段文字或拖进截图，记成一条问题") { state.addingIssueTo = task.id }
-            }
-            if task.reviews.isEmpty && state.addingReviewTo != task.id && !task.sessions.isEmpty {
-                addButton("评审报告", symbol: "plus", help: "贴进或读入一份评审报告，之后开会话逐条处理") {
-                    state.addingReviewTo = task.id
-                }
-            }
-            if !showsReference {
-                addButton("备忘", symbol: "plus", help: "SQL、命令、配置这类开发中要反复用的内容") { state.addingMemoTo = task.id }
-                Menu {
-                    AddMilestoneItems(task: task, tasks: tasks)
-                } label: {
-                    addLabel("时间节点", symbol: "calendar")
-                }
-                .menuStyle(.button)
-                .menuIndicator(.hidden)
-                .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
-                .fixedSize()
-                .help("联调、提测、上线这类日子，快到时提醒你")
-            }
-        }
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 4)
-    }
-
-    private func addButton(_ title: String, symbol: String, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { addLabel(title, symbol: symbol) }
-            .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
-            .fixedSize()
-            .help(help)
-    }
-
-    private func addLabel(_ title: String, symbol: String) -> some View {
-        Label(title, systemImage: symbol)
-            .font(.rowDetail)
-            .padding(.horizontal, 6)
-            .frame(height: BellLayout.inlineControlSize)
     }
 }
 
@@ -296,11 +350,13 @@ private struct TaskReferenceView: View {
     let task: DevTask
     let tasks: TaskStore
     let state: PanelState
-    let fold: RecordFold
+
+    /// What goes here, while nothing does.
+    static let hint = "SQL、命令这类备忘，联调、提测、上线的日子"
 
     var body: some View {
-        TaskRecordRow(title: "资料", fold: fold) {
-            Text(summary)
+        TaskRecordRow(title: "备查") {
+            Text(task.referenceLine(now: Date()) ?? Self.hint)
         } actions: {
             Menu {
                 Button("记备忘", systemImage: "note.text") { state.addingMemoTo = task.id }
@@ -330,15 +386,19 @@ private struct TaskReferenceView: View {
         }
     }
 
-    private var summary: String {
+}
+
+private extension DevTask {
+    /// How many memos, and the coming milestone; nil while there is neither.
+    func referenceLine(now: Date) -> String? {
         var parts: [String] = []
-        if !task.memos.isEmpty { parts.append("备忘 \(task.memos.count) 条") }
-        if let milestone = task.headlineMilestone(now: Date()) {
-            parts.append("\(milestone.name) \(milestone.countdown(from: Date()))")
-        } else if !task.milestones.isEmpty {
-            parts.append("\(task.milestones.count) 个时间节点")
+        if !memos.isEmpty { parts.append("备忘 \(memos.count) 条") }
+        if let milestone = headlineMilestone(now: now) {
+            parts.append("\(milestone.name) \(milestone.countdown(from: now))")
+        } else if !milestones.isEmpty {
+            parts.append("\(milestones.count) 个时间节点")
         }
-        return parts.joined(separator: "，")
+        return parts.isEmpty ? nil : parts.joined(separator: "，")
     }
 }
 

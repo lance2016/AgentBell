@@ -10,7 +10,6 @@ struct TaskSessionsView: View {
     let store: SessionStore
     let state: PanelState
     let actions: TaskActions
-    let fold: RecordFold
 
     @ViewState private var removingWorkspace: TaskWorkspace?
     /// The workspace whose 推送前检查 is being set.
@@ -19,7 +18,7 @@ struct TaskSessionsView: View {
     @ViewState private var unfolded: Set<String> = []
 
     var body: some View {
-        TaskRecordRow(title: "会话", fold: fold) {
+        TaskRecordRow(title: "会话") {
             Text(summary)
         } actions: {
             EmptyView()

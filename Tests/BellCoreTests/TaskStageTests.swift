@@ -77,14 +77,18 @@ struct TaskStageTests {
         #expect(task.stage == .done)
     }
 
-    @Test func eachStageOpensWhatItIsAbout() {
-        #expect(TaskStage.notStarted.openRecords == [.reference])
-        #expect(TaskStage.developing.openRecords == [.sessions, .issues])
-        #expect(TaskStage.delivering.openRecords == [.summary])
-        #expect(TaskStage.awaitingMerge.openRecords == [.issues])
-        #expect(TaskStage.handlingReview.openRecords == [.reviews, .issues])
-        #expect(TaskStage.merged.openRecords == [.issues])
-        #expect(TaskStage.done.openRecords == [.summary])
+    @Test func eachStageOpensTheTabItIsAbout() {
+        #expect(TaskStage.notStarted.detailTab == .overview)
+        #expect(TaskStage.developing.detailTab == .overview)
+        #expect(TaskStage.delivering.detailTab == .delivery)
+        #expect(TaskStage.awaitingMerge.detailTab == .issues)
+        #expect(TaskStage.handlingReview.detailTab == .delivery)
+        #expect(TaskStage.merged.detailTab == .issues)
+        #expect(TaskStage.done.detailTab == .delivery)
+    }
+
+    @Test func summaryStartsOpenOnlyWhileDeliveringAndWhenDone() {
+        #expect(TaskStage.allCases.filter(\.opensSummary) == [.delivering, .done])
     }
 
     // MARK: - Session purpose

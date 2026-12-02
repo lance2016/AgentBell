@@ -1,7 +1,7 @@
 import Foundation
 
 /// Where a task's work stands, worked out each time from what the task records and
-/// never stored. The detail leads with it: what to do now, and which parts start open.
+/// never stored. The detail leads with it: what to do now, and which tab it opens on.
 public enum TaskStage: Sendable, Equatable, CaseIterable {
     case notStarted
     case developing
@@ -23,22 +23,32 @@ public enum TaskStage: Sendable, Equatable, CaseIterable {
         }
     }
 
-    /// The parts of the detail that start open; the others show as a line each.
-    public var openRecords: Set<TaskRecordKind> {
+    /// The tab the detail opens on: the one about what this stage is doing.
+    public var detailTab: TaskDetailTab {
         switch self {
-        case .notStarted: [.reference]
-        case .developing: [.sessions, .issues]
-        case .delivering: [.summary]
-        case .awaitingMerge, .merged: [.issues]
-        case .handlingReview: [.reviews, .issues]
-        case .done: [.summary]
+        case .notStarted, .developing: .overview
+        case .delivering, .handlingReview, .done: .delivery
+        case .awaitingMerge, .merged: .issues
         }
+    }
+
+    /// Whether the summary starts unfolded in 交付: while it is being written into an MR,
+    /// and when the task is done and it is what is left to read. Elsewhere the reviews
+    /// under it matter more.
+    public var opensSummary: Bool {
+        self == .delivering || self == .done
     }
 }
 
-/// The parts of a task's detail under its focus, in the order they show.
-public enum TaskRecordKind: Sendable, Hashable, CaseIterable {
-    case sessions, summary, issues, reviews, reference
+/// The tabs of a task's detail, in the order they show.
+public enum TaskDetailTab: Sendable, Hashable, CaseIterable {
+    /// The sessions, and a line for each of the other tabs.
+    case overview
+    case issues
+    /// The summary, the MR it went into and the review rounds.
+    case delivery
+    /// The memos and milestones.
+    case reference
 }
 
 extension DevTask {

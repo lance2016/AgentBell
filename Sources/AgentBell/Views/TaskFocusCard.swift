@@ -201,7 +201,7 @@ struct TaskFocusCard: View {
             if task.mergeRequest != nil { mergeRequestLine }
             buttons {
                 primary("开会话处理", symbol: "play") { actions.startReview(task.id, review.number) }
-                secondary("看报告", symbol: "text.bubble") { state.setRecord(.reviews, of: task, open: true) }
+                secondary("看报告", symbol: "text.bubble") { state.show(.delivery, of: task) }
             }
         }
     }
