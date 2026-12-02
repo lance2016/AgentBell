@@ -248,6 +248,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let windows = NSMenu(title: "窗口")
         windows.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windows.addItem(withTitle: "缩放", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        // AppKit retitles this item to 退出全屏幕 while the window is in full screen.
+        windows.addItem(withTitle: "进入全屏幕", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+            .keyEquivalentModifierMask = [.control, .command]
+        windows.addItem(.separator())
         windows.addItem(withTitle: "关闭", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         main.addItem(submenu: windows, title: "窗口")
         NSApp.windowsMenu = windows
