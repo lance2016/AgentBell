@@ -24,7 +24,7 @@ done
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP="$ROOT/build/AgentBell.app"
 BUNDLE_ID="com.agentbell.AgentBell"
-VERSION="2.8.0"
+VERSION="2.9.0"
 
 cd "$ROOT"
 

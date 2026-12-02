@@ -15,18 +15,18 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "checkmark.square",
-             title: "任务确认了才保存",
-             detail: "标题、下一步、说明点开编辑，⌘↩ 保存。点到别处不保存也不丢，回来接着改。"),
-        Item(symbol: "line.3.horizontal.decrease",
-             title: "任务列表能筛选",
-             detail: "按状态和项目筛选，带个数。状态在详情里就能改，问题也能记到已有的任务里。"),
-        Item(symbol: "rectangle.stack",
-             title: "主检出还是 Worktree",
-             detail: "会话行和详情写明会话在哪个检出里，在访达中显示直接打开 Worktree 目录。"),
-        Item(symbol: "sidebar.left",
-             title: "侧栏可以收起",
-             detail: "按 ⌃⌘S，侧栏收成一列图标。待处理页也能只看待确认或出错的会话。"),
+        Item(symbol: "arrow.up.circle",
+             title: "在任务里提交、推送、提 MR",
+             detail: "工作区下面写着分支和 origin 的关系，提交、推送前先跑检查。小结写好就能提交 MR。"),
+        Item(symbol: "arrow.triangle.branch",
+             title: "从任意一轮开分支",
+             detail: "会话详情的对话里，每一轮都能分出一个新会话接着聊，原来的会话不动。"),
+        Item(symbol: "note.text",
+             title: "备忘",
+             detail: "SQL、命令、配置记在任务的「备忘」里，点一下复制。它不算待处理的问题。"),
+        Item(symbol: "link",
+             title: "快捷链接",
+             detail: "按项目存常用网址，开发、测试几个环境放在一起，从面板标题栏打开。"),
     ]
 }
 
