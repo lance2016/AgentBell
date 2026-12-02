@@ -219,8 +219,60 @@ public enum MergeRequestPublisher {
         text.firstMatch(of: #/https?:\/\/[^\s]+\/-\/merge_requests\/\d+/#).map { String($0.output) }
     }
 
+    // MARK: - State
+
+    /// Asks GitLab where the MR stands: the MR with its state, merge time and the time
+    /// asked filled in. Only reads.
+    public static func refreshed(_ mergeRequest: TaskMergeRequest) async throws -> TaskMergeRequest {
+        guard case .mergeRequest(let project?, let iid) = try? ReviewRequest.parse(mergeRequest.url) else {
+            throw ReviewFailure("MR 链接不是可识别的 GitLab 地址。")
+        }
+        guard let glab = ReviewRunner.locateGlab() else {
+            throw ReviewFailure("查 MR 状态需要 GitLab CLI（glab）。安装后请登录 \(project.host)。")
+        }
+        let output = try? await ProcessRunner.run(
+            glab, arguments: ["api", "--hostname", project.host, "projects/\(project.apiPath)/merge_requests/\(iid)"],
+            environment: ClaudeCLI.environment(for: glab), timeout: 25,
+            currentDirectory: FileManager.default.homeDirectoryForCurrentUser
+        )
+        guard let output, output.exitCode == 0, let (state, mergedAt) = state(fromAPI: output.standardOutput) else {
+            log.error("glab api for MR !\(iid) failed: \(output?.standardError.split(whereSeparator: \.isNewline).last ?? "")")
+            throw ReviewFailure("查不到 MR 状态。请检查公司网络和 glab 登录状态（\(project.host)）。")
+        }
+        var next = mergeRequest
+        next.state = state
+        next.mergedAt = mergedAt
+        next.checkedAt = Date()
+        return next
+    }
+
+    /// The state and merge time from GitLab's MR JSON; nil when it is not one.
+    static func state(fromAPI data: Data) -> (TaskMergeRequest.State, Date?)? {
+        guard let body = try? JSONDecoder().decode(MergeRequestState.self, from: data) else { return nil }
+        let state: TaskMergeRequest.State
+        switch body.state {
+        case "opened", "locked": state = .opened
+        case "merged": state = .merged
+        case "closed": state = .closed
+        default: return nil
+        }
+        return (state, body.merged_at.flatMap(gitLabDate))
+    }
+
+    private static func gitLabDate(_ text: String) -> Date? {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = formatter.date(from: text) { return date }
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: text)
+    }
+
     // MARK: - GitLab API
 
+    private struct MergeRequestState: Decodable {
+        let state: String
+        let merged_at: String?
+    }
     private struct User: Decodable { let username: String }
     private struct ProjectMember: Decodable {
         let username: String

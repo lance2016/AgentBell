@@ -2,9 +2,9 @@ import AppKit
 import BellCore
 import SwiftUI
 
-/// 备忘: SQL, commands and the like kept with the task to look up and copy again. No
-/// status, so nothing here counts as open. Each opens in place to edit; edits save as
-/// you type.
+/// 备忘: SQL, commands and the like kept with the task to look up and copy again, under
+/// 资料. No status, so nothing here counts as open. Each opens in place to edit; edits
+/// save as you type.
 struct TaskMemosView: View {
     let task: DevTask
     let tasks: TaskStore
@@ -15,26 +15,8 @@ struct TaskMemosView: View {
     private var adding: Bool { state.addingMemoTo == task.id }
 
     var body: some View {
-        TaskRecordRow(title: "备忘") {
-            if task.memos.isEmpty && !adding {
-                Text("SQL、命令、配置这类开发中要反复用的内容")
-            } else if !task.memos.isEmpty {
-                Text("\(task.memos.count) 条").monospacedDigit()
-            }
-        } actions: {
-            if !adding {
-                Button { state.addingMemoTo = task.id } label: {
-                    Label("记一条", systemImage: "plus")
-                        .font(.rowDetail)
-                        .padding(.horizontal, 6)
-                        .frame(height: BellLayout.inlineControlSize)
-                }
-                .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
-                .help("记一段要备查的内容，不算待处理的问题")
-            }
-        } content: {
+        VStack(alignment: .leading, spacing: 0) {
             if adding {
-                CardDivider(leading: 12)
                 MemoComposer(onSave: { memo in
                     tasks.update(task.id) { $0.adding(memo) }
                     state.addingMemoTo = nil
@@ -42,7 +24,7 @@ struct TaskMemosView: View {
                 .padding(12)
             }
             ForEach(task.memos.indices, id: \.self) { index in
-                CardDivider(leading: 12)
+                if index > 0 || adding { CardDivider(leading: 12) }
                 row(index)
             }
         }

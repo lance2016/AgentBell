@@ -1,0 +1,295 @@
+import AppKit
+import BellCore
+import SwiftUI
+
+/// 会话: a task's sessions by directory. Each directory shows its latest session with the
+/// way back to it and where its branch stands; the sessions before it fold under it,
+/// each with what it was for and the way to resume it.
+struct TaskSessionsView: View {
+    let task: DevTask
+    let store: SessionStore
+    let state: PanelState
+    let actions: TaskActions
+    let fold: RecordFold
+
+    @ViewState private var removingWorkspace: TaskWorkspace?
+    /// The workspace whose 推送前检查 is being set.
+    @ViewState private var settingCheck: String?
+    /// The directories whose earlier sessions are unfolded.
+    @ViewState private var unfolded: Set<String> = []
+
+    var body: some View {
+        TaskRecordRow(title: "会话", fold: fold) {
+            Text(summary)
+        } actions: {
+            EmptyView()
+        } content: {
+            ForEach(task.workspaces) { workspace in
+                CardDivider(leading: workspace.id == task.workspaces.first?.id ? 0 : 12)
+                workspaceRow(workspace)
+            }
+        }
+        .confirmationDialog("从任务中移除这个工作区？",
+                            isPresented: Binding(get: { removingWorkspace != nil }, set: { if !$0 { removingWorkspace = nil } }),
+                            presenting: removingWorkspace) { workspace in
+            Button("移除工作区", role: .destructive) { store.tasks.unlink(workspace: workspace.cwd, from: task.id) }
+            Button("取消", role: .cancel) {}
+        } message: { workspace in
+            Text("\((workspace.cwd as NSString).abbreviatingWithTildeInPath) 和它的会话记录不再挂在这个任务下。目录和终端里的会话不受影响。")
+        }
+        .sheet(isPresented: Binding(get: { settingCheck != nil }, set: { if !$0 { settingCheck = nil } })) {
+            if let settingCheck {
+                ProjectCheckSheet(cwd: settingCheck) { self.settingCheck = nil }
+            }
+        }
+    }
+
+    private var summary: String {
+        let count = task.sessions.count { $0.sessionID != nil }
+        let running = task.workspaces.count { live($0) != nil }
+        return "\(task.workspaces.count) 个目录，\(count) 个会话" + (running > 0 ? "，\(running) 个在运行" : "")
+    }
+
+    private func live(_ workspace: TaskWorkspace) -> Session? {
+        workspace.sessionID.flatMap { store.tracker.live[$0] }
+    }
+
+    // MARK: - Workspace
+
+    private func workspaceRow(_ workspace: TaskWorkspace) -> some View {
+        let live = live(workspace)
+        let earlier = task.earlierSessions(in: workspace.cwd)
+        return VStack(alignment: .leading, spacing: 10) {
+            workspaceFacts(workspace, live: live)
+            latestSession(workspace, live: live)
+            WorkspaceGitBar(cwd: workspace.cwd, live: live, actions: actions)
+            if !earlier.isEmpty { earlierSessions(earlier, in: workspace.cwd) }
+        }
+        .padding(12)
+        .contentShape(Rectangle())
+        .contextMenu { workspaceCommands(workspace, live: live) }
+        .accessibilityElement(children: .contain)
+    }
+
+    /// Project, branch and directory, with ··· at the end. The path is what you look for
+    /// here, so it wraps rather than being cut.
+    private func workspaceFacts(_ workspace: TaskWorkspace, live: Session?) -> some View {
+        // While the session runs, its branch is the one checked out now.
+        let branch = live?.project.branch ?? workspace.branch
+        let path = (workspace.cwd as NSString).abbreviatingWithTildeInPath
+        return HStack(alignment: .top, spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 10) {
+                    Text(workspace.projectName)
+                        .font(.sessionTitle)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if let branch { BranchTag(branch: branch) }
+                }
+                metaLine(path, symbol: "folder")
+                    .help(workspace.cwd)
+                    .accessibilityLabel("目录 \(workspace.cwd)")
+            }
+            Spacer(minLength: 8)
+            workspaceMenu(workspace, live: live)
+        }
+    }
+
+    /// The session the directory was last worked in: a green dot and how long it has run
+    /// while it is up, what it was for, and the way back to it.
+    private func latestSession(_ workspace: TaskWorkspace, live: Session?) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            if live != nil {
+                Circle().fill(Color.greenLamp).frame(width: 8, height: 8).frame(width: 12, height: 12)
+            } else {
+                LampView(kind: .faint)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                sessionTitle(workspace)
+                TimelineView(.everyMinute) { context in
+                    Text(sessionCaption(workspace, live: live, now: context.date))
+                        .font(.rowMeta.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 8)
+            workspaceButton(workspace, live: live)
+        }
+    }
+
+    private func sessionCaption(_ workspace: TaskWorkspace, live: Session?, now: Date) -> String {
+        if let live { return "运行中，已经 \(Copy.roundLength(now.timeIntervalSince(live.startedAt)))" }
+        if workspace.sessionID == nil { return "还没有会话" }
+        return "已关闭，" + workspace.linkedAt.formatted(.dateTime.month().day().hour().minute()) + " 加入"
+    }
+
+    /// The session's title while it is still known, and what it was for.
+    @ViewBuilder private func sessionTitle(_ session: TaskWorkspace) -> some View {
+        let title = session.sessionID.flatMap { state.session($0, in: store)?.title }
+        let purpose = session.sessionID.flatMap { task.purpose(ofSession: $0) }
+        HStack(spacing: 6) {
+            Text(title ?? (session.sessionID == nil ? "只关联了目录" : "会话"))
+                .font(.rowTitle)
+                .lineLimit(1)
+            if let purpose { PurposeTag(text: purpose) }
+        }
+    }
+
+    /// The sessions before the latest, newest first, folded under a line that counts them.
+    private func earlierSessions(_ earlier: [TaskWorkspace], in cwd: String) -> some View {
+        let open = unfolded.contains(cwd)
+        return VStack(alignment: .leading, spacing: 6) {
+            Button {
+                if open { unfolded.remove(cwd) } else { unfolded.insert(cwd) }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                    Text("较早的 \(earlier.count) 个会话")
+                }
+                .font(.rowDetail)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
+                .frame(height: BellLayout.inlineControlSize)
+            }
+            .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
+            .fixedSize()
+            .accessibilityValue(open ? "已展开" : "已折叠")
+            if open {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(earlier, id: \.sessionID) { earlierRow($0) }
+                }
+                .padding(.leading, 12)
+                .overlay(alignment: .leading) {
+                    Rectangle().fill(BellLayout.hairline).frame(width: 1)
+                }
+                .padding(.leading, 6)
+            }
+        }
+    }
+
+    private func earlierRow(_ session: TaskWorkspace) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                sessionTitle(session)
+                Text(earlierCaption(session))
+                    .font(.rowMeta)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 8)
+            Button { actions.resume(session) } label: { controlLabel("恢复", symbol: "arrow.uturn.forward") }
+                .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
+                .fixedSize()
+                .help("在原目录恢复这个会话")
+        }
+    }
+
+    /// When it was linked, and its branch when that differs from the latest session's.
+    private func earlierCaption(_ session: TaskWorkspace) -> String {
+        let time = session.linkedAt.formatted(.dateTime.month().day().hour().minute()) + " 加入"
+        let latestBranch = task.workspaces.first { $0.cwd == session.cwd }?.branch
+        let branch = session.branch.flatMap { $0 == latestBranch ? nil : "分支 \($0)" }
+        return [time, branch].compactMap { $0 }.joined(separator: "，")
+    }
+
+    // MARK: - Commands
+
+    /// Everything else a workspace offers, the same in its ··· menu and its context menu.
+    @ViewBuilder private func workspaceCommands(_ workspace: TaskWorkspace, live: Session?) -> some View {
+        if let live {
+            Button("回到终端", systemImage: "terminal") { actions.activate(live) }
+        }
+        if let session = workspace.sessionID.flatMap({ state.session($0, in: store) }) {
+            // Back from it goes to this task.
+            Button("查看会话详情", systemImage: "info.circle") { state.detailID = session.id }
+        }
+        if let command = workspace.resumeCommand {
+            Button("复制恢复命令", systemImage: "doc.on.doc") { copy(command) }
+        }
+        Button("复制目录路径", systemImage: "doc.on.clipboard") { copy(workspace.cwd) }
+        Button("在访达中显示", systemImage: "folder") { actions.reveal(workspace.cwd) }
+        Button("推送前检查…", systemImage: "checklist") { settingCheck = workspace.cwd }
+        Divider()
+        Button("移除工作区…", systemImage: "minus.circle", role: .destructive) {
+            removingWorkspace = workspace
+        }
+    }
+
+    /// The way to the context menu's commands for those who never right-click.
+    private func workspaceMenu(_ workspace: TaskWorkspace, live: Session?) -> some View {
+        Menu { workspaceCommands(workspace, live: live) } label: {
+            Image(systemName: "ellipsis")
+                .frame(width: BellLayout.inlineControlSize, height: BellLayout.inlineControlSize)
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
+        .foregroundStyle(.secondary)
+        .fixedSize()
+        .help("更多")
+        .accessibilityLabel("更多操作：\(workspace.projectName)")
+    }
+
+    /// Quiet: the one prominent button on the page is in the focus above.
+    @ViewBuilder private func workspaceButton(_ workspace: TaskWorkspace, live: Session?) -> some View {
+        let style = BellButtonStyle(radius: BellLayout.controlRadius, filled: true)
+        Group {
+            if let live {
+                Button { actions.activate(live) } label: { controlLabel("回到终端", symbol: "terminal") }
+                    .buttonStyle(style)
+            } else if workspace.sessionID == nil {
+                Button { actions.resume(workspace) } label: { controlLabel("新建会话", symbol: "plus") }
+                    .buttonStyle(style)
+                    .help("在这个目录开一个新的 Claude Code 会话")
+            } else {
+                Button { actions.resume(workspace) } label: { controlLabel("在终端恢复", symbol: "arrow.uturn.forward") }
+                    .buttonStyle(style)
+                    .help("在原工作区恢复 Claude Code 会话")
+            }
+        }
+        .fixedSize()
+    }
+
+    private func controlLabel(_ title: String, symbol: String) -> some View {
+        Label(title, systemImage: symbol)
+            .font(.rowDetail)
+            .padding(.horizontal, 8)
+            .frame(height: BellLayout.inlineControlSize)
+    }
+
+    private func metaLine(_ text: String, symbol: String) -> some View {
+        Label {
+            Text(text).lineLimit(3).truncationMode(.middle)
+        } icon: {
+            Image(systemName: symbol).font(.system(size: 11)).frame(width: 14)
+        }
+        .labelStyle(TightLabelStyle())
+        .font(.system(size: 12, design: .monospaced))
+        .foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+}
+
+/// What a session was for, beside its title: quiet text on a faint fill.
+struct PurposeTag: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .padding(.horizontal, 6)
+            .frame(height: 18)
+            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+    }
+}

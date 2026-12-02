@@ -9,6 +9,7 @@ struct TaskIssuesView: View {
     let store: SessionStore
     let state: PanelState
     let actions: TaskActions
+    let fold: RecordFold
 
     @ViewState private var expanded: Int?
     @ViewState private var showsClosed = false
@@ -21,7 +22,7 @@ struct TaskIssuesView: View {
     var body: some View {
         let open = task.issues.filter { $0.status == .open }
         let closed = task.issues.filter { $0.status != .open }
-        TaskRecordRow(title: "问题") {
+        TaskRecordRow(title: "问题", fold: fold) {
             if task.issues.isEmpty && !adding {
                 Text("测试的 bug、评审意见、待跟进的事，都记在这里")
             } else if open.count > 0 {
@@ -65,7 +66,10 @@ struct TaskIssuesView: View {
 
     @ViewBuilder private func headingActions(openCount: Int) -> some View {
         if openCount > 1 && picked == nil && !adding {
-            Button { picked = Set(task.openIssues.map(\.number)) } label: {
+            Button {
+                fold.set(true)
+                picked = Set(task.openIssues.map(\.number))
+            } label: {
                 Label("交给新会话…", systemImage: "play")
                     .font(.rowDetail)
                     .padding(.horizontal, 6)

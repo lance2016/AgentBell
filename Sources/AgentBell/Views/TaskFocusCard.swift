@@ -1,0 +1,382 @@
+import AppKit
+import BellCore
+import SwiftUI
+
+/// What to do with the task now, for the stage it is in (`TaskStage`): the stage, one
+/// line on where it stands, the one prominent button on the page, and the next step.
+struct TaskFocusCard: View {
+    let task: DevTask
+    let store: SessionStore
+    let state: PanelState
+    let actions: TaskActions
+
+    private enum GitSheet: String, Identifiable {
+        case commit, push
+        var id: String { rawValue }
+    }
+
+    /// The delivery directory's branch, read every few seconds while delivering.
+    @ViewState private var git: WorkspaceGit.Status?
+    @ViewState private var gitSheet: GitSheet?
+
+    var body: some View {
+        let stage = task.stage
+        let quiet = stage == .done
+        VStack(alignment: .leading, spacing: 10) {
+            Text(stage.title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(quiet ? Color.secondary : Color.bellAccent)
+                .accessibilityAddTraits(.isHeader)
+            content(stage)
+            if !quiet { nextStep }
+        }
+        .padding(.leading, 18)
+        .padding(.trailing, 12)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(quiet ? AnyShapeStyle(BellLayout.cardFill) : AnyShapeStyle(Color.bellAccent.opacity(0.07)),
+                    in: RoundedRectangle(cornerRadius: BellLayout.groupRadius, style: .continuous))
+        .overlay(alignment: .leading) {
+            Capsule().fill(quiet ? Color.secondary.opacity(0.5) : Color.bellAccent).frame(width: 3).padding(.vertical, 12).padding(.leading, 7)
+        }
+        .accessibilityElement(children: .contain)
+        .task(id: stage == .delivering ? deliveryDirectory : nil) {
+            git = nil
+            guard stage == .delivering, let deliveryDirectory else { return }
+            while !Task.isCancelled {
+                git = await WorkspaceGit.status(cwd: deliveryDirectory)
+                try? await Task.sleep(for: .seconds(10))
+            }
+        }
+        .sheet(item: $gitSheet, onDismiss: refreshGit) { sheet in
+            if let git, let deliveryDirectory {
+                switch sheet {
+                case .commit:
+                    CommitSheet(status: git, live: live(in: deliveryDirectory), actions: actions) { gitSheet = nil }
+                case .push:
+                    PushSheet(cwd: deliveryDirectory, live: live(in: deliveryDirectory), actions: actions) { gitSheet = nil }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func content(_ stage: TaskStage) -> some View {
+        switch stage {
+        case .notStarted:
+            headline("还没有会话。在会话的「加入任务」菜单里选这个任务，会带上项目、目录、分支和会话")
+        case .developing:
+            developing
+        case .delivering:
+            delivering
+        case .awaitingMerge:
+            awaitingMerge
+        case .handlingReview:
+            handlingReview
+        case .merged:
+            merged
+        case .done:
+            done
+        }
+    }
+
+    // MARK: - Stages
+
+    @ViewBuilder private var developing: some View {
+        let running = task.workspaces.compactMap(live).sorted { $0.stateSince > $1.stateSince }
+        if let latest = running.first {
+            TimelineView(.everyMinute) { context in
+                headline(running.count > 1
+                         ? "\(running.count) 个会话在运行，最近活跃的是「\(latest.title)」"
+                         : "「\(latest.title)」在运行，已经 \(Copy.roundLength(context.date.timeIntervalSince(latest.startedAt)))")
+            }
+        } else if let workspace = latestWorkspace {
+            headline(workspace.sessionID == nil ? "已关联目录，还没有会话" : "会话都已关闭，可以在原目录恢复")
+        }
+        if !task.openIssues.isEmpty {
+            meta(Text("还有 \(task.openIssues.count) 条问题待处理"))
+        }
+        buttons {
+            if let latest = running.first {
+                primary("回到终端", symbol: "terminal") { actions.activate(latest) }
+            } else if let workspace = latestWorkspace {
+                primary(workspace.sessionID == nil ? "新建会话" : "在终端恢复",
+                        symbol: workspace.sessionID == nil ? "plus" : "arrow.uturn.forward") { actions.resume(workspace) }
+            }
+            secondary("生成小结", symbol: "doc.text") { store.summaries.start(task.id) }
+                .disabled(store.summaries.stages[task.id]?.running == true)
+                .help("读这个任务所有会话的提问和回答，写出改了什么、为什么、哪些没做")
+        }
+    }
+
+    private enum DeliveryStep: Int {
+        case commit, push, mergeRequest
+    }
+
+    /// Committed, then pushed, then the MR; nil until the branch is read.
+    private var deliveryStep: DeliveryStep? {
+        guard let git else { return nil }
+        if git.changes > 0 { return .commit }
+        switch git.sync {
+        case .notOnRemote, .ahead: return .push
+        // A long-lived branch that split from origin is sorted out in a terminal, as the
+        // workspace's git bar says.
+        case .diverged where !git.isProtected: return .push
+        default: return .mergeRequest
+        }
+    }
+
+    @ViewBuilder private var delivering: some View {
+        let step = deliveryStep
+        switch step {
+        case .commit:
+            headline("分支 \(git?.branch ?? "") 还有 \(git?.changes ?? 0) 个改动没提交")
+        case .push:
+            headline(git?.sync == .notOnRemote ? "分支还没推送到 origin" : "有 \(git?.ahead ?? 0) 个提交没推送")
+        case .mergeRequest, nil:
+            headline("小结已写好，可以用它作描述提交 MR")
+        }
+        steps(current: step)
+        if task.sessionsAfterSummary > 0 {
+            meta(Text("小结生成后又有 \(task.sessionsAfterSummary) 个会话，提交 MR 前可以重新生成").foregroundStyle(Color.amberText))
+        }
+        buttons {
+            switch step {
+            case .commit:
+                primary("提交…", symbol: "checkmark.circle") { gitSheet = .commit }
+            case .push:
+                primary("推送…", symbol: "arrow.up") { gitSheet = .push }
+            case .mergeRequest, nil:
+                primary("提交 MR…", symbol: "arrow.triangle.pull") {
+                    if let deliveryDirectory { store.mergeRequests.open(task.id, directory: deliveryDirectory) }
+                }
+                .disabled(deliveryDirectory == nil)
+            }
+        }
+    }
+
+    /// 小结, 提交, 推送 and 提交 MR, ticked up to the step at hand.
+    private func steps(current: DeliveryStep?) -> some View {
+        let at = current?.rawValue ?? DeliveryStep.mergeRequest.rawValue
+        let names = ["提交", "推送", "提交 MR"]
+        return HStack(spacing: 14) {
+            stepLabel("小结", done: true, current: false)
+            ForEach(names.indices, id: \.self) { index in
+                stepLabel(names[index], done: index < at, current: index == at)
+            }
+        }
+        .font(.rowDetail)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func stepLabel(_ name: String, done: Bool, current: Bool) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: done ? "checkmark.circle.fill" : current ? "circle.inset.filled" : "circle")
+                .font(.system(size: 10))
+                .foregroundStyle(done ? Color.greenLamp : current ? Color.bellAccent : Color.secondary)
+            Text(name)
+                .foregroundStyle(current ? Color.primary : Color.secondary)
+                .fontWeight(current ? .semibold : .regular)
+        }
+        .accessibilityLabel(name + (done ? "，已完成" : current ? "，当前" : ""))
+    }
+
+    @ViewBuilder private var awaitingMerge: some View {
+        let closed = task.mergeRequest?.state == .closed
+        headline(closed ? "MR 已关闭，可以继续修改后重新提交" : "MR 已提交，等待评审和合并")
+        mergeRequestLine
+        buttons {
+            openMergeRequestButton(prominent: true)
+            if closed {
+                secondary("重新提交 MR…", symbol: "arrow.triangle.pull") {
+                    if let deliveryDirectory { store.mergeRequests.open(task.id, directory: deliveryDirectory) }
+                }
+                .disabled(deliveryDirectory == nil)
+            }
+        }
+    }
+
+    @ViewBuilder private var handlingReview: some View {
+        if let review = task.reviews.last(where: { !$0.isHandled }) {
+            headline("第 \(review.number) 轮评审还没处理" + (review.sessionIDs.isEmpty ? "" : "，已交给会话"))
+            if task.mergeRequest != nil { mergeRequestLine }
+            buttons {
+                primary("开会话处理", symbol: "play") { actions.startReview(task.id, review.number) }
+                secondary("看报告", symbol: "text.bubble") { state.setRecord(.reviews, of: task, open: true) }
+            }
+        }
+    }
+
+    @ViewBuilder private var merged: some View {
+        if let mergeRequest = task.mergeRequest {
+            headline(mergedLine(mergeRequest))
+            if !task.openIssues.isEmpty {
+                meta(Text("还有 \(task.openIssues.count) 条问题没关，完成前看一眼").foregroundStyle(Color.amberText))
+            }
+            buttons {
+                primary("标记完成", symbol: "checkmark") { setStatus(.done) }
+                openMergeRequestButton(prominent: false)
+            }
+        }
+    }
+
+    @ViewBuilder private var done: some View {
+        if let mergeRequest = task.mergeRequest, mergeRequest.state == .merged {
+            headline(mergedLine(mergeRequest))
+        } else {
+            headline("任务已完成")
+        }
+        buttons {
+            secondary("重新打开", symbol: "arrow.uturn.backward") { setStatus(.inProgress) }
+        }
+    }
+
+    private func mergedLine(_ mergeRequest: TaskMergeRequest) -> String {
+        let number = mergeRequest.number.map { "!\($0) " } ?? "MR "
+        let when = mergeRequest.mergedAt.map { "，" + $0.formatted(.dateTime.month().day().hour().minute()) } ?? ""
+        return "\(number)已合并到 \(mergeRequest.targetBranch)\(when)"
+    }
+
+    // MARK: - MR state
+
+    /// The MR, its branches, and what GitLab said and when, with a way to ask again.
+    @ViewBuilder private var mergeRequestLine: some View {
+        if let mergeRequest = task.mergeRequest {
+            let refreshing = store.mergeRequests.refreshing.contains(task.id)
+            let failure = store.mergeRequests.refreshFailures[task.id]
+            HStack(spacing: 6) {
+                Text(mergeRequest.number.map { "!\($0)" } ?? "MR").monospacedDigit()
+                Text("\(mergeRequest.sourceBranch) → \(mergeRequest.targetBranch)")
+                    .font(.system(size: 11, design: .monospaced))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if refreshing {
+                    ProgressView().controlSize(.mini)
+                    Text("正在查 GitLab…")
+                } else if let failure {
+                    Text(failure).foregroundStyle(Color.bellRed).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    TimelineView(.everyMinute) { context in
+                        Text(stateText(mergeRequest, now: context.date))
+                    }
+                }
+                if !refreshing {
+                    Button { store.mergeRequests.refresh(task.id) } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .frame(width: BellLayout.inlineControlSize, height: BellLayout.inlineControlSize)
+                    }
+                    .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
+                    .help("重新查 MR 状态")
+                    .accessibilityLabel("重新查 MR 状态")
+                }
+            }
+            .font(.rowDetail)
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    private func stateText(_ mergeRequest: TaskMergeRequest, now: Date) -> String {
+        let state = switch mergeRequest.state {
+        case .merged: "已合并"
+        case .closed: "已关闭"
+        case .opened, nil: "待合并"
+        }
+        guard let checked = mergeRequest.checkedAt else { return state + "，还没查过" }
+        return state + "，\(now.relativeLabel(since: checked))查过"
+    }
+
+    private func openMergeRequestButton(prominent: Bool) -> some View {
+        let open = { if let url = task.mergeRequest.flatMap({ URL(string: $0.url) }) { NSWorkspace.shared.open(url) } }
+        return Group {
+            if prominent {
+                primary("打开 MR", symbol: "safari", action: open)
+            } else {
+                secondary("打开 MR", symbol: "safari", action: open)
+            }
+        }
+        .help(task.mergeRequest?.url ?? "")
+    }
+
+    // MARK: - Next step
+
+    private var nextStep: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Divider()
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text("下一步")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                ConfirmableField(key: TaskDraftKey(task: task.id, field: .nextStep), text: task.nextStep,
+                                 placeholder: "回来后第一件要做的事", font: .system(size: 13), state: state, tasks: store.tasks)
+            }
+        }
+    }
+
+    // MARK: - Pieces
+
+    private func headline(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 15))
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
+    }
+
+    private func meta(_ text: Text) -> some View {
+        text.font(.rowDetail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func buttons<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        HStack(spacing: 8) { content() }
+    }
+
+    /// The one prominent button on the page.
+    private func primary(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Label(title, systemImage: symbol) }
+            .buttonStyle(.borderedProminent)
+            .fixedSize()
+    }
+
+    private func secondary(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .font(.rowDetail)
+                .padding(.horizontal, 8)
+                .frame(height: BellLayout.controlHeight)
+        }
+        .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
+        .fixedSize()
+    }
+
+    // MARK: - Data
+
+    private func live(_ workspace: TaskWorkspace) -> Session? {
+        workspace.sessionID.flatMap { store.tracker.live[$0] }
+    }
+
+    private func live(in directory: String) -> Session? {
+        task.workspaces.first { $0.cwd == directory }.flatMap(live)
+    }
+
+    /// The directory the task was last linked in.
+    private var latestWorkspace: TaskWorkspace? {
+        guard let cwd = task.sessions.last?.cwd else { return task.workspaces.first }
+        return task.workspaces.first { $0.cwd == cwd }
+    }
+
+    /// The latest linked directory still on disk: where the branch is read and the MR made.
+    private var deliveryDirectory: String? {
+        task.workspaces.map(\.cwd).last { FileManager.default.fileExists(atPath: $0) }
+    }
+
+    private func refreshGit() {
+        guard let deliveryDirectory else { return }
+        Task { git = await WorkspaceGit.status(cwd: deliveryDirectory) }
+    }
+
+    private func setStatus(_ status: DevTask.Status) {
+        store.tasks.update(task.id) { current in
+            var next = current
+            next.status = status
+            return next
+        }
+    }
+}

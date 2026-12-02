@@ -2,11 +2,21 @@ import Foundation
 
 /// The merge request submitted from a task, kept in `task.json` so the task links to it.
 public struct TaskMergeRequest: Sendable, Equatable, Codable {
+    /// As GitLab reports it; `locked` counts as opened.
+    public enum State: String, Sendable, Codable {
+        case opened, merged, closed
+    }
+
     public let url: String
     public let sourceBranch: String
     public let targetBranch: String
     /// When it was created or last updated from the task.
     public let at: Date
+    /// What GitLab said when last asked; nil until then, read as still open.
+    public var state: State?
+    public var mergedAt: Date?
+    /// When GitLab was last asked.
+    public var checkedAt: Date?
 
     public init(url: String, sourceBranch: String, targetBranch: String, at: Date) {
         self.url = url

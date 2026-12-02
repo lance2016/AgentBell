@@ -10,6 +10,8 @@ struct ConfirmableField: View {
     let font: Font
     let state: PanelState
     let tasks: TaskStore
+    /// Lines shown while reading; the field shows all of it.
+    var lines: Int? = nil
 
     @FocusState private var focused: Bool
     @ViewState private var hovered = false
@@ -56,6 +58,7 @@ struct ConfirmableField: View {
                     .font(font)
                     .foregroundStyle(text.isEmpty ? .tertiary : .primary)
                     .multilineTextAlignment(.leading)
+                    .lineLimit(lines)
                     .fixedSize(horizontal: false, vertical: true)
                 // Says the text can be edited, where the pointer is.
                 Image(systemName: "pencil")
@@ -75,7 +78,7 @@ struct ConfirmableField: View {
                        : Color.primary.opacity(hovered ? BellLayout.hoverOpacity : 0))
         }
         .onHover { hovered = $0 }
-        .help("点击编辑")
+        .help(lines == nil || text.isEmpty ? "点击编辑" : text)
         .accessibilityLabel(text.isEmpty ? placeholder : text)
         .accessibilityHint("编辑")
     }

@@ -60,8 +60,23 @@ final class PanelState {
     var draftToFocus: TaskDraftKey?
     /// The 代码审查 or 周报 page, shown instead of sessions.
     private(set) var reportPage: ReportPage?
+    /// The parts of a task's detail opened or closed by hand, with the stage the task was
+    /// in then: once it moves on, its parts open as the new stage sets them.
+    private var recordFolds: [UUID: (stage: TaskStage, open: Set<TaskRecordKind>)] = [:]
 
     var isFiltering: Bool { !searchTerm.isEmpty }
+
+    func openRecords(of task: DevTask) -> Set<TaskRecordKind> {
+        let stage = task.stage
+        if let fold = recordFolds[task.id], fold.stage == stage { return fold.open }
+        return stage.openRecords
+    }
+
+    func setRecord(_ kind: TaskRecordKind, of task: DevTask, open: Bool) {
+        var records = openRecords(of: task)
+        if open { records.insert(kind) } else { records.remove(kind) }
+        recordFolds[task.id] = (task.stage, records)
+    }
 
     /// Results take the page's place while a search shows. Beside the sidebar only once
     /// something is typed: an empty field leaves the page as it was.

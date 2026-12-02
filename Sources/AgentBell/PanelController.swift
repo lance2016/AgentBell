@@ -41,6 +41,8 @@ final class PanelController {
     var openWeekly: ((String) -> Void)?
     /// Opens the form for a new weekly report.
     var newWeekly: (() -> Void)?
+    /// Opens a task's summary in the summary window.
+    var openSummary: ((UUID) -> Void)?
     /// Where the panel hangs from when it opens without a click on the status item.
     var defaultAnchor: (() -> NSRect?)?
 
@@ -356,6 +358,7 @@ final class PanelController {
                     self.store.summaries.start(id)
                 },
                 continueSummary: { [weak self] in self?.continueSummary($0) },
+                openSummary: { [weak self] in self?.openSummary?($0) },
                 reveal: { [weak self] in self?.revealDirectory($0) }
             )
         )

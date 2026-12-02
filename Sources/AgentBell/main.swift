@@ -34,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let review = ReviewWindowController(store: store, reviews: reviews, openSettings: { settings.showWorkflows() })
         let weekly = WeeklyStore(sessions: store)
         let reports = WeeklyWindowController(store: store, weekly: weekly, openSettings: { settings.showWorkflows() })
+        let summary = TaskSummaryWindowController(store: store)
         let panel = PanelController(store: store, reviews: reviews, weekly: weekly, presentation: .popover)
         let window = PanelController(store: store, reviews: reviews, weekly: weekly, presentation: .window)
         panel.openSettings = { settings.show() }
@@ -45,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             controller.newReview = { review.newReview(in: $0) }
             controller.openWeekly = { reports.show(selecting: $0) }
             controller.newWeekly = { reports.show(selecting: nil) }
+            controller.openSummary = { summary.show($0) }
         }
         let openBackground = { (work: BackgroundWork, id: String) in
             switch work {

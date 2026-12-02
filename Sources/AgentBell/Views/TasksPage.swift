@@ -18,6 +18,8 @@ struct TaskActions {
     let summarize: (Session) -> Void
     /// The session that wrote a summary, resumed in a terminal.
     let continueSummary: (SummaryRun) -> Void
+    /// The task's summary in a window of its own, to read and edit beside a terminal.
+    let openSummary: (UUID) -> Void
     let reveal: (String) -> Void
 }
 
@@ -611,8 +613,8 @@ extension DevTask.Status {
     /// The order of the list's sections, as `DevTask.listOrder` sorts them.
     static let listOrder: [DevTask.Status] = [.inProgress, .todo, .done]
 
-    /// The step people take from here, offered as the one status button in the detail:
-    /// 开始做, 标记完成, 重新打开. Other changes are in 更多.
+    /// The step people take from here, first in a task row's menu: 开始做, 标记完成,
+    /// 重新打开. The other statuses follow it.
     var nextStep: (title: String, symbol: String, status: DevTask.Status) {
         switch self {
         case .todo: ("开始做", "play", .inProgress)

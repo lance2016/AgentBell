@@ -3,12 +3,14 @@ import BellCore
 import SwiftUI
 
 /// 小结: what changed, why, and what was left out, written by Claude from the task's
-/// sessions on request. Shown as rendered Markdown; 编辑 turns it into a field in place. The problems it found wait under it until
-/// they are kept as issues or dismissed.
+/// sessions on request. Folded to its line outside the stages it matters in; 打开 reads
+/// and edits it in a window of its own, 编辑 in place. The problems it found wait under
+/// it until they are kept as issues or dismissed.
 struct TaskSummaryView: View {
     let task: DevTask
     let store: SessionStore
     let actions: TaskActions
+    let fold: RecordFold
 
     @FocusState private var focused: Bool
     /// The Markdown source is in a field; ends with 完成, Esc or a click elsewhere.
@@ -27,7 +29,7 @@ struct TaskSummaryView: View {
     }
 
     var body: some View {
-        TaskRecordRow(title: "小结") {
+        TaskRecordRow(title: "小结", fold: fold) {
             detail
         } actions: {
             headingActions
@@ -70,14 +72,17 @@ struct TaskSummaryView: View {
     @ViewBuilder private var detail: some View {
         if idleAndEmpty {
             Text("从会话里整理出改了什么、为什么这么做，可以直接当 MR 描述")
+        } else if stage?.running == true {
+            Text("正在生成…")
+        } else if case .failed = stage {
+            Text("生成失败，展开看原因").foregroundStyle(Color.bellRed)
         } else if !task.summary.isEmpty {
-            if let run = task.summaryRun {
-                Text(run.at.formatted(.dateTime.month().day().hour().minute()) + " 生成")
+            Text(task.summaryRun.map { $0.at.formatted(.dateTime.month().day().hour().minute()) + " 生成" } ?? "手写")
+            if task.sessionsAfterSummary > 0 {
+                Text("，之后又有 \(task.sessionsAfterSummary) 个会话").foregroundStyle(Color.amberText)
             }
-            if let mergeRequest = task.mergeRequest, let url = URL(string: mergeRequest.url) {
-                if task.summaryRun != nil { Text(" · ") }
-                Link("MR" + (mergeRequest.number.map { " !\($0)" } ?? ""), destination: url)
-                    .help(mergeRequest.url)
+            if let problems = summaries.problems[task.id], !problems.isEmpty {
+                Text("，\(problems.count) 个问题待确认").foregroundStyle(Color.amberText)
             }
         }
     }
@@ -93,8 +98,8 @@ struct TaskSummaryView: View {
             inlineButton("生成小结", symbol: "doc.text") { summaries.start(task.id) }
                 .help("读这个任务所有会话的提问和回答，写出改了什么、为什么、哪些没做")
         } else {
-            inlineButton("编辑", symbol: "pencil") { editing = true }
-                .help("改小结的 Markdown 原文，边改边保存")
+            inlineButton("打开", symbol: "macwindow") { actions.openSummary(task.id) }
+                .help("在单独的窗口里看全文和编辑，可以和终端并排放")
             inlineButton(task.mergeRequest == nil ? "提交 MR" : "更新 MR", symbol: "arrow.triangle.pull") {
                 if let mergeRequestDirectory { store.mergeRequests.open(task.id, directory: mergeRequestDirectory) }
             }
@@ -108,6 +113,10 @@ struct TaskSummaryView: View {
 
     private var moreMenu: some View {
         Menu {
+            Button("在这里编辑", systemImage: "pencil") {
+                fold.set(true)
+                editing = true
+            }
             Button("复制为 MR 描述", systemImage: "doc.on.doc") { copy(task.summary) }
             if let mergeRequest = task.mergeRequest, let url = URL(string: mergeRequest.url) {
                 Button("打开 MR", systemImage: "safari") { NSWorkspace.shared.open(url) }

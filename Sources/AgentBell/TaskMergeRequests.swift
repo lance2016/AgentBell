@@ -23,6 +23,10 @@ final class TaskMergeRequests {
     }
 
     private(set) var stages: [UUID: Stage] = [:]
+    /// Tasks whose MR state is being asked of GitLab.
+    private(set) var refreshing: Set<UUID> = []
+    /// Why the last ask failed, until the next one.
+    private(set) var refreshFailures: [UUID: String] = [:]
 
     @ObservationIgnored private let tasks: TaskStore
     @ObservationIgnored private var jobs: [UUID: Task<Void, Never>] = [:]
@@ -77,6 +81,31 @@ final class TaskMergeRequests {
                 self?.stages[id] = .failed(directory: check.directory.path, message: error.localizedDescription)
             }
             self?.jobs[id] = nil
+        }
+    }
+
+    // MARK: - State
+
+    /// Asked when a task's detail opens: only once an MR is submitted, until GitLab says
+    /// it is merged, and at most once a minute.
+    func refreshIfDue(_ task: DevTask) {
+        guard task.status != .done, let mergeRequest = task.mergeRequest, mergeRequest.state != .merged else { return }
+        if let checked = mergeRequest.checkedAt, Date().timeIntervalSince(checked) < 60 { return }
+        refresh(task.id)
+    }
+
+    func refresh(_ id: UUID) {
+        guard !refreshing.contains(id), let mergeRequest = tasks.task(id)?.mergeRequest else { return }
+        refreshing.insert(id)
+        refreshFailures[id] = nil
+        Task { [weak self] in
+            do {
+                let next = try await MergeRequestPublisher.refreshed(mergeRequest)
+                self?.tasks.recordMergeRequestState(next, of: id)
+            } catch {
+                self?.refreshFailures[id] = error.localizedDescription
+            }
+            self?.refreshing.remove(id)
         }
     }
 
