@@ -60,6 +60,8 @@ final class PanelState {
     var draftToFocus: TaskDraftKey?
     /// The 代码审查 or 周报 page, shown instead of sessions.
     private(set) var reportPage: ReportPage?
+    private(set) var quickLinksVisible = false
+    private(set) var quickLinksProject: String?
     /// The parts of a task's detail opened or closed by hand, with the stage the task was
     /// in then: once it moves on, its parts open as the new stage sets them.
     private var recordFolds: [UUID: (stage: TaskStage, open: Set<TaskRecordKind>)] = [:]
@@ -119,6 +121,7 @@ final class PanelState {
         selectionBeforeSearch = selectedID
         tasksVisible = false
         reportPage = nil
+        quickLinksVisible = false
         searchVisible = true
         selectedID = nil
     }
@@ -187,6 +190,7 @@ final class PanelState {
         closeSearch()
         tasksVisible = false
         reportPage = nil
+        quickLinksVisible = false
         needsAttentionOnly = show
         attentionFilter = nil
         selectFirst(store)
@@ -197,6 +201,7 @@ final class PanelState {
         closeSearch()
         needsAttentionOnly = false
         reportPage = nil
+        quickLinksVisible = false
         tasksVisible = show
         addingTask = false
         issueCapture = nil
@@ -220,7 +225,16 @@ final class PanelState {
         closeSearch()
         needsAttentionOnly = false
         tasksVisible = false
+        quickLinksVisible = false
         reportPage = page
+    }
+
+    func showQuickLinks(_ show: Bool, _ store: SessionStore) {
+        if show && !quickLinksVisible {
+            quickLinksProject = currentProject(store)
+            showTasks(false)
+        }
+        quickLinksVisible = show
     }
 
     /// Opens one task, its title ready to edit when it was just made from a session.
@@ -247,6 +261,7 @@ final class PanelState {
     /// shows no one project, such as search, 待处理 or the tasks.
     func currentProject(_ store: SessionStore) -> String? {
         if let detail = detailSession(store) { return detail.project.root }
+        if quickLinksVisible { return quickLinksProject }
         guard canBrowse(store), !tasksVisible, reportPage == nil, !showsResults, !needsAttentionOnly else { return nil }
         if PanelStyle.current == .sidebar { return pickedEntry(store)?.id }
         return selectableSessions(store).first { $0.id == selectedID }?.project.root
@@ -325,7 +340,7 @@ final class PanelState {
 
     /// Rows in display order, which is also keyboard order.
     func selectableSessions(_ store: SessionStore) -> [Session] {
-        if tasksVisible || reportPage != nil { return [] }
+        if quickLinksVisible || tasksVisible || reportPage != nil { return [] }
         if showsResults {
             return PanelLayout.groups(store.liveSessions.filter { matches($0) }, pinned: store.pinnedProjects).flatMap(\.sessions)
                 + PanelLayout.listed(store.tracker.recent).filter { matches($0) }
@@ -351,6 +366,7 @@ final class PanelState {
         closeSearch()
         tasksVisible = false
         reportPage = nil
+        quickLinksVisible = false
         addingTask = false
         issueCapture = nil
         addingIssueTo = nil
@@ -375,6 +391,7 @@ final class PanelState {
         needsAttentionOnly = false
         tasksVisible = false
         reportPage = nil
+        quickLinksVisible = false
         selectedID = session.id
         preserveSelection(afterSwitchTo: PanelStyle.current, store)
     }
@@ -387,6 +404,7 @@ final class PanelState {
         needsAttentionOnly = false
         tasksVisible = false
         reportPage = nil
+        quickLinksVisible = false
         pickedProject = project
         selectFirst(store)
     }

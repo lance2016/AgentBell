@@ -125,6 +125,8 @@ struct PanelView: View {
                 pageBar("开发任务") { state.showTasks(false) }
             } else if let page = state.reportPage {
                 pageBar(page.title) { state.showReportPage(nil) }
+            } else if state.quickLinksVisible {
+                pageBar("快捷链接") { state.showQuickLinks(false, store) }
             } else if state.searchVisible {
                 BellAppIcon(size: 28)
                 searchField
@@ -134,8 +136,8 @@ struct PanelView: View {
                 Spacer(minLength: 0)
                 searchButton
             }
-            QuickLinksButton(project: state.currentProject(store))
-            if detail == nil { headerAction }
+            if detail != nil { QuickLinksButton(project: state.currentProject(store)) }
+            if detail == nil && !state.quickLinksVisible { headerAction }
         }
         .padding(.leading, inWindow ? BellLayout.trafficLightsWidth : 16)
         .padding(.trailing, 16)
@@ -151,7 +153,7 @@ struct PanelView: View {
     }
 
     private func contentHeader(detail: Session?, width: CGFloat, leading: CGFloat) -> some View {
-        let sessionPage = !state.tasksVisible && state.reportPage == nil
+        let sessionPage = !state.quickLinksVisible && !state.tasksVisible && state.reportPage == nil
         // Wide enough for the field beside the title; narrower, a button opens it.
         let roomy = width >= BellLayout.headerSearchWidth
         return HStack(spacing: 10) {
@@ -161,6 +163,8 @@ struct PanelView: View {
                 pageTitle("开发任务")
             } else if let page = state.reportPage {
                 pageTitle(page.title)
+            } else if state.quickLinksVisible {
+                pageTitle("快捷链接")
             } else if state.showsResults {
                 pageTitle("搜索")
             } else if state.needsAttentionOnly {
@@ -181,7 +185,7 @@ struct PanelView: View {
                 Spacer(minLength: 0)
             }
             if detail == nil {
-                if state.showsResults || state.needsAttentionOnly || state.tasksVisible || state.reportPage != nil {
+                if !sessionPage || state.showsResults || state.needsAttentionOnly {
                     Spacer(minLength: 0)
                 }
                 if sessionPage {
@@ -194,9 +198,9 @@ struct PanelView: View {
                     }
                 }
             }
-            QuickLinksButton(project: state.currentProject(store))
+            if detail != nil { QuickLinksButton(project: state.currentProject(store)) }
             // A narrow header gives the open field the new session's room.
-            if detail == nil && (roomy || !(sessionPage && state.searchVisible)) {
+            if detail == nil && !state.quickLinksVisible && (roomy || !(sessionPage && state.searchVisible)) {
                 headerAction
             }
         }
@@ -457,7 +461,9 @@ struct PanelView: View {
     private var contentPane: some View {
         let session = state.detailSession(store)
         return Group {
-            if state.canBrowse(store) || session != nil {
+            if state.quickLinksVisible {
+                QuickLinksPage(project: state.quickLinksProject)
+            } else if state.canBrowse(store) || session != nil {
                 ZStack {
                     browser
                         .opacity(session == nil ? 1 : 0)
@@ -1019,6 +1025,17 @@ struct PanelView: View {
             tasksButton
             reportButton(.reviews)
             reportButton(.weekly)
+            Button { state.showQuickLinks(true, store) } label: {
+                Label("快捷链接", systemImage: "link")
+                    .labelStyle(TightLabelStyle())
+                    .fixedSize()
+                    .padding(.horizontal, 8)
+                    .frame(height: BellLayout.controlHeight)
+                    .background(state.quickLinksVisible ? BellLayout.selectionFill : .clear,
+                                in: RoundedRectangle(cornerRadius: BellLayout.controlRadius))
+            }
+            .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
+            .accessibilityAddTraits(state.quickLinksVisible ? .isSelected : [])
         }
         .font(.rowDetail)
         .foregroundStyle(.secondary)

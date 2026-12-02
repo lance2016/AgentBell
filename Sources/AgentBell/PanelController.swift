@@ -875,7 +875,7 @@ final class PanelController {
                 return true
             }
         }
-        let listNavigation = !inDetail && !editingText && key.modifiers.isEmpty
+        let listNavigation = !inDetail && !state.quickLinksVisible && !editingText && key.modifiers.isEmpty
         let sidebar = PanelStyle.current == .sidebar && !state.showsResults && !state.needsAttentionOnly
             && !state.tasksVisible && state.reportPage == nil && listNavigation
         switch (key.keyCode, key.command, key.characters) {
@@ -903,10 +903,12 @@ final class PanelController {
         case (53, _, _) where state.tasksVisible && state.tasksNarrow && state.taskID != nil: state.taskID = nil
         case (53, _, _) where state.tasksVisible: state.showTasks(false)
         case (53, _, _) where state.reportPage != nil: state.showReportPage(nil)
+        case (53, _, _) where state.quickLinksVisible && editingText: panel.makeFirstResponder(nil)
+        case (53, _, _) where state.quickLinksVisible: state.showQuickLinks(false, store)
         case (53, _, _) where state.searchVisible: state.closeSearch()
         case (53, _, _) where state.needsAttentionOnly: state.showAttention(false, store)
         case (53, _, _) where presentation == .popover: hide()
-        case (_, true, "f") where !inDetail && !state.tasksVisible && state.reportPage == nil && key.modifiers == .command:
+        case (_, true, "f") where !inDetail && !state.quickLinksVisible && !state.tasksVisible && state.reportPage == nil && key.modifiers == .command:
             guard state.canBrowse(store) else { return false }
             state.showSearch()
         // With text focused (the search field, or selected words of the conversation),

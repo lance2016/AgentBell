@@ -168,29 +168,23 @@ final class QuickLinksWindow {
     private var window: NSWindow?
 
     func show(project: String?) {
-        present(QuickLinksView(store: store, project: project, open: { [weak self] url in
-            self?.close()
-            NSWorkspace.shared.open(url)
-        }, edit: { [weak self] link in
-            self?.edit(link, project: project, returnToList: true)
-        }, catalogTitle: catalog?.title, showCatalog: { [weak self] in
-            self?.showCatalog(project: project)
-        }), size: NSSize(width: 360, height: 160), fitting: true)
+        show(project: project, personalLinks: false)
     }
 
-    private func showCatalog(project: String?) {
-        guard let catalog else { return }
-        present(QuickLinkCatalogView(catalog: catalog, open: { [weak self] url in
+    private func show(project: String?, personalLinks: Bool) {
+        let launcher = QuickLinksLauncher(store: store, catalog: catalog, project: project, open: { [weak self] url in
             self?.close()
             NSWorkspace.shared.open(url)
-        }, back: { [weak self] in
-            self?.show(project: project)
-        }), size: NSSize(width: 360, height: 450), fitting: true)
+        }, startInPersonalLinks: personalLinks) { [weak self] link in
+            self?.edit(link, project: project, returnToList: true)
+        }
+        let width = catalog == nil ? QuickLinksLauncher.personalWidth : QuickLinksLauncher.catalogWidth
+        present(launcher, size: NSSize(width: width, height: 480), fitting: true)
     }
 
     func edit(_ link: QuickLink?, project: String?, returnToList: Bool = false) {
         present(QuickLinkEditor(store: store, existing: link, project: project) { [weak self] in
-            if returnToList { self?.show(project: project) } else { self?.close() }
+            if returnToList { self?.show(project: project, personalLinks: true) } else { self?.close() }
         }, size: NSSize(width: 460, height: 455))
     }
 
@@ -202,7 +196,7 @@ final class QuickLinksWindow {
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         let host = NSHostingController(rootView: view)
         window.contentViewController = host
-        window.setContentSize(fitting ? host.sizeThatFits(in: NSSize(width: size.width, height: 480)) : size)
+        window.setContentSize(fitting ? host.sizeThatFits(in: size) : size)
         if !wasVisible { window.center() }
         self.window = window
         NSApp.activate()

@@ -4,11 +4,9 @@ import SwiftUI
 struct QuickLinksButton: View {
     let project: String?
     @State private var showing = false
-    @State private var showingCatalog = false
 
     var body: some View {
         Button {
-            showingCatalog = false
             showing.toggle()
         } label: {
             Image(systemName: "link")
@@ -21,13 +19,9 @@ struct QuickLinksButton: View {
         .help("快捷链接")
         .popover(isPresented: $showing, arrowEdge: .bottom) {
             let links = QuickLinksWindow.shared
-            if showingCatalog, let catalog = links.catalog {
-                QuickLinkCatalogView(catalog: catalog, open: open, back: { showingCatalog = false })
-            } else {
-                QuickLinksView(store: links.store, project: project, open: open, edit: { link in
-                    showing = false
-                    links.edit(link, project: project)
-                }, catalogTitle: links.catalog?.title, showCatalog: { showingCatalog = true })
+            QuickLinksLauncher(store: links.store, catalog: links.catalog, project: project, open: open) { link in
+                showing = false
+                links.edit(link, project: project)
             }
         }
     }
@@ -35,6 +29,97 @@ struct QuickLinksButton: View {
     private func open(_ url: URL) {
         showing = false
         NSWorkspace.shared.open(url)
+    }
+}
+
+struct QuickLinksLauncher: View {
+    static let catalogWidth: CGFloat = 620
+    static let personalWidth: CGFloat = 360
+
+    let store: QuickLinkStore
+    let catalog: QuickLinkCatalog?
+    let project: String?
+    let open: (URL) -> Void
+    let edit: (QuickLink?) -> Void
+    let embeddedWidth: CGFloat?
+
+    @State private var showingPersonalLinks: Bool
+    @State private var environment = QuickLinkCatalog.Environment.test
+
+    init(
+        store: QuickLinkStore, catalog: QuickLinkCatalog?, project: String?,
+        open: @escaping (URL) -> Void, startInPersonalLinks: Bool = false,
+        embeddedWidth: CGFloat? = nil, edit: @escaping (QuickLink?) -> Void
+    ) {
+        self.store = store
+        self.catalog = catalog
+        self.project = project
+        self.open = open
+        self.edit = edit
+        self.embeddedWidth = embeddedWidth
+        _showingPersonalLinks = State(initialValue: startInPersonalLinks)
+    }
+
+    var body: some View {
+        if let catalog {
+            VStack(alignment: .leading, spacing: 0) {
+                Picker("链接来源", selection: $showingPersonalLinks) {
+                    Text(catalog.title).tag(false)
+                    Text("我的链接").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                Divider()
+
+                if showingPersonalLinks {
+                    personalLinks(showTitle: false)
+                } else {
+                    QuickLinkCatalogView(catalog: catalog, open: open, environment: $environment,
+                                         embeddedWidth: embeddedWidth)
+                }
+            }
+            .frame(width: embeddedWidth ?? Self.catalogWidth)
+        } else {
+            personalLinks(showTitle: embeddedWidth == nil)
+                .frame(width: embeddedWidth ?? Self.personalWidth)
+        }
+    }
+
+    private func personalLinks(showTitle: Bool) -> some View {
+        QuickLinksView(store: store, project: project, open: open, edit: edit,
+                       showTitle: showTitle, embedded: embeddedWidth != nil)
+    }
+}
+
+struct QuickLinksPage: View {
+    private struct EditRequest: Identifiable {
+        let id = UUID()
+        let link: QuickLink?
+    }
+
+    let project: String?
+    @State private var editing: EditRequest?
+
+    var body: some View {
+        let links = QuickLinksWindow.shared
+        GeometryReader { geometry in
+            QuickLinksLauncher(
+                store: links.store, catalog: links.catalog, project: project,
+                open: { NSWorkspace.shared.open($0) }, embeddedWidth: min(geometry.size.width, 760)
+            ) { link in
+                editing = EditRequest(link: link)
+            }
+            .frame(maxWidth: .infinity, alignment: .top)
+        }
+        .sheet(item: $editing) { request in
+            QuickLinkEditor(store: links.store, existing: request.link, project: project) {
+                editing = nil
+            }
+            .frame(width: 460, height: 455)
+        }
     }
 }
 
@@ -62,8 +147,8 @@ struct QuickLinksView: View {
     let project: String?
     let open: (URL) -> Void
     let edit: (QuickLink?) -> Void
-    var catalogTitle: String?
-    var showCatalog: () -> Void = {}
+    var showTitle = true
+    var embedded = false
     @State private var managing = false
 
     private var sections: [(title: String, links: [QuickLink])] {
@@ -77,45 +162,31 @@ struct QuickLinksView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("快捷链接").font(.headline)
-                Spacer()
-                if !sections.isEmpty {
-                    Button(managing ? "完成" : "管理") { managing.toggle() }
-                        .buttonStyle(.borderless)
-                }
-            }
-            .padding(12)
-
-            if let catalogTitle, !managing {
-                Button(action: showCatalog) {
-                    HStack(spacing: 8) {
-                        Label(catalogTitle, systemImage: "square.stack")
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+            if showTitle || !sections.isEmpty {
+                HStack {
+                    if showTitle { Text("快捷链接").font(.headline) }
+                    Spacer()
+                    if !sections.isEmpty {
+                        Button(managing ? "完成" : "管理") { managing.toggle() }
+                            .buttonStyle(.borderless)
                     }
-                    .fontWeight(.medium)
-                    .padding(8)
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
-                .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: BellLayout.controlRadius))
-                .padding(.horizontal, 8)
-                .padding(.bottom, 8)
+                .padding(12)
             }
 
             if let error = store.error {
                 Text(error).font(.caption).foregroundStyle(.red).padding(.horizontal, 12)
             }
 
-            if sections.isEmpty, catalogTitle == nil {
+            if sections.isEmpty {
                 Text("还没有快捷链接")
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 12)
+                    .padding(.top, showTitle ? 0 : 12)
                     .padding(.bottom, 12)
-            } else if !sections.isEmpty {
+            } else if embedded {
+                ScrollView { linkList }
+            } else {
                 ViewThatFits(in: .vertical) {
                     linkList
                     ScrollView { linkList }
@@ -132,7 +203,7 @@ struct QuickLinksView: View {
             .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
             .padding(4)
         }
-        .frame(width: 360)
+        .frame(maxHeight: embedded ? .infinity : nil, alignment: .top)
     }
 
     private var linkList: some View {
