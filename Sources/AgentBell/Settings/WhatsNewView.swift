@@ -15,18 +15,18 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "briefcase",
-             title: "工具箱",
-             detail: "侧栏多了「工具」一组。工具箱里有 ID 转换；导入同事给的配置后，还能按房间名找到会话日志在 OSS 上的目录。"),
-        Item(symbol: "arrow.down.circle",
-             title: "更新提醒",
-             detail: "有新版本时会冒一个气泡，点一下就能安装。同一个版本一天最多提醒一次。"),
-        Item(symbol: "network",
-             title: "后台任务走代理",
-             detail: "评审、小结和周报会读取终端里配置的代理，不再因为直连被拦。连接诊断里能查看、填写代理并测试连接。"),
-        Item(symbol: "checklist",
-             title: "任务页的细节",
-             detail: "筛选不再被截断，列表先露出时间节点，焦点卡不重复说状态，各页的按钮样式统一。"),
+        Item(symbol: "checkmark.shield",
+             title: "提交前检查",
+             detail: "提交 MR 前先看要不要 rebase，再跑仓库的格式检查（按仓库设置，可不设）。两项都通过才能提交。"),
+        Item(symbol: "arrow.triangle.pull",
+             title: "MR 关闭后重新交付",
+             detail: "MR 状态在后台同步。关闭后任务回到交付，可以换分支重新提交，也可以解除 MR 关联从头再来。"),
+        Item(symbol: "doc.text.magnifyingglass",
+             title: "会话日志和设置导入导出",
+             detail: "会话日志多列出 api 和 scheduler 的目录。快捷链接、常用命令和工具箱配置在一个菜单里导入导出。"),
+        Item(symbol: "sparkles",
+             title: "改名 CodeMarten",
+             detail: "只改显示名称，应用、hooks 和本地数据都不变。搜索只搜当前页，快捷链接也能搜了。"),
     ]
 }
 
