@@ -60,7 +60,7 @@ private struct ReportCards<Row: View, Empty: View>: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 10) {
+            VStack(spacing: BellLayout.sectionGap) {
                 if running.ids.isEmpty && finished.isEmpty {
                     empty()
                 }
@@ -71,7 +71,7 @@ private struct ReportCards<Row: View, Empty: View>: View {
                     card("已结束", ids: finished)
                 }
             }
-            .padding(BellLayout.inset)
+            .workspaceColumn(maxWidth: BellLayout.readingWidth)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

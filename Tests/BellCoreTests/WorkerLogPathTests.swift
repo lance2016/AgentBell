@@ -4,35 +4,36 @@ import Testing
 
 /// Bucket names here are made up: the real ones live only in the private toolbox file.
 struct WorkerLogPathTests {
-    let beijing = TimeZone(identifier: "Asia/Shanghai")!
     let pre = WorkerLogPath.Environment(
         name: "pre", console: "https://oss.console.aliyun.com/bucket/oss-cn-beijing/example-test/object?path={path}")
     let live = WorkerLogPath.Environment(
         name: "live", console: "https://oss.console.aliyun.com/bucket/oss-cn-beijing/example-prod/object?path={path}")
-    let dev = WorkerLogPath.Environment(name: "dev", console: "https://example.com/?path={path}", developerFolder: true)
+    let room = WorkerLogPath.Room("53516160-6dxsa53YwgLc3Nw9LG1EJl")!
 
-    func date(_ text: String) -> Date {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd HH:mm"
-        formatter.timeZone = beijing
-        return formatter.date(from: text)!
+    func calendar(_ zone: String) -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: zone)!
+        return calendar
     }
 
-    @Test func buildsTheFolderAndItsConsolePage() throws {
-        let directory = try #require(WorkerLogPath.directory(
-            room: " 53516160-6dxsa53YwgLc3Nw9LG1EJl\n", environment: pre,
-            date: date("2026-12-02 16:07"), developer: "", timeZone: beijing))
+    @Test func workerHasAFolderPerRoom() throws {
+        let directory = WorkerLogPath.directory(service: .worker, room: room, environment: pre, day: "20261202")
         #expect(directory == "logs/pre/20261202/worker/jobs/53516160/53516160-6dxsa53YwgLc3Nw9LG1EJl/")
         #expect(WorkerLogPath.consoleURL(directory: directory, environment: pre)?.absoluteString ==
             "https://oss.console.aliyun.com/bucket/oss-cn-beijing/example-test/object?path=logs%2Fpre%2F20261202%2Fworker%2Fjobs%2F53516160%2F53516160-6dxsa53YwgLc3Nw9LG1EJl%2F")
     }
 
+    @Test func apiAndSchedulerLogToTheirGlobalFolder() {
+        #expect(WorkerLogPath.directory(service: .api, room: room, environment: live, day: "20260910")
+            == "logs/live/20260910/api/global/")
+        #expect(WorkerLogPath.directory(service: .scheduler, room: room, environment: pre, day: "20261202")
+            == "logs/pre/20261202/scheduler/global/")
+    }
+
     @Test func eachEnvironmentUsesItsOwnConsole() throws {
-        let directory = try #require(WorkerLogPath.directory(
-            room: "53482508-6HzsKN0odBgmmx9XgZdNIP", environment: live,
-            date: date("2026-09-10 00:30"), developer: "", timeZone: beijing))
-        #expect(WorkerLogPath.consoleURL(directory: directory, environment: live)?.absoluteString ==
-            "https://oss.console.aliyun.com/bucket/oss-cn-beijing/example-prod/object?path=logs%2Flive%2F20260910%2Fworker%2Fjobs%2F53482508%2F53482508-6HzsKN0odBgmmx9XgZdNIP%2F")
+        let directory = WorkerLogPath.directory(service: .worker, room: room, environment: live, day: "20260910")
+        #expect(WorkerLogPath.consoleURL(directory: directory, environment: live)?.absoluteString.hasPrefix(
+            "https://oss.console.aliyun.com/bucket/oss-cn-beijing/example-prod/object?path=logs%2Flive%2F20260910%2Fworker%2F") == true)
     }
 
     @Test func rejectsConsoleAddressesWithoutAPathOrScheme() {
@@ -42,29 +43,26 @@ struct WorkerLogPathTests {
         }
     }
 
-    @Test func addsTheDeveloperFolderWhereConfigured() {
-        let day = date("2026-12-02 10:00")
-        #expect(WorkerLogPath.directory(room: "1-a", environment: dev, date: day, developer: "lance",
-                                        timeZone: beijing) == "logs/dev/lance/20261202/worker/jobs/1/1-a/")
-        #expect(WorkerLogPath.directory(room: "1-a", environment: dev, date: day, developer: " ",
-                                        timeZone: beijing) == "logs/dev/python/20261202/worker/jobs/1/1-a/")
-        #expect(WorkerLogPath.directory(room: "1-a", environment: pre, date: day, developer: "lance",
-                                        timeZone: beijing) == "logs/pre/20261202/worker/jobs/1/1-a/")
-    }
-
-    @Test func escapesIdentitiesLikeTheWorker() {
-        #expect(WorkerLogPath.safeIdent("任务甲") == "~4efb~52a1~7532")
-        #expect(WorkerLogPath.safeIdent("a~2f b") == "a~7e2f~20b")
-        #expect(WorkerLogPath.safeIdent("..") == "~2e~2e")
-        #expect(WorkerLogPath.safeIdent("a.b_c-9") == "a.b_c-9")
-        #expect(WorkerLogPath.developerSegment("a/b") == "a_b")
-        #expect(WorkerLogPath.developerSegment("..") == "_..")
-    }
-
-    @Test func rejectsRoomsWithoutAUser() {
-        let day = date("2026-12-02 10:00")
-        for room in ["", "6dxsa53YwgLc3Nw9LG1EJl", "-abc", "53516160-"] {
-            #expect(WorkerLogPath.directory(room: room, environment: pre, date: day, developer: "") == nil)
+    @Test func readsRoomsAsTheApiNamesThem() {
+        #expect(WorkerLogPath.Room(" 53516160-6dxsa53YwgLc3Nw9LG1EJl\n")?.device == "53516160")
+        for text in ["", "53516160-", "6dxsa53YwgLc3Nw9LG1EJl", "5351616-6dxsa53YwgLc3Nw9LG1EJl",
+                     "535161600-6dxsa53YwgLc3Nw9LG1EJl", "53516160-6dxsa53YwgLc3Nw9LG1EJ",
+                     "53516160-6dxsa53YwgLc3Nw9LG1EJlx", "53516160-6dxsa53YwgLc3Nw9LG1EJ_",
+                     "53516160_6dxsa53YwgLc3Nw9LG1EJl", "assistant-room-53516160-1733212345678901",
+                     "53516160-6dxsa53YwgLc3Nw9LG1EJl/"] {
+            #expect(WorkerLogPath.Room(text) == nil, "\(text)")
         }
+    }
+
+    @Test func datesFoldersInChinaTimeWhereverTheReaderIs() {
+        let losAngeles = calendar("America/Los_Angeles")
+        // 2026-12-02 18:00 in Los Angeles is already 12-03 10:00 in Beijing.
+        let evening = losAngeles.date(from: DateComponents(year: 2026, month: 12, day: 2, hour: 18))!
+        let today = WorkerLogPath.todayInChina(now: evening, calendar: losAngeles)
+        #expect(WorkerLogPath.day(today, in: losAngeles) == "20261203")
+
+        let beijing = calendar("Asia/Shanghai")
+        let morning = beijing.date(from: DateComponents(year: 2026, month: 12, day: 2, hour: 0, minute: 30))!
+        #expect(WorkerLogPath.day(WorkerLogPath.todayInChina(now: morning, calendar: beijing), in: beijing) == "20261202")
     }
 }

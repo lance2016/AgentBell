@@ -377,9 +377,10 @@ final class PanelController {
     }
 
     private func presentTaskOpenPanel(_ picker: NSOpenPanel, complete: @escaping @MainActor ([URL]) -> Void) {
-        guard !showingTaskOpenPanel, panel.attachedSheet == nil else { return }
+        let parent = panel.attachedSheet ?? panel
+        guard !showingTaskOpenPanel, parent.attachedSheet == nil else { return }
         showingTaskOpenPanel = true
-        picker.beginSheetModal(for: panel) { [weak self] response in
+        picker.beginSheetModal(for: parent) { [weak self] response in
             self?.showingTaskOpenPanel = false
             if response == .OK { complete(picker.urls) }
         }

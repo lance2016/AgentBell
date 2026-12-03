@@ -3,13 +3,12 @@ import BellCore
 import SwiftUI
 
 /// What to do with the task now, for the stage it is in (`TaskStage`): the stage, one
-/// line on where it stands, the one prominent button on the page, and the next step.
+/// line on where it stands, and the action for that stage.
 struct TaskFocusCard: View {
     let task: DevTask
     let store: SessionStore
     let state: PanelState
     let actions: TaskActions
-    let showsNextStep: Bool
 
     private enum GitSheet: String, Identifiable {
         case commit, push
@@ -18,6 +17,7 @@ struct TaskFocusCard: View {
 
     /// The delivery directory's branch, read every few seconds while delivering.
     @ViewState private var git: WorkspaceGit.Status?
+    @ViewState private var gitChecked = false
     @ViewState private var gitSheet: GitSheet?
 
     var body: some View {
@@ -33,10 +33,9 @@ struct TaskFocusCard: View {
                     .accessibilityAddTraits(.isHeader)
             }
             content(stage)
-            if showsNextStep && !quiet { nextStep }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(BellLayout.cardFill, in: shape)
         .overlay {
@@ -45,9 +44,13 @@ struct TaskFocusCard: View {
         .accessibilityElement(children: .contain)
         .task(id: stage == .delivering ? deliveryDirectory : nil) {
             git = nil
+            gitChecked = false
             guard stage == .delivering, let deliveryDirectory else { return }
             while !Task.isCancelled {
-                git = await WorkspaceGit.status(cwd: deliveryDirectory)
+                let status = await WorkspaceGit.status(cwd: deliveryDirectory)
+                guard !Task.isCancelled else { return }
+                git = status
+                gitChecked = true
                 try? await Task.sleep(for: .seconds(10))
             }
         }
@@ -66,8 +69,7 @@ struct TaskFocusCard: View {
     @ViewBuilder private func content(_ stage: TaskStage) -> some View {
         switch stage {
         case .notStarted:
-            headline("还没有关联会话")
-            meta(Text("在会话的右键菜单或详情里选「加入任务」，会话就记到这里"))
+            EmptyView()
         case .developing:
             developing
         case .delivering:
@@ -136,31 +138,46 @@ struct TaskFocusCard: View {
             headline("分支 \(git?.branch ?? "") 还有 \(git?.changes ?? 0) 个改动没提交")
         case .push:
             headline(git?.sync == .notOnRemote ? "分支还没推送到 origin" : "有 \(git?.ahead ?? 0) 个提交没推送")
-        case .mergeRequest, nil:
-            headline("小结已写好，可以用它作描述提交 MR")
+        case .mergeRequest:
+            headline("小结已写好，可以用作 MR 描述")
+        case nil:
+            if deliveryDirectory == nil {
+                headline("当前任务没有可用的工作区")
+            } else if gitChecked {
+                headline("无法读取分支状态")
+                meta(Text("请在终端确认提交和推送情况。"))
+            } else {
+                headline("正在检查分支状态…")
+            }
         }
-        steps(current: step)
+        if let step { steps(current: step) }
         if task.sessionsAfterSummary > 0 {
             meta(Text("小结生成后又有 \(task.sessionsAfterSummary) 个会话，提交 MR 前可以重新生成").foregroundStyle(Color.amberText))
         }
-        buttons {
-            switch step {
-            case .commit:
-                primary("提交…", symbol: "checkmark.circle") { gitSheet = .commit }
-            case .push:
-                primary("推送…", symbol: "arrow.up") { gitSheet = .push }
-            case .mergeRequest, nil:
-                primary("提交 MR…", symbol: "arrow.triangle.pull") {
-                    if let deliveryDirectory { store.mergeRequests.open(task.id, directory: deliveryDirectory) }
-                }
-                .disabled(deliveryDirectory == nil)
+        if step != nil || gitChecked {
+            buttons {
+                deliveryAction(step)
             }
         }
     }
 
+    @ViewBuilder private func deliveryAction(_ step: DeliveryStep?) -> some View {
+        switch step {
+        case .commit:
+            primary("提交…", symbol: "checkmark.circle") { gitSheet = .commit }
+        case .push:
+            primary("推送…", symbol: "arrow.up") { gitSheet = .push }
+        case .mergeRequest, nil:
+            primary("提交 MR…", symbol: "arrow.triangle.pull") {
+                if let deliveryDirectory { store.mergeRequests.open(task.id, directory: deliveryDirectory) }
+            }
+            .disabled(deliveryDirectory == nil)
+        }
+    }
+
     /// 小结, 提交, 推送 and 提交 MR, ticked up to the step at hand.
-    private func steps(current: DeliveryStep?) -> some View {
-        let at = current?.rawValue ?? DeliveryStep.mergeRequest.rawValue
+    private func steps(current: DeliveryStep) -> some View {
+        let at = current.rawValue
         let names = ["提交", "推送", "提交 MR"]
         return HStack(spacing: 14) {
             stepLabel("小结", done: true, current: false)
@@ -304,26 +321,11 @@ struct TaskFocusCard: View {
         .help(task.mergeRequest?.url ?? "")
     }
 
-    // MARK: - Next step
-
-    private var nextStep: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Divider()
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text("下一步")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-                ConfirmableField(key: TaskDraftKey(task: task.id, field: .nextStep), text: task.nextStep,
-                                 placeholder: "添加下一步…", font: .system(size: 13), state: state, tasks: store.tasks)
-            }
-        }
-    }
-
     // MARK: - Pieces
 
     private func headline(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 15))
+            .font(.system(size: 15, weight: .medium))
             .fixedSize(horizontal: false, vertical: true)
             .textSelection(.enabled)
     }

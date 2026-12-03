@@ -6,7 +6,7 @@ import Testing
 struct ToolboxConfigTests {
     static let json = """
     {"workerLogs": {"environments": [
-      {"name": "dev", "console": "https://example.com/dev?path={path}", "developerFolder": true},
+      {"name": "test", "console": "https://example.com/test?path={path}", "developerFolder": true},
       {"name": "pre", "console": "https://example.com/pre?path={path}"}
     ]}}
     """
@@ -29,10 +29,10 @@ struct ToolboxConfigTests {
         }))
     }
 
+    /// 2.13.0 files may still carry `developerFolder`, which is ignored now.
     @Test func readsAHandWrittenFileInOrder() throws {
         let config = try ToolboxConfig.decode(Data(Self.json.utf8))
-        #expect(config.workerLogs?.environments.map(\.name) == ["dev", "pre"])
-        #expect(config.workerLogs?.environments.map(\.developerFolder) == [true, false])
+        #expect(config.workerLogs?.environments.map(\.name) == ["test", "pre"])
     }
 
     @Test func exportsAFileThatImportsBack() throws {

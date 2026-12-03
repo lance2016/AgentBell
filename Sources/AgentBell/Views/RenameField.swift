@@ -6,9 +6,15 @@ import SwiftUI
 /// into `onCancel`). A blank name cannot be saved, and an unchanged one closes without saving.
 struct RenameField: View {
     enum Size {
-        case row, heading
+        case row, heading, taskHeading
 
-        var font: Font { self == .row ? .sessionTitle : .system(size: 17, weight: .semibold) }
+        var font: Font {
+            switch self {
+            case .row: .sessionTitle
+            case .heading: .system(size: 17, weight: .semibold)
+            case .taskHeading: .system(size: 22, weight: .semibold)
+            }
+        }
         var height: CGFloat { self == .row ? 22 : 30 }
     }
 

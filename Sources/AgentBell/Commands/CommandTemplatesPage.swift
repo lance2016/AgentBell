@@ -23,51 +23,54 @@ struct CommandTemplatesPage: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Spacer()
-                    TemplateTransferMenu(filename: "AgentBell 常用命令", visibleItems: sections.flatMap(\.templates)) {
-                        try store.importArchive($0, project: project)
-                    }
+        WorkspacePage { width in
+            VStack(alignment: .leading, spacing: 0) {
+                WorkspaceToolbar(horizontalInset: 0) {
+                    EmptyView()
+                } trailing: {
                     Button(action: newTemplate) {
                         Label("新建模板…", systemImage: "plus")
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.borderedProminent)
                 }
-                if let error = store.error {
-                    InlineError(error)
-                }
-                if sections.isEmpty {
-                    ContentUnavailableView {
-                        Label("还没有常用命令", systemImage: "terminal")
-                    } description: {
-                        Text("把常敲的终端命令或查询写成模板，变量用 {{name}} 标出，填好就能复制。")
-                    } actions: {
-                        Button("新建模板…", action: newTemplate)
-                    }
-                    .padding(.top, 40)
-                }
-                ForEach(sections.indices, id: \.self) { index in
-                    let section = sections[index]
-                    if project != nil {
-                        Text(section.title)
-                            .font(.rowMeta.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .accessibilityAddTraits(.isHeader)
-                    }
-                    ForEach(section.templates) { template in
-                        CommandTemplateRow(template: template) { draft = template }
+                if sections.isEmpty && store.error == nil {
+                    ContentUnavailableView("还没有常用命令", systemImage: "terminal",
+                                           description: Text("用 {{name}} 标出变量，填入值后就能复制命令或查询。"))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: BellLayout.sectionGap) {
+                            if let error = store.error {
+                                InlineError(error)
+                            }
+                            ForEach(sections.indices, id: \.self) { index in
+                                section(index, width: width)
+                            }
+                        }
+                        .padding(.vertical, BellLayout.inset)
                     }
                 }
             }
-            .padding(BellLayout.inset)
-            .frame(maxWidth: 680)
-            .frame(maxWidth: .infinity)
         }
         .sheet(item: $draft) { template in
             CommandTemplateEditor(store: store, template: template, project: project) {
                 draft = nil
+            }
+        }
+    }
+
+    private func section(_ index: Int, width: CGFloat) -> some View {
+        let section = sections[index]
+        let count = width >= BellLayout.splitToolWidth && section.templates.count > 1 ? 2 : 1
+        let columns = Array(repeating: GridItem(.flexible(), spacing: BellLayout.sectionGap, alignment: .top), count: count)
+        return VStack(alignment: .leading, spacing: 8) {
+            if project != nil {
+                WorkspaceSectionTitle(title: section.title)
+            }
+            LazyVGrid(columns: columns, alignment: .leading, spacing: BellLayout.sectionGap) {
+                ForEach(section.templates) { template in
+                    CommandTemplateRow(template: template) { draft = template }
+                }
             }
         }
     }
@@ -100,32 +103,22 @@ private struct CommandTemplateRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 7) {
-                Image(systemName: template.kind.symbol)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 16)
-                    .accessibilityHidden(true)
-                Text(template.name)
-                    .font(.rowTitle)
-                    .lineLimit(2)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 4)
-                Button(action: copy) {
-                    Label(copyTime == nil ? template.kind.copyTitle : "已复制",
-                          systemImage: copyTime == nil ? "doc.on.doc" : "checkmark")
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    Label(template.name, systemImage: template.kind.symbol)
+                        .font(.groupName)
                         .fixedSize()
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 4)
+                    rowActions
                 }
-                .buttonStyle(.bordered)
-                .tint(.accentColor)
-                .disabled(output == nil)
-                Button(action: edit) {
-                    Image(systemName: "pencil")
-                        .frame(width: 24, height: 24)
+                VStack(alignment: .leading, spacing: 8) {
+                    WorkspaceSectionTitle(title: template.name, symbol: template.kind.symbol)
+                    HStack {
+                        Spacer(minLength: 0)
+                        rowActions
+                    }
                 }
-                .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
-                .foregroundStyle(.secondary)
-                .help("编辑模板")
-                .accessibilityLabel("编辑\(template.name)")
             }
             if !template.variableNames.isEmpty {
                 // One column of names, right-aligned, so the fields start on one line.
@@ -142,9 +135,8 @@ private struct CommandTemplateRow: View {
                         .foregroundStyle(.secondary)
                 }
                 Text(verbatim: output ?? template.source)
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.toolCode)
                     .foregroundStyle(output == nil ? .secondary : .primary)
-                    .lineLimit(4)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
                     .padding(9)
@@ -152,8 +144,7 @@ private struct CommandTemplateRow: View {
                     .background(BellLayout.insetFill, in: RoundedRectangle(cornerRadius: BellLayout.controlRadius))
             }
         }
-        .padding(12)
-        .modifier(SessionGroupSurface())
+        .toolCard()
         .contextMenu { Button("编辑模板…", action: edit) }
         .onChange(of: template) {
             values = [:]
@@ -166,6 +157,26 @@ private struct CommandTemplateRow: View {
                 copyTime = nil
             } catch {}
         }
+    }
+
+    private var rowActions: some View {
+        HStack(spacing: 4) {
+            Button(action: copy) {
+                Label(copyTime == nil ? template.kind.copyTitle : "已复制",
+                      systemImage: copyTime == nil ? "doc.on.doc" : "checkmark")
+            }
+            .buttonStyle(.bordered)
+            .disabled(output == nil)
+            Button(action: edit) {
+                Image(systemName: "pencil")
+                    .frame(width: 24, height: 24)
+            }
+            .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
+            .foregroundStyle(.secondary)
+            .help("编辑模板")
+            .accessibilityLabel("编辑\(template.name)")
+        }
+        .fixedSize()
     }
 
     @ViewBuilder private func variableRows(_ key: String) -> some View {
@@ -186,7 +197,7 @@ private struct CommandTemplateRow: View {
                 .help(label)
             TextField(label, text: binding, prompt: Text(variable.hint.isEmpty ? "填写变量" : variable.hint))
                 .labelsHidden()
-                .font(.system(size: 12, design: .monospaced))
+                .font(.toolCode)
                 .textFieldStyle(.roundedBorder)
                 .onSubmit(copy)
         }

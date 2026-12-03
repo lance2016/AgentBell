@@ -147,9 +147,7 @@ struct ReportDetail: View {
                                            description: Text(record.reportURL.path))
                 }
             }
-            .padding(24)
-            .frame(maxWidth: 820, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .workspaceColumn(maxWidth: BellLayout.reportWidth)
         }
         .navigationTitle(record.repositoryName)
         .navigationSubtitle(record.range)

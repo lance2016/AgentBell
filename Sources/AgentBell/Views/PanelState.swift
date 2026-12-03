@@ -73,22 +73,19 @@ final class PanelState {
     /// The tool page last open, where the narrow panel's single 工具 button returns.
     private(set) var lastToolPage = ToolPage.links
     private(set) var toolProject: String?
-    /// The tab of a task's detail picked by hand, with the stage the task was in then:
-    /// once it moves on, the detail opens on the new stage's tab.
-    private var detailTabs: [UUID: (stage: TaskStage, tab: TaskDetailTab)] = [:]
+    /// A tab chosen explicitly stays selected while background status changes arrive.
+    private var detailTabs: [UUID: TaskDetailTab] = [:]
     /// The summary folded or unfolded by hand, kept the same way.
     private var summaryFolds: [UUID: (stage: TaskStage, open: Bool)] = [:]
 
     var isFiltering: Bool { !searchTerm.isEmpty }
 
     func detailTab(of task: DevTask) -> TaskDetailTab {
-        let stage = task.stage
-        if let picked = detailTabs[task.id], picked.stage == stage { return picked.tab }
-        return stage.detailTab
+        detailTabs[task.id] ?? task.stage.detailTab
     }
 
     func show(_ tab: TaskDetailTab, of task: DevTask) {
-        detailTabs[task.id] = (task.stage, tab)
+        detailTabs[task.id] = tab
     }
 
     func cancelTaskForm(in task: DevTask) -> Bool {

@@ -57,8 +57,6 @@ struct TasksPage: View {
     private static let maxListWidth: CGFloat = 420
     /// What the detail keeps however wide the list is dragged.
     private static let minDetailWidth: CGFloat = 320
-    /// Past this, lines get too long to read and controls drift far from their labels.
-    private static let detailMaxWidth: CGFloat = 960
     private static let noProject = ""
 
     private var tasks: TaskStore { store.tasks }
@@ -375,12 +373,7 @@ struct TasksPage: View {
                     .modifier(SessionGroupSurface())
                 }
             }
-            .frame(maxWidth: Self.detailMaxWidth, alignment: .leading)
-            // The margins of the session detail, so the two detail pages line up.
-            .padding(.horizontal, BellLayout.inset + 4)
-            .padding(.top, 12)
-            .padding(.bottom, BellLayout.inset + 4)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .workspaceColumn(maxWidth: BellLayout.readingWidth, top: 12)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Esc leaves without the cancel button: the next issue starts on a new task again.
@@ -483,45 +476,20 @@ struct TasksPage: View {
 
     @ViewBuilder private func detailColumn(_ task: DevTask?, back: Bool) -> some View {
         if let task {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    if back { backButton }
-                    TaskDetailView(task: task, store: store, state: state, actions: actions,
-                                   focusTitle: state.taskToRename == task.id,
-                                   didFocusTitle: { state.taskToRename = nil }) {
-                        tasks.remove(task.id)
-                        state.taskID = nil
-                    }
-                }
-                .frame(maxWidth: Self.detailMaxWidth, alignment: .leading)
-                .padding(.horizontal, BellLayout.inset + 4)
-                .padding(.top, 12)
-                .padding(.bottom, BellLayout.inset + 4)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            TaskDetailView(task: task, store: store, state: state, actions: actions,
+                           focusTitle: state.taskToRename == task.id,
+                           didFocusTitle: { state.taskToRename = nil },
+                           onBack: back ? { state.taskID = nil } : nil) {
+                tasks.remove(task.id)
+                state.taskID = nil
             }
             .id(task.id)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ContentUnavailableView("没有选中的任务", systemImage: "checklist")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
-    private var backButton: some View {
-        Button { state.taskID = nil } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "chevron.left")
-                Text("全部任务")
-            }
-            .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 6)
-            .frame(height: BellLayout.controlHeight)
-        }
-        .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
-        .help("返回任务列表（Esc）")
-        .padding(.leading, -6)
-    }
 }
 
 private struct TaskRow: View {

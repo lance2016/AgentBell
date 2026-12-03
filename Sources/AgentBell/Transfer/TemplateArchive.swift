@@ -28,7 +28,7 @@ enum TemplateArchiveError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .wrongKind: "这个文件属于另一个工具。请在对应页面导入。"
+        case .wrongKind: "无法识别这个工具配置文件。"
         case .unsupportedVersion: "这个文件使用了当前版本无法读取的格式。"
         case .invalidItem(let index): "第 \(index) 条内容无效，请检查文件后重试。"
         case .cannotSave: "无法保存导入内容。"
@@ -63,6 +63,12 @@ struct TemplateArchive<Item: TemplateTransferItem>: Codable {
         guard header.kind == Item.archiveKind else { throw TemplateArchiveError.wrongKind }
         guard header.version == 1 else { throw TemplateArchiveError.unsupportedVersion }
         return try decoder.decode(Self.self, from: data)
+    }
+
+    func validateItems() throws {
+        for (index, entry) in entries.enumerated() where entry.item.validated == nil {
+            throw TemplateArchiveError.invalidItem(index + 1)
+        }
     }
 
     func merge(with existing: [Item], project: String?) throws -> (items: [Item], result: TemplateImportResult) {

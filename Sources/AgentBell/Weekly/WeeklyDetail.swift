@@ -345,9 +345,7 @@ struct WeeklyReportDetail: View {
                         Divider()
                         MarkdownReport(text)
                     }
-                    .padding(24)
-                    .frame(maxWidth: 820, alignment: .leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .workspaceColumn(maxWidth: BellLayout.reportWidth)
                 }
             }
         }

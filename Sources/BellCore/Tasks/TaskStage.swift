@@ -26,9 +26,8 @@ public enum TaskStage: Sendable, Equatable, CaseIterable {
     /// The tab the detail opens on: the one about what this stage is doing.
     public var detailTab: TaskDetailTab {
         switch self {
-        case .notStarted, .developing: .overview
-        case .delivering, .handlingReview, .done: .delivery
-        case .awaitingMerge, .merged: .issues
+        case .notStarted, .developing: .sessions
+        case .delivering, .awaitingMerge, .handlingReview, .merged, .done: .delivery
         }
     }
 
@@ -42,8 +41,8 @@ public enum TaskStage: Sendable, Equatable, CaseIterable {
 
 /// The tabs of a task's detail, in the order they show.
 public enum TaskDetailTab: Sendable, Hashable, CaseIterable {
-    /// The sessions, and a line for each of the other tabs.
-    case overview
+    /// Sessions and their working directories.
+    case sessions
     case issues
     /// The summary, the MR it went into and the review rounds.
     case delivery

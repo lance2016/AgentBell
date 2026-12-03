@@ -28,7 +28,7 @@ struct QuickLinkCatalogView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            let toolbar = stackedToolbar ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+            let toolbar = stackedToolbar ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
             toolbar {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -42,7 +42,8 @@ struct QuickLinkCatalogView: View {
                     }
                 }
                 .padding(7)
-                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: BellLayout.controlRadius))
+                .background(BellLayout.controlFill, in: RoundedRectangle(cornerRadius: BellLayout.controlRadius))
+                .frame(maxWidth: stackedToolbar || embeddedWidth == nil ? .infinity : 420)
 
                 Picker("环境", selection: $environment) {
                     ForEach(QuickLinkCatalog.Environment.allCases) { item in
@@ -51,45 +52,57 @@ struct QuickLinkCatalogView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: stackedToolbar ? nil : 266)
+                .frame(width: stackedToolbar ? nil : 244)
             }
-            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, embeddedWidth == nil ? 12 : 0)
             .padding(.vertical, 10)
 
             Group {
                 let sections = groups
                 if sections.isEmpty {
-                    Text("当前环境没有匹配的链接")
-                        .foregroundStyle(.secondary)
+                    ContentUnavailableView("没有匹配的链接", systemImage: "magnifyingglass")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    ScrollView { linkColumns(sections) }
-                        .id(environment)
+                    ScrollView {
+                        if let embeddedWidth {
+                            catalogGroups(sections, width: embeddedWidth)
+                        } else {
+                            linkColumns(sections)
+                        }
+                    }
+                    .id(environment)
                 }
             }
             .frame(height: embeddedWidth == nil ? 264 : nil)
             .frame(maxHeight: embeddedWidth == nil ? nil : .infinity)
 
-            if let url = catalog.portalURL {
-                Divider()
-                Button { open(url) } label: {
-                    HStack(spacing: 6) {
-                        Label("打开门户原页", systemImage: "globe")
-                        Image(systemName: "arrow.up.right")
-                            .font(.system(size: 10))
-                            .accessibilityHidden(true)
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            if embeddedWidth == nil {
+                CardDivider()
+                CatalogPortalButton(url: catalog.portalURL, open: open)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
                     .padding(.horizontal, 8)
-                    .frame(height: 27)
-                }
-                .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
+                    .padding(.vertical, 3)
             }
         }
+    }
+
+    private func catalogGroups(_ sections: [Section], width: CGFloat) -> some View {
+        let count = width >= 960 ? 3 : (width >= 570 ? 2 : 1)
+        let columns = Array(repeating: GridItem(.flexible(), spacing: BellLayout.sectionGap, alignment: .top), count: count)
+        return LazyVGrid(columns: columns, alignment: .leading, spacing: BellLayout.sectionGap) {
+            ForEach(sections, id: \.title) { section in
+                VStack(alignment: .leading, spacing: 6) {
+                    WorkspaceSectionTitle(title: section.title)
+                    ForEach(section.rows, id: \.entry.id) { row in
+                        linkRow(row.entry, url: row.url)
+                    }
+                }
+                .toolCard()
+            }
+        }
+        .padding(.top, 4)
+        .padding(.bottom, BellLayout.inset)
     }
 
     private func linkColumns(_ sections: [Section]) -> some View {
@@ -134,7 +147,7 @@ struct QuickLinkCatalogView: View {
                     .frame(width: 18)
                     .accessibilityHidden(true)
                 Text(entry.name)
-                    .lineLimit(stackedToolbar ? 2 : 1)
+                    .lineLimit(embeddedWidth != nil || stackedToolbar ? 2 : 1)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
                 Image(systemName: "arrow.up.right")
@@ -154,6 +167,25 @@ struct QuickLinkCatalogView: View {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(url.absoluteString, forType: .string)
             }
+        }
+    }
+}
+
+struct CatalogPortalButton: View {
+    let url: URL?
+    let open: (URL) -> Void
+
+    var body: some View {
+        if let url {
+            Button { open(url) } label: {
+                Label("打开门户原页", systemImage: "arrow.up.right")
+                    .font(.rowDetail)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .frame(height: BellLayout.controlHeight)
+            }
+            .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
+            .fixedSize()
         }
     }
 }

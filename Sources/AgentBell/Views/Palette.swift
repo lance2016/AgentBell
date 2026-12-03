@@ -19,7 +19,7 @@ enum Palette {
     static let card = dynamic(light: (0xFFFFFF, 1), dark: (0xFFFFFF, 0.06))
     /// The content pane, its header included: solid, so the translucent sidebar beside
     /// it reads as a separate layer.
-    static let content = dynamic(light: (0xF5F5F7, 1), dark: (0x1F1F21, 1))
+    static let content = dynamic(light: (0xF3F4F6, 1), dark: (0x202124, 1))
 
     private static func dynamic(light: (Int, CGFloat), dark: (Int, CGFloat)) -> NSColor {
         NSColor(name: nil) { appearance in
@@ -93,7 +93,8 @@ struct FilledBadge: View {
 }
 
 extension Font {
-    static let panelHeader = Font.system(size: 15, weight: .semibold)
+    static let panelHeader = Font.system(size: 16, weight: .semibold)
+    static let toolCode = Font.system(size: 12, design: .monospaced)
     static let rowTitle = Font.system(size: 13, weight: .medium)
     /// A session's name: the loudest text in its row.
     static let sessionTitle = Font.system(size: 13, weight: .semibold)
@@ -109,11 +110,17 @@ enum BellLayout {
     /// Room the traffic lights take at the left of a window's title bar.
     static let trafficLightsWidth: CGFloat = 78
     static let inset: CGFloat = 16
+    static let workspaceWidth: CGFloat = 1264
+    static let readingWidth: CGFloat = 960
+    static let reportWidth: CGFloat = 820
+    static let sectionGap: CGFloat = 12
+    static let splitToolWidth: CGFloat = 800
     static func sidebarWidth(for width: CGFloat) -> CGFloat {
         min(264, max(180, width * 0.36))
     }
     /// The sidebar folded to its icons: a 36 pt row inside 10 pt edges.
     static let collapsedSidebarWidth: CGFloat = 56
+    static let expandedSidebarMinWindowWidth: CGFloat = 560
     static let groupRadius: CGFloat = 12
     /// Between the cards of open sessions beside the sidebar.
     static let cardGap: CGFloat = 8

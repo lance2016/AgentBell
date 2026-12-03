@@ -62,11 +62,12 @@ struct PanelView: View {
                 // The sidebar runs the full height on the material; the content pane,
                 // its header included, is a solid layer beside it.
                 GeometryReader { geometry in
-                    let sidebarWidth = sidebarCollapsed
-                        ? BellLayout.collapsedSidebarWidth
-                        : BellLayout.sidebarWidth(for: geometry.size.width)
+                    let sidebarForcedCompact = geometry.size.width < BellLayout.expandedSidebarMinWindowWidth
+                    let compact = sidebarCollapsed || sidebarForcedCompact
+                    let sidebarWidth = compact ? BellLayout.collapsedSidebarWidth : BellLayout.sidebarWidth(for: geometry.size.width)
                     HStack(spacing: 0) {
-                        sidebar.frame(width: sidebarWidth)
+                        sidebar(compact: compact, canToggle: !sidebarForcedCompact)
+                            .frame(width: sidebarWidth)
                         VStack(spacing: 0) {
                             contentHeader(detail: detailSession, width: geometry.size.width - sidebarWidth,
                                           leading: headerLeading(sidebarWidth: sidebarWidth))
@@ -129,7 +130,8 @@ struct PanelView: View {
                 pageBar(page.title) { state.showReportPage(nil) }
             } else if state.toolPage != nil {
                 // One column has no sidebar: the tools switch here instead.
-                pageBar(back: { state.showToolPage(nil, store) }) { toolPicker }
+                pageBar(back: { state.showToolPage(nil, store) }, iconOnly: true) { toolPicker }
+                ToolSettingsTransferMenu(project: state.toolProject, compact: true)
             } else if state.searchVisible {
                 BellAppIcon(size: 28)
                 searchField
@@ -143,8 +145,9 @@ struct PanelView: View {
             if detail == nil && state.toolPage == nil { headerAction }
         }
         .padding(.leading, inWindow ? BellLayout.trafficLightsWidth : 16)
-        .padding(.trailing, 16)
+        .padding(.trailing, BellLayout.inset)
         .modifier(PanelHeaderSurface(inWindow: inWindow))
+        .background(BellLayout.contentFill)
     }
 
     /// Beside the sidebar: the current page or the way back from a detail, then search and
@@ -202,6 +205,9 @@ struct PanelView: View {
                 }
             }
             if detail != nil { QuickLinksButton(project: state.currentProject(store)) }
+            if detail == nil && state.toolPage != nil {
+                ToolSettingsTransferMenu(project: state.toolProject, compact: width < 460)
+            }
             // A narrow header gives the open field the new session's room.
             if detail == nil && state.toolPage == nil && (roomy || !(sessionPage && state.searchVisible)) {
                 headerAction
@@ -222,16 +228,19 @@ struct PanelView: View {
         pageBar(back: back) { pageTitle(title) }
     }
 
-    private func pageBar<Title: View>(back: @escaping () -> Void, @ViewBuilder title: () -> Title) -> some View {
+    private func pageBar<Title: View>(
+        back: @escaping () -> Void, iconOnly: Bool = false, @ViewBuilder title: () -> Title
+    ) -> some View {
         Group {
             Button(action: back) {
                 HStack(spacing: 4) {
                     Image(systemName: "chevron.left").font(.system(size: 13, weight: .medium))
-                    Text("会话")
+                    if !iconOnly { Text("会话") }
                 }
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 6)
+                .frame(minWidth: BellLayout.controlHeight)
                 .frame(height: BellLayout.controlHeight)
             }
             .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
@@ -553,9 +562,9 @@ struct PanelView: View {
                     listContent(now: context.date)
                 }
             }
-            .padding(BellLayout.inset)
+            .workspaceColumn()
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { listWidth = $0 }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { listWidth = $0 }
         .id(browserID)
     }
 
@@ -983,9 +992,7 @@ struct PanelView: View {
                     taskActions: actions.tasks,
                     host: store.hosts[session.id]
                 )
-                .padding(.horizontal, BellLayout.inset + 4)
-                .padding(.top, 12)
-                .padding(.bottom, BellLayout.inset + 4)
+                .workspaceColumn(maxWidth: BellLayout.readingWidth, top: 12)
             }
         }
         .id(session.id)
@@ -1063,6 +1070,11 @@ struct PanelView: View {
             tasksButton(compact: compact)
             reportButton(.reviews, compact: compact)
             reportButton(.weekly, compact: compact)
+            Rectangle()
+                .fill(BellLayout.hairline)
+                .frame(width: 1, height: 14)
+                .padding(.horizontal, 3)
+                .accessibilityHidden(true)
             // One way into the tools; their header switches between them.
             Button { state.showToolPage(state.lastToolPage, store) } label: {
                 Label("工具", systemImage: "wrench.and.screwdriver")

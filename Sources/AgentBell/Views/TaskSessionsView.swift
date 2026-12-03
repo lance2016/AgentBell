@@ -18,11 +18,18 @@ struct TaskSessionsView: View {
     @ViewState private var unfolded: Set<String> = []
 
     var body: some View {
-        TaskRecordRow(title: "会话") {
-            Text(summary)
+        TaskRecordRow(title: "工作区") {
+            if !task.workspaces.isEmpty { Text(summary) }
         } actions: {
             EmptyView()
         } content: {
+            if task.workspaces.isEmpty {
+                Text("在会话详情或右键菜单中选择「加入任务」。")
+                    .font(.rowDetail)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 12)
+            }
             ForEach(task.workspaces) { workspace in
                 CardDivider(leading: workspace.id == task.workspaces.first?.id ? 0 : 12)
                 workspaceRow(workspace)

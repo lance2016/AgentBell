@@ -67,7 +67,13 @@ struct QuickLinksLauncher: View {
                 if showingPersonalLinks {
                     personalLinks(showTitle: false, leading: AnyView(sourcePicker(catalog)))
                 } else {
-                    QuickLinksBar { sourcePicker(catalog) } trailing: { EmptyView() }
+                    WorkspaceToolbar(horizontalInset: embeddedWidth == nil ? 12 : 0) {
+                        sourcePicker(catalog)
+                    } trailing: {
+                        if embeddedWidth != nil {
+                            CatalogPortalButton(url: catalog.portalURL, open: open)
+                        }
+                    }
                     QuickLinkCatalogView(catalog: catalog, open: open, environment: $environment,
                                          embeddedWidth: embeddedWidth)
                 }
@@ -81,7 +87,7 @@ struct QuickLinksLauncher: View {
 
     private func sourcePicker(_ catalog: QuickLinkCatalog) -> some View {
         Picker("链接来源", selection: $showingPersonalLinks) {
-            Text(catalog.title).tag(false)
+            Text(catalog.title).lineLimit(1).tag(false)
             Text("我的链接").tag(true)
         }
         .pickerStyle(.segmented)
@@ -91,37 +97,7 @@ struct QuickLinksLauncher: View {
 
     private func personalLinks(showTitle: Bool, leading: AnyView? = nil) -> some View {
         QuickLinksView(store: store, project: project, open: open, edit: edit,
-                       showTitle: showTitle, embedded: embeddedWidth != nil, leading: leading)
-    }
-}
-
-/// The launcher's top bar: what is shown on the leading side, its actions on the trailing
-/// side. Too narrow for both, the actions move to a line of their own and keep their names.
-private struct QuickLinksBar<Leading: View, Trailing: View>: View {
-    @ViewBuilder let leading: () -> Leading
-    @ViewBuilder let trailing: () -> Trailing
-
-    var body: some View {
-        VStack(spacing: 0) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    leading()
-                    Spacer(minLength: 8)
-                    trailing()
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    leading()
-                    HStack(spacing: 8) {
-                        Spacer(minLength: 0)
-                        trailing()
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            Divider()
-        }
+                       showTitle: showTitle, embeddedWidth: embeddedWidth, leading: leading)
     }
 }
 
@@ -136,14 +112,13 @@ struct QuickLinksPage: View {
 
     var body: some View {
         let links = QuickLinksWindow.shared
-        GeometryReader { geometry in
+        WorkspacePage { width in
             QuickLinksLauncher(
                 store: links.store, catalog: links.catalog, project: project,
-                open: { NSWorkspace.shared.open($0) }, embeddedWidth: min(geometry.size.width, 760)
+                open: { NSWorkspace.shared.open($0) }, embeddedWidth: width
             ) { link in
                 editing = EditRequest(link: link)
             }
-            .frame(maxWidth: .infinity, alignment: .top)
         }
         .sheet(item: $editing) { request in
             QuickLinkEditor(store: links.store, existing: request.link, project: project) {
@@ -179,7 +154,8 @@ struct QuickLinksView: View {
     let open: (URL) -> Void
     let edit: (QuickLink?) -> Void
     var showTitle = true
-    var embedded = false
+    var embeddedWidth: CGFloat?
+    private var embedded: Bool { embeddedWidth != nil }
     /// What leads the bar, such as the switch between the catalog and these links.
     var leading: AnyView?
     @State private var managing = false
@@ -195,13 +171,10 @@ struct QuickLinksView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            QuickLinksBar {
+            WorkspaceToolbar(horizontalInset: embedded ? 0 : 12) {
                 leading
                 if showTitle { Text("快捷链接").font(.headline) }
             } trailing: {
-                TemplateTransferMenu(filename: "AgentBell 快捷链接", visibleItems: sections.flatMap(\.links)) {
-                    try store.importArchive($0, project: project)
-                }
                 if !sections.isEmpty {
                     Button(managing ? "完成" : "管理") { managing.toggle() }
                         .buttonStyle(.borderless)
@@ -212,25 +185,20 @@ struct QuickLinksView: View {
                     Button { edit(nil) } label: {
                         Label("添加链接…", systemImage: "plus")
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.borderedProminent)
                 }
             }
 
             if let error = store.error {
                 InlineError(error)
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, embedded ? 0 : 12)
                     .padding(.top, 8)
             }
 
             if sections.isEmpty {
                 if embedded {
-                    ContentUnavailableView {
-                        Label("还没有自己的链接", systemImage: "link")
-                    } description: {
-                        Text("把常用的网站和服务加进来，一个链接可以分环境各填一个地址。")
-                    } actions: {
-                        Button("添加链接…") { edit(nil) }
-                    }
+                    ContentUnavailableView("还没有自己的链接", systemImage: "link",
+                                           description: Text("可以给同一个链接添加开发、测试等不同环境的地址。"))
                     .frame(maxHeight: .infinity)
                 } else {
                     Text("还没有快捷链接")
@@ -238,7 +206,7 @@ struct QuickLinksView: View {
                         .padding(12)
                 }
             } else if embedded {
-                ScrollView { linkList.padding(.top, 8) }
+                ScrollView { personalGroups.padding(.vertical, BellLayout.inset) }
             } else {
                 ViewThatFits(in: .vertical) {
                     linkList
@@ -260,6 +228,26 @@ struct QuickLinksView: View {
             }
         }
         .frame(maxHeight: embedded ? .infinity : nil, alignment: .top)
+    }
+
+    private var personalGroups: some View {
+        let width = embeddedWidth ?? 0
+        let columnCount = width >= 760 ? 2 : 1
+        let columns = Array(repeating: GridItem(.flexible(), spacing: BellLayout.sectionGap), count: columnCount)
+        return VStack(alignment: .leading, spacing: BellLayout.sectionGap) {
+            ForEach(sections.indices, id: \.self) { index in
+                let section = sections[index]
+                VStack(alignment: .leading, spacing: 6) {
+                    WorkspaceSectionTitle(title: section.title)
+                    LazyVGrid(columns: columns, alignment: .leading, spacing: 4) {
+                        ForEach(section.links) { link in
+                            row(link)
+                        }
+                    }
+                }
+                .toolCard()
+            }
+        }
     }
 
     private var linkList: some View {
@@ -288,16 +276,19 @@ struct QuickLinksView: View {
             rowButton(link, symbol: "pencil") { edit(link) }
                 .accessibilityLabel("编辑\(link.name)")
         } else if link.usesEnvironmentButtons {
-            HStack(spacing: 8) {
-                QuickLinkIcon(link: link)
-                Text(link.name).lineLimit(1).help(link.name)
-                Spacer(minLength: 6)
-                ViewThatFits(in: .horizontal) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    personalLinkLabel(link)
+                        .fixedSize()
+                    Spacer(minLength: 0)
                     HStack(spacing: 4) { environmentButtons(link) }.fixedSize()
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 54), spacing: 4)], spacing: 4) {
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    personalLinkLabel(link)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 62, maximum: 94), spacing: 4)],
+                              alignment: .leading, spacing: 4) {
                         environmentButtons(link)
                     }
-                    .frame(width: 176)
                 }
             }
             .padding(.horizontal, 8)
@@ -310,18 +301,27 @@ struct QuickLinksView: View {
         }
     }
 
+    private func personalLinkLabel(_ link: QuickLink) -> some View {
+        HStack(spacing: 8) {
+            QuickLinkIcon(link: link)
+            Text(link.name)
+                .lineLimit(2)
+                .help(link.name)
+        }
+    }
+
     private func rowButton(_ link: QuickLink, symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 8) {
                 QuickLinkIcon(link: link)
-                Text(link.name).lineLimit(1)
-                Spacer()
+                Text(link.name).lineLimit(2)
+                Spacer(minLength: 4)
                 Image(systemName: symbol)
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 8)
-            .frame(height: 30)
+            .frame(minHeight: 30)
             .contentShape(Rectangle())
         }
         .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))

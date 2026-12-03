@@ -28,13 +28,13 @@ struct IDConverterCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            header
+            WorkspaceSectionTitle(title: "ID 转换", symbol: "number")
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 10) {
                 GridRow {
                     fieldLabel("输入")
-                    TextField("输入", text: $input, prompt: Text("UUID 或 scope-…"))
+                    TextField("输入", text: $input, prompt: Text("粘贴 UUID 或 robot 短 ID"))
                         .labelsHidden()
-                        .font(.system(size: 12, design: .monospaced))
+                        .font(.toolCode)
                         .textFieldStyle(.roundedBorder)
                         .onSubmit(copy)
                         .onChange(of: input) { copyTime = nil }
@@ -53,31 +53,13 @@ struct IDConverterCard: View {
                 }
             }
         }
-        .padding(14)
-        .modifier(SessionGroupSurface())
+        .toolCard()
         .task(id: copyTime) {
             guard copyTime != nil else { return }
             do {
                 try await Task.sleep(for: .seconds(1.5))
                 copyTime = nil
             } catch {}
-        }
-    }
-
-    private var header: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: "number")
-                .foregroundStyle(.secondary)
-                .frame(width: 16)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("ID 转换")
-                    .font(.rowTitle)
-                    .accessibilityAddTraits(.isHeader)
-                Text("粘贴 UUID 生成 robot 短 ID，粘贴短 ID 还原 UUID")
-                    .font(.rowDetail)
-                    .foregroundStyle(.secondary)
-            }
         }
     }
 
@@ -92,7 +74,7 @@ struct IDConverterCard: View {
         HStack(spacing: 6) {
             TextField("前缀", text: $prefix, prompt: Text("不加前缀"))
                 .labelsHidden()
-                .font(.system(size: 12, design: .monospaced))
+                .font(.toolCode)
                 .textFieldStyle(.roundedBorder)
                 .frame(maxWidth: 180)
                 .onChange(of: prefix) { copyTime = nil }
@@ -112,7 +94,8 @@ struct IDConverterCard: View {
             HStack(alignment: .center, spacing: 8) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(verbatim: output)
-                        .font(.system(size: 12, design: .monospaced))
+                        .font(.toolCode)
+                        .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                     if case .decoded(let decoded) = conversion, let found = decoded.prefix {
                         Text("前缀 \(found)")

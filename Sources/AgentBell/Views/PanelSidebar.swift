@@ -5,8 +5,7 @@ extension PanelView {
     /// The pages, the cross-project inbox first, and the project list above the settings
     /// button. Search is in the content header. Folded, each item is its icon alone, a
     /// project its initial, and the name shows on hover.
-    var sidebar: some View {
-        let compact = sidebarCollapsed
+    func sidebar(compact: Bool, canToggle: Bool) -> some View {
         let projects = state.projects(store)
         let attentionPicked = state.needsAttentionOnly && !state.showsResults
         // A session's detail opened from a task still belongs to the tasks page.
@@ -21,20 +20,20 @@ extension PanelView {
                 Color.clear.frame(height: BellLayout.headerHeight(inWindow: true))
             }
             VStack(spacing: 2) {
-                sidebarAttention(picked: attentionPicked)
-                sidebarTasks(picked: tasksPicked)
-                sidebarReport(.reviews, picked: reportPicked == .reviews)
-                sidebarReport(.weekly, picked: reportPicked == .weekly)
+                sidebarAttention(picked: attentionPicked, compact: compact)
+                sidebarTasks(picked: tasksPicked, compact: compact)
+                sidebarReport(.reviews, picked: reportPicked == .reviews, compact: compact)
+                sidebarReport(.weekly, picked: reportPicked == .weekly, compact: compact)
             }
             .padding(.horizontal, 10)
             .padding(.top, inWindow ? 0 : 12)
             // The tools apart from the pages about work, then the projects, each under
             // its own heading.
-            sidebarHeading("工具")
+            sidebarHeading("工具", compact: compact)
             VStack(spacing: 2) {
                 ForEach(ToolPage.allCases, id: \.self) { page in
                     sidebarPage(page.title, symbol: page.symbol, count: 0, picked: state.toolPage == page,
-                                note: page.note) {
+                                compact: compact, note: page.note) {
                         state.showToolPage(page, store)
                     }
                 }
@@ -42,7 +41,7 @@ extension PanelView {
             .padding(.horizontal, 10)
             .accessibilityElement(children: .contain)
             .accessibilityLabel("工具")
-            sidebarHeading("项目")
+            sidebarHeading("项目", compact: compact)
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 2) {
@@ -67,7 +66,7 @@ extension PanelView {
                                         in: RoundedRectangle(cornerRadius: BellLayout.rowRadius + 2, style: .continuous))
                             .id(project.id)
                         }
-                        olderProjects(picked: picked)
+                        olderProjects(picked: picked, compact: compact)
                     }
                     .padding(.horizontal, 10)
                 }
@@ -87,7 +86,7 @@ extension PanelView {
                 if compact {
                     VStack(spacing: 4) {
                         toolButton("设置", symbol: "gearshape", note: "打开设置（⌘,）", action: actions.openSettings)
-                        sidebarToggle
+                        if canToggle { sidebarToggle }
                     }
                     .padding(.vertical, 10)
                 } else {
@@ -107,17 +106,17 @@ extension PanelView {
 
     /// A group's name, closer to its items than to the group above. Folded, a rule
     /// stands in for it.
-    @ViewBuilder private func sidebarHeading(_ title: String) -> some View {
-        if sidebarCollapsed {
+    @ViewBuilder private func sidebarHeading(_ title: String, compact: Bool) -> some View {
+        if compact {
             Divider()
                 .padding(.horizontal, 16)
-                .padding(.vertical, 12)
+                .padding(.vertical, 8)
         } else {
             Text(title)
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 18)
-                .padding(.top, 16)
+                .padding(.top, 12)
                 .padding(.bottom, 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityAddTraits(.isHeader)
@@ -134,11 +133,10 @@ extension PanelView {
     }
 
     /// Projects with only older sessions, folded under the rest; open while one is picked.
-    @ViewBuilder private func olderProjects(picked: String?) -> some View {
+    @ViewBuilder private func olderProjects(picked: String?, compact: Bool) -> some View {
         let older = state.olderProjects(store)
         if !older.isEmpty {
             let expanded = state.olderProjectsExpanded || older.contains { $0.id == picked }
-            let compact = sidebarCollapsed
             Button { state.olderProjectsExpanded.toggle() } label: {
                 HStack(spacing: 8) {
                     if compact {
@@ -184,10 +182,10 @@ extension PanelView {
         }
     }
 
-    private func sidebarAttention(picked: Bool) -> some View {
+    private func sidebarAttention(picked: Bool, compact: Bool) -> some View {
         let count = state.attentionSessions(store).count
         return sidebarPage("待处理", symbol: "tray", count: count, picked: picked,
-                           asksForYou: true, note: "查看所有项目中待确认或出错的会话") {
+                           compact: compact, asksForYou: true, note: "查看所有项目中待确认或出错的会话") {
             state.showAttention(true, store)
         }
         .accessibilityValue("\(count) 个待处理会话")
@@ -199,19 +197,19 @@ extension PanelView {
     }
 
     /// The count is what is not done yet.
-    private func sidebarTasks(picked: Bool) -> some View {
+    private func sidebarTasks(picked: Bool, compact: Bool) -> some View {
         let count = store.tasks.tasks.count { $0.status != .done }
         return sidebarPage("开发任务", symbol: "checklist", count: count, picked: picked,
-                           note: "记下做到哪、在哪个分支和会话，回来时一键恢复") {
+                           compact: compact, note: "记下做到哪、在哪个分支和会话，回来时一键恢复") {
             state.showTasks(true)
         }
         .accessibilityValue("\(count) 个未完成任务")
     }
 
     /// The count is what still runs; a failed one waits on the page, not as a badge.
-    private func sidebarReport(_ page: ReportPage, picked: Bool) -> some View {
+    private func sidebarReport(_ page: ReportPage, picked: Bool, compact: Bool) -> some View {
         let count = runningCount(page)
-        return sidebarPage(page.title, symbol: page.symbol, count: count, picked: picked, note: page.note) {
+        return sidebarPage(page.title, symbol: page.symbol, count: count, picked: picked, compact: compact, note: page.note) {
             state.showReportPage(page)
         }
         .accessibilityValue("\(count) 个进行中")
@@ -226,9 +224,8 @@ extension PanelView {
     /// A page above the projects, such as 待处理: picked like a project, with a count.
     /// A count that asks for you is a red badge, as System Settings marks an update.
     private func sidebarPage(_ title: String, symbol: String, count: Int, picked: Bool,
-                             asksForYou: Bool = false, note: String, action: @escaping () -> Void) -> some View {
-        let compact = sidebarCollapsed
-        return Button(action: action) {
+                             compact: Bool, asksForYou: Bool = false, note: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
             HStack(spacing: 8) {
                 if compact {
                     // Folded, only what asks for you is marked, as a dot on the icon.
@@ -250,7 +247,7 @@ extension PanelView {
                 }
             }
             .padding(.horizontal, compact ? 0 : 8)
-            .frame(height: 34)
+            .frame(height: 30)
             .contentShape(Rectangle())
             .background(picked ? BellLayout.selectionFill : .clear,
                         in: RoundedRectangle(cornerRadius: BellLayout.rowRadius + 2, style: .continuous))

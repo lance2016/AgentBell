@@ -78,12 +78,12 @@ struct TaskStageTests {
     }
 
     @Test func eachStageOpensTheTabItIsAbout() {
-        #expect(TaskStage.notStarted.detailTab == .overview)
-        #expect(TaskStage.developing.detailTab == .overview)
+        #expect(TaskStage.notStarted.detailTab == .sessions)
+        #expect(TaskStage.developing.detailTab == .sessions)
         #expect(TaskStage.delivering.detailTab == .delivery)
-        #expect(TaskStage.awaitingMerge.detailTab == .issues)
+        #expect(TaskStage.awaitingMerge.detailTab == .delivery)
         #expect(TaskStage.handlingReview.detailTab == .delivery)
-        #expect(TaskStage.merged.detailTab == .issues)
+        #expect(TaskStage.merged.detailTab == .delivery)
         #expect(TaskStage.done.detailTab == .delivery)
     }
 

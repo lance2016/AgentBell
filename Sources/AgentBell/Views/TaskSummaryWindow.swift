@@ -72,8 +72,7 @@ private struct TaskSummaryWindowView: View {
                         ScrollView {
                             MarkdownReport(task.summary)
                                 .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(20)
+                                .workspaceColumn(maxWidth: BellLayout.reportWidth)
                         }
                     }
                 }

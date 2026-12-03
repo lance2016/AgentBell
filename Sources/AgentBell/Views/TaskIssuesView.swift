@@ -2,8 +2,7 @@ import AppKit
 import BellCore
 import SwiftUI
 
-/// A task's issues: what is still open first, what was dealt with folded below. Each
-/// opens in place to edit; everything saves as you type.
+/// Open issues first, with handled issues a click away. Editing takes place in a sheet.
 struct TaskIssuesView: View {
     let task: DevTask
     let store: SessionStore
@@ -11,8 +10,12 @@ struct TaskIssuesView: View {
     let actions: TaskActions
     @Binding var draft: IssueDraft
 
-    @ViewState private var expanded: Int?
-    @ViewState private var showsClosed = false
+    private struct Selection: Identifiable {
+        let id: Int
+    }
+
+    @ViewState private var selection: Selection?
+    @ViewState private var showsClosed: Bool?
     /// Picking open issues to hand to one session; nil when not picking.
     @ViewState private var picked: Set<Int>?
 
@@ -22,25 +25,20 @@ struct TaskIssuesView: View {
     var body: some View {
         let open = task.issues.filter { $0.status == .open }
         let closed = task.issues.filter { $0.status != .open }
-        TaskRecordRow(title: "问题") {
+        let closedAreVisible = showsClosed ?? open.isEmpty
+        TaskRecordRow(title: "问题列表") {
             if task.issues.isEmpty && !adding {
                 Text("暂无问题")
-            } else if open.count > 0 {
-                Text("\(open.count) 条待处理").monospacedDigit()
+            } else if !adding && !open.isEmpty {
+                Text("\(open.count) 条待处理")
+                    .monospacedDigit()
             }
         } actions: {
             headingActions(openCount: open.count)
         } content: {
-            if let failure = tasks.attachmentFailures[task.id] {
-                HStack {
-                    Label(failure, systemImage: "exclamationmark.circle")
-                        .foregroundStyle(Color.bellRed)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer()
-                    Button("关闭提示") { tasks.dismissAttachmentFailure(of: task.id) }
-                }
-                .font(.rowDetail)
-                .padding(12)
+            if selection == nil {
+                IssueAttachmentFailure(taskID: task.id, tasks: tasks)
+                    .padding(.horizontal, 12)
             }
             if adding {
                 CardDivider(leading: 12)
@@ -65,14 +63,18 @@ struct TaskIssuesView: View {
             }
             if !closed.isEmpty {
                 CardDivider(leading: 12)
-                closedToggle(count: closed.count)
-                if showsClosed {
+                closedToggle(count: closed.count, isExpanded: closedAreVisible)
+                if closedAreVisible {
                     ForEach(closed) { issue in
                         CardDivider(leading: 12)
                         row(issue)
                     }
                 }
             }
+        }
+        .sheet(item: $selection) { selected in
+            IssueEditorSheet(number: selected.id, taskID: task.id, tasks: tasks, actions: actions) { selection = nil }
+                .frame(idealWidth: 540, maxWidth: 540)
         }
     }
 
@@ -101,12 +103,12 @@ struct TaskIssuesView: View {
         }
     }
 
-    private func closedToggle(count: Int) -> some View {
-        Button { showsClosed.toggle() } label: {
+    private func closedToggle(count: Int, isExpanded: Bool) -> some View {
+        Button { showsClosed = !isExpanded } label: {
             HStack(spacing: 6) {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 10, weight: .semibold))
-                    .rotationEffect(.degrees(showsClosed ? 90 : 0))
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
                 Text("已处理的 \(count) 条")
                 Spacer(minLength: 0)
             }
@@ -117,7 +119,7 @@ struct TaskIssuesView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(BellButtonStyle(radius: 0))
-        .accessibilityValue(showsClosed ? "已展开" : "已折叠")
+        .accessibilityValue(isExpanded ? "已展开" : "已折叠")
     }
 
     private func pickRow(_ issue: TaskIssue, picked isPicked: Bool) -> some View {
@@ -155,19 +157,30 @@ struct TaskIssuesView: View {
         .padding(12)
     }
 
-    @ViewBuilder private func row(_ issue: TaskIssue) -> some View {
-        let isExpanded = expanded == issue.number
-        VStack(alignment: .leading, spacing: 0) {
-            Button { expanded = isExpanded ? nil : issue.number } label: {
-                IssueSummary(issue: issue, expanded: isExpanded)
+    private func row(_ issue: TaskIssue) -> some View {
+        Button { selection = Selection(id: issue.number) } label: {
+            IssueSummary(issue: issue)
+        }
+        .buttonStyle(BellButtonStyle(radius: 0))
+        .accessibilityHint("打开问题详情")
+    }
+}
+
+private struct IssueAttachmentFailure: View {
+    let taskID: UUID
+    let tasks: TaskStore
+
+    var body: some View {
+        if let failure = tasks.attachmentFailures[taskID] {
+            HStack {
+                Label(failure, systemImage: "exclamationmark.circle")
+                    .foregroundStyle(Color.bellRed)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button("关闭提示") { tasks.dismissAttachmentFailure(of: taskID) }
             }
-            .buttonStyle(BellButtonStyle(radius: 0))
-            .accessibilityHint(isExpanded ? "收起" : "展开编辑")
-            if isExpanded {
-                IssueEditor(issue: issue, task: task, tasks: tasks, actions: actions) { expanded = nil }
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 12)
-            }
+            .font(.rowDetail)
+            .padding(.vertical, 8)
         }
     }
 }
@@ -175,7 +188,6 @@ struct TaskIssuesView: View {
 /// One line per issue: where it stands, its title, where it came from.
 private struct IssueSummary: View {
     let issue: TaskIssue
-    let expanded: Bool
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -188,7 +200,7 @@ private struct IssueSummary: View {
                 Text(MarkdownReport.inline(issue.title.isEmpty ? "未命名问题" : issue.title))
                     .font(.rowTitle)
                     .foregroundStyle(issue.status == .open ? .primary : .secondary)
-                    .lineLimit(expanded ? 3 : 1)
+                    .lineLimit(2)
                     .multilineTextAlignment(.leading)
                 Text(caption)
                     .font(.rowMeta)
@@ -203,6 +215,10 @@ private struct IssueSummary: View {
                     .foregroundStyle(.secondary)
                     .accessibilityLabel("\(issue.attachments.count) 个附件")
             }
+            Image(systemName: "chevron.right")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -233,13 +249,34 @@ private struct IssueSummary: View {
     }
 }
 
-/// Every field of an issue, edited in place.
-private struct IssueEditor: View {
-    let issue: TaskIssue
-    let task: DevTask
+private struct IssueEditorSheet: View {
+    let number: Int
+    let taskID: UUID
     let tasks: TaskStore
     let actions: TaskActions
-    let collapse: () -> Void
+    let close: () -> Void
+
+    var body: some View {
+        if let issue = tasks.task(taskID)?.issues.first(where: { $0.number == number }) {
+            IssueEditor(issue: issue, taskID: taskID, tasks: tasks, actions: actions, close: close)
+        } else {
+            VStack(spacing: 12) {
+                Text("这条问题已移除")
+                Button("关闭", action: close)
+                    .keyboardShortcut(.cancelAction)
+            }
+            .padding(20)
+        }
+    }
+}
+
+/// A focused, scrollable editor. Changes are still saved as they are made.
+private struct IssueEditor: View {
+    let issue: TaskIssue
+    let taskID: UUID
+    let tasks: TaskStore
+    let actions: TaskActions
+    let close: () -> Void
 
     /// The outcome being confirmed before it is written; nil when not backfilling.
     @ViewState private var outcome: String?
@@ -249,14 +286,53 @@ private struct IssueEditor: View {
     @FocusState private var reasonFocused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            field("标题", text: binding(\.title))
-            TextField("描述、复现步骤", text: binding(\.detail), axis: .vertical)
-                .modifier(IssueFieldStyle())
-                .lineLimit(2...12)
-                .accessibilityLabel("描述")
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text("问题详情").font(.panelHeader).accessibilityAddTraits(.isHeader)
+                Spacer()
+                statusMenu
+            }
+            .padding(16)
+            CardDivider()
+            ScrollView { fields.padding(16) }
+                .frame(idealHeight: 330, maxHeight: 400)
+            CardDivider()
+            footer
+        }
+        .onAppear { linksText = issue.links.joined(separator: "\n") }
+        .onDrop(of: [.fileURL, .image], isTargeted: nil) { providers in
+            IssueAttachment.load(providers) { tasks.attach($0, toIssue: issue.number, of: taskID) }
+            return true
+        }
+        .confirmationDialog("删除「\(issue.title.isEmpty ? "未命名问题" : issue.title)」？",
+                            isPresented: $confirmingDelete) {
+            Button("删除问题", role: .destructive) {
+                close()
+                tasks.removeIssue(issue.number, of: taskID)
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("问题文件和它的附件会移到废纸篓。")
+        }
+    }
+
+    private var fields: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("标题").font(.rowMeta).foregroundStyle(.secondary)
+                TextField("问题标题", text: binding(\.title), axis: .vertical)
+                    .modifier(IssueFieldStyle())
+                    .lineLimit(1...4)
+                    .accessibilityLabel("问题标题")
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("描述").font(.rowMeta).foregroundStyle(.secondary)
+                TextField("补充现象或复现步骤", text: binding(\.detail), axis: .vertical)
+                    .modifier(IssueFieldStyle())
+                    .lineLimit(2...12)
+                    .accessibilityLabel("描述")
+            }
             sourceMenu
-            statusMenu
             if issue.status == .open && !issue.sessionIDs.isEmpty {
                 backfill
             }
@@ -284,39 +360,47 @@ private struct IssueEditor: View {
                         .map { $0.trimmingCharacters(in: .whitespaces) }
                         .filter { !$0.isEmpty }
                     guard links != issue.links else { return }
-                    tasks.updateIssue(issue.number, of: task.id) { current in
+                    tasks.updateIssue(issue.number, of: taskID) { current in
                         var next = current
                         next.links = links
                         return next
                     }
                 }
-            attachmentList
-            AttachmentControls { tasks.attach($0, toIssue: issue.number, of: task.id) }
-            HStack {
-                if issue.status == .open {
-                    Button("交给新会话", systemImage: "play") { actions.startIssues(task.id, [issue.number]) }
-                        .help("在任务的工作区开一个新会话，带上任务说明和这条问题")
+            VStack(alignment: .leading, spacing: 6) {
+                Text("附件").font(.rowMeta).foregroundStyle(.secondary)
+                if !issue.attachments.isEmpty { attachmentList }
+                AttachmentControls { tasks.attach($0, toIssue: issue.number, of: taskID) }
+                IssueAttachmentFailure(taskID: taskID, tasks: tasks)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var footer: some View {
+        HStack(spacing: 8) {
+            Menu {
+                Button("删除问题…", role: .destructive) { confirmingDelete = true }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .frame(width: BellLayout.inlineControlSize, height: BellLayout.inlineControlSize)
+            }
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
+            .accessibilityLabel("更多操作")
+            Spacer(minLength: 0)
+            if issue.status == .open {
+                Button("交给新会话", systemImage: "play") {
+                    close()
+                    actions.startIssues(taskID, [issue.number])
                 }
-                Spacer(minLength: 0)
-                Button("删除…", role: .destructive) { confirmingDelete = true }
-                    .help("删除这条问题")
+                    .help("在任务的工作区开一个新会话，带上任务说明和这条问题")
             }
+            Button("完成", action: close)
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.cancelAction)
         }
-        .onAppear { linksText = issue.links.joined(separator: "\n") }
-        .onDrop(of: [.fileURL, .image], isTargeted: nil) { providers in
-            IssueAttachment.load(providers) { tasks.attach($0, toIssue: issue.number, of: task.id) }
-            return true
-        }
-        .confirmationDialog("删除「\(issue.title.isEmpty ? "未命名问题" : issue.title)」？",
-                            isPresented: $confirmingDelete) {
-            Button("删除问题", role: .destructive) {
-                collapse()
-                tasks.removeIssue(issue.number, of: task.id)
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("问题文件和它的附件会移到废纸篓。")
-        }
+        .padding(12)
     }
 
     /// The session's answer about this issue, shown to confirm or edit before it is
@@ -335,9 +419,9 @@ private struct IssueEditor: View {
                     Spacer(minLength: 0)
                     Button("取消") { outcome = nil }
                     Button("保存解决办法") {
-                        tasks.resolveIssue(issue.number, of: task.id, with: current)
+                        tasks.resolveIssue(issue.number, of: taskID, with: current)
                         outcome = nil
-                        collapse()
+                        close()
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -349,7 +433,7 @@ private struct IssueEditor: View {
         } else {
             HStack(spacing: 8) {
                 Button("填写解决办法…", systemImage: "arrow.down.doc") {
-                    if let reply = tasks.lastReply(forIssue: issue.number, of: task.id) {
+                    if let reply = tasks.lastReply(forIssue: issue.number, of: taskID) {
                         noReply = false
                         outcome = reply
                     } else {
@@ -392,7 +476,7 @@ private struct IssueEditor: View {
     private var attachmentList: some View {
         VStack(alignment: .leading, spacing: 4) {
             ForEach(issue.attachments, id: \.self) { name in
-                let url = tasks.attachmentURL(name, of: task.id)
+                let url = tasks.attachmentURL(name, of: taskID)
                 Button {
                     if let url { NSWorkspace.shared.open(url) }
                 } label: {
@@ -415,24 +499,18 @@ private struct IssueEditor: View {
                     }
                     Divider()
                     Button("移除附件", systemImage: "minus.circle", role: .destructive) {
-                        tasks.removeAttachment(name, fromIssue: issue.number, of: task.id)
+                        tasks.removeAttachment(name, fromIssue: issue.number, of: taskID)
                     }
                 }
             }
         }
     }
 
-    private func field(_ label: String, text: Binding<String>) -> some View {
-        TextField(label, text: text)
-            .modifier(IssueFieldStyle())
-            .accessibilityLabel(label)
-    }
-
     private func binding(_ keyPath: WritableKeyPath<TaskIssue, String>) -> Binding<String> {
         Binding(
             get: { issue[keyPath: keyPath] },
             set: { value in
-                tasks.updateIssue(issue.number, of: task.id) { current in
+                tasks.updateIssue(issue.number, of: taskID) { current in
                     var next = current
                     next[keyPath: keyPath] = value
                     return next
@@ -443,7 +521,7 @@ private struct IssueEditor: View {
 
     private var sourceMenu: some View {
         IssueSourceControl(source: Binding(get: { issue.source }, set: { source in
-            tasks.updateIssue(issue.number, of: task.id) { current in
+            tasks.updateIssue(issue.number, of: taskID) { current in
                 var next = current
                 next.source = source
                 return next
@@ -452,7 +530,7 @@ private struct IssueEditor: View {
     }
 
     private func set(_ status: TaskIssue.Status, reason: String = "") {
-        tasks.updateIssue(issue.number, of: task.id) { $0.setting(status, reason: reason, at: Date()) }
+        tasks.updateIssue(issue.number, of: taskID) { $0.setting(status, reason: reason, at: Date()) }
     }
 }
 

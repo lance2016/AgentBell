@@ -1,49 +1,38 @@
-import BellCore
 import SwiftUI
 
-/// Small tools that each do one thing, one card apiece.
+/// A small collection of standalone utilities.
 struct ToolboxPage: View {
     private let config = ToolboxConfigStore.shared
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                IDConverterCard()
-                if config.environments.isEmpty {
-                    WorkerLogSetupCard()
-                } else {
-                    WorkerLogCard(environments: config.environments)
+        WorkspacePage { width in
+            ScrollView {
+                let layout = width >= BellLayout.splitToolWidth
+                    ? AnyLayout(HStackLayout(alignment: .top, spacing: BellLayout.sectionGap))
+                    : AnyLayout(VStackLayout(alignment: .leading, spacing: BellLayout.sectionGap))
+                layout {
+                    if config.environments.isEmpty {
+                        WorkerLogSetupCard()
+                    } else {
+                        WorkerLogCard(environments: config.environments)
+                    }
+                    IDConverterCard()
                 }
+                .padding(.vertical, BellLayout.inset)
             }
-            .padding(BellLayout.inset)
-            .frame(maxWidth: 680)
-            .frame(maxWidth: .infinity)
         }
     }
 }
 
-/// Where the log finder stands until its settings are imported: they hold company
-/// addresses, so they come from a teammate's file rather than with the app.
 private struct WorkerLogSetupCard: View {
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: "doc.text.magnifyingglass")
+        VStack(alignment: .leading, spacing: 12) {
+            WorkspaceSectionTitle(title: "会话日志", symbol: "doc.text.magnifyingglass")
+            Text("从右上角的「导入／导出」导入配置后，就能按房间名查找 OSS 日志。")
+                .font(.rowDetail)
                 .foregroundStyle(.secondary)
-                .frame(width: 16)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("会话日志")
-                    .font(.rowTitle)
-                    .accessibilityAddTraits(.isHeader)
-                Text("按房间名找到会话日志在 OSS 上的目录。导入同事导出的工具箱配置后就能用。")
-                    .font(.rowDetail)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 8)
-            ToolboxConfigMenu()
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(14)
-        .modifier(SessionGroupSurface())
+        .toolCard()
     }
 }

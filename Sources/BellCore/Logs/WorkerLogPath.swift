@@ -1,11 +1,12 @@
 import Foundation
 
-/// Where robot's worker archives one conversation's logs on OSS, following its
+/// Where robot archives one conversation's logs on OSS, following its
 /// `JobDatedDirFileHandler` layout and `LogUploader._oss_key`:
-/// `logs/<env>[/<developer>]/<YYYYMMDD>/worker/jobs/<user>/<room>/`.
-/// The files inside are named by pod and hour, so only the directory can be worked out.
-/// Buckets are not part of the code: each environment's console address comes from a
-/// private toolbox file (see `ToolboxConfig`).
+/// `logs/<env>/<YYYYMMDD>/<service>/jobs/<device>/<room>/` for the worker, which tags its
+/// records with the room, and `logs/<env>/<YYYYMMDD>/<service>/global/` for api and
+/// scheduler, which do not. Files inside are named by pod and hour, so only the folder
+/// can be worked out. Buckets are not part of the code: each environment's console
+/// address comes from a private toolbox file (see `ToolboxConfig`).
 public enum WorkerLogPath {
     /// One environment the tool offers, in the order of the picker.
     public struct Environment: Codable, Equatable, Sendable {
@@ -13,41 +14,58 @@ public enum WorkerLogPath {
         public let name: String
         /// The OSS console page for a folder, with `{path}` where the folder goes.
         public let console: String
-        /// Whether keys carry a developer folder after the environment, as robot's dev does.
-        public let developerFolder: Bool
 
-        public init(name: String, console: String, developerFolder: Bool = false) {
+        public init(name: String, console: String) {
             self.name = name
             self.console = console
-            self.developerFolder = developerFolder
-        }
-
-        private enum CodingKeys: String, CodingKey { case name, console, developerFolder }
-
-        public init(from decoder: Decoder) throws {
-            let container = try decoder.container(keyedBy: CodingKeys.self)
-            name = try container.decode(String.self, forKey: .name)
-            console = try container.decode(String.self, forKey: .console)
-            developerFolder = try container.decodeIfPresent(Bool.self, forKey: .developerFolder) ?? false
         }
     }
 
-    static let pathPlaceholder = "{path}"
-    /// robot's fallback when `DEVELOPER` is unset.
-    public static let defaultDeveloper = "python"
+    /// The services that upload logs, each under a folder named after its `APP_NAME`.
+    public enum Service: String, CaseIterable, Sendable {
+        case worker, api, scheduler
 
-    /// The room's directory, or nil when `room` is not `<user>-<id>`. `date` is read in
-    /// `timeZone`, the zone the worker pods write their dated folders in.
-    public static func directory(room: String, environment: Environment, date: Date, developer: String,
-                                 timeZone: TimeZone = .current) -> String? {
-        let room = room.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let dash = room.firstIndex(of: "-"), dash != room.startIndex,
-              room.index(after: dash) != room.endIndex else { return nil }
-        let user = String(room[..<dash])
-        var segments = ["logs", environment.name]
-        if environment.developerFolder { segments.append(developerSegment(developer)) }
-        segments += [day(date, timeZone: timeZone), "worker", "jobs", safeIdent(user), safeIdent(room)]
-        return segments.joined(separator: "/") + "/"
+        /// Only the worker sets the room and device on its records (worker/entrypoint),
+        /// so only it has a folder per conversation.
+        public var perRoom: Bool { self == .worker }
+    }
+
+    /// A room as api's `_cloud_channel_for` names it: the device id, a hyphen and the
+    /// session's 22-character base62 id, such as `53516160-6dxsa53YwgLc3Nw9LG1EJl`.
+    public struct Room: Equatable, Sendable {
+        public let device: String
+        public let name: String
+
+        /// Nil unless `text` is an 8-digit device id, `-` and a 22-character base62 id.
+        public init?(_ text: String) {
+            let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let match = text.wholeMatch(of: /([0-9]{8})-[0-9A-Za-z]{22}/) else { return nil }
+            device = String(match.1)
+            name = text
+        }
+    }
+
+    /// robot dates its folders in China time (`_cn_localtime`), wherever the reader is.
+    public static let folderTimeZone = TimeZone(identifier: "Asia/Shanghai")!
+    static let pathPlaceholder = "{path}"
+
+    public static func directory(service: Service, room: Room, environment: Environment, day: String) -> String {
+        let tail = service.perRoom ? "jobs/\(room.device)/\(room.name)" : "global"
+        return "logs/\(environment.name)/\(day)/\(service.rawValue)/\(tail)/"
+    }
+
+    /// The date folder for the day `date` shows in `calendar`, the one a date picker uses.
+    public static func day(_ date: Date, in calendar: Calendar = .current) -> String {
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d%02d%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
+    /// A date `calendar` shows as today's date in China, the folder new logs go to.
+    public static func todayInChina(now: Date = Date(), calendar: Calendar = .current) -> Date {
+        var china = Calendar(identifier: .gregorian)
+        china.timeZone = folderTimeZone
+        let parts = china.dateComponents([.year, .month, .day], from: now)
+        return calendar.date(from: DateComponents(year: parts.year, month: parts.month, day: parts.day, hour: 12)) ?? now
     }
 
     /// The environment's console page for `directory`; nil when its address has no
@@ -60,37 +78,5 @@ public enum WorkerLogPath {
               let url = URL(string: environment.console.replacingOccurrences(of: pathPlaceholder, with: path)),
               let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme) else { return nil }
         return url
-    }
-
-    private static func day(_ date: Date, timeZone: TimeZone) -> String {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = timeZone
-        let parts = calendar.dateComponents([.year, .month, .day], from: date)
-        return String(format: "%04d%02d%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
-    }
-
-    /// robot's `JobDatedDirFileHandler._safe_ident`: ASCII `[\w.-]` stays, anything else
-    /// (`~` included) becomes `~<hex code point>`, and a bare `.` or `..` is escaped whole.
-    static func safeIdent(_ ident: String) -> String {
-        let escaped = ident.unicodeScalars.map { scalar -> String in
-            keeps(scalar) ? String(scalar) : "~" + String(scalar.value, radix: 16)
-        }.joined()
-        guard !escaped.isEmpty else { return "unknown" }
-        if escaped == "." || escaped == ".." {
-            return escaped.unicodeScalars.map { "~" + String($0.value, radix: 16) }.joined()
-        }
-        return escaped
-    }
-
-    /// robot's `_safe_segment` for `DEVELOPER`: unsafe characters become `_`.
-    static func developerSegment(_ developer: String) -> String {
-        let safe = developer.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars
-            .map { keeps($0) ? String($0) : "_" }.joined()
-        if safe == "." || safe == ".." { return "_" + safe }
-        return safe.isEmpty ? defaultDeveloper : safe
-    }
-
-    private static func keeps(_ scalar: Unicode.Scalar) -> Bool {
-        scalar.isASCII && (CharacterSet.alphanumerics.contains(scalar) || "_.-".unicodeScalars.contains(scalar))
     }
 }
