@@ -101,7 +101,7 @@ public enum SessionHistory {
         // Claude Code writes `last-prompt` only now and then; the last prompt heard stands in.
         if summary.lastPrompt == nil { summary.lastPrompt = summary.turns.last?.prompt }
         guard summary.title != nil || summary.customTitle != nil || summary.lastPrompt != nil else { return nil }
-        let ended = summary.modifiedAt
+        let ended = summary.activeAt
         return Session(id: entry.file.id, pid: 0, cwd: entry.cwd, project: entry.project,
                        startedAt: ended, state: .idle, stateSince: ended, endedAt: ended, transcript: summary)
     }

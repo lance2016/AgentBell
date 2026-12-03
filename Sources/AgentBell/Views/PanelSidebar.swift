@@ -25,30 +25,24 @@ extension PanelView {
                 sidebarTasks(picked: tasksPicked)
                 sidebarReport(.reviews, picked: reportPicked == .reviews)
                 sidebarReport(.weekly, picked: reportPicked == .weekly)
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, inWindow ? 0 : 12)
+            // The tools apart from the pages about work, then the projects, each under
+            // its own heading.
+            sidebarHeading("工具")
+            VStack(spacing: 2) {
                 ForEach(ToolPage.allCases, id: \.self) { page in
                     sidebarPage(page.title, symbol: page.symbol, count: 0, picked: state.toolPage == page,
-                                note: page.title) {
+                                note: page.note) {
                         state.showToolPage(page, store)
                     }
                 }
             }
             .padding(.horizontal, 10)
-            .padding(.top, inWindow ? 0 : 12)
-            // The pages above, the projects below under their own heading, closer to
-            // its items than to the pages. Folded, a rule stands in for the heading.
-            if compact {
-                Divider()
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-            } else {
-                Text("项目")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 18)
-                    .padding(.top, 16)
-                    .padding(.bottom, 4)
-                    .accessibilityAddTraits(.isHeader)
-            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("工具")
+            sidebarHeading("项目")
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 2) {
@@ -108,6 +102,25 @@ extension PanelView {
             .font(.rowDetail)
             .foregroundStyle(.secondary)
             .padding(.horizontal, 10)
+        }
+    }
+
+    /// A group's name, closer to its items than to the group above. Folded, a rule
+    /// stands in for it.
+    @ViewBuilder private func sidebarHeading(_ title: String) -> some View {
+        if sidebarCollapsed {
+            Divider()
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+        } else {
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 18)
+                .padding(.top, 16)
+                .padding(.bottom, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityAddTraits(.isHeader)
         }
     }
 

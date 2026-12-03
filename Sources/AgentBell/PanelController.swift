@@ -33,6 +33,8 @@ final class PanelController {
     /// Dock icon while it is open.
     var onVisibilityChange: ((Bool) -> Void)?
     var openSettings: (() -> Void)?
+    /// Starts installing the newer release, in Settings › 关于.
+    var installUpdate: (() -> Void)?
     /// Opens a review in the review window.
     var openReview: ((String) -> Void)?
     /// Opens the form for a new review, in the given repository or matching one.
@@ -331,6 +333,10 @@ final class PanelController {
             openSettings: { [weak self] in
                 // Settings first: with a window up, hiding the panel keeps the app active.
                 self?.openSettings?()
+                self?.dismiss()
+            },
+            installUpdate: { [weak self] in
+                self?.installUpdate?()
                 self?.dismiss()
             },
             askRecords: { [weak self] in self?.askRecords($0) },

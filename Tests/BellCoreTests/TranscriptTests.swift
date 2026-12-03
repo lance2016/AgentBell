@@ -290,6 +290,34 @@ struct SessionTitleTests {
         #expect(Copy.since(session(name: nil, summary: summary)) == t0 + 10)
         #expect(Copy.since(session(name: nil, state: .working, summary: summary)) == t0 + 100)
     }
+
+    /// Claude Code rewrites its untimed bookkeeping when it reloads a session, which
+    /// touches the file the next morning though nobody said anything.
+    @Test func idleCountsFromLastTurnNotFromBookkeeping() {
+        var summary = TranscriptSummary(modifiedAt: t0 + 3600)
+        summary.lastTurnAt = t0 + 10
+        #expect(Copy.since(session(name: nil, summary: summary)) == t0 + 10)
+    }
+}
+
+struct LastTurnTests {
+    @Test func lastTurnIsTheNewestPromptOrReplyNotTheBookkeepingAfterIt() {
+        let tail = """
+        {"type":"user","timestamp":"2026-12-02T13:03:48.779Z","message":{"content":"跑一下测试"}}
+        {"type":"assistant","timestamp":"2026-12-02T13:03:50.756Z","message":{"content":[{"type":"text","text":"测试全部通过"}]}}
+        {"type":"user","isCompactSummary":true,"timestamp":"2026-12-02T13:59:30.000Z","message":{"content":"This session is being continued"}}
+        {"type":"system","subtype":"informational","timestamp":"2026-12-02T13:59:31.439Z","content":"Compacted while idle"}
+        {"type":"last-prompt","lastPrompt":"跑一下测试"}
+        {"type":"mode","mode":"default"}
+        """
+        let summary = Transcript.summarize(tail: tail, cutAtStart: false)
+        #expect(summary.lastTurnAt == ISO8601DateFormatter.withFraction.date(from: "2026-12-02T13:03:50.756Z"))
+    }
+
+    @Test func noTurnInTheTailLeavesItUnknown() {
+        let summary = Transcript.summarize(tail: #"{"type":"mode","mode":"default"}"#, cutAtStart: false)
+        #expect(summary.lastTurnAt == nil)
+    }
 }
 
 struct RecentTurnsTests {

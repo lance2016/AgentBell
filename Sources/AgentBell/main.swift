@@ -47,8 +47,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             controller.openWeekly = { reports.show(selecting: $0) }
             controller.newWeekly = { reports.show(selecting: nil) }
             controller.openSummary = { summary.show($0) }
+            controller.installUpdate = { [weak self] in self?.installUpdate() }
         }
-        let openBackground = { (work: BackgroundWork, id: String) in
+        let openBackground = { [weak self] (work: BackgroundWork, id: String) in
             switch work {
             case .review: review.show(selecting: id)
             case .weekly: reports.show(selecting: id)
@@ -56,6 +57,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if let task = UUID(uuidString: id) { (Entry.menuBar ? panel : window).openTask(task) }
             case .reminder:
                 break
+            case .update:
+                self?.installUpdate()
             }
         }
         // In the Dock and the app switcher while the window is open, as a regular app.
@@ -124,7 +127,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let dailyReminders = DailyReminders(notifier: store.notifier, holidays: store.holidays)
         dailyReminders.start()
         self.dailyReminders = dailyReminders
-        Task { await store.updates.check() }
+        // Quiet, like a light reminder: a bubble that fades, a banner only without bubbles.
+        store.updates.onFound = { [weak store] release in
+            store?.notifier.postBackground(.update, id: release.version,
+                                           title: "AgentBell \(release.version) 可以更新了",
+                                           body: "点一下安装，装好后重启即可", kind: .lightReminder)
+        }
+        store.updates.start()
     }
 
     /// Another copy already running, such as `/Applications` next to `build/`. Two would
@@ -274,6 +283,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func checkForUpdates() {
         settings?.showAbout()
         Task { await store.updates.check() }
+    }
+
+    /// Settings › 关于 shows the download and then the restart. A release without an
+    /// archive offers its download page there instead.
+    private func installUpdate() {
+        settings?.showAbout()
+        guard let release = store.updates.available, release.archive != nil else { return }
+        Task { await store.updates.install(release) }
     }
 }
 

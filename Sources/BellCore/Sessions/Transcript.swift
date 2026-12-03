@@ -12,8 +12,15 @@ public struct TranscriptSummary: Sendable, Equatable, Codable {
     public var lastReply: String?
     /// The last few rounds in the tail, oldest first, for the session's detail.
     public var turns: [TranscriptTurn] = []
-    /// The file's modification time: when the session last did anything.
+    /// The file's modification time: when anything last wrote to it.
     public var modifiedAt: Date
+    /// When the newest prompt or reply in the tail was written. Claude Code also appends
+    /// untimed bookkeeping (title, mode, owner) when it reloads a session, which moves
+    /// `modifiedAt` though nothing was said; nil when the tail holds no such line.
+    public var lastTurnAt: Date?
+
+    /// When the conversation last moved, as the rows count it.
+    public var activeAt: Date { lastTurnAt ?? modifiedAt }
 
     public init(title: String? = nil, lastPrompt: String? = nil, lastReply: String? = nil, modifiedAt: Date) {
         self.title = title
@@ -264,6 +271,10 @@ public enum Transcript {
                   let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
                   let type = object["type"] as? String
             else { continue }
+            if type == "user" || type == "assistant", object["isCompactSummary"] as? Bool != true,
+               let at = (object["timestamp"] as? String).flatMap(ISO8601DateFormatter.withFraction.date(from:)) {
+                summary.lastTurnAt = at
+            }
             switch type {
             case "ai-title":
                 if let title = (object["aiTitle"] as? String).flatMap({ firstLine($0, limit: maxTitleChars) }) {

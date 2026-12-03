@@ -70,6 +70,8 @@ final class PanelState {
     /// The 代码审查 or 周报 page, shown instead of sessions.
     private(set) var reportPage: ReportPage?
     private(set) var toolPage: ToolPage?
+    /// The tool page last open, where the narrow panel's single 工具 button returns.
+    private(set) var lastToolPage = ToolPage.links
     private(set) var toolProject: String?
     /// The tab of a task's detail picked by hand, with the stage the task was in then:
     /// once it moves on, the detail opens on the new stage's tab.
@@ -272,6 +274,7 @@ final class PanelState {
             toolProject = currentProject(store)
             showTasks(false)
         }
+        if let page { lastToolPage = page }
         toolPage = page
     }
 
@@ -494,11 +497,13 @@ final class PanelState {
 enum ToolPage: CaseIterable {
     case links
     case commands
+    case toolbox
 
     var title: String {
         switch self {
         case .links: "快捷链接"
         case .commands: "常用命令"
+        case .toolbox: "工具箱"
         }
     }
 
@@ -506,6 +511,16 @@ enum ToolPage: CaseIterable {
         switch self {
         case .links: "link"
         case .commands: "terminal"
+        case .toolbox: "briefcase"
+        }
+    }
+
+    /// The sidebar's tooltip.
+    var note: String {
+        switch self {
+        case .links: "常用网站和服务，按环境一键打开"
+        case .commands: "填好变量就能复制的终端命令和查询"
+        case .toolbox: "ID 转换等小工具"
         }
     }
 }

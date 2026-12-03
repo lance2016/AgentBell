@@ -93,11 +93,11 @@ public enum Copy {
     }
 
     /// Where the row's elapsed time counts from. An idle session counts from its last
-    /// write, which survives an app restart; a working one from when the work was seen.
+    /// turn, which survives an app restart; a working one from when the work was seen.
     public static func since(_ session: Session) -> Date {
         if let ended = session.endedAt { return ended }
-        if session.state == .idle, let modified = session.transcript?.modifiedAt {
-            return min(modified, session.stateSince)
+        if session.state == .idle, let active = session.transcript?.activeAt {
+            return min(active, session.stateSince)
         }
         return session.stateSince
     }

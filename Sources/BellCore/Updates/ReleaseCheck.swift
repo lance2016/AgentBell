@@ -56,6 +56,17 @@ public enum ReleaseCheck {
         return false
     }
 
+    /// How long a running app waits before looking again.
+    public static let checkInterval: TimeInterval = 6 * 60 * 60
+    /// How long a version already announced stays quiet before it is announced again.
+    public static let remindInterval: TimeInterval = 24 * 60 * 60
+
+    /// Whether to announce `version` now, given the version announced last and when.
+    public static func shouldRemind(_ version: String, lastVersion: String?, lastAt: Date?, now: Date) -> Bool {
+        guard version == lastVersion, let lastAt else { return true }
+        return now.timeIntervalSince(lastAt) >= remindInterval
+    }
+
     private static func strip(_ tag: String) -> String {
         tag.hasPrefix("v") || tag.hasPrefix("V") ? String(tag.dropFirst()) : tag
     }

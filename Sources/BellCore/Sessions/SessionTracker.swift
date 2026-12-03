@@ -47,7 +47,7 @@ public struct SessionTracker: Sendable, Equatable {
             .map { session -> Session in
                 var copy = session
                 copy.alias = titles[session.id]
-                if copy.endedAt == nil { copy.endedAt = copy.transcript?.modifiedAt ?? copy.stateSince }
+                if copy.endedAt == nil { copy.endedAt = copy.transcript?.activeAt ?? copy.stateSince }
                 return copy
             }
             .sorted { ($0.endedAt ?? .distantPast) > ($1.endedAt ?? .distantPast) }
@@ -87,8 +87,8 @@ public struct SessionTracker: Sendable, Equatable {
             var session = updated(live[record.sessionId], from: record, pid: pid, at: now, project: project)
             if let summary = transcript(record.sessionId) { session.transcript = summary }
             if unverified.remove(record.sessionId) != nil, let round = rounds[record.sessionId],
-               let modified = session.transcript?.modifiedAt,
-               modified.timeIntervalSince(round.lastEventAt) > Self.missedEventsSlack {
+               let active = session.transcript?.activeAt,
+               active.timeIntervalSince(round.lastEventAt) > Self.missedEventsSlack {
                 rounds[record.sessionId] = nil
             }
             if let round = rounds[record.sessionId] {

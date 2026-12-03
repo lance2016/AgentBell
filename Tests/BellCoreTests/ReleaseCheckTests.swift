@@ -61,4 +61,15 @@ struct ReleaseCheckTests {
         #expect(ReleaseCheck.isNewer("v0.2.0", than: "0.1.0"))
         #expect(!ReleaseCheck.isNewer("0.1.0-beta", than: "0.1.0"))
     }
+
+    @Test func remindsOfAVersionOnceADay() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let hour: TimeInterval = 60 * 60
+        // Never reminded, or reminded of an older version.
+        #expect(ReleaseCheck.shouldRemind("2.13.0", lastVersion: nil, lastAt: nil, now: now))
+        #expect(ReleaseCheck.shouldRemind("2.13.0", lastVersion: "2.12.3", lastAt: now, now: now))
+        // The same version stays quiet for a day.
+        #expect(!ReleaseCheck.shouldRemind("2.13.0", lastVersion: "2.13.0", lastAt: now - 23 * hour, now: now))
+        #expect(ReleaseCheck.shouldRemind("2.13.0", lastVersion: "2.13.0", lastAt: now - 24 * hour, now: now))
+    }
 }

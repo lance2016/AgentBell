@@ -43,7 +43,7 @@ final class HistoryStore {
     /// The entry's session once read and still current; nil while it is being read. A file
     /// written again after the scan reads newer than its entry, which still counts.
     func session(_ entry: SessionHistory.Entry) -> Session? {
-        guard let session = sessions[entry.file.id], let ended = session.endedAt, ended >= entry.file.modifiedAt
+        guard let session = sessions[entry.file.id], let read = session.transcript?.modifiedAt, read >= entry.file.modifiedAt
         else { return nil }
         return session
     }

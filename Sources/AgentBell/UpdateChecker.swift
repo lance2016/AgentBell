@@ -3,7 +3,7 @@ import BellCore
 import Foundation
 import Observation
 
-/// Asks GitHub for the latest release once at launch and whenever the user asks, and
+/// Asks GitHub for the latest release at launch, every few hours and whenever the user asks, and
 /// installs it in place when the user says so. It only reads the public release list and
 /// downloads the release's files; nothing about the user is sent.
 @MainActor
@@ -28,12 +28,53 @@ final class UpdateChecker {
     /// Nil when run outside the app bundle, such as `swift run`: no version to compare.
     let currentVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
 
+    /// A check of its own found a newer release not announced in the last day.
+    @ObservationIgnored var onFound: ((Release) -> Void)?
+
     @ObservationIgnored private let log = AppLog("update")
     @ObservationIgnored private var staged: UpdateInstaller.Staged?
+    @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private var lastCheck: Date?
+
+    private enum Key {
+        static let remindedVersion = "update.remindedVersion"
+        static let remindedAt = "update.remindedAt"
+    }
 
     var available: Release? {
         if case .available(let release) = state { return release }
         return nil
+    }
+
+    /// Checks now and again every `ReleaseCheck.checkInterval`. The timer only looks at the
+    /// clock, hourly: it stops while the Mac sleeps, the clock does not.
+    func start() {
+        checkAndRemind()
+        timer = Timer.scheduledTimer(withTimeInterval: 60 * 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let lastCheck = self.lastCheck,
+                      Date().timeIntervalSince(lastCheck) >= ReleaseCheck.checkInterval else { return }
+                self.checkAndRemind()
+            }
+        }
+    }
+
+    private func checkAndRemind() {
+        lastCheck = Date()
+        Task {
+            await check()
+            guard let release = available else { return }
+            let defaults = UserDefaults.standard
+            let now = Date()
+            guard ReleaseCheck.shouldRemind(release.version,
+                                            lastVersion: defaults.string(forKey: Key.remindedVersion),
+                                            lastAt: defaults.object(forKey: Key.remindedAt) as? Date,
+                                            now: now) else { return }
+            defaults.set(release.version, forKey: Key.remindedVersion)
+            defaults.set(now, forKey: Key.remindedAt)
+            log.info("reminding of \(release.version)")
+            onFound?(release)
+        }
     }
 
     func check() async {

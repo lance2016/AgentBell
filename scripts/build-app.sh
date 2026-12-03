@@ -7,6 +7,7 @@
 #   scripts/build-app.sh --no-launch   build, package and sign without opening the app
 #   scripts/build-app.sh --local-links FILE   bundle a private link catalog in build/local
 #   scripts/build-app.sh --local-commands FILE   seed private command templates in build/local
+#   scripts/build-app.sh --local-toolbox FILE   bundle private toolbox settings (OSS consoles) in build/local
 #
 # Notifications only work from inside an app bundle, so run the .app rather than
 # `swift run` when testing anything beyond the panel.
@@ -17,6 +18,7 @@ INSTALL=0
 LAUNCH=1
 LOCAL_LINKS=""
 LOCAL_COMMANDS=""
+LOCAL_TOOLBOX=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --install) INSTALL=1 ;;
@@ -37,6 +39,14 @@ while [ "$#" -gt 0 ]; do
       LOCAL_COMMANDS="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
       shift
       ;;
+    --local-toolbox)
+      if [ "$#" -lt 2 ] || [ ! -f "$2" ]; then
+        echo "--local-toolbox requires an existing settings file" >&2
+        exit 2
+      fi
+      LOCAL_TOOLBOX="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
+      shift
+      ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -44,11 +54,11 @@ done
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP="$ROOT/build/AgentBell.app"
-if [ -n "$LOCAL_LINKS" ] || [ -n "$LOCAL_COMMANDS" ]; then
+if [ -n "$LOCAL_LINKS" ] || [ -n "$LOCAL_COMMANDS" ] || [ -n "$LOCAL_TOOLBOX" ]; then
   APP="$ROOT/build/local/AgentBell.app"
 fi
 BUNDLE_ID="com.agentbell.AgentBell"
-VERSION="2.12.2"
+VERSION="2.13.0"
 
 cd "$ROOT"
 
@@ -72,6 +82,9 @@ if [ -n "$LOCAL_LINKS" ]; then
 fi
 if [ -n "$LOCAL_COMMANDS" ]; then
   cp "$LOCAL_COMMANDS" "$APP/Contents/Resources/CommandTemplates.json"
+fi
+if [ -n "$LOCAL_TOOLBOX" ]; then
+  cp "$LOCAL_TOOLBOX" "$APP/Contents/Resources/Toolbox.json"
 fi
 
 cat > "$APP/Contents/Info.plist" <<PLIST

@@ -27,6 +27,8 @@ struct PanelActions {
     let connectHooks: () -> Void
     let explainHooks: () -> Void
     let openSettings: () -> Void
+    /// Starts installing the newer release, in Settings › 关于.
+    let installUpdate: () -> Void
     /// A Claude session in the records folder, asked this question about past work.
     let askRecords: (String) -> Void
     let tasks: TaskActions
@@ -125,8 +127,9 @@ struct PanelView: View {
                 pageBar("开发任务") { state.showTasks(false) }
             } else if let page = state.reportPage {
                 pageBar(page.title) { state.showReportPage(nil) }
-            } else if let page = state.toolPage {
-                pageBar(page.title) { state.showToolPage(nil, store) }
+            } else if state.toolPage != nil {
+                // One column has no sidebar: the tools switch here instead.
+                pageBar(back: { state.showToolPage(nil, store) }) { toolPicker }
             } else if state.searchVisible {
                 BellAppIcon(size: 28)
                 searchField
@@ -216,6 +219,10 @@ struct PanelView: View {
 
     /// One column: the way back to the sessions, then the page's name.
     private func pageBar(_ title: String, back: @escaping () -> Void) -> some View {
+        pageBar(back: back) { pageTitle(title) }
+    }
+
+    private func pageBar<Title: View>(back: @escaping () -> Void, @ViewBuilder title: () -> Title) -> some View {
         Group {
             Button(action: back) {
                 HStack(spacing: 4) {
@@ -230,9 +237,22 @@ struct PanelView: View {
             .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
             .accessibilityLabel("返回会话")
             .help("返回会话（Esc）")
-            pageTitle(title)
+            title()
             Spacer(minLength: 0)
         }
+    }
+
+    /// The three tools side by side, as a view switcher in the page's header.
+    private var toolPicker: some View {
+        Picker("工具", selection: Binding(get: { state.toolPage ?? state.lastToolPage },
+                                          set: { state.showToolPage($0, store) })) {
+            ForEach(ToolPage.allCases, id: \.self) { page in
+                Text(page.title).tag(page)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
     }
 
     /// The header's way to make something: a session, or on its own page a task (or an
@@ -465,6 +485,7 @@ struct PanelView: View {
                 switch page {
                 case .links: QuickLinksPage(project: state.toolProject)
                 case .commands: CommandTemplatesPage(project: state.toolProject)
+                case .toolbox: ToolboxPage()
                 }
             } else if state.tasksVisible || state.canBrowse(store) || session != nil {
                 ZStack {
@@ -664,9 +685,8 @@ struct PanelView: View {
             switch store.notifier.permission {
             case .allowed, .unknown:
                 if let release = store.updates.available {
-                    noticeRow("AgentBell \(release.version) 已发布", actionTitle: "下载", symbol: "arrow.down.circle") {
-                        NSWorkspace.shared.open(release.page)
-                    }
+                    noticeRow("AgentBell \(release.version) 已发布", actionTitle: "安装", symbol: "arrow.down.circle",
+                              action: actions.installUpdate)
                 }
             case .notAsked:
                 noticeRow("允许通知后可接收待确认和完成提醒", actionTitle: "允许通知") {
@@ -1043,19 +1063,19 @@ struct PanelView: View {
             tasksButton(compact: compact)
             reportButton(.reviews, compact: compact)
             reportButton(.weekly, compact: compact)
-            ForEach(ToolPage.allCases, id: \.self) { page in
-                Button { state.showToolPage(page, store) } label: {
-                    Label(page.title, systemImage: page.symbol)
-                        .labelStyle(TightLabelStyle())
-                        .fixedSize()
-                        .padding(.horizontal, compact ? 6 : 8)
-                        .frame(height: BellLayout.controlHeight)
-                        .background(state.toolPage == page ? BellLayout.selectionFill : .clear,
-                                    in: RoundedRectangle(cornerRadius: BellLayout.controlRadius))
-                }
-                .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
-                .accessibilityAddTraits(state.toolPage == page ? .isSelected : [])
+            // One way into the tools; their header switches between them.
+            Button { state.showToolPage(state.lastToolPage, store) } label: {
+                Label("工具", systemImage: "wrench.and.screwdriver")
+                    .labelStyle(TightLabelStyle())
+                    .fixedSize()
+                    .padding(.horizontal, compact ? 6 : 8)
+                    .frame(height: BellLayout.controlHeight)
+                    .background(state.toolPage != nil ? BellLayout.selectionFill : .clear,
+                                in: RoundedRectangle(cornerRadius: BellLayout.controlRadius))
             }
+            .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
+            .accessibilityAddTraits(state.toolPage != nil ? .isSelected : [])
+            .help("快捷链接、常用命令和工具箱")
         }
     }
 

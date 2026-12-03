@@ -320,6 +320,8 @@ enum BackgroundWork: String, CaseIterable, Sendable {
     case task
     /// One of the user's own reminders, by its id: nothing to open, it only says it.
     case reminder
+    /// A newer AgentBell, by its version: a click installs it.
+    case update
 
     /// What clicking its bubble does.
     var openTitle: String {
@@ -328,6 +330,7 @@ enum BackgroundWork: String, CaseIterable, Sendable {
         case .weekly: "打开周报"
         case .task: "打开任务"
         case .reminder: "知道了"
+        case .update: "安装更新"
         }
     }
 
