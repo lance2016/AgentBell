@@ -8,8 +8,43 @@ import SwiftUI
 @MainActor
 @Observable
 final class SettingsModel {
-    private(set) var launchAtLogin = false
-    private(set) var launchNeedsApproval = false
+    enum LoginItemState: Equatable {
+        case off, on, approvalRequired, unavailable
+
+        init(_ status: SMAppService.Status) {
+            switch status {
+            case .notRegistered: self = .off
+            case .enabled: self = .on
+            case .requiresApproval: self = .approvalRequired
+            case .notFound: self = .unavailable
+            @unknown default: self = .unavailable
+            }
+        }
+
+        var requestsLaunch: Bool { self == .on || self == .approvalRequired }
+
+        var title: String {
+            switch self {
+            case .off: "未开启"
+            case .on: "已开启"
+            case .approvalRequired: "等待批准"
+            case .unavailable: "不可用"
+            }
+        }
+
+        var guidance: String {
+            switch self {
+            case .off: "登录后不会自动打开。"
+            case .on: "下次登录时会自动打开。"
+            case .approvalRequired: "在 macOS「登录项」允许前不会自动打开。"
+            case .unavailable: "macOS 找不到登录项。请先把应用放到「应用程序」后再试。"
+            }
+        }
+    }
+
+    private(set) var loginItemState = LoginItemState.unavailable
+    private(set) var loginItemError: String?
+    @ObservationIgnored private var failedLoginRequest: Bool?
     private(set) var installedTerminals: Set<TerminalApp> = []
     /// Installed but too old for AgentBell's scripts, with the version found.
     private(set) var outdatedTerminals: [TerminalApp: String] = [:]
@@ -19,9 +54,12 @@ final class SettingsModel {
     @ObservationIgnored private let log = AppLog("settings")
 
     func refresh() {
-        let status = SMAppService.mainApp.status
-        launchAtLogin = status == .enabled || status == .requiresApproval
-        launchNeedsApproval = status == .requiresApproval
+        loginItemState = LoginItemState(SMAppService.mainApp.status)
+        if let failedLoginRequest, loginItemState != .unavailable,
+           loginItemState.requestsLaunch == failedLoginRequest {
+            self.failedLoginRequest = nil
+            loginItemError = nil
+        }
         installedTerminals = Set(TerminalApp.allCases.filter(\.isInstalled))
         outdatedTerminals = Dictionary(uniqueKeysWithValues: installedTerminals.compactMap { app in
             app.outdatedVersion.map { (app, $0) }
@@ -31,6 +69,8 @@ final class SettingsModel {
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {
+        failedLoginRequest = nil
+        loginItemError = nil
         do {
             if enabled {
                 try SMAppService.mainApp.register()
@@ -38,17 +78,24 @@ final class SettingsModel {
                 try SMAppService.mainApp.unregister()
             }
         } catch {
+            failedLoginRequest = enabled
+            loginItemError = enabled ? "没能添加登录项。" : "没能移除登录项。"
             log.error("launch at login change failed: \(String(describing: error))")
         }
         refresh()
     }
+
+    func retryLoginItem() {
+        if let wanted = failedLoginRequest { setLaunchAtLogin(wanted) }
+    }
 }
 
-/// The standard macOS settings window: a toolbar of tabs, the title following the tab,
-/// and the height following each page, so no page scrolls or trails empty space.
+/// The macOS settings toolbar stays at a stable size. Forms scroll on smaller displays.
 @MainActor
 final class SettingsWindowController {
+    private static let frameName = "CodeMarten.Settings"
     private let model = SettingsModel()
+    private let workflowNavigation = WorkflowSettingsNavigation()
     private let tabs = NSTabViewController()
     private lazy var window: NSWindow = makeWindow()
     private let store: SessionStore
@@ -61,8 +108,17 @@ final class SettingsWindowController {
         present()
     }
 
-    func showWorkflows() {
+    func showWorkflows(_ destination: WorkflowSettingsDestination? = nil) {
+        if let destination { workflowNavigation.destination = destination }
         present(tab: .workflows)
+    }
+
+    func showDiagnostics() {
+        present(tab: .diagnostics)
+    }
+
+    func showNotificationSettings() {
+        present(tab: .notifications)
     }
 
     func showAppearance() {
@@ -80,8 +136,19 @@ final class SettingsWindowController {
             tabs.selectedTabViewItemIndex = index
         }
         NSApp.activate()
-        if !window.isVisible { window.center() }
+        if !window.isVisible { fitWindowToScreen(window) }
         window.makeKeyAndOrderFront(nil)
+    }
+
+    private func fitWindowToScreen(_ window: NSWindow) {
+        let available = (NSApp.keyWindow?.screen ?? window.screen ?? NSScreen.main)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 900, height: 710)
+        let restored = window.setFrameUsingName(Self.frameName)
+        let preferred = restored ? window.contentRect(forFrameRect: window.frame).size : NSSize(width: 580, height: 610)
+        let size = NSSize(width: max(460, min(preferred.width, available.width - 30)),
+                          height: max(320, min(preferred.height, available.height - 85)))
+        if !restored || size != preferred { window.setContentSize(size) }
+        if !restored || !available.contains(window.frame) { window.center() }
     }
 
     /// The user may have changed permissions in System Settings meanwhile.
@@ -95,8 +162,13 @@ final class SettingsWindowController {
         tabs.tabStyle = .toolbar
         tabs.transitionOptions = [.allowUserInteraction]
         for tab in SettingsTab.allCases {
-            let page = NSHostingController(rootView: SettingsPage(tab: tab, model: model, store: store))
-            page.sizingOptions = [.preferredContentSize]
+            let page = NSHostingController(rootView: SettingsPage(
+                tab: tab, model: model, store: store, workflowNavigation: workflowNavigation,
+                openDiagnostics: { [weak self] in self?.showDiagnostics() },
+                openAppearance: { [weak self] in self?.showAppearance() },
+                openNotifications: { [weak self] in self?.showNotificationSettings() }
+            ))
+            page.sizingOptions = []
             page.title = tab.title
             let item = NSTabViewItem(viewController: page)
             item.label = tab.title
@@ -104,9 +176,12 @@ final class SettingsWindowController {
             tabs.addTabViewItem(item)
         }
         let window = NSWindow(contentViewController: tabs)
-        window.styleMask = [.titled, .closable]
+        window.styleMask = [.titled, .closable, .resizable]
+        window.contentMinSize = NSSize(width: 460, height: 320)
+        window.contentMaxSize = NSSize(width: 760, height: 940)
         window.toolbarStyle = .preference
         window.isReleasedWhenClosed = false
+        window.setFrameAutosaveName(Self.frameName)
         NotificationCenter.default.addObserver(
             forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main
         ) { [weak self] _ in
@@ -116,33 +191,36 @@ final class SettingsWindowController {
     }
 }
 
-/// One tab's page, as tall as its content (UI_DESIGN.md §6: no page scrolls).
+/// One tab's page. Its form fits the window and supplies overflow scrolling.
 private struct SettingsPage: View {
     let tab: SettingsTab
     let model: SettingsModel
     let store: SessionStore
+    let workflowNavigation: WorkflowSettingsNavigation
+    let openDiagnostics: () -> Void
+    let openAppearance: () -> Void
+    let openNotifications: () -> Void
 
     var body: some View {
         Group {
             switch tab {
-            case .general: GeneralSettings(model: model, store: store)
-            case .notifications: NotificationSettings(store: store)
+            case .general: GeneralSettings(model: model, store: store, openDiagnostics: openDiagnostics)
+            case .notifications: NotificationSettings(store: store, openDiagnostics: openDiagnostics, openAppearance: openAppearance)
             case .reminders: ReminderSettings(holidays: store.holidays)
             case .appearance: DesktopSettings()
-            case .permissions: PermissionSettings(model: model, store: store)
-            case .workflows: WorkflowSettings(store: store)
+            case .permissions: PermissionSettings(model: model, store: store, openDiagnostics: openDiagnostics)
+            case .workflows: WorkflowSettings(store: store, navigation: workflowNavigation)
+            case .diagnostics: ConnectionDiagnostics(model: model, store: store, openNotifications: openNotifications)
             case .about: AboutSettings(model: model, store: store)
             }
         }
         .formStyle(.grouped)
-        .scrollDisabled(true)
-        .frame(width: 480)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }
 
 private enum SettingsTab: CaseIterable, Identifiable {
-    case general, notifications, reminders, appearance, permissions, workflows, about
+    case general, notifications, reminders, appearance, permissions, workflows, diagnostics, about
 
     var id: Self { self }
 
@@ -154,6 +232,7 @@ private enum SettingsTab: CaseIterable, Identifiable {
         case .appearance: "外观"
         case .permissions: "权限"
         case .workflows: "工作流"
+        case .diagnostics: "连接诊断"
         case .about: "关于"
         }
     }
@@ -166,6 +245,7 @@ private enum SettingsTab: CaseIterable, Identifiable {
         case .appearance: "menubar.dock.rectangle"
         case .permissions: "hand.raised"
         case .workflows: "flowchart"
+        case .diagnostics: "stethoscope"
         case .about: "info.circle"
         }
     }
@@ -174,19 +254,36 @@ private enum SettingsTab: CaseIterable, Identifiable {
 struct GeneralSettings: View {
     let model: SettingsModel
     let store: SessionStore
+    let openDiagnostics: () -> Void
 
     @AppStorage(TerminalApp.defaultsKey) private var storedTerminal = ""
     @AppStorage(TerminalJumper.zoomSplitKey) private var zoomSplit = false
 
-    @ViewState private var showsDiagnostics = false
-
     var body: some View {
         Form {
             Section {
-                Toggle("开机时启动", isOn: Binding(get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))
-                if model.launchNeedsApproval {
-                    LabeledContent("还要在系统设置的「登录项」里允许") {
+                if model.loginItemState == .approvalRequired {
+                    LabeledContent {
                         Button("打开登录项") { SMAppService.openSystemSettingsLoginItems() }
+                    } label: {
+                        Text("开机时启动：等待批准")
+                        Text(model.loginItemState.guidance)
+                    }
+                    Button("撤回开机启动请求") { model.setLaunchAtLogin(false) }
+                        .buttonStyle(.link)
+                } else {
+                    Toggle(isOn: Binding(get: { model.loginItemState.requestsLaunch },
+                                         set: { model.setLaunchAtLogin($0) })) {
+                        Text("开机时启动")
+                        Text("\(model.loginItemState.title)：\(model.loginItemState.guidance)")
+                    }
+                    .disabled(model.loginItemState == .unavailable)
+                }
+                if let error = model.loginItemError {
+                    LabeledContent {
+                        Button("重试", action: model.retryLoginItem)
+                    } label: {
+                        InlineError(error)
                     }
                 }
             }
@@ -201,8 +298,11 @@ struct GeneralSettings: View {
                     }
                 }
                 // Last: the way in when something above is wrong.
-                LabeledContent("连接诊断") {
-                    Button("检查…") { showsDiagnostics = true }
+                LabeledContent {
+                    Button("打开诊断", action: openDiagnostics)
+                } label: {
+                    Text("连接诊断")
+                    Text("统一检查 Claude、终端、权限和后台网络")
                 }
             }
             // Notifications are what the hooks are for: say so, then let the user ask.
@@ -222,9 +322,6 @@ struct GeneralSettings: View {
                     ShortcutRow(shortcut: shortcut, hotKeys: .shared)
                 }
             }
-        }
-        .sheet(isPresented: $showsDiagnostics) {
-            ConnectionDiagnostics(model: model, store: store)
         }
     }
 
@@ -361,6 +458,8 @@ struct GeneralSettings: View {
 
 struct NotificationSettings: View {
     let store: SessionStore
+    let openDiagnostics: () -> Void
+    let openAppearance: () -> Void
 
     @AppStorage(Notifier.Key.waiting) private var notifyWaiting = true
     @AppStorage(Notifier.Key.failed) private var notifyFailed = true
@@ -376,34 +475,32 @@ struct NotificationSettings: View {
 
     var body: some View {
         Form {
-            // The toggles below look on either way; without the permission nothing reaches
-            // Notification Center, so say so here and not only in 权限.
-            if store.notifier.permission == .notAsked || store.notifier.permission == .denied {
-                Section {
-                    LabeledContent {
-                        if store.notifier.permission == .notAsked {
-                            Button("允许") { Task { await store.notifier.requestPermission() } }
-                        } else {
-                            Button("去打开") { Notifier.settingsURL.map { _ = NSWorkspace.shared.open($0) } }
-                                .buttonStyle(.link)
-                        }
-                    } label: {
-                        Text(store.notifier.permission == .notAsked ? "还没允许通知" : "系统通知已被关闭")
-                            .foregroundStyle(store.notifier.permission == .denied ? Color.bellRed : .primary)
-                        Text("打开前，系统通知发不出去")
-                    }
-                }
-            }
             Section("通知方式") {
                 Toggle(isOn: $systemNotices) {
                     Text("系统通知")
-                    Text("不在电脑前时，通知会留在通知中心")
+                    Text(systemChannelNote)
+                }
+                if systemNotices && !store.notifier.systemChannelAvailable {
+                    if store.notifier.permission == .notAsked {
+                        Button("允许系统通知") { Task { await store.notifier.requestPermission() } }
+                    } else if store.notifier.permission != .unknown, let url = Notifier.settingsURL {
+                        Button("打开 macOS 通知设置") { NSWorkspace.shared.open(url) }
+                    }
                 }
                 Toggle(isOn: $bubbles) {
                     Text("桌面图标旁的气泡")
-                    Text(desktopIcon ? "点气泡回到终端；等你确认和出错的会一直留着" : "要先在「外观」里打开桌面图标")
+                    Text(store.notifier.bubbleChannelEnabled
+                         ? "点气泡回到终端；等你确认或出错时会保留"
+                         : desktopIcon ? "应用内气泡已关闭" : "要先开启桌面角色")
                 }
                 .disabled(!desktopIcon)
+                if !desktopIcon {
+                    Button("前往外观打开桌面角色", action: openAppearance)
+                }
+                if !store.notifier.hasEnabledDeliveryChannel && store.notifier.permission != .unknown {
+                    Label("当前没有可用的通知方式。打开系统通知或桌面气泡后，下面的提醒才会发出来。", systemImage: "bell.slash")
+                        .foregroundStyle(.secondary)
+                }
             }
             Section("什么时候通知") {
                 Toggle("等你确认时", isOn: $notifyWaiting)
@@ -426,7 +523,7 @@ struct NotificationSettings: View {
             Section {
                 Toggle(isOn: $showContent) {
                     Text("通知里显示具体内容")
-                    Text("关掉后只写项目和状态，屏幕共享时用得上")
+                    Text("同时应用于系统通知和桌面气泡；关掉后只显示项目和状态")
                 }
             }
             // Where people look when a notice never came; the same test as 连接诊断.
@@ -437,16 +534,33 @@ struct NotificationSettings: View {
                         testResult = nil
                         Task {
                             let sent = await store.notifier.sendTestNotification()
-                            testResult = sent ? "已交给 macOS，没看到横幅时可查看通知中心" : "发送失败，请检查通知权限"
+                            testResult = sent ? "已交给 macOS，没看到横幅时可查看通知中心" : "测试没发出，请检查系统通知开关和 macOS 设置"
                             testing = false
                         }
                     }
-                    .disabled(testing || store.notifier.permission != .allowed)
+                    .disabled(testing || !store.notifier.systemChannelAvailable)
                 } label: {
                     Text("测试通知")
-                    Text(testResult ?? "发一条系统通知，看看能不能收到")
+                    Text(testResult ?? (store.notifier.systemChannelAvailable
+                        ? "测试一条系统通知，不测试桌面气泡"
+                        : "系统通知开启并获得 macOS 允许后可测试"))
                 }
+                Button("打开连接诊断", action: openDiagnostics)
             }
+        }
+        .onChange(of: store.notifier.systemChannelAvailable) { _, _ in testResult = nil }
+    }
+
+    private var systemChannelNote: String {
+        guard systemNotices else { return "已在应用内关闭" }
+        switch store.notifier.permission {
+        case .unknown: return "正在检查 macOS 权限…"
+        case .notAsked: return "等待 macOS 授权"
+        case .denied: return "已被 macOS 阻止"
+        case .allowed:
+            return store.notifier.systemChannelAvailable
+                ? "已启用，显示方式由 macOS 通知设置决定"
+                : "macOS 没有启用可见的通知位置"
         }
     }
 }
@@ -454,6 +568,7 @@ struct NotificationSettings: View {
 struct PermissionSettings: View {
     let model: SettingsModel
     let store: SessionStore
+    let openDiagnostics: () -> Void
 
     var body: some View {
         Form {
@@ -472,6 +587,14 @@ struct PermissionSettings: View {
                 } label: {
                     Text("辅助功能")
                     Text("跳回终端后，用一圈边框标出是哪个分屏。只读分屏的位置")
+                }
+            }
+            Section {
+                LabeledContent {
+                    Button("打开诊断", action: openDiagnostics)
+                } label: {
+                    Text("连接诊断")
+                    Text("连同 Claude、终端定位和后台网络一起检查")
                 }
             }
             // One row per installed terminal; what the permission is for is said once.

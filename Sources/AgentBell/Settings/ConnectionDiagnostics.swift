@@ -5,6 +5,7 @@ import SwiftUI
 struct ConnectionDiagnostics: View {
     let model: SettingsModel
     let store: SessionStore
+    let openNotifications: () -> Void
 
     private enum CLIStatus {
         case checking, missing, failed, incomplete, ready
@@ -20,7 +21,6 @@ struct ConnectionDiagnostics: View {
         }
     }
 
-    @Environment(\.dismiss) private var dismiss
     @ViewState private var cli = CLIStatus.checking
     @ViewState private var refreshID = 0
     @ViewState private var testingNotice = false
@@ -33,11 +33,15 @@ struct ConnectionDiagnostics: View {
     @ViewState private var shellProxy: [String: String]?
     @ViewState private var testingNetwork = false
     @ViewState private var networkResult: String?
+    @ViewState private var networkRevision = 0
 
     var body: some View {
         VStack(spacing: 0) {
-            Text("连接诊断").font(.title2.weight(.semibold)).padding(.top, 18)
             Form {
+                Section {
+                    Text("在这里检查 Claude Code、会话监听、终端定位、macOS 权限和后台网络。连接测试只在点按钮后运行。")
+                        .foregroundStyle(.secondary)
+                }
                 Section("Claude Code") {
                     LabeledContent(cli.title) {
                         if cli == .missing || cli == .failed {
@@ -55,56 +59,67 @@ struct ConnectionDiagnostics: View {
                         Text(hookStatus)
                     }
                 }
-                networkSection
-                Section("macOS 通知") {
+                Section("终端定位") {
+                    LabeledContent {
+                        terminalAction
+                    } label: {
+                        Text("回到会话")
+                        Text(jumpResult ?? terminalStatus)
+                    }
+                }
+                Section("macOS 权限") {
                     LabeledContent {
                         notificationAction
                     } label: {
                         Text("系统通知")
                         Text(noticeResult ?? notificationStatus)
                     }
-                }
-                Section("终端") {
                     LabeledContent {
-                        if model.outdatedTerminals[TerminalApp.current] != nil, let page = TerminalApp.current.downloadPage {
-                            Link("更新", destination: page)
-                        } else if let live = store.liveSessions.max(by: { $0.stateSince < $1.stateSince }) {
-                            Button("测试跳转") { testJump(live) }
-                                .disabled(testingJump)
-                        } else if model.automation[TerminalApp.current] == .denied {
-                            Button("打开自动化设置") { NSWorkspace.shared.open(AutomationPermission.settingsURL) }
+                        if !model.accessibilityAllowed {
+                            Button("去开启") { TerminalHighlight.askPermission() }
                         }
                     } label: {
-                        Text("定位会话")
-                        Text(jumpResult ?? terminalStatus)
+                        Text("辅助功能")
+                        Text(model.accessibilityAllowed
+                             ? "已授权，可以高亮跳回的分屏。"
+                             : "未授权，不会为跳回的分屏绘制高亮。")
                     }
                 }
+                networkSection
             }
             .formStyle(.grouped)
-            // As tall as its rows, like the settings pages, so no status line is cut off.
-            .scrollDisabled(true)
-            .fixedSize(horizontal: false, vertical: true)
             Divider()
             HStack {
+                Spacer()
                 Button("重新检查") {
                     noticeResult = nil
                     jumpResult = nil
-                    networkResult = nil
+                    resetNetworkTest()
                     store.pollNow()
-                    refreshID += 1
+                    refreshID &+= 1
                 }
-                Spacer()
-                Button("完成") { dismiss() }
-                    .keyboardShortcut(.defaultAction)
             }
-            .padding(16)
-            .closesOnEscape(dismiss)
+            .padding(14)
         }
-        // No wider than the 480-point settings window it hangs from.
-        .frame(width: 480)
         .task(id: refreshID) { await refresh() }
-        .onChange(of: store.claude) { _, _ in refreshID += 1 }
-        .onChange(of: typedProxy) { _, _ in networkResult = nil }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refreshID &+= 1
+        }
+        .onChange(of: store.claude) { _, _ in refreshID &+= 1 }
+        .onChange(of: typedProxy) { _, _ in resetNetworkTest() }
+    }
+
+    @ViewBuilder private var terminalAction: some View {
+        let app = TerminalApp.current
+        if (model.outdatedTerminals[app] != nil || !model.installedTerminals.contains(app)),
+           let page = app.downloadPage {
+            Link(model.installedTerminals.contains(app) ? "更新" : "下载", destination: page)
+        } else if model.automation[app] == .denied {
+            Button("打开自动化设置") { NSWorkspace.shared.open(AutomationPermission.settingsURL) }
+        } else if let live = store.liveSessions.max(by: { $0.stateSince < $1.stateSince }) {
+            Button("测试跳转") { testJump(live) }
+                .disabled(testingJump)
+        }
     }
 
     // MARK: - Network
@@ -115,7 +130,7 @@ struct ConnectionDiagnostics: View {
         Section {
             LabeledContent {
                 Button("测试连接") { testNetwork() }
-                    .disabled(testingNetwork || shellProxy == nil || claudeExecutable == nil)
+                    .disabled(testingNetwork || !proxyInputValid || shellProxy == nil || claudeExecutable == nil)
             } label: {
                 Text("后台任务的代理")
                 Text(networkResult ?? proxyStatus)
@@ -134,23 +149,28 @@ struct ConnectionDiagnostics: View {
         shellProxy.map { ClaudeProxy.resolve(typed: typedProxy, shell: $0, app: ProcessInfo.processInfo.environment) }
     }
 
+    private var proxyInputValid: Bool {
+        let typed = typedProxy.trimmingCharacters(in: .whitespacesAndNewlines)
+        return typed.isEmpty || ClaudeProxy.normalized(typed) != nil
+    }
+
     private var proxyStatus: String {
-        let typed = typedProxy.trimmingCharacters(in: .whitespaces)
-        if !typed.isEmpty && ClaudeProxy.normalized(typed) == nil { return "代理地址格式不对，要带端口，例如 127.0.0.1:7890" }
+        if !proxyInputValid { return "代理地址格式不对，要带端口，例如 127.0.0.1:7890" }
         guard let proxy else { return "正在读取终端里的代理…" }
         guard let address = proxy.address else { return "终端配置里没有代理，后台任务会直连" }
+        let displayAddress = Self.proxyDisplayAddress(address)
         switch proxy.source {
-        case .settings: return "使用这里填写的 \(address)"
-        case .loginShell: return "已从终端配置读到 \(address)"
-        case .app, nil: return "使用启动时带来的 \(address)"
+        case .settings: return "使用这里填写的 \(displayAddress)"
+        case .loginShell: return "已从终端配置读到 \(displayAddress)"
+        case .app, nil: return "使用启动时带来的 \(displayAddress)"
         }
     }
 
     /// Shows what is used when the field is left empty.
     private var proxyPrompt: String {
         guard let shellProxy else { return "" }
-        return ClaudeProxy.resolve(typed: "", shell: shellProxy, app: ProcessInfo.processInfo.environment).address
-            ?? "http://127.0.0.1:7890"
+        let address = ClaudeProxy.resolve(typed: "", shell: shellProxy, app: ProcessInfo.processInfo.environment).address
+        return address.map(Self.proxyDisplayAddress) ?? "http://127.0.0.1:7890"
     }
 
     private var claudeExecutable: URL? {
@@ -158,16 +178,33 @@ struct ConnectionDiagnostics: View {
         return nil
     }
 
+    private static func proxyDisplayAddress(_ address: String) -> String {
+        guard var components = URLComponents(string: address), components.host != nil else { return "已配置的地址" }
+        components.user = nil
+        components.password = nil
+        return components.string ?? "已配置的地址"
+    }
+
+    private func resetNetworkTest() {
+        networkRevision &+= 1
+        networkResult = nil
+        testingNetwork = false
+    }
+
     private func testNetwork() {
-        guard let claude = claudeExecutable, let proxy else { return }
+        guard proxyInputValid, let claude = claudeExecutable, let proxy else { return }
+        networkRevision &+= 1
+        let revision = networkRevision
         testingNetwork = true
         networkResult = "正在连接…"
         Task {
-            switch await ClaudeProxy.check(claude: claude, proxy: proxy) {
+            let result = await ClaudeProxy.check(claude: claude, proxy: proxy)
+            guard revision == networkRevision else { return }
+            switch result {
             case .reachable: networkResult = "连接正常，后台任务可以用"
             case .blocked: networkResult = proxy.address == nil
                 ? "被 Anthropic 按地区拦下了，请填写代理后再试"
-                : "走 \(proxy.address ?? "") 仍被按地区拦下，换个代理节点再试"
+                : "走当前代理仍被按地区拦下，换个代理节点再试"
             case .failed(let message): networkResult = message
             }
             testingNetwork = false
@@ -187,17 +224,25 @@ struct ConnectionDiagnostics: View {
 
     private var notificationStatus: String {
         switch store.notifier.permission {
-        case .allowed: systemNotices
-            ? "已允许，测试只检查系统通知通道"
-            : "\(AppBrand.displayName) 的系统通知开关已关闭，仍可单独发送测试"
-        case .notAsked: "允许后可发送测试提醒"
-        case .denied: "系统通知未开启"
-        case .unknown: "正在检查权限…"
+        case .allowed:
+            if !systemNotices { return "\(AppBrand.displayName) 的系统通知开关已关闭" }
+            return store.notifier.systemChannelAvailable
+                ? "已启用，测试只检查系统通知"
+                : "macOS 没有启用可见的通知位置"
+        case .notAsked: return "允许后可发送测试提醒"
+        case .denied: return "系统通知未开启"
+        case .unknown: return "正在检查权限…"
         }
     }
 
     @ViewBuilder private var notificationAction: some View {
         switch store.notifier.permission {
+        case .allowed where !systemNotices:
+            Button("打开通知偏好设置", action: openNotifications)
+        case .allowed where !store.notifier.systemChannelAvailable:
+            if let url = Notifier.settingsURL {
+                Button("打开 macOS 通知设置") { NSWorkspace.shared.open(url) }
+            }
         case .allowed:
             Button("发送测试") {
                 testingNotice = true
@@ -226,7 +271,7 @@ struct ConnectionDiagnostics: View {
         if let version = model.outdatedTerminals[app] { return "\(app.outdatedNote(version))，请先更新" }
         switch model.automation[app] ?? .targetNotRunning {
         case .allowed: return "\(app.title) 已授权，打开 Claude 会话后可测试跳转"
-        case .denied: return "\(app.title) 未获授权，可在「权限」页处理"
+        case .denied: return "\(app.title) 未获授权，请在 macOS 自动化设置中允许"
         case .notAsked: return "首次跳转到 \(app.title) 时，macOS 会询问权限"
         case .targetNotRunning: return "\(app.title) 当前未运行，打开 Claude 会话后可测试"
         }

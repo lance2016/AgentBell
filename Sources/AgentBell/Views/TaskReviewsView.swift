@@ -300,7 +300,7 @@ struct ReviewComposer: View {
                 Button("导入文件…", systemImage: "doc") { readFile() }
                     .help("读入一份 Markdown 或文本格式的报告")
                 Spacer(minLength: 0)
-                Button("取消", action: onCancel).help("Esc")
+                Button("收起", action: onCancel).help("Esc")
                 Button(saveTitle) { if canSave { onSave(text) } }
                     .keyboardShortcut(.return, modifiers: .command)
                     .buttonStyle(.borderedProminent)

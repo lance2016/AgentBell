@@ -87,3 +87,48 @@ struct WorkspaceToolbar<Leading: View, Trailing: View>: View {
     }
 }
 
+
+/// Compact scope row shared by tools, aligned with their content column.
+struct WorkspaceColumnScope<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            content()
+                .frame(maxWidth: BellLayout.workspaceWidth - 2 * BellLayout.inset, minHeight: 34, alignment: .leading)
+                .padding(.horizontal, BellLayout.inset)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            CardDivider()
+        }
+    }
+}
+
+/// Text is the primary cue; amber only reinforces production in either appearance.
+struct ToolEnvironmentBadge: View {
+    let label: String
+    var production = false
+
+    var body: some View {
+        HStack(spacing: 3) {
+            if production {
+                Image(systemName: "exclamationmark.triangle")
+                    .accessibilityHidden(true)
+            }
+            Text(label)
+        }
+        .font(.rowMeta.weight(production ? .semibold : .regular))
+        .foregroundStyle(production ? Color.amberText : Color.secondary)
+        .padding(.horizontal, 5)
+        .padding(.vertical, 2)
+        .background((production ? Color.amberText : Color.secondary).opacity(0.10), in: Capsule())
+        .fixedSize()
+    }
+}
+
+enum ToolEnvironment {
+    static func isProduction(_ value: String) -> Bool {
+        ["prod", "prd", "production", "online", "正式", "生产", "正式环境", "生产环境", "正式服", "生产服"].contains(
+            value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        )
+    }
+}

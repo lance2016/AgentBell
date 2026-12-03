@@ -177,6 +177,13 @@ struct ReviewTests {
         #expect(first.model == .opus && first.sessionID == "review-session" && first.finishedAt == start)
         #expect(first.checkout == outcome.checkout.path && first.range == "feat/retry → main")
         #expect(archive.report(first) == outcome.report)
+        try archive.write("edited report", to: first, replacing: outcome.report)
+        #expect(archive.report(first) == "edited report")
+        #expect(archive.load().first { $0.id == first.id } == first) // editing the report keeps its review metadata
+        #expect(throws: ReviewFailure.self) {
+            try archive.write("stale draft", to: first, replacing: outcome.report)
+        }
+        #expect(archive.report(first) == "edited report")
         try archive.delete(first)
         #expect(archive.load().map(\.id) == ["b"])
     }

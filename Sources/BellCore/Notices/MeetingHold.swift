@@ -33,6 +33,7 @@ public struct HeldNotices: Sendable, Equatable {
     public init() {}
 
     public mutating func apply(_ changes: Notices.Changes) {
+        if changes.redactQueued { items = items.map { $0.redacted() } }
         items.removeAll { changes.withdraw.contains($0.id) }
         for notice in changes.post where notice.kind != .done && notice.kind != .lightReminder {
             items.removeAll { $0.id == notice.id }

@@ -12,5 +12,7 @@ let package = Package(
         // Run by Claude Code for each hook event; Foundation and BellCore only, so it starts fast.
         .executableTarget(name: "agent-bell-hook", dependencies: ["BellCore"]),
         .testTarget(name: "BellCoreTests", dependencies: ["BellCore"]),
+        // Tests the real macOS navigation state with fixtures; never launches the app.
+        .testTarget(name: "AgentBellTests", dependencies: ["AgentBell", "BellCore"]),
     ]
 )

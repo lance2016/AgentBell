@@ -33,12 +33,18 @@ final class Notifier: NSObject {
     /// macOS "显示预览" is "never": banners then say only "1 个通知". "When unlocked"
     /// shows them whenever the user is there to read them.
     private(set) var previewsHidden = false
+    private(set) var systemCanPresent = false
+    private var systemCenterAvailable = false
+
+    var systemChannelAvailable: Bool { Self.isOn(Key.system) && systemCanPresent }
+    var bubbleChannelEnabled: Bool { Entry.desktop && Self.isOn(Key.bubble) }
+    var hasEnabledDeliveryChannel: Bool { systemChannelAvailable || bubbleChannelEnabled }
     /// A notification was clicked; the session id it was about.
     @ObservationIgnored var onOpen: ((String) -> Void)?
     /// A notification about a review, a weekly report or a task was clicked; which, and its id.
     @ObservationIgnored var onOpenBackground: ((BackgroundWork, String) -> Void)?
     /// What to post and take back, for the bubbles beside the desktop icon.
-    @ObservationIgnored var onChanges: ((Notices.Changes) -> Void)?
+    @ObservationIgnored var onChanges: ((Notices.Changes) -> BubbleOffer?)?
 
     /// The sessions as last seen. Nil until the first poll, which only sets the baseline:
     /// a restart must not announce everything that was already so.
@@ -49,6 +55,16 @@ final class Notifier: NSObject {
     @ObservationIgnored private var checkCount = 0
     /// What came in during 会议模式, shown when it ends.
     @ObservationIgnored private var held = HeldNotices()
+    private struct Receipt {
+        let expiresAt: Date?
+        let resolve: (Bool) -> Void
+        var isCurrent: Bool { expiresAt.map { $0 > Date() } ?? true }
+    }
+    @ObservationIgnored private var heldReceipts: [String: Receipt] = [:]
+    @ObservationIgnored private var snoozedNotices: [String: Notice] = [:]
+    @ObservationIgnored private var snoozes: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var lastShowsContent = Notifier.isOn(Key.showContent)
+    @ObservationIgnored private var privacyEpoch = 0
     @ObservationIgnored private let log = AppLog("notify")
 
     private var center: UNUserNotificationCenter { .current() }
@@ -71,6 +87,16 @@ final class Notifier: NSObject {
             UNNotificationCategory(identifier: Self.reminderCategory, actions: [dismiss, snooze], intentIdentifiers: []),
         ])
         MeetingMode.shared.onEnd = { [weak self] in self?.releaseHeld() }
+        NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshPrivacy() }
+        }
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in await self?.refresh() }
+        }
         Task { await refresh() }
     }
 
@@ -82,10 +108,15 @@ final class Notifier: NSObject {
         self.previous = live
         let changes = Notices.changes(from: previous, to: live, prefs: Self.prefs)
         if !changes.withdraw.isEmpty {
-            for id in changes.withdraw { checking[id] = nil }
+            for id in changes.withdraw {
+                checking[id] = nil
+                heldReceipts.removeValue(forKey: id)?.resolve(false)
+                snoozes.removeValue(forKey: id)?.cancel()
+                snoozedNotices[id] = nil
+            }
             held.apply(Notices.Changes(withdraw: changes.withdraw))
-            onChanges?(Notices.Changes(withdraw: changes.withdraw))
-            // Taken back even with system notifications off: some may be from before.
+            _ = onChanges?(Notices.Changes(withdraw: changes.withdraw))
+            center.removePendingNotificationRequests(withIdentifiers: changes.withdraw)
             center.removeDeliveredNotifications(withIdentifiers: changes.withdraw)
         }
         guard !changes.post.isEmpty else { return }
@@ -104,63 +135,102 @@ final class Notifier: NSObject {
         }
     }
 
-    /// To the bubbles and the banners; held instead while 会议模式 is on.
-    private func deliver(_ notices: [Notice], sound: Bool) {
-        let kinds = notices.map(\.kind.rawValue).joined(separator: ",")
+    private func visiblePayload(_ notice: Notice) -> Notice {
+        Self.isOn(Key.showContent) ? notice : notice.redacted()
+    }
+
+    private func refreshPrivacy() {
+        let showsContent = Self.isOn(Key.showContent)
+        guard showsContent != lastShowsContent else { return }
+        lastShowsContent = showsContent
+        guard !showsContent else { return }
+        privacyEpoch += 1
+        let scrub = Notices.Changes(redactQueued: true)
+        held.apply(scrub)
+        snoozedNotices = snoozedNotices.mapValues { $0.redacted() }
+        _ = onChanges?(scrub)
+        // macOS cannot edit a delivered card in place. Clear this app's old
+        // copies immediately, and scrub a request if its submission was in flight.
+        center.removeAllPendingNotificationRequests()
+        center.removeAllDeliveredNotifications()
+    }
+
+    /// An enabled switch isn't receipt: only an accepted bubble/system request
+    /// marks a reminder sent. A meeting queues it without marking it sent.
+    private func deliver(_ notices: [Notice], sound: Bool, receipts: [String: Receipt] = [:]) {
+        let current = notices.filter { notice in
+            guard let receipt = receipts[notice.id], !receipt.isCurrent else { return true }
+            receipt.resolve(false)
+            return false
+        }.map(visiblePayload)
+        guard !current.isEmpty else { return }
+        let kinds = current.map(\.kind.rawValue).joined(separator: ",")
         if MeetingMode.shared.isOn {
-            log.info("held \(kinds) during a meeting")
-            held.apply(Notices.Changes(post: notices))
+            let holdable = current.filter { $0.kind != .done && $0.kind != .lightReminder }
+            for notice in current {
+                guard let receipt = receipts[notice.id] else { continue }
+                guard hasEnabledDeliveryChannel, holdable.contains(where: { $0.id == notice.id }) else {
+                    receipt.resolve(false)
+                    continue
+                }
+                heldReceipts.updateValue(receipt, forKey: notice.id)?.resolve(false)
+            }
+            held.apply(Notices.Changes(post: holdable.filter { receipts[$0.id] == nil || heldReceipts[$0.id] != nil }))
+            log.info("held \(holdable.count) \(kinds) during a meeting")
             return
         }
-        onChanges?(Notices.Changes(post: notices))
-        guard Self.isOn(Key.system) else {
-            log.info("deliver \(kinds): bubbles only, system notifications off")
-            return
+
+        let bubbles = onChanges?(Notices.Changes(post: current)) ?? BubbleOffer()
+        let routes = current.map { notice in
+            (notice, NoticeRoute.system(for: notice.kind, available: systemChannelAvailable,
+                                        bubblePresented: bubbles.presented.contains(notice.id),
+                                        centerAvailable: systemCenterAvailable))
         }
-        let bubbleShows = Self.bubbleShowsIt
-        let banners = notices.filter { Self.needsBanner($0, bubbleShows: bubbleShows) }
-        log.info("deliver \(kinds): bubble=\(Self.bubblesOn ? (bubbleShows ? "shown" : "away") : "off") banners=\(banners.count)")
-        banners.forEach { post($0) }
-        // The bubble is silent; keep the sound the banner would have made.
-        if bubbleShows && sound && banners.isEmpty { NSSound.beep() }
+        if sound && systemChannelAvailable && !bubbles.presented.isEmpty
+            && !routes.contains(where: { $0.1 == .banner }) { NSSound.beep() }
+        log.info("deliver \(kinds): on-screen bubbles=\(bubbles.presented.count)")
+        Task { @MainActor [weak self] in
+            for (notice, route) in routes {
+                let viaSystem = await self?.post(notice, route: route) ?? false
+                receipts[notice.id]?.resolve(bubbles.accepted.contains(notice.id) || viaSystem)
+            }
+        }
     }
 
-    /// Pushed out of the bubbles by what matters more. A reminder still has to be said,
-    /// so it goes to Notification Center, quietly; a session stays in the panel.
+    /// A previously accepted sticky reminder may be evicted from the desktop stack.
     func evicted(_ notices: [Notice]) {
-        guard Self.isOn(Key.system) else { return }
-        let reminders = notices.filter { $0.kind == .reminder }
-        if !reminders.isEmpty { log.info("\(reminders.count) reminder(s) pushed out of the bubbles, sent to Notification Center") }
-        reminders.forEach { post($0, quiet: true) }
-    }
-
-    /// The bubble already shows it to someone at the computer, so a banner would say it
-    /// twice (HIG); away, the banner waits in Notification Center. A reminder every so
-    /// often has a banner only where there are no bubbles: later it is no use.
-    private static func needsBanner(_ notice: Notice, bubbleShows: Bool) -> Bool {
-        switch notice.kind {
-        case .lightReminder: !bubblesOn
-        case .waiting, .failed, .done, .reminder: !bubbleShows
+        guard systemChannelAvailable, systemCenterAvailable else { return }
+        Task { @MainActor [weak self] in
+            for notice in notices where notice.kind == .reminder {
+                _ = await self?.post(notice, route: .centerOnly)
+            }
         }
     }
 
-    /// The meeting is over: what is still true, said now.
     private func releaseHeld() {
         let notices = held.release()
-        guard !notices.isEmpty else { return }
-        log.info("meeting over, showing \(notices.count) held")
-        deliver(notices, sound: true)
+        let receipts = heldReceipts
+        heldReceipts = [:]
+        deliver(notices, sound: true, receipts: receipts)
     }
 
-    /// 10 分钟后再提醒 on a banner: back the way it came, unless a meeting holds it.
-    private func snooze(_ notice: Notice) {
-        Task { [weak self] in
-            try? await Task.sleep(for: .seconds(BubbleQueue.snooze))
-            self?.deliver([notice], sound: true)
+    func redeliverSnoozed(_ notice: Notice) {
+        deliver([notice], sound: true)
+    }
+
+    func snooze(_ notice: Notice) {
+        let id = notice.id
+        snoozes.removeValue(forKey: id)?.cancel()
+        snoozedNotices[id] = visiblePayload(notice)
+        snoozes[id] = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(BubbleQueue.snooze)) } catch { return }
+            guard let self, let item = self.snoozedNotices.removeValue(forKey: id) else { return }
+            self.snoozes[id] = nil
+            self.redeliverSnoozed(item)
         }
     }
 
-    /// Shows the system's own prompt. Asked only once the user connected the hooks.
+    /// Show the macOS prompt only when the user asks for it.
     func requestPermission() async {
         // The completion form: the async one sends the center across actors.
         let failure: (any Error)? = await withCheckedContinuation { continuation in
@@ -176,9 +246,11 @@ final class Notifier: NSObject {
 
     func refresh() async {
         // The settings object is not Sendable; only the two values cross over.
-        let (status, previews) = await withCheckedContinuation { continuation in
+        let (status, previews, alerts, inCenter) = await withCheckedContinuation { continuation in
             center.getNotificationSettings { settings in
-                continuation.resume(returning: (settings.authorizationStatus, settings.showPreviewsSetting))
+                continuation.resume(returning: (settings.authorizationStatus, settings.showPreviewsSetting,
+                                                settings.alertSetting == .enabled && settings.alertStyle != .none,
+                                                settings.notificationCenterSetting == .enabled))
             }
         }
         switch status {
@@ -187,12 +259,14 @@ final class Notifier: NSObject {
         default: permission = .allowed
         }
         previewsHidden = previews == .never
+        systemCanPresent = permission == .allowed && (alerts || inCenter)
+        systemCenterAvailable = permission == .allowed && inCenter
     }
 
     /// Exercises the system notification channel independently of Claude hooks.
     func sendTestNotification() async -> Bool {
         await refresh()
-        guard permission == .allowed else { return false }
+        guard systemChannelAvailable else { return false }
         let content = UNMutableNotificationContent()
         content.title = "\(AppBrand.displayName) 测试提醒"
         content.body = "看到这条提醒，说明 macOS 通知可以送达。"
@@ -211,26 +285,19 @@ final class Notifier: NSObject {
     /// `key` tells apart several notices about the same item, such as two milestones of a
     /// task, so one does not replace the other.
     func postBackground(_ work: BackgroundWork, id: String, key: String? = nil, title: String, body: String,
-                        clock: String? = nil, kind: Notice.Kind) {
-        let notice = Notice(session: work.prefix + id + (key.map { "#" + $0 } ?? ""),
-                            kind: kind, title: title, body: body, clock: clock)
-        // The bubbles check their own switch. A light reminder never rings.
-        deliver([notice], sound: kind != .lightReminder)
+                        clock: String? = nil, kind: Notice.Kind, expiresAt: Date? = nil,
+                        onReceipt: ((Bool) -> Void)? = nil) {
+        let suffix = key.map { "#" + NoticeTransportKey.opaque($0) } ?? ""
+        let notice = Notice(session: work.prefix + id + suffix,
+                            kind: kind, title: title, body: body, clock: clock, privacyTitle: work.privateHeadline)
+        let receipts = onReceipt.map { [notice.id: Receipt(expiresAt: expiresAt, resolve: $0)] } ?? [:]
+        deliver([notice], sound: kind != .lightReminder, receipts: receipts)
     }
 
     /// Every switch defaults to on.
     static func isOn(_ key: String) -> Bool {
         UserDefaults.standard.object(forKey: key) as? Bool ?? true
     }
-
-    /// The bubble beside the desktop icon already shows the notice to someone at the
-    /// computer; a banner as well would say it twice (HIG). Away, the banner still goes
-    /// out and waits in Notification Center.
-    private static var bubbleShowsIt: Bool {
-        bubblesOn && BubbleController.userIsActive
-    }
-
-    private static var bubblesOn: Bool { Entry.desktop && isOn(Key.bubble) }
 
     private static var prefs: NoticePrefs {
         NoticePrefs(
@@ -242,8 +309,10 @@ final class Notifier: NSObject {
         )
     }
 
-    /// `quiet` for one said already, in a bubble.
-    private func post(_ notice: Notice, quiet: Bool = false) {
+    private func post(_ input: Notice, route: NoticeRoute) async -> Bool {
+        guard route != .none, systemChannelAvailable else { return false }
+        let notice = visiblePayload(input)
+        let postingEpoch = privacyEpoch
         let content = UNMutableNotificationContent()
         content.title = notice.title
         if let subtitle = notice.subtitle { content.subtitle = subtitle }
@@ -258,19 +327,30 @@ final class Notifier: NSObject {
             info["notice"] = notice.session
             if let clock = notice.clock { info["clock"] = clock }
         }
+        info["privacyTitle"] = notice.privacyTitle
+        if route == .centerOnly {
+            content.interruptionLevel = .passive
+            info["centerOnly"] = true
+        }
         content.userInfo = info
-        // Background work always rang; a session's finished round is good news, so quiet,
-        // and so is a light reminder.
         let silent = notice.kind == .lightReminder || (notice.silent && background == nil)
-        content.sound = quiet || silent ? nil : .default
+        content.sound = (route == .centerOnly || silent) ? nil : .default
         let request = UNNotificationRequest(identifier: notice.id, content: content, trigger: nil)
         let kind = notice.kind.rawValue
-        center.add(request) { [log] error in
-            if let error {
-                log.error("posting \(kind) failed: \(String(describing: error))")
+        let accepted = await withCheckedContinuation { continuation in
+            center.add(request) { [log] error in
+                if let error { log.error("posting \(kind) failed: \(String(describing: error))") }
+                continuation.resume(returning: error == nil)
             }
         }
-        log.debug("posted \(kind)")
+        if accepted, postingEpoch != privacyEpoch || !Self.isOn(Key.showContent), notice != notice.redacted() {
+            // A request submitted just before the switch may complete after scrubbing.
+            center.removePendingNotificationRequests(withIdentifiers: [notice.id])
+            center.removeDeliveredNotifications(withIdentifiers: [notice.id])
+            return await post(notice.redacted(), route: route)
+        }
+        if accepted { log.debug("posted \(kind)") }
+        return accepted
     }
 }
 
@@ -280,7 +360,8 @@ extension Notifier: UNUserNotificationCenterDelegate {
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
+        if notification.request.content.userInfo["centerOnly"] as? Bool == true { return [.list] }
+        return [.banner, .list, .sound]
     }
 
     nonisolated func userNotificationCenter(
@@ -296,7 +377,8 @@ extension Notifier: UNUserNotificationCenterDelegate {
             guard let session = info["notice"] as? String else { return }
             let notice = Notice(session: session, kind: .reminder, title: content.title,
                                 subtitle: content.subtitle.isEmpty ? nil : content.subtitle,
-                                body: content.body.isEmpty ? nil : content.body, clock: info["clock"] as? String)
+                                body: content.body.isEmpty ? nil : content.body, clock: info["clock"] as? String,
+                                privacyTitle: info["privacyTitle"] as? String)
             await MainActor.run { snooze(notice) }
             return
         default:
@@ -342,6 +424,18 @@ enum BackgroundWork: String, CaseIterable, Sendable {
         allCases.first { notice.hasPrefix($0.prefix) }.map { work in
             let rest = notice.dropFirst(work.prefix.count)
             return (work, String(rest.prefix { $0 != "#" }))
+        }
+    }
+}
+
+private extension BackgroundWork {
+    var privateHeadline: String {
+        switch self {
+        case .review: "有一条代码审查更新"
+        case .weekly: "有一条周报更新"
+        case .task: "有一条开发任务提醒"
+        case .reminder: "有一条定时提醒"
+        case .update: "有一条软件更新提醒"
         }
     }
 }

@@ -37,12 +37,10 @@ final class PanelController {
     var installUpdate: (() -> Void)?
     /// Opens a review in the review window.
     var openReview: ((String) -> Void)?
-    /// Opens the form for a new review, in the given repository or matching one.
-    var newReview: ((String?) -> Void)?
+    /// Reuses workflow settings when opening a form in the workspace.
+    var openWorkflowSettings: ((WorkflowSettingsDestination) -> Void)?
     /// Opens a weekly report in the weekly window.
     var openWeekly: ((String) -> Void)?
-    /// Opens the form for a new weekly report.
-    var newWeekly: (() -> Void)?
     /// Opens a task's summary in the summary window.
     var openSummary: ((UUID) -> Void)?
     /// Where the panel hangs from when it opens without a click on the status item.
@@ -66,6 +64,33 @@ final class PanelController {
     private var countedOpen = false
 
     var isShown: Bool { panel.isVisible }
+    var isKeyWorkspace: Bool { panel.isKeyWindow }
+
+    @discardableResult
+    func searchGlobally() -> Bool {
+        guard state.canBrowse(store) else { return false }
+        state.showSearch()
+        return true
+    }
+
+    @discardableResult
+    func searchCurrentPage() -> Bool {
+        if state.tasksVisible && state.issueCapture == nil { state.focusTaskSearch() }
+        else if state.toolPage == .links { state.focusLinksSearch() }
+        else if state.toolPage == nil, !state.tasksVisible, state.reportPage == nil,
+                state.detailSession(store) == nil, state.canBrowse(store) {
+            state.showSearch(global: state.isGlobalSearch)
+        } else { return false }
+        return true
+    }
+
+    @discardableResult
+    func focusSessionList() -> Bool {
+        guard state.toolPage == nil, !state.tasksVisible, state.reportPage == nil,
+              state.detailSession(store) == nil, state.canBrowse(store) else { return false }
+        state.requestSessionListFocus()
+        return true
+    }
 
     init(store: SessionStore, reviews: ReviewStore, weekly: WeeklyStore, presentation: Presentation) {
         self.store = store
@@ -227,6 +252,11 @@ final class PanelController {
         state.openTask(id)
     }
 
+    func openReport(_ id: String, on page: ReportPage) {
+        if !isShown { showUnprompted() }
+        state.openReportRecord(id, on: page)
+    }
+
     func openQuickLinks() {
         QuickLinksWindow.shared.show(project: state.currentProject(store))
     }
@@ -307,20 +337,19 @@ final class PanelController {
             launchInFolder: { [weak self] in self?.launchClaude(project: nil) },
             openReview: { [weak self] in
                 self?.openReview?($0)
-                self?.dismiss()
+                if self?.presentation == .popover { self?.dismiss() }
             },
             newReview: { [weak self] in
-                self?.newReview?($0)
-                self?.dismiss()
+                self?.state.composeReport(on: .reviews, repository: $0)
             },
             openWeekly: { [weak self] in
                 self?.openWeekly?($0)
-                self?.dismiss()
+                if self?.presentation == .popover { self?.dismiss() }
             },
             newWeekly: { [weak self] in
-                self?.newWeekly?()
-                self?.dismiss()
+                self?.state.composeReport(on: .weekly)
             },
+            openWorkflowSettings: { [weak self] in self?.openWorkflowSettings?($0) },
             chooseClaude: { [weak self] in
                 guard let self else { return }
                 self.dismiss()
@@ -900,32 +929,25 @@ final class PanelController {
             }
         }
         let sessionPage = !state.tasksVisible && state.reportPage == nil && state.toolPage == nil
-        let listNavigation = !inDetail && sessionPage && !editingText && key.modifiers.isEmpty
-        let sidebar = PanelStyle.current == .sidebar && !state.showsResults && !state.needsAttentionOnly
-            && !state.tasksVisible && state.reportPage == nil && listNavigation
+        // Arrows and Return belong to the SwiftUI view that currently has keyboard
+        // focus, not the window monitor. Native buttons and editors get those keys.
         switch (key.keyCode, key.command, key.characters) {
-        case (125, false, _) where listNavigation: state.moveSelection(by: 1, store)
-        case (126, false, _) where listNavigation: state.moveSelection(by: -1, store)
-        case (123, false, _) where sidebar: state.moveProject(by: -1, store)
-        case (124, false, _) where sidebar: state.moveProject(by: 1, store)
-        // ↩ keeps the quick terminal jump; clicking the row opens its details.
-        case (36, false, _) where listNavigation, (76, false, _) where listNavigation:
-            guard let session = selectedSession() else { return false }
-            activate(session)
         // Esc leaves the detail first, then puts the popover away. A window stays: it
         // closes as windows do, with ⌘W.
         case (53, _, _) where state.renamingID != nil: state.renamingID = nil
         case (53, _, _) where state.renamingTask != nil: state.renamingTask = nil
         case (53, _, _) where state.detailID != nil: state.detailID = nil
-        case (53, _, _) where state.addingTask: state.addingTask = false
-        case (53, _, _) where state.issueCapture != nil: state.issueCapture = nil
+        case (53, _, _) where state.addingTask: state.closeTaskCreator()
+        case (53, _, _) where state.issueCapture != nil: state.closeIssueCapture()
         case (53, _, _) where state.tasksVisible && state.visibleTaskID.flatMap(store.tasks.task).map(state.cancelTaskForm) == true:
             break
         // In a field on the tasks page, such as a task's title or next step, Esc ends the
         // editing; what was typed is already kept. A second Esc then leaves as before.
         case (53, _, _) where state.tasksVisible && editingText: panel.makeFirstResponder(nil)
-        case (53, _, _) where state.tasksVisible && state.tasksNarrow && state.taskID != nil: state.taskID = nil
+        case (53, _, _) where state.tasksVisible && state.tasksNarrow && state.visibleTaskID != nil: state.showsNarrowTaskDetail = false
         case (53, _, _) where state.tasksVisible: state.showTasks(false)
+        case (53, _, _) where state.reportPage != nil && editingText: panel.makeFirstResponder(nil)
+        case (53, _, _) where state.showsReportDetail: state.closeReportDetail()
         case (53, _, _) where state.reportPage != nil: state.showReportPage(nil)
         case (53, _, _) where state.toolPage != nil && editingText: panel.makeFirstResponder(nil)
         case (53, _, _) where state.toolPage != nil: state.showToolPage(nil, store)
@@ -933,13 +955,11 @@ final class PanelController {
         case (53, _, _) where state.needsAttentionOnly: state.showAttention(false, store)
         case (53, _, _) where presentation == .popover: hide()
         case (_, true, _) where key.keyCode == 3 && key.modifiers == [.command, .shift]:
-            guard state.canBrowse(store) else { return false }
-            state.showSearch()
+            return searchGlobally()
         case (_, true, _) where key.keyCode == 3 && key.modifiers == .command:
-            if state.tasksVisible && state.issueCapture == nil { state.focusTaskSearch() }
-            else if state.toolPage == .links { state.focusLinksSearch() }
-            else if sessionPage && !inDetail && state.canBrowse(store) { state.showSearch(global: state.isGlobalSearch) }
-            else { return false }
+            return searchCurrentPage()
+        case (_, true, _) where key.keyCode == 37 && key.modifiers == [.command, .control]:
+            return focusSessionList()
         // With text focused (the search field, or selected words of the conversation),
         // ⌘C copies that text, not the resume command.
         case (_, true, "c") where sessionPage && editor == nil && key.modifiers == .command:
@@ -948,6 +968,10 @@ final class PanelController {
             }
         case (_, true, "i") where sessionPage && !inDetail && !editingText && key.modifiers == .command: state.detailID = selectedSession()?.id
         case (_, true, "n") where key.modifiers == .command:
+            if let page = state.reportPage {
+                state.composeReport(on: page)
+                return true
+            }
             guard let project = state.currentProject(store) else { return false }
             launchClaude(project: project)
         case (_, true, ","):

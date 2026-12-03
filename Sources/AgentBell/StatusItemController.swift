@@ -64,6 +64,7 @@ final class StatusItemController: NSObject {
             button.title = ""
         }
         button.setAccessibilityLabel(Copy.statusItemLabel(status, appName: AppBrand.displayName))
+        button.setAccessibilityHelp("打开或收起工作台")
     }
 
     @objc private func clicked() {

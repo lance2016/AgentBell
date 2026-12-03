@@ -14,12 +14,11 @@ final class GlobalHotKeys {
     private(set) var taken: Set<Shortcut> = []
 
     @ObservationIgnored var onPress: ((Shortcut) -> Void)?
-    @ObservationIgnored private var refs: [Shortcut: EventHotKeyRef] = [:]
-    /// What was last asked of macOS for each shortcut, registered or not.
-    @ObservationIgnored private var requested: [Shortcut: HotKey] = [:]
+    @ObservationIgnored private var bindings = HotKeyRegistrationTable<EventHotKeyRef>()
     @ObservationIgnored private var handler: EventHandlerRef?
-    /// While Settings records a new shortcut, so the old one does not fire instead.
-    @ObservationIgnored private var paused = false
+    /// Keep successful Carbon registrations while recording. Their events go to
+    /// this receiver instead of triggering a command, so Escape cannot lose a key.
+    @ObservationIgnored private var recording: (id: UUID, windowNumber: Int, receive: (HotKey) -> Void)?
     @ObservationIgnored private let log = AppLog("shortcuts")
 
     nonisolated private static let signature: OSType = 0x4167_426C // "AgBl"
@@ -32,31 +31,68 @@ final class GlobalHotKeys {
         UserDefaults.standard.set(HotKey.encoded(key), forKey: shortcut.defaultsKey)
     }
 
-    /// Registers what Settings holds; a shortcut that did not change is left alone.
+    /// Re-attempt an unavailable key when Settings asks to retry. Active bindings
+    /// are unchanged if the OS still cannot accept a replacement.
     func apply() {
         installHandler()
-        for (index, shortcut) in Shortcut.allCases.enumerated() {
-            let wanted = paused ? nil : Self.key(for: shortcut)
-            guard wanted != requested[shortcut] else { continue }
-            if let ref = refs.removeValue(forKey: shortcut) { UnregisterEventHotKey(ref) }
-            requested[shortcut] = wanted
-            taken.remove(shortcut)
-            guard let wanted else { continue }
-            var ref: EventHotKeyRef?
-            let id = EventHotKeyID(signature: Self.signature, id: UInt32(index + 1))
-            let status = RegisterEventHotKey(wanted.keyCode, wanted.modifiers, id, GetApplicationEventTarget(), 0, &ref)
-            if status == noErr, let ref {
-                refs[shortcut] = ref
+        for shortcut in Shortcut.allCases {
+            let status = register(Self.key(for: shortcut), for: shortcut)
+            if status == noErr {
+                taken.remove(shortcut)
             } else {
-                taken.insert(shortcut)
-                log.error("registering \(shortcut.rawValue) failed: \(status)")
+                if taken.insert(shortcut).inserted {
+                    log.error("registering \(shortcut.rawValue) failed: \(status)")
+                }
             }
         }
     }
 
-    func setPaused(_ paused: Bool) {
-        self.paused = paused
-        apply()
+    func activeKey(for shortcut: Shortcut) -> HotKey? { bindings.key(for: shortcut) }
+
+    enum Assignment: Equatable {
+        case saved
+        case sameAs(Shortcut)
+        case unavailable
+    }
+
+    /// Persist a candidate only after macOS accepts it. Register the new key
+    /// first, using a second Carbon slot, then unregister the previous key.
+    func assign(_ key: HotKey?, for shortcut: Shortcut, restoreDefault: Bool = false) -> Assignment {
+        if let key, let same = Shortcut.allCases.first(where: {
+            $0 != shortcut && Self.key(for: $0)?.sameStroke(as: key) == true
+        }) { return .sameAs(same) }
+        guard register(key, for: shortcut) == noErr else { return .unavailable }
+        taken.remove(shortcut)
+        if restoreDefault {
+            UserDefaults.standard.removeObject(forKey: shortcut.defaultsKey)
+        } else {
+            Self.set(key, for: shortcut)
+        }
+        return .saved
+    }
+
+    func beginRecording(in windowNumber: Int, receive: @escaping (HotKey) -> Void) -> UUID? {
+        guard recording == nil else { return nil }
+        let id = UUID()
+        recording = (id, windowNumber, receive)
+        return id
+    }
+
+    func finishRecording(_ id: UUID) {
+        if recording?.id == id { recording = nil }
+    }
+
+    private func register(_ key: HotKey?, for shortcut: Shortcut) -> OSStatus {
+        guard handler != nil || key == nil else { return OSStatus(eventNotHandledErr) }
+        return bindings.replace(key, for: shortcut) { wanted, slot in
+            let id = EventHotKeyID(signature: Self.signature, id: slot)
+            var ref: EventHotKeyRef?
+            let status = RegisterEventHotKey(wanted.keyCode, wanted.modifiers, id,
+                                             GetApplicationEventTarget(), 0, &ref)
+            return (status == noErr && ref == nil ? OSStatus(eventNotHandledErr) : status, ref)
+        } unregister: { ref in
+            _ = UnregisterEventHotKey(ref)
+        }
     }
 
     private func installHandler() {
@@ -69,14 +105,21 @@ final class GlobalHotKeys {
                 nil, MemoryLayout<EventHotKeyID>.size, nil, &id
             )
             guard status == noErr, id.signature == GlobalHotKeys.signature else { return OSStatus(eventNotHandledErr) }
-            let index = Int(id.id) - 1
+            let slot = id.id
             // Carbon delivers hot keys on the main thread.
-            MainActor.assumeIsolated {
-                guard Shortcut.allCases.indices.contains(index) else { return }
-                GlobalHotKeys.shared.onPress?(Shortcut.allCases[index])
-            }
+            MainActor.assumeIsolated { GlobalHotKeys.shared.pressed(slot: slot) }
             return noErr
         }, 1, &spec, nil, &handler)
+    }
+
+    private func pressed(slot: UInt32) {
+        guard let active = bindings.binding(forSlot: slot) else { return }
+        if let recording, NSApp.isActive, NSApp.keyWindow?.windowNumber == recording.windowNumber {
+            recording.receive(active.key)
+            return
+        }
+        recording = nil
+        onPress?(active.shortcut)
     }
 }
 

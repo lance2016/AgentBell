@@ -17,6 +17,8 @@ struct BubbleCard: View {
     let hover: (Bool) -> Void
 
     @ViewState private var hovered = false
+    @AccessibilityFocusState private var assistiveFocus: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// What a click does: back to the session's terminal, or open what it is about.
     private var openTitle: String {
@@ -83,14 +85,16 @@ struct BubbleCard: View {
         .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
         .contentShape(shape)
         .onTapGesture(perform: open)
-        .animation(.easeOut(duration: 0.12), value: hovered)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
         .onHover { inside in
             hovered = inside
-            hover(inside)
+            hover(inside || assistiveFocus)
         }
+        .onChange(of: assistiveFocus) { _, focused in hover(hovered || focused) }
         .help(openTitle)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
+        .accessibilityFocused($assistiveFocus)
         .accessibilityAction(named: openTitle, open)
         // The close button shows only under the pointer, and only news fades: VoiceOver
         // needs its own way to put the bubble away.

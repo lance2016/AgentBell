@@ -55,10 +55,10 @@ private final class IconPanel: NSPanel {
 }
 
 /// The terminal mascot floating on the desktop, with session status on its screen. Dragged
-/// anywhere, it stays where it was left; a click goes to the session behind what it shows.
+/// anywhere, it stays where it was left; a primary click always toggles the workspace.
 @MainActor
 final class DesktopIconController: NSObject {
-    var onClick: ((MascotClick) -> Void)?
+    var onClick: (() -> Void)?
     var openWindow: (() -> Void)?
     var openQuickLinks: (() -> Void)?
     var openSettings: (() -> Void)?
@@ -74,6 +74,7 @@ final class DesktopIconController: NSObject {
     private let mascot = DesktopMascotState()
     private lazy var hosting = NSHostingView(rootView: DesktopIconView(state: mascot))
     private var dock: Dock?
+    private var preferredDock: DesktopDockAnchor?
     private var expanded = false
     private var hoverTarget: Bool?
     private var hoverTask: Task<Void, Never>?
@@ -123,10 +124,7 @@ final class DesktopIconController: NSObject {
         mouse.wantsLayer = true
         mouse.layer?.masksToBounds = true
         mouse.addSubview(hosting)
-        mouse.onClick = { [weak self] in
-            guard let self else { return }
-            self.onClick?(PanelLayout.mascotClick(self.store.liveSessions, celebrating: self.mascot.appearance == .completed))
-        }
+        mouse.onClick = { [weak self] in self?.onClick?() }
         mouse.onMoved = { [weak self] in self?.bubbles.reposition() }
         bubbles.onChange = { [weak self] in self?.bubblesChanged() }
         mouse.onDragStarted = { [weak self] in self?.undockForDrag() }
@@ -200,7 +198,7 @@ final class DesktopIconController: NSObject {
         bubbles.iconVisible = visible
     }
 
-    func applyNotices(_ changes: Notices.Changes) {
+    func applyNotices(_ changes: Notices.Changes) -> BubbleOffer {
         bubbles.apply(changes)
     }
 
@@ -313,18 +311,8 @@ final class DesktopIconController: NSObject {
     func applySize(_ points: Int) {
         let side = CGFloat(points)
         guard side != mascot.size else { return }
-        let size = NSSize(width: side, height: side)
         mascot.size = side
-        if dock != nil {
-            screensChanged()
-        } else {
-            let frame = panel.frame
-            let updated = (panel.screen ?? screenContaining(frame) ?? NSScreen.main).map {
-                DesktopPlacement.resizedIcon(positionReference, to: size, visible: $0.visibleFrame)
-            } ?? NSRect(origin: frame.origin, size: size)
-            layoutIcon(updated)
-        }
-        pointerMoved()
+        screensChanged()
     }
 
     private var iconSize: CGSize { CGSize(width: mascot.size, height: mascot.size) }
@@ -359,6 +347,11 @@ final class DesktopIconController: NSObject {
         (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
     }
 
+    private func stableDisplayID(_ display: UInt32) -> String? {
+        guard let uuid = CGDisplayCreateUUIDFromDisplayID(display)?.takeRetainedValue() else { return nil }
+        return CFUUIDCreateString(nil, uuid) as String
+    }
+
     private func neighbors(of screen: NSScreen) -> [CGRect] {
         NSScreen.screens.filter { $0.frame != screen.frame }.map(\.frame)
     }
@@ -368,25 +361,63 @@ final class DesktopIconController: NSObject {
             ?? NSScreen.screens.first { $0.frame.intersects(frame) }
     }
 
-    /// Keep the saved full frame compatible with older versions.
+    private func savePreferredDock(_ anchor: DesktopDockAnchor?) {
+        preferredDock = anchor
+        guard let anchor else {
+            UserDefaults.standard.removeObject(forKey: Self.dockKey)
+            return
+        }
+        var values: [String: Any] = ["edge": anchor.edge.rawValue, "display": anchor.display]
+        values["stableDisplay"] = anchor.stableDisplay
+        values["verticalFraction"] = anchor.verticalFraction
+        UserDefaults.standard.set(values, forKey: Self.dockKey)
+    }
+
+    /// Resolve the preferred display by its persistent UUID, not the number that can
+    /// change when macOS re-enumerates displays. Be conservative on a blocked edge.
+    private func restorePreferredDock() -> Bool {
+        guard let preferred = preferredDock else { return false }
+        for screen in NSScreen.screens {
+            guard let display = displayID(screen) else { continue }
+            let uuid = stableDisplayID(display)
+            guard preferred.matches(display: display, stableDisplay: uuid) else { continue }
+            let visible = screen.visibleFrame
+            let y = preferred.y(fallback: positionReference.minY, side: mascot.size, visible: visible)
+            let full = DesktopPlacement.dockedIcon(preferred.edge, size: mascot.size, y: y,
+                                                   visible: visible, expanded: true, needsAttention: false)
+            guard DesktopPlacement.canDock(preferred.edge, icon: full, screen: screen.frame,
+                                           visible: visible, neighbors: neighbors(of: screen))
+            else { return false }
+            if dock?.display != display { cancelHover(); expanded = false }
+            dock = Dock(edge: preferred.edge, display: display)
+            positionReference = full
+            // Migrate the original display/y record when its display is available.
+            let normalized = DesktopDockAnchor(edge: preferred.edge, display: display, stableDisplay: uuid,
+                verticalFraction: preferred.verticalFraction
+                    ?? DesktopDockAnchor.fraction(for: full.minY, side: mascot.size, visible: visible))
+            if normalized != preferred { savePreferredDock(normalized) }
+            layoutDock()
+            return true
+        }
+        return false
+    }
+
+    /// Keep the former frame/dock key compatible while separating the temporary fallback.
     private func placeAtStart(size: NSSize) {
         if panel.setFrameUsingName(Self.frameName), let screen = screenContaining(panel.frame) {
             positionReference = DesktopPlacement.resizedIcon(panel.frame, to: size, visible: screen.visibleFrame)
-            if let saved = UserDefaults.standard.dictionary(forKey: Self.dockKey),
-               let name = saved["edge"] as? String, let edge = DesktopEdge(rawValue: name),
-               let display = (saved["display"] as? NSNumber)?.uint32Value, display == displayID(screen),
-               DesktopPlacement.canDock(edge, icon: positionReference, screen: screen.frame,
-                                        visible: screen.visibleFrame, neighbors: neighbors(of: screen)) {
-                dock = Dock(edge: edge, display: display)
-                layoutDock()
-                return
-            }
         } else {
             let origin = NSScreen.main.map { DesktopPlacement.defaultOrigin(size: size, visible: $0.visibleFrame) }
                 ?? panel.frame.origin
             positionReference = NSRect(origin: origin, size: size)
         }
-        layoutIcon(positionReference)
+        if let saved = UserDefaults.standard.dictionary(forKey: Self.dockKey),
+           let name = saved["edge"] as? String, let edge = DesktopEdge(rawValue: name),
+           let display = (saved["display"] as? NSNumber)?.uint32Value {
+            preferredDock = DesktopDockAnchor(edge: edge, display: display,
+                stableDisplay: saved["stableDisplay"] as? String, verticalFraction: saved["verticalFraction"] as? Double)
+        }
+        if !restorePreferredDock() { layoutIcon(positionReference) }
     }
 
     private func undockForDrag() {
@@ -420,10 +451,12 @@ final class DesktopIconController: NSObject {
         }
         layoutIcon(positionReference)
         panel.saveFrame(usingName: Self.frameName)
-        if let dock {
-            UserDefaults.standard.set(["edge": dock.edge.rawValue, "display": dock.display], forKey: Self.dockKey)
+        if let dock, let screen {
+            savePreferredDock(DesktopDockAnchor(edge: dock.edge, display: dock.display, stableDisplay: stableDisplayID(dock.display),
+                verticalFraction: DesktopDockAnchor.fraction(for: positionReference.minY, side: mascot.size,
+                                                            visible: screen.visibleFrame)))
         } else {
-            UserDefaults.standard.removeObject(forKey: Self.dockKey)
+            savePreferredDock(nil)
         }
         layoutDock()
     }
@@ -442,41 +475,17 @@ final class DesktopIconController: NSObject {
 
     @objc private func screensChanged() {
         guard !mouse.isPressed else { return }
-        guard let dock else {
+        if !restorePreferredDock() {
+            if dock != nil { cancelHover(); expanded = false }
+            dock = nil
             keepOnScreen()
-            return
-        }
-        let screen = NSScreen.screens.first { displayID($0) == dock.display }
-        if let screen {
-            let visible = screen.visibleFrame
-            let full = DesktopPlacement.dockedIcon(
-                dock.edge, size: mascot.size, y: positionReference.minY, visible: visible,
-                expanded: true, needsAttention: false
-            )
-            if DesktopPlacement.canDock(dock.edge, icon: full, screen: screen.frame,
-                                        visible: visible, neighbors: neighbors(of: screen)) {
-                layoutDock()
-                pointerMoved()
-                return
-            }
-        }
-        if let screen = screen ?? screenContaining(positionReference) ?? NSScreen.main {
-            cancelHover()
-            self.dock = nil
-            expanded = false
-            positionReference = DesktopPlacement.resizedIcon(positionReference, to: iconSize, visible: screen.visibleFrame)
-            UserDefaults.standard.removeObject(forKey: Self.dockKey)
-            layoutIcon(positionReference)
-            panel.saveFrame(usingName: Self.frameName)
         }
         pointerMoved()
     }
 
-    /// A display that went away or shrank can leave a free icon off screen; it moves onto
-    /// the nearest one. An icon still wholly on a screen stays where it was left.
+    /// Fall back without overwriting the dock record or saving over its preferred frame.
     private func keepOnScreen() {
         let frame = panel.frame
-        guard !NSScreen.screens.contains(where: { $0.visibleFrame.contains(frame) }) else { return }
         let center = CGPoint(x: frame.midX, y: frame.midY)
         let nearest = screenContaining(frame) ?? NSScreen.screens.min { a, b in
             hypot(a.frame.midX - center.x, a.frame.midY - center.y) < hypot(b.frame.midX - center.x, b.frame.midY - center.y)
@@ -484,7 +493,6 @@ final class DesktopIconController: NSObject {
         guard let screen = nearest else { return }
         positionReference = DesktopPlacement.resizedIcon(frame, to: iconSize, visible: screen.visibleFrame)
         layoutIcon(positionReference)
-        pointerMoved()
     }
 
     private func pointerMoved() {
@@ -606,8 +614,9 @@ final class DesktopIconController: NSObject {
         pointerMoved()
         let status = mascot.appearance == .completed ? "刚完成一轮任务" : Copy.statusItemLabel(mascot.status, appName: AppBrand.displayName)
         let label = mascot.inMeeting ? "会议模式中，提醒先攒着。\(status)" : status
-        mouse.toolTip = mascot.appearance == .idle && !mascot.inMeeting ? nil : label
+        mouse.toolTip = "\(label) · 点一下打开或收起工作台"
         mouse.setAccessibilityLabel(label)
+        mouse.setAccessibilityHelp("打开或收起工作台")
     }
 
     /// The menu bar icon's menu, with the mascot's own settings between.

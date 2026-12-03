@@ -88,11 +88,13 @@ private struct MergeRequestForm: View {
         self.check = check
         self.submitting = submitting
         self.mergeRequests = mergeRequests
-        _title = ViewState(initialValue: task.title)
-        _target = ViewState(initialValue: check.existing?.targetBranch ?? check.defaultTarget)
-        _assignees = ViewState(initialValue: [check.username])
-        _reviewers = ViewState(initialValue: TaskMergeRequests.initialReviewers(for: check.project)
+        let saved = mergeRequests.savedDrafts[task.id]
+        _title = ViewState(initialValue: saved?.title ?? task.title)
+        _target = ViewState(initialValue: saved?.targetBranch ?? check.existing?.targetBranch ?? check.defaultTarget)
+        _assignees = ViewState(initialValue: saved?.assignees ?? [check.username])
+        _reviewers = ViewState(initialValue: saved?.reviewers ?? TaskMergeRequests.initialReviewers(for: check.project)
             .filter { $0 != check.username })
+        _pushFirst = ViewState(initialValue: saved?.pushFirst ?? false)
     }
 
     /// The task's directories still on disk; a task over several repositories picks one.
@@ -100,7 +102,19 @@ private struct MergeRequestForm: View {
         task.workspaces.map(\.cwd).filter { FileManager.default.fileExists(atPath: $0) }
     }
 
-    private var needsPush: Bool { check.push != .pushed }
+    private var failure: MergeRequestPublisher.DeliveryFailure? { mergeRequests.deliveryFailures[task.id] }
+    private var awaitingConfirmation: Bool { failure?.pending != nil }
+    private var needsPush: Bool { check.push != .pushed && failure?.pushConfirmed != true }
+
+    private var progressLabel: String {
+        switch mergeRequests.deliveryProgress[task.id] {
+        case .checking, nil: "检查分支和 GitLab…"
+        case .pushing: "正在推送分支…"
+        case .pushed: "分支已推送"
+        case .sending: "分支已推送，正在提交 MR…"
+        case .confirming: "分支已推送，正在 GitLab 核对结果…"
+        }
+    }
 
     private var canSubmit: Bool {
         !submitting && checksPassed && !check.hasUncommittedChanges && (!needsPush || pushFirst) && !task.summary.isEmpty
@@ -124,6 +138,30 @@ private struct MergeRequestForm: View {
     var body: some View {
         VStack(spacing: 0) {
             Form {
+                if let failure {
+                    Section {
+                        if failure.pushConfirmed {
+                            Label("分支已推送", systemImage: "checkmark.circle")
+                                .foregroundStyle(.secondary)
+                        }
+                        Text(failure.message)
+                            .foregroundStyle(Color.bellRed)
+                            .font(.rowDetail)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                        if awaitingConfirmation {
+                            HStack {
+                                Button("只核对结果") { mergeRequests.verify(task.id) }
+                                if let url = URL(string: "https://\(check.project.host)/\(check.project.path)/-/merge_requests") {
+                                    Link("在 GitLab 查看 MR", destination: url)
+                                }
+                            }
+                        } else {
+                            Button("重新检查分支") { mergeRequests.open(task.id, directory: check.directory.path) }
+                                .controlSize(.small)
+                        }
+                    } header: { Text(awaitingConfirmation ? "MR 待确认" : "提交未完成") }
+                }
                 Section {
                     if directories.count > 1 {
                         Picker("工作区", selection: Binding(
@@ -158,6 +196,7 @@ private struct MergeRequestForm: View {
                             .truncationMode(.head)
                     }
                 }
+                .disabled(awaitingConfirmation)
                 Section {
                     peopleRow("指派给") {
                         PeoplePicker(selection: $assignees, members: check.members, prompt: "搜索成员")
@@ -174,6 +213,7 @@ private struct MergeRequestForm: View {
                         Text("没能读到项目成员，直接输入 GitLab 用户名后回车。")
                     }
                 }
+                .disabled(awaitingConfirmation)
                 Section {
                     DisclosureGroup {
                         ScrollView {
@@ -205,13 +245,13 @@ private struct MergeRequestForm: View {
             HStack(spacing: 8) {
                 if submitting {
                     ProgressView().controlSize(.small)
-                    Text("正在提交…").font(.rowDetail).foregroundStyle(.secondary)
+                    Text(progressLabel).font(.rowDetail).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
                 Button("取消") { mergeRequests.close(task.id) }
                     .keyboardShortcut(.cancelAction)
                     .disabled(submitting)
-                Button(check.existing != nil ? "更新 MR" : otherOpenRequest != nil ? "创建新 MR" : "创建 MR", action: submit)
+                Button(submitLabel, action: submit)
                     .keyboardShortcut(.return, modifiers: .command)
                     .buttonStyle(.borderedProminent)
                     .disabled(!canSubmit)
@@ -220,6 +260,13 @@ private struct MergeRequestForm: View {
             .padding(16)
         }
         .frame(maxHeight: MergeRequestSheet.maxHeight)
+    }
+
+    private var submitLabel: String {
+        if awaitingConfirmation { return "核对并重试" }
+        if failure != nil { return "重新提交" }
+        if check.existing != nil { return "更新 MR" }
+        return otherOpenRequest != nil ? "创建新 MR" : "创建 MR"
     }
 
     private var heading: String {

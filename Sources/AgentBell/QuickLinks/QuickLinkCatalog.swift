@@ -16,6 +16,12 @@ struct QuickLinkCatalog: Decodable {
         }
     }
 
+    struct Destination: Equatable {
+        let url: URL
+        /// nil means this entry doesn't change with the environment picker.
+        let environment: Environment?
+    }
+
     struct Entry: Decodable, Identifiable {
         let name: String
         let description: String?
@@ -25,7 +31,15 @@ struct QuickLinkCatalog: Decodable {
         var id: String { name }
 
         func url(in environment: Environment) -> URL? {
-            QuickLink.Destination(address: urls[environment.rawValue] ?? urls["general"] ?? "").url
+            destination(in: environment)?.url
+        }
+
+        func destination(in environment: Environment) -> Destination? {
+            if let scoped = urls[environment.rawValue] {
+                return QuickLink.Destination(address: scoped).url.map { Destination(url: $0, environment: environment) }
+            }
+            return urls["general"].flatMap { QuickLink.Destination(address: $0).url }
+                .map { Destination(url: $0, environment: nil) }
         }
 
         func matches(_ query: String, url: URL) -> Bool {

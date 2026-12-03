@@ -1,14 +1,13 @@
 import BellCore
 import SwiftUI
 
-/// The card and its trailing action return to the session, or resume it after it ends.
-/// Details, renaming and other commands are in the trailing and context menus.
+/// The row opens details; its separate terminal action returns to the actual session.
 struct SessionRowView: View {
     let session: Session
     let now: Date
     let showProject: Bool
     let compact: Bool
-    /// The list has room for the question and where it stands, each on its own line.
+    /// The list has room to show elapsed time alongside the textual status.
     let wide: Bool
     let selected: Bool
     /// The search term to mark in the title and branch, while a search shows.
@@ -34,6 +33,8 @@ struct SessionRowView: View {
     var host: SessionHost? = nil
 
     @ViewState private var hovered = false
+    private enum RowFocus: Hashable { case detail, terminal, more }
+    @FocusState private var focus: RowFocus?
 
     /// What the row keeps clear inside its fill where the card has no inset around it.
     private var innerInset: CGFloat { fillsCard ? BellLayout.rowInset : 0 }
@@ -122,6 +123,7 @@ struct SessionRowView: View {
                     }
                 }
                 .buttonStyle(.plain)
+                .focused($focus, equals: .detail)
                 .help("查看会话详情")
                 .accessibilityLabel(Copy.accessibilityLabel(session, now: now))
                 .accessibilityAddTraits(selected ? .isSelected : [])
@@ -143,13 +145,14 @@ struct SessionRowView: View {
                             .frame(width: BellLayout.inlineControlSize, height: BellLayout.inlineControlSize)
                     }
                     .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius, filled: true))
+                    .focused($focus, equals: .terminal)
                     .accessibilityLabel(Text(primaryTitle))
                     .help(primaryTitle)
                     moreMenu
                 }
                 .padding(.leading, 6)
                 .padding(.trailing, 6 + innerInset)
-                .padding(.top, (compact ? 4 : 6) + innerInset)
+                .padding(.top, (compact ? 4 : 5) + innerInset)
             }
         }
         .background(selected ? BellLayout.selectionFill : hovered ? BellLayout.controlFill : .clear, in: shape)
@@ -183,7 +186,7 @@ struct SessionRowView: View {
     /// One way into everything else the row can do. Shown on the row being pointed at or
     /// picked, its place always kept, so the lamp stays the loudest thing and rows never jump.
     private var moreMenu: some View {
-        let shown = hovered || selected
+        let shown = hovered || selected || focus != nil
         return Menu { commands } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 13))
@@ -193,6 +196,7 @@ struct SessionRowView: View {
         .fixedSize()
         .foregroundStyle(.secondary)
         .frame(width: BellLayout.inlineControlSize, height: BellLayout.inlineControlSize)
+        .focused($focus, equals: .more)
         .opacity(shown ? 1 : 0)
         .allowsHitTesting(shown)
         .help("更多")
@@ -200,26 +204,27 @@ struct SessionRowView: View {
     }
 
     /// "等你 · 3 分钟前": the state in words beside the lamp's colour, then how long. A
-    /// closed row keeps to its time, as does one whose state is still being checked.
+    /// compact row keeps the state in words even when time has to give up its space.
     private var statusAndTime: Text {
         let time = Text(now.relativeLabel(since: Copy.since(session)))
-        guard !compact, !session.isEnded, !statusPending else { return time }
+        let label = statusPending ? "待确认" : Copy.statusWord(session)
         let color: Color = switch kind {
         case .waiting: .amberText
         case .failed: .bellRed
         default: .secondary
         }
-        return Text(Copy.statusWord(session)).foregroundStyle(color) + Text(" · ") + time
+        let status = Text(label).foregroundStyle(color)
+        return wide ? status + Text(" · ") + time : status
     }
 
     /// Lamp, then the title line, summary and meta. The field is 6 pt taller than the
     /// title, so the padding gives those back and the row keeps its height while renaming.
     private func rowContent<Title: View>(@ViewBuilder title: () -> Title) -> some View {
-        let padding: CGFloat = (compact ? 8 : 10) - (renaming ? 3 : 0)
+        let padding: CGFloat = (compact ? 6 : 8) - (renaming ? 3 : 0)
         return HStack(alignment: .top, spacing: BellLayout.rowGap) {
             // Centred on the title's line, whatever stands under it.
             LampView(kind: kind).padding(.top, renaming ? 5 : 2)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 3) {
                 title()
                 summary
                 meta
@@ -240,37 +245,17 @@ struct SessionRowView: View {
                 .font(.rowDetail)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-        } else if statusPending {
-            Text("会话状态待确认")
-                .font(.rowDetail)
-                .foregroundStyle(.secondary)
-        } else if !compact {
-            let lines = wide ? Copy.summaryLines(session) : [Copy.summary(session)]
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(lines.indices, id: \.self) { index in
-                    let line = lines[index]
-                    Group {
-                        if line.asked {
-                            Text("你：").fontWeight(.medium) + Text(line.text)
-                        } else {
-                            Text(line.text)
-                        }
-                    }
+        } else if !compact && !statusPending {
+            let line = Copy.summary(session)
+            let text = line.asked ? "你：\(line.text)" : line.text
+            if !text.isEmpty && text != Copy.statusWord(session) {
+                Text(text)
                     .font(.rowDetail)
-                    .foregroundStyle(summaryColor(line, answersQuestion: lines.count > 1))
+                    .foregroundStyle(kind == .waiting && !line.asked ? Color.amberText : .secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                }
             }
         }
-    }
-
-    /// The question stays quiet. Under it, the answer is one step darker so the two
-    /// lines never read as one wrapped sentence; only what it waits for takes the amber.
-    private func summaryColor(_ line: Copy.Summary, answersQuestion: Bool) -> Color {
-        if line.asked { return .secondary }
-        if kind == .waiting { return .amberText }
-        return answersQuestion ? .primary : .secondary
     }
 
     /// Task, project and checkout context each appear only when there is something to show.
@@ -282,7 +267,7 @@ struct SessionRowView: View {
         let worktree = session.project.worktree
         let tag = kindTag
         if showsMeta, tag != nil || project != nil || branch != nil || worktree != nil {
-            HStack(spacing: 12) {
+            HStack(spacing: 8) {
                 if let tag {
                     KindTag(text: tag.text, symbol: tag.symbol)
                 }
@@ -301,8 +286,7 @@ struct SessionRowView: View {
                         .layoutPriority(1)
                 }
             }
-            // 8 under the summary: the meta is its own group, not a third summary line.
-            .padding(.top, 4)
+            .padding(.top, 1)
             .accessibilityHidden(true)
         }
     }

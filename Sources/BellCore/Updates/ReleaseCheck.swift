@@ -17,8 +17,10 @@ public enum ReleaseCheck {
     /// Drafts and pre-releases never show up here.
     public static let latestURL = URL(string: "https://api.github.com/repos/lance2016/AgentBell/releases/latest")!
 
-    /// The archive `scripts/release.sh` uploads; its signature has ".sig" appended.
-    static let archiveSuffix = "-macOS-AppleSilicon.zip"
+    /// The old updater matches only the legacy suffix and requires AgentBell.app inside.
+    /// Give the renamed archive a distinct suffix so asset ordering cannot break 2.14.
+    static let modernArchiveSuffix = "-macOS-AppleSilicon-v2.zip"
+    static let legacyArchiveSuffix = "-macOS-AppleSilicon.zip"
 
     private struct Payload: Decodable {
         struct Asset: Decodable {
@@ -35,10 +37,13 @@ public enum ReleaseCheck {
         guard let payload = try? JSONDecoder().decode(Payload.self, from: data) else { return nil }
         var release = Release(version: strip(payload.tag_name), page: payload.html_url)
         let assets = payload.assets ?? []
-        if let archive = assets.first(where: { $0.name.hasSuffix(archiveSuffix) }),
-           let signature = assets.first(where: { $0.name == archive.name + ".sig" }) {
+        for suffix in [modernArchiveSuffix, legacyArchiveSuffix] {
+            guard let archive = assets.first(where: { $0.name.hasSuffix(suffix) }),
+                  let signature = assets.first(where: { $0.name == archive.name + ".sig" })
+            else { continue }
             release.archive = archive.browser_download_url
             release.signature = signature.browser_download_url
+            break
         }
         return release
     }

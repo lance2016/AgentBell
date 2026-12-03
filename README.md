@@ -83,9 +83,11 @@ CodeMarten 会检查审查范围，再让 Claude 在独立 worktree 里后台审
 
 需要 **macOS 14+**、Apple 芯片的 Mac，以及支持 `claude agents --json` 的 **Claude Code**。
 
-**下载安装**：在 [GitHub Releases](https://github.com/lance2016/AgentBell/releases) 下载最新的 dmg，把应用拖进「应用程序」。如果已经安装旧版，请替换原来的应用，不要保留两份。这个版本没有经过 Apple 公证，第一次打开如果被拦，到「系统设置 › 隐私与安全性」里点「仍要打开」。之后的版本在「设置 › 关于」里点「下载并安装」就能更新。
+**下载安装**：在 [GitHub Releases](https://github.com/lance2016/AgentBell/releases) 下载最新的 dmg，把 CodeMarten 拖进「应用程序」。这个版本没有经过 Apple 公证，第一次打开如果被拦，到「系统设置 › 隐私与安全性」里点「仍要打开」。之后的版本在「设置 › 关于」里点「下载并安装」就能更新。
 
-更名只改显示名称。应用包仍是 **AgentBell.app**，沿用原来的 Bundle ID、hooks、自动更新和本地数据目录，不需要重新注册 hooks 或迁移设置。
+新装的应用为 **CodeMarten.app**。如果用旧版更新器在线升级，第一次更新后 Finder 中仍显示 **AgentBell.app**，应用内已是 CodeMarten；下一次用新版更新器升级会迁移文件名。如果想立即换名，可退出应用，先把旧应用移出「应用程序」，再从 DMG 拖入 CodeMarten。不要同时保留并打开两份应用。Bundle ID、hooks 和本地数据目录不变，不需要重新注册 hooks 或迁移设置。
+
+新版更新器会保留上一份应用，等新应用确认启动后才清理。若启动挂起或回滚也失败，请不要清理应用旁边名称以 `.CodeMarten-update-` 开头的隐藏文件夹；里面的 `install.log` 指向保留的 `previous.app`。需要手动恢复时，先退出应用，将新版移出，再把旧备份移回日志中的原路径。
 
 **从源码编译**：另外需要 **Xcode 16+（Swift 6）**。
 
@@ -112,7 +114,7 @@ CodeMarten 在本机读取会话列表、对话记录和 Git 状态，hook 事�
 <details>
 <summary>安装、连接与卸载细节</summary>
 
-- `scripts/build-app.sh` 将应用打包到 `build/AgentBell.app` 并启动。加 `--install` 安装到 `/Applications`，加 `--no-launch` 跳过启动。
+- `scripts/build-app.sh` 将应用打包到 `build/CodeMarten.app` 并启动。加 `--install` 安装到 `/Applications`，加 `--no-launch` 跳过启动。
 - 构建脚本优先使用钥匙串里的签名证书。使用临时签名时，重新构建后可能需要重新授权终端控制和辅助功能。
 - 应用内更新下载的安装包带签名，和应用里的公钥对不上就不安装。
 - 连接前会备份 `~/.claude/settings.json`，再注册 CodeMarten 使用的 hooks。仅靠轮询也能看到工作和空闲状态。待确认、完成和出错状态由 hooks 提供。

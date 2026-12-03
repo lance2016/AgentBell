@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 struct QuickLinkCatalogView: View {
-    private typealias Row = (entry: QuickLinkCatalog.Entry, url: URL)
+    private typealias Row = (entry: QuickLinkCatalog.Entry, destination: QuickLinkCatalog.Destination)
     private typealias Section = (title: String, isShared: Bool, rows: [Row])
 
     let catalog: QuickLinkCatalog
@@ -20,10 +20,11 @@ struct QuickLinkCatalogView: View {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         return catalog.groups.compactMap { group -> Section? in
             let rows = group.entries.compactMap { entry -> Row? in
-                guard let url = entry.url(in: environment), entry.matches(query, url: url) else { return nil }
-                return (entry, url)
+                guard let destination = entry.destination(in: environment),
+                      entry.matches(query, url: destination.url) else { return nil }
+                return (entry, destination)
             }
-            let isShared = group.entries.allSatisfy { $0.urls.keys.allSatisfy { $0 == "general" } }
+            let isShared = rows.allSatisfy { $0.destination.environment == nil }
             return rows.isEmpty ? nil : (group.title, isShared, rows)
         }
     }
@@ -99,7 +100,7 @@ struct QuickLinkCatalogView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     WorkspaceSectionTitle(title: section.title)
                     ForEach(section.rows, id: \.entry.id) { row in
-                        linkRow(row.entry, url: row.url)
+                        linkRow(row.entry, destination: row.destination)
                     }
                 }
                 .toolCard()
@@ -135,7 +136,7 @@ struct QuickLinkCatalogView: View {
                         .padding(.bottom, 3)
                         .accessibilityAddTraits(.isHeader)
                     ForEach(section.rows, id: \.entry.id) { row in
-                        linkRow(row.entry, url: row.url)
+                        linkRow(row.entry, destination: row.destination)
                     }
                 }
             }
@@ -143,8 +144,10 @@ struct QuickLinkCatalogView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func linkRow(_ entry: QuickLinkCatalog.Entry, url: URL) -> some View {
-        Button { open(url) } label: {
+    private func linkRow(_ entry: QuickLinkCatalog.Entry, destination: QuickLinkCatalog.Destination) -> some View {
+        let url = destination.url
+        let badge = destination.environment?.title ?? "不分环境"
+        return Button { open(url) } label: {
             HStack(spacing: 8) {
                 Image(systemName: entry.symbol)
                     .foregroundStyle(.secondary)
@@ -154,6 +157,7 @@ struct QuickLinkCatalogView: View {
                     .lineLimit(embeddedWidth != nil || stackedToolbar ? 2 : 1)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
+                ToolEnvironmentBadge(label: badge, production: destination.environment == .prod)
                 Image(systemName: "arrow.up.right")
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
@@ -164,8 +168,8 @@ struct QuickLinkCatalogView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
-        .accessibilityLabel(entry.urls["general"] == nil ? "\(entry.name)，\(environment.title)" : entry.name)
-        .help(entry.description ?? entry.name)
+        .accessibilityLabel("\(entry.name)，\(badge)")
+        .help("\(badge) · \(entry.description ?? entry.name)")
         .contextMenu {
             Button("复制链接", systemImage: "doc.on.doc") {
                 NSPasteboard.general.clearContents()

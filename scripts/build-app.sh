@@ -2,7 +2,7 @@
 #
 # Builds AgentBell.app from the Swift package.
 #
-#   scripts/build-app.sh            build release into build/AgentBell.app and launch it
+#   scripts/build-app.sh            build release into build/CodeMarten.app and launch it
 #   scripts/build-app.sh --install     replace the installed copy and launch it
 #   scripts/build-app.sh --no-launch   build, package and sign without opening the app
 #   scripts/build-app.sh --local-links FILE   bundle a private link catalog in build/local
@@ -53,13 +53,13 @@ while [ "$#" -gt 0 ]; do
 done
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP="$ROOT/build/AgentBell.app"
+APP="$ROOT/build/CodeMarten.app"
 if [ -n "$LOCAL_LINKS" ] || [ -n "$LOCAL_COMMANDS" ] || [ -n "$LOCAL_TOOLBOX" ]; then
-  APP="$ROOT/build/local/AgentBell.app"
+  APP="$ROOT/build/local/CodeMarten.app"
 fi
 BUNDLE_ID="com.agentbell.AgentBell"
 DISPLAY_NAME="CodeMarten"
-VERSION="2.14.0"
+VERSION="2.15.0"
 
 cd "$ROOT"
 
@@ -135,44 +135,45 @@ quit_running_copy() {
 
 if [ "$INSTALL" = 1 ]; then
   echo "==> installing into /Applications"
-  DEST="/Applications/AgentBell.app"
-  STAGING="$(mktemp -d "/Applications/.AgentBell-install.XXXXXX")"
-  BACKUP="$STAGING/previous.app"
-  STAGED_APP="$STAGING/AgentBell.app"
-  REPLACING=0
-  COMMITTED=0
-
-  cleanup_install() {
-    local status=$?
-    if [ "$COMMITTED" = 0 ]; then
-      if [ "$REPLACING" = 1 ] && [ ! -e "$STAGED_APP" ]; then
-        rm -rf "$DEST"
-      fi
-      if [ -e "$BACKUP" ] || [ -L "$BACKUP" ]; then
-        if ! mv "$BACKUP" "$DEST"; then
-          echo "    could not restore the previous app; it is available at $BACKUP" >&2
-          return 1
-        fi
-      fi
+  DEST="/Applications/CodeMarten.app"
+  OLD="/Applications/AgentBell.app"
+  if [ -e "$DEST" ] || [ -L "$DEST" ]; then
+    if [ -e "$OLD" ] || [ -L "$OLD" ]; then
+      echo "    both app names exist; quit both and choose the copy to retain first" >&2
+      exit 1
     fi
-    rm -rf "$STAGING"
-    return "$status"
-  }
-  trap cleanup_install EXIT
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
+    OLD="$DEST"
+  fi
+  if [ -e "$OLD" ] || [ -L "$OLD" ]; then
+    if [ -L "$OLD" ] || [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$OLD/Contents/Info.plist" 2>/dev/null || true)" != "$BUNDLE_ID" ]; then
+      echo "    refusing to replace an unrelated app or symlink at $OLD" >&2
+      exit 1
+    fi
+  fi
+  STAGING="$(mktemp -d "/Applications/.CodeMarten-update-XXXXXX")"
+  STAGED_APP="$STAGING/CodeMarten.app"
 
+  # Until the helper starts, this directory cannot contain a previous app.
+  trap 'rm -rf "$STAGING"' EXIT
   ditto "$APP" "$STAGED_APP"
   codesign --verify --strict "$STAGED_APP/Contents/MacOS/agent-bell-hook"
   codesign --verify --strict "$STAGED_APP"
   quit_running_copy
-  if [ -e "$DEST" ] || [ -L "$DEST" ]; then
-    mv "$DEST" "$BACKUP"
+  if pgrep -x AgentBell >/dev/null; then
+    echo "    the existing app did not quit; not replacing it" >&2
+    exit 1
   fi
-  REPLACING=1
-  mv "$STAGED_APP" "$DEST"
-  if [ "$LAUNCH" = 1 ]; then open "$DEST"; fi
-  COMMITTED=1
+
+  # The helper owns the stage from here. Never delete it on failure: it can contain
+  # the only remaining previous bundle.
+  trap - EXIT
+  MODE=install
+  if [ "$LAUNCH" = 0 ]; then MODE=install-no-launch; fi
+  if ! "$STAGED_APP/Contents/MacOS/AgentBell" --codemarten-update-swap \
+        0 "$STAGED_APP" "$OLD" "$DEST" "$STAGING" "$MODE"; then
+    echo "    installation did not complete; see $STAGING/install.log (if present) for recovery" >&2
+    exit 1
+  fi
   echo "==> done: $DEST"
 else
   if [ "$LAUNCH" = 1 ]; then

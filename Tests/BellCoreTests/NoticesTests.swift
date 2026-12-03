@@ -21,7 +21,7 @@ struct NoticesTests {
         )
         #expect(asked.post == [Notice(
             session: "s", kind: .waiting, title: "ai-pet 等你确认",
-            subtitle: "修复提醒按钮挤在一起", body: "想改 PetSpeech.tsx，等你点头"
+            subtitle: "修复提醒按钮挤在一起", body: "想改 PetSpeech.tsx，等你点头", privacyTitle: "ai-pet 等你确认"
         )])
         #expect(asked.post.first?.silent == false)
         let answered = Notices.changes(from: ["s": session(.waiting)], to: ["s": session(.working)], prefs: NoticePrefs())

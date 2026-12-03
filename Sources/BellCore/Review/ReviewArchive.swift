@@ -115,6 +115,18 @@ public struct ReviewArchive: Sendable {
         try? String(contentsOf: record.reportURL, encoding: .utf8)
     }
 
+    /// Safely updates a saved report without touching its original review metadata.
+    /// Editing an old copy never silently overwrites an edit made in another app.
+    public func write(_ report: String, to record: ReviewRecord, replacing original: String) throws {
+        let current = try String(contentsOf: record.reportURL, encoding: .utf8)
+        guard current == original || current == report else {
+            throw ReviewFailure("报告文件已被其他编辑器修改。草稿仍保留，可以先复制，再打开文件合并改动。")
+        }
+        if current != report {
+            try Data(report.utf8).write(to: record.reportURL, options: .atomic)
+        }
+    }
+
     public func delete(_ record: ReviewRecord) throws {
         try FileManager.default.removeItem(at: record.folder)
     }

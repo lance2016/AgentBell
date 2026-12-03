@@ -171,6 +171,13 @@ public struct DailyReminder: Sendable, Equatable, Identifiable {
         public let key: String
 
         public var timeText: String { DailyReminder.timeText(time) }
+
+        /// A held fixed reminder may wait only for its original grace window. Periodic
+        /// nudges are meaningful now, not queued until after a meeting.
+        public func expires(on day: Date, calendar: Calendar = .current) -> Date? {
+            DailyReminder.date(at: time, on: day, calendar: calendar)?
+                .addingTimeInterval(reminder.every == nil ? DailyReminder.window : 60)
+        }
     }
 
     /// What is said when several come due at once: one bubble and one sound, their words

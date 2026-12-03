@@ -126,7 +126,13 @@ public enum MergeRequestPublisher {
             "projects/\(project.apiPath)/merge_requests?state=opened&source_branch=\(encoded(branch))", in: directory
         )
         let members = await self.members(glab, project, in: directory)
-        let existing = open.first.map {
+        let sameProject = open.filter {
+            belongs($0.web_url, to: project) && $0.source_branch == branch && $0.isFromSameProject
+        }
+        guard sameProject.count <= 1 else {
+            throw ReviewFailure("这个分支在 GitLab 上有多个打开的 MR。请先在 GitLab 上确认要更新哪一个。")
+        }
+        let existing = sameProject.first.map {
             TaskMergeRequest(url: $0.web_url, sourceBranch: $0.source_branch, targetBranch: $0.target_branch, at: Date())
         }
         return Check(
@@ -193,49 +199,216 @@ public enum MergeRequestPublisher {
 
     // MARK: - Publish
 
-    public static func publish(_ draft: Draft, check: Check) async throws -> TaskMergeRequest {
-        try await publish(draft, check: check, glab: ReviewRunner.locateGlab(), now: Date())
+    public enum DeliveryProgress: Sendable, Equatable {
+        case checking, pushing, pushed, sending, confirming
     }
 
-    static func publish(_ draft: Draft, check: Check, glab: URL?, now: Date) async throws -> TaskMergeRequest {
+    /// The write may have reached GitLab. Keep its scope and the exact snapshot so
+    /// a user retry reads it back before attempting another write.
+    public struct PendingDelivery: Sendable, Equatable {
+        public let draft: Draft
+        fileprivate let project: ReviewProject
+        fileprivate let branch: String
+        fileprivate let existingURL: String?
+        fileprivate let existingAlreadyMatched: Bool
+        fileprivate let username: String
+        fileprivate let sentAt: Date
+    }
+
+    public struct DeliveryFailure: LocalizedError, Sendable, Equatable {
+        public let message: String
+        public let pushConfirmed: Bool
+        public let pending: PendingDelivery?
+        public var errorDescription: String? { message }
+
+        public init(message: String, pushConfirmed: Bool, pending: PendingDelivery?) {
+            self.message = message
+            self.pushConfirmed = pushConfirmed
+            self.pending = pending
+        }
+    }
+
+    public static func publish(_ draft: Draft, check: Check, pending: PendingDelivery? = nil,
+                               progress: @Sendable (DeliveryProgress) async -> Void = { _ in }) async throws -> TaskMergeRequest {
+        try await publish(draft, check: check, glab: ReviewRunner.locateGlab(), now: Date(),
+                          pending: pending, progress: progress)
+    }
+
+    static func publish(_ draft: Draft, check: Check, glab: URL?, now: Date, pending: PendingDelivery? = nil,
+                        progress: @Sendable (DeliveryProgress) async -> Void = { _ in }) async throws -> TaskMergeRequest {
         guard let glab else {
             throw ReviewFailure("提交 MR 需要 GitLab CLI（glab）。安装后请登录 \(check.project.host)。")
         }
+        if let pending {
+            await progress(.confirming)
+            do {
+                if let request = try await reconcile(pending, glab: glab, directory: check.directory, now: now) {
+                    return request
+                }
+            } catch {
+                throw DeliveryFailure(message: error.localizedDescription, pushConfirmed: true, pending: pending)
+            }
+        }
+
+        await progress(.checking)
+        let git = try ReviewRunner.gitExecutable()
         let head = ReviewRunner.string(try await ReviewRunner.runGit(
-            try ReviewRunner.gitExecutable(), check.directory, ["rev-parse", "HEAD"], failure: "无法读取当前提交。"
+            git, check.directory, ["rev-parse", "HEAD"], failure: "无法读取当前提交。"
         ))
-        guard head == check.head else {
+        let branch = ReviewRunner.string(try await ReviewRunner.runGit(
+            git, check.directory, ["rev-parse", "--abbrev-ref", "HEAD"], failure: "无法读取当前分支。"
+        ))
+        guard head == check.head, branch == check.branch else {
             throw ReviewFailure("检查之后分支上有了新的提交或切换了分支，请重新检查后再提交。")
         }
         if case .behind(let count) = try await baseState(directory: check.directory, target: draft.targetBranch) {
             throw ReviewFailure("\(check.branch) 落后 origin/\(draft.targetBranch) \(count) 个提交，需要先 rebase：\n"
                                 + rebaseCommand(target: draft.targetBranch))
         }
-        if check.push != .pushed {
+        // A preflight read prevents a stale form from making a second create. An MR
+        // found unexpectedly is not evidence that this particular delivery succeeded.
+        let known = try await matchingRequests(glab, project: check.project, source: check.branch,
+                                               target: draft.targetBranch, openOnly: true, in: check.directory)
+        let expected = check.existing?.url
+        if let existing = check.existing, existing.targetBranch != draft.targetBranch {
+            let oldTarget = try await matchingRequests(glab, project: check.project, source: check.branch,
+                                                       target: existing.targetBranch, openOnly: true, in: check.directory)
+            guard oldTarget.count == 1, oldTarget.first?.web_url == expected, known.isEmpty else {
+                throw ReviewFailure("GitLab 上的 MR 已变化。没有发起提交，请重新检查分支和目标后再试。")
+            }
+        } else if known.count > 1 || known.first?.web_url != expected {
+            throw ReviewFailure("GitLab 上的 MR 已变化。没有发起提交，请重新检查分支和目标后再试。")
+        }
+
+        // Re-read the remote branch rather than reusing the form's possibly stale
+        // push status. A retry after a successful push needn't push the same SHA again.
+        let remote = ReviewRunner.string(try await ReviewRunner.runGit(
+            git, check.directory, ["ls-remote", "--heads", "origin", "refs/heads/" + check.branch],
+            failure: "无法确认远端分支状态，请检查公司网络和 Git 权限。", timeout: 20
+        )).split(whereSeparator: \.isWhitespace).first.map(String.init)
+        if remote != head {
             guard draft.pushFirst else { throw ReviewFailure("分支还没推送到 origin，勾选「先推送」后再提交。") }
+            await progress(.pushing)
             let ref = "refs/heads/" + check.branch
             _ = try await ReviewRunner.runGit(
-                try ReviewRunner.gitExecutable(), check.directory, ["push", "-u", "origin", "\(ref):\(ref)"],
-                failure: "推送失败。请检查 origin 的 Git 权限和公司网络。", timeout: 90
+                git, check.directory, ["push", "origin", "\(head):\(ref)"],
+                failure: "推送未确认，尚未提交 MR。请检查远端分支、Git 权限和公司网络后再试。", timeout: 90
             )
+            // Pushing the tested SHA instead of a mutable ref does not set an
+            // upstream automatically. Keep the original workflow where possible.
+            _ = try? await ReviewRunner.runGit(git, check.directory,
+                ["branch", "--set-upstream-to=origin/" + check.branch, "--", check.branch], failure: "")
         }
+        await progress(.pushed)
+
+        // Use the tested commit for the push and recheck the local ref and the
+        // remote before sending. A worktree can change while fetch/push is running.
+        do {
+            let liveHead = ReviewRunner.string(try await ReviewRunner.runGit(
+                git, check.directory, ["rev-parse", "refs/heads/" + check.branch], failure: "无法确认分支当前提交。"
+            ))
+            guard liveHead == check.head else {
+                throw ReviewFailure("分支在推送期间变了。本次尚未提交 MR，请重新检查。")
+            }
+        } catch {
+            throw DeliveryFailure(message: error.localizedDescription, pushConfirmed: true, pending: nil)
+        }
+
+        let attempt = PendingDelivery(draft: draft, project: check.project, branch: check.branch,
+                                      existingURL: expected, existingAlreadyMatched: known.first?.matches(draft) == true,
+                                      username: check.username, sentAt: now)
+        await progress(.sending)
         var environment = ClaudeCLI.environment(for: glab)
         environment["NO_COLOR"] = "1"
         let output = try? await ProcessRunner.run(
             glab, arguments: arguments(for: draft, check: check), environment: environment,
             timeout: 60, currentDirectory: check.directory
         )
-        guard let output, output.exitCode == 0 else {
-            let detail = output?.standardError.split(whereSeparator: \.isNewline).last.map(String.init) ?? ""
-            log.error("glab mr failed with \(output.map { "\($0.exitCode)" } ?? "no exit"): \(detail)")
-            let verb = check.existing == nil ? "创建" : "更新"
-            throw ReviewFailure("\(verb) MR 失败" + (detail.isEmpty ? "。请检查公司网络和 glab 登录状态。" : "：\(detail)"))
+        if let output, output.exitCode == 0 {
+            let printed = ReviewRunner.string(output.standardOutput) + "\n" + output.standardError
+            if let url = mergeRequestURL(in: printed) ?? expected,
+               belongs(url, to: check.project) {
+                var request = TaskMergeRequest(url: url, sourceBranch: check.branch, targetBranch: draft.targetBranch, at: now)
+                request.state = .opened
+                return request
+            }
         }
-        let printed = ReviewRunner.string(output.standardOutput) + "\n" + output.standardError
-        guard let url = mergeRequestURL(in: printed) ?? check.existing?.url else {
-            throw ReviewFailure("MR 已提交，但 glab 没有给出链接。请到 GitLab 上查看。")
+        await progress(.confirming)
+        do {
+            if let request = try await reconcile(attempt, glab: glab, directory: check.directory, now: .now) {
+                return request
+            }
+        } catch {
+            throw DeliveryFailure(message: error.localizedDescription, pushConfirmed: true, pending: attempt)
         }
-        return TaskMergeRequest(url: url, sourceBranch: check.branch, targetBranch: draft.targetBranch, at: now)
+        throw DeliveryFailure(message: "暂未查到本次 MR。重试前会再次向 GitLab 核对，不会直接重复创建。",
+                              pushConfirmed: true, pending: attempt)
+    }
+
+    /// Read-only result check, even when local validation no longer passes.
+    public static func verify(_ pending: PendingDelivery) async throws -> TaskMergeRequest? {
+        guard let glab = ReviewRunner.locateGlab() else {
+            throw ReviewFailure("查 MR 需要 GitLab CLI（glab）。")
+        }
+        return try await reconcile(pending, glab: glab, directory: FileManager.default.homeDirectoryForCurrentUser, now: .now)
+    }
+
+    private static func belongs(_ url: String, to project: ReviewProject) -> Bool {
+        guard case .mergeRequest(let parsed?, _) = try? ReviewRequest.parse(url) else { return false }
+        return parsed == project
+    }
+
+    private static func matchingRequests(_ glab: URL, project: ReviewProject, source: String, target: String,
+                                         openOnly: Bool, in directory: URL) async throws -> [MergeRequest] {
+        let state = openOnly ? "opened" : "all"
+        let path = "projects/\(project.apiPath)/merge_requests?state=\(state)"
+            + "&source_branch=\(encoded(source))&target_branch=\(encoded(target))&per_page=100"
+        let list = try await api([MergeRequest].self, glab, project, path, in: directory)
+        return list.filter {
+            belongs($0.web_url, to: project) && $0.source_branch == source && $0.target_branch == target
+            && ($0.isFromSameProject)
+        }
+    }
+
+    private static func reconcile(_ attempt: PendingDelivery, glab: URL, directory: URL,
+                                  now: Date) async throws -> TaskMergeRequest? {
+        let list = try await matchingRequests(glab, project: attempt.project, source: attempt.branch,
+                                             target: attempt.draft.targetBranch, openOnly: false, in: directory)
+        let candidates: [MergeRequest]
+        if let url = attempt.existingURL {
+            candidates = list.filter { $0.web_url == url }
+        } else {
+            // Ignore older closed requests for the same branch pair, but don't
+            // assume an open request means this request succeeded.
+            candidates = list.filter {
+                let recent = $0.created_at.flatMap(gitLabDate).map { $0 >= attempt.sentAt.addingTimeInterval(-2) } ?? false
+                return recent || $0.state == "opened" || $0.state == "locked"
+            }
+        }
+        guard !candidates.isEmpty else {
+            if attempt.existingURL != nil {
+                throw ReviewFailure("查不到原来的 MR，无法确认是否更新。请在 GitLab 上核对，暂不会再次提交。")
+            }
+            return nil
+        }
+        guard candidates.count == 1, let found = candidates.first, found.matches(attempt.draft),
+              attempt.existingURL == nil
+                ? found.author?.username == attempt.username
+                  && (found.created_at.flatMap(gitLabDate).map { $0 >= attempt.sentAt.addingTimeInterval(-2) } ?? false)
+                : !attempt.existingAlreadyMatched else {
+            throw ReviewFailure("GitLab 有同分支的 MR，但无法确认是本次提交的结果。请在 GitLab 上核对，暂不会再次提交。")
+        }
+        var request = TaskMergeRequest(url: found.web_url, sourceBranch: found.source_branch,
+                                       targetBranch: found.target_branch, at: attempt.sentAt)
+        request.checkedAt = now
+        request.mergedAt = found.merged_at.flatMap(gitLabDate)
+        switch found.state {
+        case "opened", "locked": request.state = .opened
+        case "closed": request.state = .closed
+        case "merged": request.state = .merged
+        default: request.checkedAt = nil
+        }
+        return request
     }
 
     /// Every value is passed as `--flag=value`, so a title starting with `-` stays a title.
@@ -328,6 +501,26 @@ public enum MergeRequestPublisher {
         let web_url: String
         let source_branch: String
         let target_branch: String
+        let source_project_id: Int?
+        let target_project_id: Int?
+        let title: String?
+        let description: String?
+        let created_at: String?
+        let merged_at: String?
+        let state: String?
+        let author: User?
+        let assignees: [User]?
+        let reviewers: [User]?
+
+        var isFromSameProject: Bool {
+            source_project_id == nil || target_project_id == nil || source_project_id == target_project_id
+        }
+
+        func matches(_ draft: Draft) -> Bool {
+            title == draft.title && description == draft.description
+                && (draft.assignees.isEmpty || Set(assignees?.map(\.username) ?? []) == Set(draft.assignees))
+                && (draft.reviewers.isEmpty || Set(reviewers?.map(\.username) ?? []) == Set(draft.reviewers))
+        }
     }
 
     private static func api<T: Decodable>(_ type: T.Type, _ glab: URL, _ project: ReviewProject, _ path: String,

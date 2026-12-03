@@ -311,6 +311,8 @@ struct WeeklyReportDetail: View {
     let archive: WeeklyArchive
     let store: SessionStore
     let delete: () -> Void
+    var embedded = false
+    var detach: (() -> Void)? = nil
 
     private enum Mode: Hashable { case preview, edit }
 
@@ -364,40 +366,63 @@ struct WeeklyReportDetail: View {
             copied = false
         }
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                Picker("显示方式", selection: $mode) {
-                    Label("预览", systemImage: "doc.richtext").tag(Mode.preview)
-                    Label("编辑", systemImage: "pencil").tag(Mode.edit)
-                }
-                .pickerStyle(.segmented)
-                .labelStyle(.titleOnly)
-                .help("预览排版，或直接修改 Markdown")
-                .disabled(missing)
-            }
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button {
-                    NSPasteboard.general.clearContents()
-                    copied = NSPasteboard.general.setString(text, forType: .string)
-                } label: {
-                    Label(copied ? "已复制" : "复制周报", systemImage: copied ? "checkmark" : "doc.on.doc")
-                }
-                .help("复制周报的 Markdown 内容")
-                .disabled(missing)
-                Button { WeeklyActions.reveal(record) } label: { Label("在访达中显示", systemImage: "folder") }
-                    .help("在访达中显示 report.md")
-                    .disabled(missing)
-                Button { WeeklyActions.open(record) } label: { Label("用默认应用打开", systemImage: "arrow.up.forward.app") }
-                    .help("用默认应用打开 report.md")
-                    .disabled(missing)
-                Button { WeeklyActions.resume(record, store: store) } label: { Label("在终端继续", systemImage: "terminal") }
-                    .help(WeeklyActions.canResume(record)
-                          ? "在终端里接着这次会话，让 Claude 改周报"
-                          : "这次会话的目录已不在，无法继续")
-                    .disabled(!WeeklyActions.canResume(record))
-                Button(role: .destructive, action: delete) { Label("删除…", systemImage: "trash") }
-                    .help("删除这份周报")
+            if !embedded {
+                ToolbarItem(placement: .principal) { modePicker }
+                ToolbarItemGroup(placement: .primaryAction) { reportActions }
             }
         }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if embedded {
+                WorkspaceToolbar { modePicker.fixedSize() } trailing: {
+                    if let detach {
+                        Button {
+                            save()
+                            if text == saved { detach() }
+                        } label: {
+                            Label("在独立窗口打开", systemImage: "macwindow")
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                    Menu("更多操作", systemImage: "ellipsis.circle") { reportActions }
+                        .fixedSize()
+                }
+            }
+        }
+    }
+
+    private var modePicker: some View {
+        Picker("显示方式", selection: $mode) {
+            Label("预览", systemImage: "doc.richtext").tag(Mode.preview)
+            Label("编辑", systemImage: "pencil").tag(Mode.edit)
+        }
+        .pickerStyle(.segmented)
+        .labelStyle(.titleOnly)
+        .help("预览排版，或直接修改 Markdown")
+        .disabled(missing)
+    }
+
+    @ViewBuilder private var reportActions: some View {
+        Button {
+            NSPasteboard.general.clearContents()
+            copied = NSPasteboard.general.setString(text, forType: .string)
+        } label: {
+            Label(copied ? "已复制" : "复制周报", systemImage: copied ? "checkmark" : "doc.on.doc")
+        }
+        .help("复制周报的 Markdown 内容")
+        .disabled(missing)
+        Button { WeeklyActions.reveal(record) } label: { Label("在访达中显示", systemImage: "folder") }
+            .help("在访达中显示 report.md")
+            .disabled(missing)
+        Button { WeeklyActions.open(record) } label: { Label("用默认应用打开", systemImage: "arrow.up.forward.app") }
+            .help("用默认应用打开 report.md")
+            .disabled(missing)
+        Button { WeeklyActions.resume(record, store: store) } label: { Label("在终端继续", systemImage: "terminal") }
+            .help(WeeklyActions.canResume(record)
+                  ? "在终端里接着这次会话，让 Claude 改周报"
+                  : "这次会话的目录已不在，无法继续")
+            .disabled(!WeeklyActions.canResume(record))
+        Button(role: .destructive, action: delete) { Label("删除…", systemImage: "trash") }
+            .help("删除这份周报")
     }
 
     private var subtitle: String {

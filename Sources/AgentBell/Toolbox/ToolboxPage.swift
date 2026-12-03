@@ -7,17 +7,16 @@ struct ToolboxPage: View {
     var body: some View {
         WorkspacePage { width in
             ScrollView {
-                let layout = width >= BellLayout.splitToolWidth
-                    ? AnyLayout(HStackLayout(alignment: .top, spacing: BellLayout.sectionGap))
-                    : AnyLayout(VStackLayout(alignment: .leading, spacing: BellLayout.sectionGap))
-                layout {
+                VStack(alignment: .leading, spacing: BellLayout.sectionGap) {
                     if config.environments.isEmpty {
                         WorkerLogSetupCard()
                     } else {
                         WorkerLogCard(environments: config.environments)
                     }
                     IDConverterCard()
+                        .frame(maxWidth: 520, alignment: .leading)
                 }
+                .frame(maxWidth: min(width, BellLayout.readingWidth), alignment: .leading)
                 .padding(.vertical, BellLayout.inset)
             }
         }

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Which notifications the user wants (DESIGN.md §3.5, UI_DESIGN.md §5).
@@ -42,15 +43,18 @@ public struct Notice: Sendable, Equatable {
     /// The time of day a reminder is for, "HH:mm". The bubble shows it on its screen in
     /// place of the body, which spells it out for the system notification.
     public let clock: String?
+    /// A deliberately chosen non-sensitive headline, never the original task/chat text.
+    public let privacyTitle: String
 
     public init(session: String, kind: Kind, title: String, subtitle: String? = nil, body: String? = nil,
-                clock: String? = nil) {
+                clock: String? = nil, privacyTitle: String? = nil) {
         self.session = session
         self.kind = kind
         self.title = title
         self.subtitle = subtitle
         self.body = body
         self.clock = clock
+        self.privacyTitle = privacyTitle ?? kind.privateHeadline
     }
 
     /// One notification per session and kind: a newer one replaces the older.
@@ -59,6 +63,57 @@ public struct Notice: Sendable, Equatable {
     public var silent: Bool { kind == .done || kind == .lightReminder }
 
     public static func id(_ session: String, _ kind: Kind) -> String { "\(session).\(kind.rawValue)" }
+
+    /// Preserve identity and actions; never expose headline input, subtitle, body or time.
+    public func redacted() -> Self {
+        Notice(session: session, kind: kind, title: privacyTitle, privacyTitle: privacyTitle)
+    }
+}
+
+extension Notice.Kind {
+    fileprivate var privateHeadline: String {
+        switch self {
+        case .waiting: "有会话等你确认"
+        case .failed: "有工作出错"
+        case .done: "有工作已完成"
+        case .reminder, .lightReminder: "有一条提醒"
+        }
+    }
+}
+
+/// OS-notification metadata should not carry user-authored milestone names. The raw
+/// deduplication key stays in the scheduler; transport needs only a stable discriminator.
+public enum NoticeTransportKey {
+    public static func opaque(_ key: String) -> String {
+        SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+/// The bubble queue and system are separate routes. A system fallback remains
+/// available even when a bubble is merely queued on another screen or behind a lead.
+public enum NoticeRoute: Equatable, Sendable {
+    case none, centerOnly, banner
+
+    public static func system(for kind: Notice.Kind, available: Bool, bubblePresented: Bool,
+                              centerAvailable: Bool) -> Self {
+        guard available else { return .none }
+        guard bubblePresented else { return .banner }
+        switch kind {
+        case .waiting, .failed, .reminder: return centerAvailable ? .centerOnly : .none
+        case .done, .lightReminder: return .none
+        }
+    }
+}
+
+/// Where a bubble was actually accepted versus presented on the active display.
+public struct BubbleOffer: Equatable, Sendable {
+    public let accepted: Set<String>
+    public let presented: Set<String>
+
+    public init(accepted: Set<String> = [], presented: Set<String> = []) {
+        self.accepted = accepted
+        self.presented = presented
+    }
 }
 
 /// Decides what to post and what to take back when sessions change.
@@ -69,10 +124,13 @@ public enum Notices {
         public var post: [Notice] = []
         /// Ids of notifications no longer true, such as a question already answered.
         public var withdraw: [String] = []
+        /// Scrub content that was already visible when the privacy switch was turned off.
+        public var redactQueued = false
 
-        public init(post: [Notice] = [], withdraw: [String] = []) {
+        public init(post: [Notice] = [], withdraw: [String] = [], redactQueued: Bool = false) {
             self.post = post
             self.withdraw = withdraw
+            self.redactQueued = redactQueued
         }
     }
 
@@ -121,9 +179,8 @@ public enum Notices {
             return nil
         }
         let title = "\(session.project.name) \(headline)"
-        guard prefs.showContent else {
-            return Notice(session: session.id, kind: kind, title: title, subtitle: nil, body: nil)
-        }
-        return Notice(session: session.id, kind: kind, title: title, subtitle: session.title, body: session.detail)
+        let notice = Notice(session: session.id, kind: kind, title: title, subtitle: session.title,
+                            body: session.detail, privacyTitle: title)
+        return prefs.showContent ? notice : notice.redacted()
     }
 }

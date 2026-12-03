@@ -31,28 +31,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         installMainMenu()
         let settings = SettingsWindowController(store: store)
         let reviews = ReviewStore(sessions: store)
-        let review = ReviewWindowController(store: store, reviews: reviews, openSettings: { settings.showWorkflows() })
+        let review = ReviewWindowController(store: store, reviews: reviews, openSettings: { settings.showWorkflows(.review) })
         let weekly = WeeklyStore(sessions: store)
-        let reports = WeeklyWindowController(store: store, weekly: weekly, openSettings: { settings.showWorkflows() })
+        let reports = WeeklyWindowController(store: store, weekly: weekly, openSettings: { settings.showWorkflows(.weekly) })
         let summary = TaskSummaryWindowController(store: store)
         let panel = PanelController(store: store, reviews: reviews, weekly: weekly, presentation: .popover)
         let window = PanelController(store: store, reviews: reviews, weekly: weekly, presentation: .window)
         panel.openSettings = { settings.show() }
         window.openSettings = { settings.show() }
-        // The panel lists reviews and reports; reading one, or starting one, is in its window.
+        // Use the work window for normal report navigation. A detached window is optional.
         review.openTask = { [weak panel, weak window] id in (Entry.menuBar ? panel : window)?.openTask(id) }
         for controller in [panel, window] {
             controller.openReview = { review.show(selecting: $0) }
-            controller.newReview = { review.newReview(in: $0) }
             controller.openWeekly = { reports.show(selecting: $0) }
-            controller.newWeekly = { reports.show(selecting: nil) }
+            controller.openWorkflowSettings = { settings.showWorkflows($0) }
             controller.openSummary = { summary.show($0) }
             controller.installUpdate = { [weak self] in self?.installUpdate() }
         }
         let openBackground = { [weak self] (work: BackgroundWork, id: String) in
             switch work {
-            case .review: review.show(selecting: id)
-            case .weekly: reports.show(selecting: id)
+            case .review: window.openReport(id, on: .reviews)
+            case .weekly: window.openReport(id, on: .weekly)
             case .task:
                 if let task = UUID(uuidString: id) { (Entry.menuBar ? panel : window).openTask(task) }
             case .reminder:
@@ -70,13 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.checkForUpdates = { [weak self] in self?.checkForUpdates() }
 
         let desktop = DesktopIconController(store: store)
-        desktop.onClick = { [weak window] click in
-            switch click {
-            case .jump(let id): window?.open(sessionID: id)
-            case .show(let id): window?.toggleFromIcon(focusing: id)
-            case .toggle: window?.toggleFromIcon()
-            }
-        }
+        desktop.onClick = { [weak window] in window?.toggleFromIcon() }
         desktop.openWindow = { [weak window] in window?.show() }
         desktop.openQuickLinks = { [weak window] in window?.openQuickLinks() }
         desktop.openSettings = { settings.showAppearance() }
@@ -91,6 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         store.notifier.onChanges = { [weak desktop] changes in desktop?.applyNotices(changes) }
         desktop.bubbles.onEvict = { [weak store] notices in store?.notifier.evicted(notices) }
+        desktop.bubbles.onSnooze = { [weak store] notice in store?.notifier.snooze(notice) }
         // A notification for a session that has ended opens the panel instead; the
         // window when the menu bar icon is off.
         store.notifier.onOpen = { [weak panel, weak window] id in
@@ -134,6 +128,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                            body: "点一下安装，装好后重启即可", kind: .lightReminder)
         }
         store.updates.start()
+        UpdateInstaller.confirmStartup(arguments: CommandLine.arguments)
     }
 
     /// Another copy already running, such as `/Applications` next to `build/`. Two would
@@ -257,6 +252,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         edit.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         main.addItem(submenu: edit, title: "编辑")
 
+        let workspace = NSMenu(title: "工作台")
+        workspace.addItem(withTitle: "搜索当前页", action: #selector(searchWorkspace), keyEquivalent: "f").target = self
+        workspace.addItem(withTitle: "全局搜索会话或项目", action: #selector(searchAllWorkspaces), keyEquivalent: "f")
+            .keyEquivalentModifierMask = [.command, .shift]
+        workspace.items.last?.target = self
+        workspace.addItem(.separator())
+        workspace.addItem(withTitle: "聚焦会话列表", action: #selector(focusWorkspaceSessionList), keyEquivalent: "l")
+            .keyEquivalentModifierMask = [.command, .control]
+        workspace.items.last?.target = self
+        main.addItem(submenu: workspace, title: "工作台")
+
         let windows = NSMenu(title: "窗口")
         windows.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         windows.addItem(withTitle: "缩放", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
@@ -270,6 +276,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         NSApp.mainMenu = main
     }
+
+    private var activeWorkspace: PanelController? {
+        [panel, window].compactMap { $0 }.first { $0.isKeyWorkspace }
+    }
+
+    @objc private func searchWorkspace() { activeWorkspace?.searchCurrentPage() }
+    @objc private func searchAllWorkspaces() { activeWorkspace?.searchGlobally() }
+    @objc private func focusWorkspaceSessionList() { activeWorkspace?.focusSessionList() }
 
     @objc private func showSettings() {
         settings?.show()
@@ -301,6 +315,8 @@ private extension NSMenu {
         addItem(item)
     }
 }
+
+_ = UpdateInstaller.runHelper(arguments: Array(CommandLine.arguments.dropFirst()))
 
 MainActor.assumeIsolated {
     let app = NSApplication.shared

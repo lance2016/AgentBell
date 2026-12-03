@@ -21,6 +21,7 @@ struct PanelActions {
     let openWeekly: (String) -> Void
     /// The form for a new weekly report.
     let newWeekly: () -> Void
+    let openWorkflowSettings: (WorkflowSettingsDestination) -> Void
     let chooseClaude: () -> Void
     let refreshSessions: () -> Void
     let openTerminalApp: (Session) -> Void
@@ -47,7 +48,10 @@ struct PanelView: View {
     /// The sidebar folded to its icons, kept across launches.
     @AppStorage("sidebarCollapsed") var sidebarCollapsed = false
     @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.presentTaskOpenPanel) private var presentProjectPicker
     @FocusState private var searchFocused: Bool
+    private enum ListFocus: Hashable { case sessionList }
+    @FocusState private var listFocus: ListFocus?
     /// The session list's own width, which decides how much a row says.
     @State private var listWidth: CGFloat = 0
 
@@ -131,7 +135,7 @@ struct PanelView: View {
             } else if state.toolPage != nil {
                 // One column has no sidebar: the tools switch here instead.
                 pageBar(back: { state.showToolPage(nil, store) }, iconOnly: true) { toolPicker }
-                ToolSettingsTransferMenu(project: state.toolProject, compact: true)
+                ToolSettingsTransferMenu(project: activeToolProject, compact: true)
             } else if state.searchVisible {
                 BellAppIcon(size: 28)
                 searchField
@@ -206,7 +210,7 @@ struct PanelView: View {
             }
             if detail != nil { QuickLinksButton(project: state.currentProject(store)) }
             if detail == nil && state.toolPage != nil {
-                ToolSettingsTransferMenu(project: state.toolProject, compact: width < 460)
+                ToolSettingsTransferMenu(project: activeToolProject, compact: width < 460)
             }
             // A narrow header gives the open field the new session's room.
             if detail == nil && state.toolPage == nil && (roomy || !(sessionPage && state.searchVisible)) {
@@ -284,8 +288,8 @@ struct PanelView: View {
 
     private func newReportButton(_ page: ReportPage) -> some View {
         let (title, note, action) = switch page {
-        case .reviews: ("新建审查", "在审查窗口填写要审查的 MR 或分支", { actions.newReview(nil) })
-        case .weekly: ("生成周报", "在周报窗口选本周、上周或一个月，整理这段时间的工作", actions.newWeekly)
+        case .reviews: ("新建审查", "填写要审查的 MR 或分支", { actions.newReview(nil) })
+        case .weekly: ("生成周报", "选本周、上周或一个月，整理这段时间的工作", actions.newWeekly)
         }
         return Button(action: action) {
             Label(title, systemImage: "plus")
@@ -309,7 +313,7 @@ struct PanelView: View {
     }
 
     private var newTaskButton: some View {
-        Button { state.addingTask = true } label: {
+        Button { state.openTaskCreator() } label: {
             Label("新建任务", systemImage: "plus")
                 .padding(.horizontal, 6)
                 .frame(height: BellLayout.controlHeight)
@@ -487,14 +491,89 @@ struct PanelView: View {
         .help("跨项目查看待确认和失败的会话")
     }
 
+    private var activeToolProject: String? {
+        state.toolPage == .toolbox ? nil : state.toolProject
+    }
+
+    private var toolScopeBar: some View {
+        let known = state.projects(store) + state.olderProjects(store)
+        let stored = QuickLinksWindow.shared.store.links.compactMap(\.project)
+            + CommandTemplateStore.shared.templates.compactMap(\.project)
+        let selected = state.toolProject.map { [$0] } ?? []
+        let paths = Set(known.map(\.id) + stored + selected).sorted {
+            $0.localizedStandardCompare($1) == .orderedAscending
+        }
+        let names = Dictionary(grouping: paths, by: { ($0 as NSString).lastPathComponent })
+        return WorkspaceColumnScope {
+            if state.toolPage == .toolbox {
+                Label("通用工具", systemImage: "globe")
+                    .font(.rowDetail)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("工具范围：通用")
+            } else {
+                HStack(spacing: 8) {
+                    Text("个人工具范围").font(.rowDetail).foregroundStyle(.secondary)
+                    Menu {
+                        Picker("个人工具范围", selection: Binding(
+                            get: { state.toolProject },
+                            set: { state.selectToolProject($0) }
+                        )) {
+                            Label("通用", systemImage: "globe").tag(String?.none)
+                            if !paths.isEmpty {
+                                Section("项目") {
+                                    ForEach(paths, id: \.self) { path in
+                                        let name = (path as NSString).lastPathComponent
+                                        Text((names[name]?.count ?? 0) > 1 ? (path as NSString).abbreviatingWithTildeInPath : name)
+                                            .tag(Optional(path))
+                                    }
+                                }
+                            }
+                        }
+                        .pickerStyle(.inline)
+                        Divider()
+                        Button("选择项目根目录…", systemImage: "folder.badge.plus", action: chooseToolProject)
+                    } label: {
+                        if let project = state.toolProject {
+                            Label("项目 · \((project as NSString).lastPathComponent)", systemImage: "folder")
+                                .lineLimit(1).truncationMode(.middle)
+                        } else {
+                            Label("通用", systemImage: "globe")
+                        }
+                    }
+                    .menuStyle(.borderlessButton)
+                    .accessibilityLabel("个人工具范围")
+                    .accessibilityValue(state.toolProject.map { "项目 \(($0 as NSString).lastPathComponent)" } ?? "通用")
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+    }
+
+    private func chooseToolProject() {
+        let picker = NSOpenPanel()
+        picker.title = "选择项目根目录"
+        picker.prompt = "使用此项目"
+        picker.canChooseFiles = false
+        picker.canChooseDirectories = true
+        picker.allowsMultipleSelection = false
+        presentProjectPicker(picker) { urls in
+            if let root = urls.first?.standardizedFileURL.path {
+                state.selectToolProject(root)
+            }
+        }
+    }
+
     private var contentPane: some View {
         let session = state.detailSession(store)
         return Group {
             if let page = state.toolPage {
-                switch page {
-                case .links: QuickLinksPage(project: state.toolProject, searchFocusRequest: state.linksSearchFocusRequest)
-                case .commands: CommandTemplatesPage(project: state.toolProject)
-                case .toolbox: ToolboxPage()
+                VStack(spacing: 0) {
+                    toolScopeBar
+                    switch page {
+                    case .links: QuickLinksPage(project: state.toolProject, searchFocusRequest: state.linksSearchFocusRequest)
+                    case .commands: CommandTemplatesPage(project: state.toolProject)
+                    case .toolbox: ToolboxPage()
+                    }
                 }
             } else if state.tasksVisible || state.canBrowse(store) || session != nil {
                 ZStack {
@@ -529,9 +608,11 @@ struct PanelView: View {
             if state.tasksVisible {
                 TasksPage(store: store, state: state, actions: actions.tasks)
             } else if state.reportPage == .reviews {
-                ReviewsPage(reviews: reviews, open: actions.openReview)
+                ReviewsPage(reviews: reviews, store: store, state: state, detach: actions.openReview,
+                            openTask: { state.openTask($0) }, openSettings: { actions.openWorkflowSettings(.review) })
             } else if state.reportPage == .weekly {
-                WeeklyPage(weekly: weekly, open: actions.openWeekly)
+                WeeklyPage(weekly: weekly, store: store, state: state, detach: actions.openWeekly,
+                           openSettings: { actions.openWorkflowSettings(.weekly) })
             } else {
                 sessionBrowser
             }
@@ -745,6 +826,30 @@ struct PanelView: View {
         let rows = content()
         return ScrollViewReader { proxy in
             ScrollView { rows }
+                .focusable()
+                .focused($listFocus, equals: .sessionList)
+                .accessibilityLabel("会话列表")
+                .accessibilityHint("用上下方向键选择会话，回车回到对应终端")
+                .onChange(of: state.sessionListFocusRequest) { _, _ in listFocus = .sessionList }
+                .onChange(of: listFocus) { _, focus in
+                    if focus != .sessionList { state.hideSessionKeyboardSelection() }
+                }
+                .onDisappear { state.hideSessionKeyboardSelection() }
+                .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
+                    guard press.modifiers.isEmpty else { return .ignored }
+                    let key: SessionListKey = press.key == .upArrow ? .previous : .next
+                    let handled = state.handleSessionListKey(key, focused: listFocus == .sessionList,
+                                                            visible: state.selectableSessions(store),
+                                                            using: actions.activate)
+                    return handled ? .handled : .ignored
+                }
+                .onKeyPress(keys: [.return], phases: .down) { press in
+                    guard press.modifiers.isEmpty else { return .ignored }
+                    let handled = state.handleSessionListKey(.open, focused: listFocus == .sessionList,
+                                                            visible: state.selectableSessions(store),
+                                                            using: actions.activate)
+                    return handled ? .handled : .ignored
+                }
                 .onAppear {
                     if let id = state.selectedID { proxy.scrollTo(id) }
                 }
@@ -925,17 +1030,10 @@ struct PanelView: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: sessions.map(\.id))
     }
 
-    /// Open sessions beside the sidebar: each on a card of its own, so one session reads as
-    /// one thing. The row's highlight stands in from the card's edge by the row inset.
+    /// A group of peer sessions scans as a list, without a full card for every row.
     func sessionCards(_ sessions: [Session], now: Date, showProject: Bool = false) -> some View {
-        LazyVStack(spacing: BellLayout.cardGap) {
-            ForEach(sessions) { session in
-                // Alone on its card, the row's fill is the card's: no inset ring.
-                row(session, now: now, compact: false, showProject: showProject, fillsCard: true)
-                    .modifier(SessionGroupSurface())
-            }
-        }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: sessions.map(\.id))
+        sessionRows(sessions, now: now, showProject: showProject)
+            .modifier(SessionGroupSurface())
     }
 
     private func row(_ session: Session, now: Date, compact: Bool, showProject: Bool,

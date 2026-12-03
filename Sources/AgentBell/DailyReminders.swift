@@ -17,6 +17,7 @@ final class DailyReminders {
     private let notifier: Notifier
     private let holidays: HolidayUpdater
     private var timer: Timer?
+    private var inFlight: Set<UUID> = []
     /// When you were last seen away. Launching counts: what came before is not known.
     private var lastAway = Date()
 
@@ -54,22 +55,34 @@ final class DailyReminders {
             Task { await holidays.refresh() }
         }
         let before = Set(UserDefaults.standard.stringArray(forKey: Self.sentKey) ?? [])
-        var sent = before.subtracting(DailyReminder.stale(before, now: now))
+        let sent = before.subtracting(DailyReminder.stale(before, now: now))
+        if sent != before { UserDefaults.standard.set(sent.sorted(), forKey: Self.sentKey) }
         let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
         let away = idle >= DailyReminder.awayAfter
         if away { lastAway = now }
         let presence = DailyReminder.Presence(away: away, lastAway: lastAway)
         let schedule = WorkSchedule.decode(UserDefaults.standard.data(forKey: Self.scheduleKey) ?? Data())
         let due = DailyReminder.due(reminders, now: now, sent: sent, holidays: holidays.calendar, presence: presence,
-                                    schedule: schedule)
-        sent.formUnion(due.map(\.key))
-        // Several at once, such as 点外卖 and 喝水 at 11:00, are one bubble.
-        if let together = DailyReminder.Together(due) {
-            notifier.postBackground(.reminder, id: together.id.uuidString, title: together.title,
-                                    body: "定时提醒 · \(together.timeText)", clock: together.timeText,
-                                    kind: together.kind)
+                                    schedule: schedule).filter { !inFlight.contains($0.reminder.id) }
+        // Fixed-time reminders and short periodic nudges have different lifetimes.
+        post(due.filter { $0.reminder.every == nil }, now: now)
+        post(due.filter { $0.reminder.every != nil }, now: now)
+    }
+
+    private func post(_ due: [DailyReminder.Firing], now: Date) {
+        guard let together = DailyReminder.Together(due) else { return }
+        let ids = Set(due.map(\.reminder.id))
+        let keys = Set(due.map(\.key))
+        let expires = due.compactMap { $0.expires(on: now) }.min()
+        inFlight.formUnion(ids)
+        notifier.postBackground(.reminder, id: together.id.uuidString, title: together.title,
+                                body: "定时提醒 · \(together.timeText)", clock: together.timeText,
+                                kind: together.kind, expiresAt: expires) { [weak self] accepted in
+            guard let self else { return }
+            self.inFlight.subtract(ids)
+            guard accepted else { return }
+            let current = Set(UserDefaults.standard.stringArray(forKey: Self.sentKey) ?? [])
+            UserDefaults.standard.set(current.union(keys).sorted(), forKey: Self.sentKey)
         }
-        // Every write tells the whole app that settings changed; most checks change nothing.
-        if sent != before { UserDefaults.standard.set(sent.sorted(), forKey: Self.sentKey) }
     }
 }

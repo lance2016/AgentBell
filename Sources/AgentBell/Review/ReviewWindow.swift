@@ -150,7 +150,7 @@ private struct ReviewView: View {
         } else if let id = state.selection.first, let job = reviews.job(id) {
             JobDetail(job: job, reviews: reviews, stop: { pendingStop = job.id })
         } else if let id = state.selection.first, let record = reviews.record(id) {
-            ReportDetail(record: record, archive: reviews.archive, store: store,
+            ReportDetail(record: record, reviews: reviews, store: store,
                          openTask: { state.openTask?($0) },
                          delete: { pendingDeletion = [record.id] })
         } else {

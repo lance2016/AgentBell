@@ -124,37 +124,86 @@ struct JobDetail: View {
 /// A saved report, read from its file each time it is shown.
 struct ReportDetail: View {
     let record: ReviewRecord
-    let archive: ReviewArchive
+    let reviews: ReviewStore
     let store: SessionStore
     let openTask: (UUID) -> Void
     let delete: () -> Void
+    var embedded = false
 
     @ViewState private var report: String?
     @ViewState private var loaded = false
     @ViewState private var copied = false
+    @ViewState private var editing = false
+    @ViewState private var confirmDiscard = false
+    @ViewState private var editError: String?
+
+    private var archive: ReviewArchive { reviews.archive }
+    private var draft: ReviewStore.ReportEditDraft? { reviews.reportDrafts[record.reportURL] }
+    private var draftText: Binding<String> {
+        Binding(get: { draft?.text ?? "" }, set: { text in
+            guard var draft else { return }
+            draft.text = text
+            reviews.reportDrafts[record.reportURL] = draft
+        })
+    }
 
     private var missing: Bool { loaded && report == nil }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                header
-                Divider()
-                if let report {
-                    MarkdownReport(report)
-                } else if loaded {
-                    ContentUnavailableView("找不到报告文件", systemImage: "doc.questionmark",
-                                           description: Text(record.reportURL.path))
+        Group {
+            if editing {
+                VStack(alignment: .leading, spacing: 0) {
+                    if let editError {
+                        InlineError(editError)
+                            .padding(.horizontal, 16)
+                            .padding(.top, 10)
+                    }
+                    TextEditor(text: draftText)
+                        .font(.system(.body, design: .monospaced))
+                        .scrollContentBackground(.hidden)
+                        .padding(16)
+                        .accessibilityLabel("审查报告内容")
+                }
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        header
+                        Divider()
+                        if let report {
+                            MarkdownReport(report)
+                        } else if loaded {
+                            ContentUnavailableView("找不到报告文件", systemImage: "doc.questionmark",
+                                                   description: Text(record.reportURL.path))
+                        }
+                    }
+                    .workspaceColumn(maxWidth: BellLayout.reportWidth)
                 }
             }
-            .workspaceColumn(maxWidth: BellLayout.reportWidth)
         }
         .navigationTitle(record.repositoryName)
         .navigationSubtitle(record.range)
         .task(id: record.id) {
             copied = false
+            editing = false
+            editError = nil
             report = archive.report(record)
             loaded = true
+        }
+        .onChange(of: draft?.text) { old, new in
+            if old != nil && new == nil {
+                editing = false
+                report = archive.report(record)
+            }
+        }
+        .alert("放弃这次修改？", isPresented: $confirmDiscard) {
+            Button("继续编辑", role: .cancel) {}
+            Button("放弃草稿", role: .destructive) {
+                reviews.reportDrafts.removeValue(forKey: record.reportURL)
+                editError = nil
+                editing = false
+            }
+        } message: {
+            Text("未保存的文字将被清除，报告文件不会改动。")
         }
         // "已复制" is a moment's answer, as on a task's review reply, not a state.
         .task(id: copied) {
@@ -163,29 +212,87 @@ struct ReportDetail: View {
             copied = false
         }
         .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button {
-                    copied = ReviewActions.copy(record, from: archive)
-                } label: {
-                    Label(copied ? "已复制" : "复制报告", systemImage: copied ? "checkmark" : "doc.on.doc")
+            if !embedded {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    if !editing { editButton }
+                    reportActions
                 }
-                .help("复制报告的 Markdown 内容")
-                taskMenu
-                Button { ReviewActions.reveal(record) } label: { Label("在访达中显示", systemImage: "folder") }
-                    .help("在访达中显示 report.md")
-                    .disabled(missing)
-                Button { ReviewActions.open(record) } label: { Label("用默认应用打开", systemImage: "arrow.up.forward.app") }
-                    .help("用默认应用打开 report.md，可以在那里编辑")
-                    .disabled(missing)
-                Button { ReviewActions.resume(record, store: store) } label: { Label("在终端继续", systemImage: "terminal") }
-                    .help(ReviewActions.canResume(record)
-                          ? "在终端里接着这次审查的会话追问"
-                          : "审查用的检出代码已清理，无法继续这个会话")
-                    .disabled(!ReviewActions.canResume(record))
-                Button(role: .destructive, action: delete) { Label("删除…", systemImage: "trash") }
-                    .help("删除这条审查记录")
             }
         }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if embedded || editing {
+                WorkspaceToolbar { Text(editing ? "编辑审查报告" : "审查报告").font(.rowTitle) } trailing: {
+                    if editing {
+                        Button("收起") { editing = false }
+                            .help("收起编辑器并保留草稿")
+                        Menu("草稿操作", systemImage: "ellipsis.circle") {
+                            Button("复制草稿") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(draft?.text ?? "", forType: .string)
+                            }
+                            Button("放弃草稿…", role: .destructive) { confirmDiscard = true }
+                        }
+                        .fixedSize()
+                        Button("保存", action: saveReport)
+                            .buttonStyle(.borderedProminent)
+                            .disabled(draft?.text == draft?.original)
+                    } else {
+                        editButton
+                        Menu("更多操作", systemImage: "ellipsis.circle") { reportActions }
+                            .fixedSize()
+                    }
+                }
+            }
+        }
+    }
+
+    private var editButton: some View {
+        Button {
+            if draft == nil {
+                guard let original = archive.report(record) else { return }
+                reviews.reportDrafts[record.reportURL] = .init(original: original, text: original)
+            }
+            editing = true
+        } label: {
+            Label(draft == nil ? "编辑报告" : "继续编辑", systemImage: "pencil")
+        }
+        .disabled(missing && draft == nil)
+    }
+
+    private func saveReport() {
+        guard let draft else { return }
+        do {
+            try archive.write(draft.text, to: record, replacing: draft.original)
+            report = draft.text
+            reviews.reportDrafts.removeValue(forKey: record.reportURL)
+            editError = nil
+            editing = false
+        } catch {
+            editError = error.localizedDescription
+        }
+    }
+
+    @ViewBuilder private var reportActions: some View {
+        Button {
+            copied = ReviewActions.copy(record, from: archive)
+        } label: {
+            Label(copied ? "已复制" : "复制报告", systemImage: copied ? "checkmark" : "doc.on.doc")
+        }
+        .help("复制报告的 Markdown 内容")
+        taskMenu
+        Button { ReviewActions.reveal(record) } label: { Label("在访达中显示", systemImage: "folder") }
+            .help("在访达中显示 report.md")
+            .disabled(missing)
+        Button { ReviewActions.open(record) } label: { Label("用默认应用打开", systemImage: "arrow.up.forward.app") }
+            .help("用默认应用打开 report.md，可以在那里编辑")
+            .disabled(missing)
+        Button { ReviewActions.resume(record, store: store) } label: { Label("在终端继续", systemImage: "terminal") }
+            .help(ReviewActions.canResume(record)
+                  ? "在终端里接着这次审查的会话追问"
+                  : "审查用的检出代码已清理，无法继续这个会话")
+            .disabled(!ReviewActions.canResume(record))
+        Button(role: .destructive, action: delete) { Label("删除…", systemImage: "trash") }
+            .help("删除这条审查记录")
     }
 
     /// 挂到任务: the open tasks on the reviewed branch first, then a new task, then the

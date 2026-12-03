@@ -5,14 +5,50 @@ import SwiftUI
 /// Every workflow has the same shape, in the same order: its inputs, 模型, its templates, then
 /// 保存位置 last, since it is set once. A new one is one more section built from `FolderMenu`,
 /// `FolderPath` and `TemplateRow`, not one more tab.
+enum WorkflowSettingsDestination: String, CaseIterable, Identifiable {
+    case tasks, review, weekly
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .tasks: "开发任务"
+        case .review: "代码审查"
+        case .weekly: "周报和月报"
+        }
+    }
+}
+
+@MainActor
+@Observable
+final class WorkflowSettingsNavigation {
+    var destination: WorkflowSettingsDestination = .tasks
+}
+
 struct WorkflowSettings: View {
     let store: SessionStore
+    @Bindable var navigation: WorkflowSettingsNavigation
 
     var body: some View {
-        Form {
-            TaskSettings(store: store)
-            ReviewSettings(store: store)
-            WeeklySettings()
+        VStack(spacing: 0) {
+            Picker("工作流设置", selection: $navigation.destination) {
+                ForEach(WorkflowSettingsDestination.allCases) { destination in
+                    Text(destination.title).tag(destination)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+            Divider()
+            Form {
+                switch navigation.destination {
+                case .tasks: TaskSettings(store: store)
+                case .review: ReviewSettings(store: store)
+                case .weekly: WeeklySettings()
+                }
+            }
+            .id(navigation.destination)
         }
     }
 }

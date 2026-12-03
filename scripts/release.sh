@@ -29,7 +29,9 @@ VERSION="$(sed -n 's/^VERSION="\(.*\)"$/\1/p' scripts/build-app.sh)"
 TAG="v$VERSION"
 KEY="${AGENTBELL_UPDATE_KEY:-$HOME/.agentbell/updater.key}"
 OUT="$ROOT/build/release"
-NAME="AgentBell-$VERSION-macOS-AppleSilicon"
+NAME="CodeMarten-$VERSION-macOS-AppleSilicon"
+LEGACY="AgentBell-$VERSION-macOS-AppleSilicon"
+MODERN="$NAME-v2"
 
 [ -f "$KEY" ] || fail "update signing key not found at $KEY"
 EMBEDDED="$(sed -n 's/.*publicKey = "\(.*\)"$/\1/p' Sources/BellCore/Updates/UpdateSignature.swift)"
@@ -45,7 +47,10 @@ if [ "$DRY_RUN" = 0 ]; then
 fi
 
 scripts/build-app.sh --no-launch
-APP="$ROOT/build/AgentBell.app"
+APP="$ROOT/build/CodeMarten.app"
+/bin/bash scripts/verify-release-package.sh "$APP"
+/bin/bash scripts/verify-update-archives.sh "$APP"
+swift test --filter 'UpdateSwapTests|ReleaseCheckTests|WorkspaceNavigationTests|MergeRequestPublisherTests'
 # An ad-hoc signature differs on every build, so users would have to grant terminal
 # control and accessibility again after each update.
 SIGNATURE_INFO="$(codesign -dv "$APP" 2>&1)"
@@ -54,12 +59,14 @@ SIGNATURE_INFO="$(codesign -dv "$APP" 2>&1)"
 echo "==> packaging into $OUT"
 rm -rf "$OUT"
 mkdir -p "$OUT/dmg"
-ditto "$APP" "$OUT/dmg/AgentBell.app"
+ditto "$APP" "$OUT/dmg/CodeMarten.app"
 ln -s /Applications "$OUT/dmg/Applications"
-hdiutil create -quiet -volname AgentBell -srcfolder "$OUT/dmg" -format UDZO "$OUT/$NAME.dmg"
+hdiutil create -quiet -volname CodeMarten -srcfolder "$OUT/dmg" -format UDZO "$OUT/$NAME.dmg"
 rm -rf "$OUT/dmg"
-ditto -c -k --keepParent "$APP" "$OUT/$NAME.zip"
-swift scripts/update-key.swift sign "$KEY" "$OUT/$NAME.zip" > "$OUT/$NAME.zip.sig"
+/bin/bash scripts/make-update-archives.sh "$APP" "$OUT" "$VERSION"
+for UPDATE in "$LEGACY" "$MODERN"; do
+  swift scripts/update-key.swift sign "$KEY" "$OUT/$UPDATE.zip" > "$OUT/$UPDATE.zip.sig"
+done
 
 {
   awk -v heading="## $VERSION " '
@@ -75,12 +82,12 @@ swift scripts/update-key.swift sign "$KEY" "$OUT/$NAME.zip" > "$OUT/$NAME.zip.si
 | --- | --- |
 | \`$NAME.dmg\` | Apple 芯片（M1 及更新）的 Mac，macOS 14 或更新 |
 
-暂不支持 Intel 芯片的 Mac。\`$NAME.zip\` 和 \`.sig\` 供应用内更新使用，不用手动下载。
+暂不支持 Intel 芯片的 Mac。两份 zip 和 \`.sig\` 供应用内更新使用，不用手动下载。
 
 ## 安装
 
-- 已经装了 AgentBell：在「设置 › 关于」里点「下载并安装」，再点「重启完成更新」。
-- 第一次安装或从更早的版本升级：双击打开 dmg，把 AgentBell 拖进「应用程序」文件夹，替换旧版本。这个版本没有经过 Apple 公证，第一次打开如果被拦，到「系统设置 › 隐私与安全性」里点「仍要打开」。
+- 已经装了 AgentBell：在「设置 › 关于」里更新。旧版第一次在线升级仍保留 AgentBell.app 文件名，应用内已显示 CodeMarten；下一次用新版更新器升级，文件名会一并迁移。
+- 新装：打开 dmg，把 CodeMarten 拖进「应用程序」。手动从旧版升级时，先退出旧应用并把 AgentBell.app 移出「应用程序」，再拖入新版；不用迁移设置。这个版本没有经过 Apple 公证，第一次打开如果被拦，到「系统设置 › 隐私与安全性」里点「仍要打开」。
 NOTES
 } > "$OUT/notes.md"
 
@@ -92,6 +99,6 @@ if [ "$DRY_RUN" = 1 ]; then
 fi
 
 echo "==> publishing $TAG"
-gh release create "$TAG" --target "$(git rev-parse HEAD)" --title "AgentBell $VERSION" --notes-file "$OUT/notes.md" \
-  "$OUT/$NAME.dmg" "$OUT/$NAME.zip" "$OUT/$NAME.zip.sig"
+gh release create "$TAG" --target "$(git rev-parse HEAD)" --title "CodeMarten $VERSION" --notes-file "$OUT/notes.md" \
+  "$OUT/$NAME.dmg" "$OUT/$LEGACY.zip" "$OUT/$LEGACY.zip.sig" "$OUT/$MODERN.zip" "$OUT/$MODERN.zip.sig"
 echo "==> done"

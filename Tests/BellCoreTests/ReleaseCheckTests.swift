@@ -37,6 +37,37 @@ struct ReleaseCheckTests {
         #expect(release.signature?.absoluteString == "https://example.com/a.zip.sig")
     }
 
+    @Test func prefersRenamedSignedArchiveWithoutBreakingTheDeployedParser() throws {
+        let legacy = "AgentBell-2.15.0-macOS-AppleSilicon.zip"
+        let modern = "CodeMarten-2.15.0-macOS-AppleSilicon-v2.zip"
+        for ordered in [[legacy, legacy + ".sig", modern, modern + ".sig"],
+                        [modern, modern + ".sig", legacy, legacy + ".sig"]] {
+            let assets = ordered.map { ["name": $0, "browser_download_url": "https://example.com/" + $0] }
+            let json = try JSONSerialization.data(withJSONObject: [
+                "tag_name": "v2.15.0", "html_url": "https://example.com/release", "assets": assets,
+            ])
+            let release = try #require(ReleaseCheck.decode(json))
+            #expect(ReleaseCheck.isNewer(release.version, than: "2.14.0"))
+            // Match what the deployed client does; asset order must not affect selection.
+            #expect(ordered.first(where: { $0.hasSuffix("-macOS-AppleSilicon.zip") }) == legacy)
+            #expect(release.archive?.lastPathComponent == modern)
+            #expect(release.signature?.lastPathComponent == modern + ".sig")
+        }
+    }
+
+    @Test func fallsBackToLegacyWhenModernSignatureIsMissing() throws {
+        let json = """
+        {"tag_name": "v2.15.0", "html_url": "https://example.com/r", "assets": [
+          {"name": "CodeMarten-2.15.0-macOS-AppleSilicon-v2.zip", "browser_download_url": "https://example.com/new.zip"},
+          {"name": "AgentBell-2.15.0-macOS-AppleSilicon.zip", "browser_download_url": "https://example.com/old.zip"},
+          {"name": "AgentBell-2.15.0-macOS-AppleSilicon.zip.sig", "browser_download_url": "https://example.com/old.zip.sig"}
+        ]}
+        """
+        let release = try #require(ReleaseCheck.decode(Data(json.utf8)))
+        #expect(release.archive?.lastPathComponent == "old.zip")
+        #expect(release.signature?.lastPathComponent == "old.zip.sig")
+    }
+
     @Test func archiveWithoutSignatureCannotBeInstalled() throws {
         let json = """
         {"tag_name": "v1.2.0", "html_url": "https://example.com/r",

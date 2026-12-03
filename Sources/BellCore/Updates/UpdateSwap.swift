@@ -1,0 +1,145 @@
+import Foundation
+import Darwin
+
+/// The post-exit half of an update. All paths are siblings on one volume, and directory
+/// renames are exclusive: an app that appears during an update is never replaced or nested.
+public enum UpdateSwap {
+    public static let directoryPrefix = ".CodeMarten-update-"
+    public static let readyArgument = "--codemarten-update-ready"
+    public static let readyFile = "startup-ready"
+    public static let readyContents = "ready\n"
+    public static let helperArgument = "--codemarten-update-swap"
+    public static let canonicalApp = "CodeMarten.app"
+    public static let legacyApp = "AgentBell.app"
+
+    public enum Startup: Equatable {
+        case ready
+        case exited(Int32)
+        /// LaunchServices has not reported an exit, so moving the process's bundle is unsafe.
+        case unconfirmed
+    }
+
+    public enum Outcome: Int32, Equatable {
+        case installed = 0
+        case rolledBack = 1
+        case preserved = 2
+    }
+
+    /// Migrate only the known old basename. Keep names chosen by the user.
+    public static func destination(for installed: URL) -> URL {
+        guard installed.lastPathComponent == legacyApp else { return installed }
+        return installed.deletingLastPathComponent().appendingPathComponent(canonicalApp)
+    }
+
+    /// Discarding a directory here is safe only when the new bundle has proved it started
+    /// (or launch was explicitly suppressed). Every other path leaves a recovery log and
+    /// never deletes the previous copy if restoration fails.
+    @discardableResult
+    public static func apply(
+        staged: URL, installed: URL, destination: URL, directory: URL,
+        allowMissingInstalled: Bool = false,
+        move: (URL, URL) throws -> Void = moveExclusively,
+        launch: (URL, URL) throws -> Startup,
+        reopen: (URL) -> Void
+    ) -> Outcome {
+        let fm = FileManager.default
+        let parent = installed.deletingLastPathComponent().standardizedFileURL.path
+        guard directory.lastPathComponent.hasPrefix(directoryPrefix),
+              directory.deletingLastPathComponent().standardizedFileURL.path == parent,
+              destination.deletingLastPathComponent().standardizedFileURL.path == parent,
+              staged.deletingLastPathComponent().standardizedFileURL.path == directory.standardizedFileURL.path,
+              [staged, installed, destination].allSatisfy({ $0.pathExtension == "app" }),
+              fm.fileExists(atPath: staged.path)
+        else { return .preserved }
+
+        let backup = directory.appendingPathComponent("previous.app")
+        let failed = directory.appendingPathComponent("failed.app")
+        let ready = directory.appendingPathComponent(readyFile)
+        let log = directory.appendingPathComponent("install.log")
+        let hadInstalled = fm.fileExists(atPath: installed.path)
+        let differentPath = installed.standardizedFileURL.path != destination.standardizedFileURL.path
+
+        func record(_ message: String) {
+            let text = """
+            \(message)
+            Previous: \(backup.path)
+            Original: \(installed.path)
+            Destination: \(destination.path)
+
+            """
+            try? Data(text.utf8).write(to: log, options: .atomic)
+        }
+
+        if differentPath && fm.fileExists(atPath: destination.path) {
+            record("The destination already exists. No app was moved.")
+            if hadInstalled { reopen(installed) }
+            return .preserved
+        }
+        guard hadInstalled || allowMissingInstalled else {
+            record("The previous app disappeared before installation. Nothing was moved.")
+            return .preserved
+        }
+
+        func rollback(_ reason: String, parkedNew: Bool) -> Outcome {
+            if parkedNew {
+                do { try move(destination, failed) }
+                catch {
+                    record("\(reason)\nCould not park the failed app: \(error)")
+                    return .preserved
+                }
+            }
+            if hadInstalled {
+                do { try move(backup, installed) }
+                catch {
+                    record("\(reason)\nCould not restore the previous app: \(error)")
+                    return .preserved
+                }
+                reopen(installed)
+            }
+            record("\(reason)\nRolled back; the previous app was restored if present.")
+            return .rolledBack
+        }
+
+        if hadInstalled {
+            do { try move(installed, backup) }
+            catch {
+                record("Could not create a backup. The previous app was not replaced: \(error)")
+                reopen(installed)
+                return .preserved
+            }
+        }
+
+        do { try move(staged, destination) }
+        catch { return rollback("Could not install the new app: \(error)", parkedNew: false) }
+
+        let startup: Startup
+        do { startup = try launch(destination, ready) }
+        catch { return rollback("Could not launch the new app: \(error)", parkedNew: true) }
+
+        switch startup {
+        case .ready:
+            try? fm.removeItem(at: directory)
+            return .installed
+        case .exited(let status):
+            return rollback("The new app exited before confirming startup (\(status)).", parkedNew: true)
+        case .unconfirmed:
+            record("Startup did not confirm in time. The previous app was kept for manual recovery.")
+            return .preserved
+        }
+    }
+
+    /// Darwin's exclusive rename is necessary here: shell mv can move inside an
+    /// existing destination directory (and the operation would appear successful).
+    public static func moveExclusively(_ from: URL, _ to: URL) throws {
+        let result = from.path.withCString { source in
+            to.path.withCString { destination in
+                renameatx_np(AT_FDCWD, source, AT_FDCWD, destination, UInt32(RENAME_EXCL))
+            }
+        }
+        if result != 0 {
+            let code = errno
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(code),
+                          userInfo: [NSLocalizedDescriptionKey: String(cString: strerror(code))])
+        }
+    }
+}

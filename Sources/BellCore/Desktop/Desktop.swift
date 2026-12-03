@@ -14,6 +14,10 @@ extension Notice.Kind {
         }
     }
 
+    /// A recurring nudge can't sit behind a sticky bubble and return much later.
+    /// Unlike its hover/visibility timer, this is a hard elapsed-time limit.
+    public var maxQueuedAge: TimeInterval? { self == .lightReminder ? 60 : nil }
+
     /// The higher stays when the stack is full, and leads it while folded. A reminder
     /// never fades, yet a question a session is stuck on matters more; one said in
     /// passing gives way to anything.
@@ -46,6 +50,7 @@ public struct BubbleQueue: Equatable, Sendable {
     @discardableResult
     public mutating func apply(_ changes: Notices.Changes) -> [Notice] {
         var dropped: [Notice] = []
+        if changes.redactQueued { items = items.map { $0.redacted() } }
         items.removeAll { changes.withdraw.contains($0.id) }
         for notice in changes.post {
             // One bubble per session: its latest news.
@@ -79,6 +84,37 @@ public struct BubbleQueue: Equatable, Sendable {
 
 public enum DesktopEdge: String, CaseIterable, Sendable {
     case left, right
+}
+
+/// The preferred dock is not the current screen. During a disconnect the pet can
+/// move temporarily without forgetting this normalized location.
+public struct DesktopDockAnchor: Equatable, Sendable {
+    public let edge: DesktopEdge
+    public let display: UInt32
+    public let stableDisplay: String?
+    public let verticalFraction: Double?
+
+    public init(edge: DesktopEdge, display: UInt32, stableDisplay: String?, verticalFraction: Double?) {
+        self.edge = edge
+        self.display = display
+        self.stableDisplay = stableDisplay
+        self.verticalFraction = verticalFraction.flatMap { $0.isFinite ? min(1, max(0, $0)) : nil }
+    }
+
+    public func matches(display: UInt32, stableDisplay: String?) -> Bool {
+        if let preferred = self.stableDisplay { return preferred == stableDisplay }
+        return self.display == display
+    }
+
+    public static func fraction(for y: CGFloat, side: CGFloat, visible: CGRect) -> Double {
+        let travel = max(0, visible.height - side)
+        return travel > 0 ? Double(min(1, max(0, (y - visible.minY) / travel))) : 0
+    }
+
+    public func y(fallback: CGFloat, side: CGFloat, visible: CGRect) -> CGFloat {
+        guard let verticalFraction else { return fallback }
+        return visible.minY + CGFloat(verticalFraction) * max(0, visible.height - side)
+    }
 }
 
 /// Where the desktop icon and its bubbles sit, in screen coordinates (origin bottom left).

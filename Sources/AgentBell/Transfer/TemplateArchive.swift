@@ -65,6 +65,8 @@ struct TemplateArchive<Item: TemplateTransferItem>: Codable {
         return try decoder.decode(Self.self, from: data)
     }
 
+    var count: Int { entries.count }
+
     func validateItems() throws {
         for (index, entry) in entries.enumerated() where entry.item.validated == nil {
             throw TemplateArchiveError.invalidItem(index + 1)
@@ -78,7 +80,9 @@ struct TemplateArchive<Item: TemplateTransferItem>: Codable {
         var moved = 0
         for (index, entry) in entries.enumerated() {
             var item = entry.item
-            item.project = entry.projectScoped ? project : nil
+            // The import UI previews the destination; a portable archive must never
+            // restore another computer's path or silently bypass the selected scope.
+            item.project = project
             guard var valid = item.validated else { throw TemplateArchiveError.invalidItem(index + 1) }
             if updated.contains(where: { $0.duplicates(valid) }) {
                 skipped += 1

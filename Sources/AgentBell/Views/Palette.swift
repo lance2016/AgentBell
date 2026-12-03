@@ -116,7 +116,7 @@ enum BellLayout {
     static let sectionGap: CGFloat = 12
     static let splitToolWidth: CGFloat = 800
     static func sidebarWidth(for width: CGFloat) -> CGFloat {
-        min(264, max(180, width * 0.36))
+        min(232, max(176, width * 0.29))
     }
     /// The sidebar folded to its icons: a 36 pt row inside 10 pt edges.
     static let collapsedSidebarWidth: CGFloat = 56
@@ -139,9 +139,8 @@ enum BellLayout {
     static let rowGap: CGFloat = 10
     /// Where a row's text starts: past the inset, the padding, the lamp and the gap.
     static let rowTextLeading: CGFloat = rowInset + rowLeading + 12 + rowGap
-    /// From this list width a row has room for both the question and where it stands:
-    /// the session window, not the 600-wide panel's content pane.
-    static let wideRowWidth: CGFloat = 520
+    /// Time accompanies textual status only when the title has room to breathe.
+    static let wideRowWidth: CGFloat = 400
     static let controlFill = Color.primary.opacity(0.065)
     static let cardFill = Color(nsColor: Palette.card)
     static let contentFill = Color(nsColor: Palette.content)

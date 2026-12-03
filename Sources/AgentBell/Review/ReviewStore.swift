@@ -50,6 +50,14 @@ final class ReviewStore {
         }
     }
 
+    struct ReportEditDraft {
+        let original: String
+        var text: String
+    }
+
+    /// Shared by the main and detached workspaces; closing either does not discard a draft.
+    var reportDrafts: [URL: ReportEditDraft] = [:]
+
     var archive: ReviewArchive { ReviewArchive(root: ReviewPreference.reportsRoot) }
 
     /// Reads the saved reports again: the folder may have changed in Settings or Finder.

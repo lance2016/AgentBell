@@ -11,7 +11,14 @@ struct ToolSettingsTransferMenu: View {
     @State private var document: ToolSettingsDocument?
     @State private var filename = ""
     @State private var message: String?
-    @State private var pendingReplacement: ToolSettingsArchive?
+    private struct ImportRequest {
+        let archive: ToolSettingsArchive
+        let project: String?
+        let replacesToolbox: Bool
+    }
+
+    @State private var importProject: String?
+    @State private var pendingImport: ImportRequest?
 
     private let links = QuickLinksWindow.shared.store
     private let commands = CommandTemplateStore.shared
@@ -19,11 +26,14 @@ struct ToolSettingsTransferMenu: View {
 
     var body: some View {
         Menu {
-            Button("从 JSON 导入…", systemImage: "square.and.arrow.down") { importing = true }
+            Button("从 JSON 导入…", systemImage: "square.and.arrow.down") {
+                importProject = project
+                importing = true
+            }
             Divider()
             let archive = exportArchive
-            Button("导出整套工具配置…", systemImage: "square.and.arrow.up") {
-                export(archive, as: "\(AppBrand.displayName) 工具配置")
+            Button("导出\(scopeName(project))配置…", systemImage: "square.and.arrow.up") {
+                export(archive, as: "\(AppBrand.displayName) \(scopeName(project))工具配置")
             }
             .disabled(archive.isEmpty)
             Menu("按类别导出") {
@@ -51,20 +61,20 @@ struct ToolSettingsTransferMenu: View {
         .menuStyle(.borderlessButton)
         .fixedSize()
         .accessibilityLabel("导入／导出")
-        .help(project == nil ? "导入／导出通用工具配置" : "导入／导出通用和当前项目的工具配置")
+        .help("导入／导出：\(scopeName(project))")
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json], onCompletion: load)
         .fileExporter(isPresented: $exporting, document: document, contentType: .json,
                       defaultFilename: filename) { result in
             if case .failure = result { message = "无法导出文件，请确认目标位置可写。" }
         }
-        .alert("替换会话日志配置？", isPresented: Binding(
-            get: { pendingReplacement != nil },
-            set: { if !$0 { pendingReplacement = nil } }
-        ), presenting: pendingReplacement) { archive in
-            Button("替换并导入") { apply(archive) }
+        .alert("确认导入工具配置", isPresented: Binding(
+            get: { pendingImport != nil },
+            set: { if !$0 { pendingImport = nil } }
+        ), presenting: pendingImport) { request in
+            Button(request.replacesToolbox ? "导入并替换日志配置" : "确认导入") { apply(request) }
             Button("取消", role: .cancel) {}
-        } message: { _ in
-            Text("文件中的会话日志环境会替换当前配置。快捷链接和常用命令会合并，重复条目会跳过。")
+        } message: { request in
+            Text(preview(request))
         }
         .alert("导入／导出", isPresented: Binding(
             get: { message != nil },
@@ -77,12 +87,12 @@ struct ToolSettingsTransferMenu: View {
     }
 
     private var exportArchive: ToolSettingsArchive {
-        let visibleLinks = links.links.filter { $0.project == nil || $0.project == project }
-        let visibleCommands = commands.templates.filter { $0.project == nil || $0.project == project }
+        let visibleLinks = links.links.filter { $0.project == project }
+        let visibleCommands = commands.templates.filter { $0.project == project }
         return ToolSettingsArchive(
             links: visibleLinks.isEmpty ? nil : TemplateArchive(items: visibleLinks),
             commands: visibleCommands.isEmpty ? nil : TemplateArchive(items: visibleCommands),
-            toolbox: toolbox.config
+            toolbox: project == nil ? toolbox.config : nil
         )
     }
 
@@ -97,11 +107,10 @@ struct ToolSettingsTransferMenu: View {
             let data = try file.read(upToCount: limit + 1) ?? Data()
             guard data.count <= limit else { throw TemplateArchiveError.tooLarge }
             let archive = try ToolSettingsArchive.read(data)
-            if let incoming = archive.toolbox, let existing = toolbox.config, incoming != existing {
-                pendingReplacement = archive
-            } else {
-                apply(archive)
-            }
+            let replaces = archive.toolbox.map { incoming in
+                toolbox.config.map { $0 != incoming } ?? false
+            } ?? false
+            pendingImport = ImportRequest(archive: archive, project: importProject, replacesToolbox: replaces)
         } catch let error as LocalizedError where error.errorDescription != nil {
             message = error.errorDescription
         } catch is DecodingError {
@@ -111,17 +120,33 @@ struct ToolSettingsTransferMenu: View {
         }
     }
 
-    private func apply(_ archive: ToolSettingsArchive) {
+    private func scopeName(_ project: String?) -> String {
+        project.map { "项目「\(($0 as NSString).lastPathComponent)」" } ?? "通用"
+    }
+
+    private func preview(_ request: ImportRequest) -> String {
+        var lines: [String] = []
+        if let links = request.archive.links { lines.append("快捷链接 \(links.count) 条") }
+        if let commands = request.archive.commands { lines.append("常用命令 \(commands.count) 条") }
+        var description = lines.isEmpty ? [] : [lines.joined(separator: "、") + "将合并到\(scopeName(request.project))，重复条目会跳过。"]
+        if request.archive.toolbox != nil {
+            description.append(request.replacesToolbox ? "会话日志配置是通用设置，将替换现有配置。" : "会话日志配置会应用到通用工具箱。")
+        }
+        return description.joined(separator: "\n\n")
+    }
+
+    private func apply(_ request: ImportRequest) {
+        let archive = request.archive
         var results: [String] = []
         var section = "快捷链接"
         do {
             if let incoming = archive.links {
-                let result = try links.importArchive(incoming, project: project)
+                let result = try links.importArchive(incoming, project: request.project)
                 results.append("快捷链接  \(result.message)")
             }
             section = "常用命令"
             if let incoming = archive.commands {
-                let result = try commands.importArchive(incoming, project: project)
+                let result = try commands.importArchive(incoming, project: request.project)
                 results.append("常用命令  \(result.message)")
             }
             section = "会话日志"

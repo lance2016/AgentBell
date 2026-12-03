@@ -32,32 +32,23 @@ struct TasksPage: View {
 
     @FocusState private var addFocused: Bool
     @FocusState private var searchFocused: Bool
-    @ViewState private var firstVisibleTask: UUID?
-    @ViewState private var newTitle = ""
-    @State private var captureIssueDraft = IssueDraft()
-    @State private var captureReviewDraft = ""
     @Environment(\.presentTaskOpenPanel) private var presentOpenPanel
-    /// The folder a session from 新建会话 starts in, picked in the capture pane.
-    @ViewState private var captureFolder: String?
-    /// An open task an issue from 记问题 goes to; nil makes a task of its own.
-    @ViewState private var captureTask: UUID?
     /// The list's width, dragged at the divider and kept across launches.
-    @AppStorage("tasks.listWidth") private var listWidth: Double = Self.defaultListWidth
+    @AppStorage("tasks.listWidth") private var listWidth: Double = TaskSplitLayout.defaultWidth
     /// The width when the drag began; nil while not dragging.
     @ViewState private var dragStartWidth: Double?
-    /// The status tab picked; nil for 全部.
-    @ViewState private var statusFilter: DevTask.Status?
-    /// The project the list is narrowed to: its name, `Self.noProject`, or nil for all.
-    @ViewState private var projectFilter: String?
+    private var statusFilter: DevTask.Status? {
+        get { state.taskStatusFilter }
+        nonmutating set { state.taskStatusFilter = newValue }
+    }
+    private var projectFilter: String? {
+        get { state.taskProjectFilter }
+        nonmutating set { state.taskProjectFilter = newValue }
+    }
     /// The task whose 删除任务… was picked in the list's context menu.
     @ViewState private var deleting: DevTask?
 
     private static let twoColumnWidth: CGFloat = 640
-    private static let defaultListWidth: Double = 260
-    private static let minListWidth: CGFloat = 200
-    private static let maxListWidth: CGFloat = 420
-    /// What the detail keeps however wide the list is dragged.
-    private static let minDetailWidth: CGFloat = 370
     private static let noProject = ""
 
     private var tasks: TaskStore { store.tasks }
@@ -83,7 +74,8 @@ struct TasksPage: View {
             Group {
                 if !narrow {
                     HStack(spacing: 0) {
-                        list.frame(width: clampedListWidth(listWidth, total: geometry.size.width))
+                        list(splitWidth: geometry.size.width)
+                            .frame(width: clampedListWidth(listWidth, total: geometry.size.width))
                         divider(total: geometry.size.width)
                         if let capture = state.issueCapture {
                             capturePane(capture)
@@ -93,23 +85,24 @@ struct TasksPage: View {
                     }
                 } else if let capture = state.issueCapture {
                     capturePane(capture)
-                } else if let task = state.taskID.flatMap(tasks.task) {
+                } else if let id = state.visibleTask(in: shown.map(\.id), narrow: true), let task = tasks.task(id) {
                     detailColumn(task, back: true)
                 } else {
-                    list
+                    list(splitWidth: nil)
                 }
             }
             .onChange(of: narrow, initial: true) { _, narrow in state.tasksNarrow = narrow }
-        }
-        .onChange(of: state.addingTask, initial: true) { _, adding in
-            addFocused = adding
-            if !adding { newTitle = "" }
+            .onChange(of: shown.map(\.id)) { _, ids in
+                if let taskID = state.taskID, !ids.contains(taskID) {
+                    // Keep the remembered row, but don't reopen it on a later resize or search.
+                    state.showsNarrowTaskDetail = false
+                }
+            }
         }
     }
 
     private func clampedListWidth(_ width: Double, total: CGFloat) -> CGFloat {
-        let upper = max(Self.minListWidth, min(Self.maxListWidth, total - Self.minDetailWidth))
-        return min(max(CGFloat(width), Self.minListWidth), upper)
+        CGFloat(TaskSplitLayout.clamped(width, total: Double(total)))
     }
 
     /// A hairline with a wider grip around it: drag to resize the list, double-click to
@@ -134,26 +127,60 @@ struct TasksPage: View {
                             }
                             .onEnded { _ in dragStartWidth = nil }
                     )
-                    .onTapGesture(count: 2) { listWidth = Self.defaultListWidth }
+                    .onTapGesture(count: 2) { listWidth = TaskSplitLayout.defaultWidth }
                     .help("拖动调整列表宽度，双击恢复")
             }
-            .accessibilityHidden(true)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("任务列表分隔线")
+            .accessibilityValue("\(Int(clampedListWidth(listWidth, total: total))) 点")
+            .accessibilityHint("向上或向下调整列表宽度，也可从任务列表的布局菜单中调整")
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: resizeList(by: TaskSplitLayout.step, total: total)
+                case .decrement: resizeList(by: -TaskSplitLayout.step, total: total)
+                @unknown default: break
+                }
+            }
+    }
+
+    private func resizeList(by offset: Double, total: CGFloat) {
+        listWidth = TaskSplitLayout.adjusted(listWidth, by: offset, total: Double(total))
+    }
+
+    private func taskLayoutMenu(total: CGFloat) -> some View {
+        Menu {
+            Button("加宽任务列表") { resizeList(by: TaskSplitLayout.step, total: total) }
+                .disabled(TaskSplitLayout.adjusted(listWidth, by: TaskSplitLayout.step, total: Double(total)) ==
+                          Double(clampedListWidth(listWidth, total: total)))
+            Button("缩窄任务列表") { resizeList(by: -TaskSplitLayout.step, total: total) }
+                .disabled(TaskSplitLayout.adjusted(listWidth, by: -TaskSplitLayout.step, total: Double(total)) ==
+                          Double(clampedListWidth(listWidth, total: total)))
+            Divider()
+            Button("恢复默认列宽") { listWidth = TaskSplitLayout.defaultWidth }
+        } label: {
+            Image(systemName: "rectangle.split.2x1").frame(width: 16)
+        }
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel("任务列表布局")
+        .help("调整任务列表宽度")
     }
 
     /// Beside the list: the task picked, or the first one when the search hides it.
     private func picked(in shown: [DevTask]) -> DevTask? {
-        shown.first { $0.id == state.taskID } ?? shown.first
+        state.visibleTask(in: shown.map(\.id), narrow: false).flatMap { id in shown.first { $0.id == id } }
     }
 
     // MARK: - List
 
-    private var list: some View {
+    private func list(splitWidth: CGFloat?) -> some View {
         let matching = matching
         let shown = DevTask.listOrder(matching.filter { statusFilter == nil || $0.status == statusFilter })
-        let picked = state.tasksNarrow ? nil : picked(in: shown)?.id
+        let picked = state.tasksNarrow ? state.taskID : picked(in: shown)?.id
         return VStack(spacing: 8) {
             HStack(spacing: 6) {
                 searchField
+                if let splitWidth { taskLayoutMenu(total: splitWidth) }
                 projectMenu
             }
             statusTabs(matching)
@@ -165,8 +192,8 @@ struct TasksPage: View {
                             TaskRow(task: task, query: state.taskQuery, picked: task.id == picked,
                                     now: context.date,
                                     mrRefreshFailed: store.mergeRequests.refreshFailures[task.id] != nil) {
-                                state.issueCapture = nil
-                                state.taskID = task.id
+                                state.closeIssueCapture()
+                                state.selectTask(task.id)
                             }
                             .contextMenu { rowCommands(task) }
                         }
@@ -176,7 +203,7 @@ struct TasksPage: View {
                 }
                 if shown.isEmpty { emptyList }
             }
-            .scrollPosition(id: $firstVisibleTask, anchor: .top)
+            .scrollPosition(id: Bindable(state).firstVisibleTask, anchor: .top)
         }
         .padding(.horizontal, 10)
         .padding(.top, 12)
@@ -234,7 +261,7 @@ struct TasksPage: View {
             }
             tabs(spacing: 0).fixedSize(horizontal: true, vertical: false)
             HStack {
-                Picker("任务状态", selection: $statusFilter) {
+                Picker("任务状态", selection: Bindable(state).taskStatusFilter) {
                     Text("全部（\(matching.count)）").tag(DevTask.Status?.none)
                     ForEach(DevTask.Status.listOrder, id: \.self) { status in
                         Text("\(status.title)（\(matching.count { $0.status == status })）")
@@ -255,7 +282,7 @@ struct TasksPage: View {
             where !projects.contains(name) { projects.append(name) }
         let hasUnlinked = tasks.tasks.contains { $0.workspaces.isEmpty }
         return Menu {
-            Picker("项目", selection: $projectFilter) {
+            Picker("项目", selection: Bindable(state).taskProjectFilter) {
                 Text("全部项目").tag(String?.none)
                 ForEach(projects, id: \.self) { Text($0).tag(String?.some($0)) }
                 if hasUnlinked { Text("未关联工作区").tag(String?.some(Self.noProject)) }
@@ -319,17 +346,20 @@ struct TasksPage: View {
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            TextField("任务标题，回车保存", text: $newTitle)
+            TextField("任务标题，回车保存", text: Bindable(state).newTaskTitle)
                 .textFieldStyle(.plain)
                 .focused($addFocused)
-                .onSubmit {
-                    guard let task = tasks.add(title: newTitle) else { return }
-                    state.taskQuery = ""
-                    statusFilter = nil
-                    projectFilter = nil
-                    state.addingTask = false
-                    if !state.tasksNarrow { state.taskID = task.id }
-                }
+                .task { addFocused = true }
+                .onSubmit(saveNewTask)
+            Button { saveNewTask() } label: { Image(systemName: "checkmark") }
+                .buttonStyle(.borderless)
+                .disabled(state.newTaskTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .accessibilityLabel("保存新任务")
+                .help("保存新任务（回车）")
+            Button("丢弃") { state.closeTaskCreator(discard: true) }
+                .buttonStyle(.link)
+                .accessibilityLabel("丢弃新任务草稿")
+                .help("丢弃草稿并关闭（Esc 只关闭，不丢弃）")
         }
         .padding(.horizontal, 8)
         .frame(height: BellLayout.controlHeight)
@@ -339,14 +369,24 @@ struct TasksPage: View {
                 .strokeBorder(addFocused ? BellLayout.focusRing : .clear, lineWidth: 2)
                 .allowsHitTesting(false)
         }
-        .help("回车保存，Esc 取消")
+        .help("回车保存，Esc 关闭并保留草稿")
+    }
+
+    private func saveNewTask() {
+        guard let task = tasks.add(title: state.newTaskTitle) else { return }
+        state.taskQuery = ""
+        statusFilter = nil
+        projectFilter = nil
+        state.closeTaskCreator(saved: true)
+        if !state.tasksNarrow { state.selectTask(task.id) }
     }
 
     /// An issue that belongs to no task yet, where a task's detail would be: recording it
     /// makes a task of its own.
     private func capturePane(_ capture: IssueCapture) -> some View {
-        let folder = capture.startsSession ? captureFolder ?? capture.project : capture.project
-        let target = capture.startsSession ? nil : captureTask.flatMap(tasks.task)
+        @Bindable var draft = state.captureDraft(for: capture)
+        let folder = capture.startsSession ? draft.folder ?? capture.project : capture.project
+        let target = capture.startsSession ? nil : draft.task.flatMap(tasks.task)
         let context = capture.startsSession
             ? "贴进要处理的内容。记下后建成一个新任务，并在所选目录开一个会话去处理。"
             : target.map { "记到「\($0.title.isEmpty ? "未命名任务" : $0.title)」的问题里。" }
@@ -357,15 +397,14 @@ struct TasksPage: View {
                 Text(capture.review ? "处理评审意见" : capture.startsSession ? "带着一段文字开会话" : "记一条问题")
                     .font(.panelHeader)
                     .accessibilityAddTraits(.isHeader)
-                if capture.startsSession { folderPicker(folder) } else if !capture.review { taskPicker }
+                if capture.startsSession { folderPicker(folder, draft: draft) } else if !capture.review { taskPicker($draft.task) }
                 if capture.review {
                     ReviewComposer(context: "贴进报告。报告的分支对得上一个进行中的任务时挂到它下面，否则建一个新任务；然后在所选目录开会话处理。",
                                    saveTitle: "开始处理", blocked: folder == nil, onSave: { text in
                         startReview(text, in: folder)
                     }, onCancel: {
-                        state.issueCapture = nil
-                        captureFolder = nil
-                    }, text: $captureReviewDraft)
+                        state.closeIssueCapture()
+                    }, text: $draft.review)
                     .padding(12)
                     .modifier(SessionGroupSurface())
                 } else {
@@ -373,10 +412,9 @@ struct TasksPage: View {
                                   blocked: capture.startsSession && folder == nil,
                                   onSave: { issue, attachments in
                         if let target {
-                            tasks.addIssue(issue, attachments: attachments, to: target.id)
+                            guard tasks.addIssue(issue, attachments: attachments, to: target.id) != nil else { return }
                             revealCapturedTask(target.id)
                             if let updated = tasks.task(target.id) { state.show(.issues, of: updated) }
-                            captureTask = nil
                             return
                         }
                         let task = tasks.addTask(for: issue, attachments: attachments, project: folder)
@@ -385,12 +423,9 @@ struct TasksPage: View {
                         if capture.startsSession, let number = task.issues.first?.number {
                             actions.startIssues(task.id, [number])
                         }
-                        captureFolder = nil
                     }, onCancel: {
-                        state.issueCapture = nil
-                        captureFolder = nil
-                        captureTask = nil
-                    }, draft: $captureIssueDraft)
+                        state.closeIssueCapture()
+                    }, draft: $draft.issue)
                     .padding(12)
                     .modifier(SessionGroupSurface())
                 }
@@ -398,21 +433,14 @@ struct TasksPage: View {
             .workspaceColumn(maxWidth: BellLayout.readingWidth, top: 12)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // Esc leaves without the cancel button: the next issue starts on a new task again.
-        .onDisappear {
-            captureTask = nil
-            captureFolder = nil
-            captureIssueDraft = IssueDraft()
-            captureReviewDraft = ""
-        }
     }
 
     /// Where 记问题 puts the issue: a task of its own, or one still open.
-    private var taskPicker: some View {
+    private func taskPicker(_ selection: Binding<UUID?>) -> some View {
         let open = DevTask.listOrder(tasks.tasks).filter { $0.status != .done }
         return HStack(spacing: 8) {
             Text("记到").font(.rowDetail).foregroundStyle(.secondary)
-            Picker("记到", selection: $captureTask) {
+            Picker("记到", selection: selection) {
                 Text("新建任务").tag(UUID?.none)
                 if !open.isEmpty {
                     Section("未完成的任务") {
@@ -445,18 +473,16 @@ struct TasksPage: View {
             number = task.reviews.last?.number
         }
         revealCapturedTask(id)
-        captureFolder = nil
         if let number { actions.startReview(id, number) }
     }
 
     private func revealCapturedTask(_ id: UUID) {
-        statusFilter = nil
-        projectFilter = nil
+        state.closeIssueCapture(saved: true)
         state.openTask(id)
     }
 
     /// Where the session starts: a known project, or any folder.
-    private func folderPicker(_ folder: String?) -> some View {
+    private func folderPicker(_ folder: String?, draft: TaskCaptureDraft) -> some View {
         let pinned = store.pinnedProjects
         var seen: Set<String> = []
         let projects = (pinned + state.projects(store).map(\.id)).filter { seen.insert($0).inserted }
@@ -464,7 +490,7 @@ struct TasksPage: View {
             Text("目录").font(.rowDetail).foregroundStyle(.secondary)
             Menu {
                 ForEach(projects, id: \.self) { path in
-                    Button(ReviewPreference.menuTitle(path, among: projects)) { captureFolder = path }
+                    Button(ReviewPreference.menuTitle(path, among: projects)) { draft.folder = path }
                 }
                 if !projects.isEmpty { Divider() }
                 Button("选择文件夹…") {
@@ -474,7 +500,9 @@ struct TasksPage: View {
                     panel.canChooseFiles = false
                     panel.canChooseDirectories = true
                     panel.allowsMultipleSelection = false
-                    presentOpenPanel(panel) { urls in captureFolder = urls.first?.path }
+                    presentOpenPanel(panel) { urls in
+                        if let picked = urls.first { draft.folder = picked.path }
+                    }
                 }
             } label: {
                 Text(folder.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? "选择目录")
@@ -501,7 +529,7 @@ struct TasksPage: View {
             TaskDetailView(task: task, store: store, state: state, actions: actions,
                            focusTitle: state.taskToRename == task.id,
                            didFocusTitle: { state.taskToRename = nil },
-                           onBack: back ? { state.taskID = nil } : nil) {
+                           onBack: back ? { state.showsNarrowTaskDetail = false } : nil) {
                 tasks.remove(task.id)
                 state.taskID = nil
             }

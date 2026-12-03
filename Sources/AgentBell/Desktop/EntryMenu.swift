@@ -18,10 +18,10 @@ enum EntryMenu {
     /// menu leaves out what cannot be done now instead of showing it dimmed.
     static func make(store: SessionStore, actions: Actions, mascot: [NSMenuItem] = [], hide: NSMenuItem? = nil) -> NSMenu {
         let menu = NSMenu()
-        menu.addItem(ActionItem("打开面板", run: actions.open))
+        menu.addItem(ActionItem("打开工作台", run: actions.open))
         menu.addItem(ActionItem("快捷链接…", run: actions.openQuickLinks))
         if PanelLayout.nextAttention(store.liveSessions) != nil {
-            menu.addItem(ActionItem("回到等你的会话") { [weak store] in
+            menu.addItem(ActionItem("回到需要处理的终端") { [weak store] in
                 guard let store, let session = PanelLayout.nextAttention(store.liveSessions) else { return }
                 actions.openSession(session.id)
             })

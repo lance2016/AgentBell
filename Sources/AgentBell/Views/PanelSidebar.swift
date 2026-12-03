@@ -6,7 +6,7 @@ extension PanelView {
     /// button. Search is in the content header. Folded, each item is its icon alone, a
     /// project its initial, and the name shows on hover.
     func sidebar(compact: Bool, canToggle: Bool) -> some View {
-        let projects = state.projects(store)
+        let projectGroups = state.sidebarProjectGroups(store)
         let attentionPicked = state.needsAttentionOnly && !state.showsResults
         // A session's detail opened from a task still belongs to the tasks page.
         let tasksPicked = state.tasksVisible
@@ -45,28 +45,10 @@ extension PanelView {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 2) {
-                        ForEach(projects) { project in
-                            let isPicked = project.id == picked
-                            let pinned = store.pinnedProjects.contains(project.id)
-                            ProjectPinRow(pinned: pinned,
-                                          radius: BellLayout.rowRadius + 2,
-                                          toggle: { store.toggleProjectPin(project.id) },
-                                          newSession: { actions.launchInProject(project.id) },
-                                          newReview: reviewAction(for: project.id),
-                                          newIssue: { state.captureIssue(project: project.id) },
-                                          handleReview: { state.captureIssue(project: project.id, review: true) },
-                                          reveal: { actions.revealProject(project.id) },
-                                          remove: project.live.isEmpty ? { store.forgetProject(project.id) } : nil) {
-                                ProjectItem(project: project, picked: isPicked, showCount: true, compact: compact,
-                                            pinned: pinned, newSession: { actions.launchInProject(project.id) }) {
-                                    state.pick(project: project.id, store)
-                                }
-                            }
-                            .background(isPicked ? BellLayout.selectionFill : .clear,
-                                        in: RoundedRectangle(cornerRadius: BellLayout.rowRadius + 2, style: .continuous))
-                            .id(project.id)
+                        ForEach(projectGroups.active) { project in
+                            sidebarProject(project, picked: picked, compact: compact, showCount: true)
                         }
-                        olderProjects(picked: picked, compact: compact)
+                        olderProjects(projectGroups.older, picked: picked, compact: compact)
                     }
                     .padding(.horizontal, 10)
                 }
@@ -133,8 +115,7 @@ extension PanelView {
     }
 
     /// Projects with only older sessions, folded under the rest; open while one is picked.
-    @ViewBuilder private func olderProjects(picked: String?, compact: Bool) -> some View {
-        let older = state.olderProjects(store)
+    @ViewBuilder private func olderProjects(_ older: [ProjectEntry], picked: String?, compact: Bool) -> some View {
         if !older.isEmpty {
             let expanded = state.olderProjectsExpanded || older.contains { $0.id == picked }
             Button { state.olderProjectsExpanded.toggle() } label: {
@@ -162,24 +143,32 @@ extension PanelView {
             .accessibilityValue(expanded ? "已展开" : "已折叠")
             if expanded {
                 ForEach(older) { project in
-                    ProjectItem(project: project, picked: project.id == picked, showCount: false, compact: compact,
-                                hovers: true, newSession: { actions.launchInProject(project.id) }) {
-                        state.pick(project: project.id, store)
-                    }
-                    .background(project.id == picked ? BellLayout.selectionFill : .clear,
-                                in: RoundedRectangle(cornerRadius: BellLayout.rowRadius + 2, style: .continuous))
-                    .contextMenu {
-                        Button("新建会话", systemImage: "plus") { actions.launchInProject(project.id) }
-                        Button("在访达中显示", systemImage: "folder") { actions.revealProject(project.id) }
-                        Divider()
-                        Button("从列表中移除", systemImage: "minus.circle", role: .destructive) {
-                            store.forgetProject(project.id)
-                        }
-                    }
-                    .id(project.id)
+                    sidebarProject(project, picked: picked, compact: compact, showCount: false)
                 }
             }
         }
+    }
+
+    private func sidebarProject(_ project: ProjectEntry, picked: String?, compact: Bool, showCount: Bool) -> some View {
+        let isPicked = project.id == picked
+        let pinned = store.pinnedProjects.contains(project.id)
+        return ProjectPinRow(pinned: pinned, radius: BellLayout.rowRadius + 2,
+                             toggle: { store.toggleProjectPin(project.id) },
+                             newSession: { actions.launchInProject(project.id) },
+                             newReview: reviewAction(for: project.id),
+                             newIssue: { state.captureIssue(project: project.id) },
+                             handleReview: { state.captureIssue(project: project.id, review: true) },
+                             reveal: { actions.revealProject(project.id) },
+                             remove: project.live.isEmpty ? { store.forgetProject(project.id) } : nil,
+                             menuLabel: compact ? nil : "更多项目操作：\(project.name)") {
+            ProjectItem(project: project, picked: isPicked, showCount: showCount,
+                        compact: compact, pinned: pinned) {
+                state.pick(project: project.id, store)
+            }
+        }
+        .background(isPicked ? BellLayout.selectionFill : .clear,
+                    in: RoundedRectangle(cornerRadius: BellLayout.rowRadius + 2, style: .continuous))
+        .id(project.id)
     }
 
     private func sidebarAttention(picked: Bool, compact: Bool) -> some View {
@@ -277,23 +266,43 @@ extension PanelView {
     }
 }
 
+/// Pinned historical projects are still projects: promote them into the same ordered
+/// list while leaving unpinned history under the fold.
+struct SidebarProjectGroups {
+    let active: [ProjectEntry]
+    let older: [ProjectEntry]
+
+    init(current: [ProjectEntry], historical: [ProjectEntry], pinned: [String]) {
+        let known = Dictionary((current + historical).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let pinnedIDs = Set(pinned)
+        let primaryIDs = Set(current.map(\.id))
+        active = pinned.compactMap { known[$0] } + current.filter { !pinnedIDs.contains($0.id) }
+        older = historical.filter { !pinnedIDs.contains($0.id) && !primaryIDs.contains($0.id) }
+    }
+}
+
+extension PanelState {
+    func sidebarProjectGroups(_ store: SessionStore) -> SidebarProjectGroups {
+        SidebarProjectGroups(current: projects(store), historical: olderProjects(store), pinned: store.pinnedProjects)
+    }
+
+    /// The rows that the sidebar actually displays, in keyboard order.
+    func sidebarProjects(_ store: SessionStore) -> [ProjectEntry] {
+        let groups = sidebarProjectGroups(store)
+        let showOlder = olderProjectsExpanded || groups.older.contains { $0.id == pickedEntry(store)?.id }
+        return groups.active + (showOlder ? groups.older : [])
+    }
+}
+
 private struct ProjectItem: View {
     let project: ProjectEntry
     let picked: Bool
     let showCount: Bool
     /// In the folded sidebar: the project's initial, its lamp on the corner.
     var compact = false
-    /// On where no surrounding row draws the hover, as under 更早的项目.
-    var hovers = false
     /// A quiet pin mark after the name when pinned.
     var pinned = false
-    /// Shown as a + at the row's end on hover, in place of the count.
-    let newSession: () -> Void
     let onPick: () -> Void
-    @ViewState private var hovering = false
-
-    /// Folded, the row has no room for it; ⌘N and the context menu still start one.
-    private var showsNewSession: Bool { hovering && !compact }
 
     /// What wants you most: an answer, a failure, a finished round to read, then work
     /// still running. An idle project has no lamp, its count says the rest.
@@ -314,24 +323,7 @@ private struct ProjectItem: View {
             .frame(height: 34)
             .contentShape(Rectangle())
         }
-        .buttonStyle(BellButtonStyle(radius: BellLayout.rowRadius + 2, hovers: hovers))
-        // Over the row, not in it: a button inside the row's button would not get the click.
-        .overlay(alignment: .trailing) {
-            if showsNewSession {
-                Button(action: newSession) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 11, weight: .semibold))
-                        .frame(width: Self.newSessionSize, height: Self.newSessionSize)
-                }
-                .buttonStyle(BellButtonStyle(radius: 5))
-                .foregroundStyle(.secondary)
-                .padding(.trailing, 8)
-                .help("在 \(project.name) 里新建会话")
-                // The row's own 新建会话 action already says it.
-                .accessibilityHidden(true)
-            }
-        }
-        .onHover { hovering = $0 }
+        .buttonStyle(BellButtonStyle(radius: BellLayout.rowRadius + 2, hovers: false))
         .help(compact ? project.name : project.id)
         .accessibilityLabel(project.name)
         .accessibilityValue(Copy.header(project.live) ?? "\(project.live.count) 个打开的会话")
@@ -366,17 +358,12 @@ private struct ProjectItem: View {
             if let lamp {
                 LampView(kind: lamp)
             }
-            if showsNewSession {
-                // Room for the + drawn over the row.
-                Color.clear.frame(width: Self.newSessionSize)
-            } else if showCount && !project.live.isEmpty {
+            if showCount && !project.live.isEmpty {
                 SidebarCount(count: project.live.count, picked: picked)
             }
         }
         .padding(.horizontal, 8)
     }
-
-    private static let newSessionSize: CGFloat = 22
 }
 
 
@@ -413,8 +400,7 @@ struct PinMark: View {
     }
 }
 
-/// A project row: hover fill across the row and every project action, pinning included,
-/// in the context menu. Pinning has no inline button, so a click on the row only picks it.
+/// One set of project commands used by the context menu, optional visible menu and VoiceOver.
 struct ProjectPinRow<Content: View>: View {
     let pinned: Bool
     var radius = BellLayout.rowRadius
@@ -429,6 +415,7 @@ struct ProjectPinRow<Content: View>: View {
     let reveal: () -> Void
     /// Takes the project off the list; nil while it has open sessions.
     var remove: (() -> Void)? = nil
+    var menuLabel: String? = nil
     @ViewBuilder let content: () -> Content
     @ViewState private var hovering = false
 
@@ -436,7 +423,27 @@ struct ProjectPinRow<Content: View>: View {
     private var symbol: String { pinned ? "pin.fill" : "pin" }
 
     var body: some View {
-        content()
+        Group {
+            if let menuLabel {
+                HStack(spacing: 0) {
+                    content()
+                    Menu { menu } label: {
+                        Image(systemName: "ellipsis")
+                            .frame(width: 22, height: 24)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .foregroundStyle(.secondary)
+                    .padding(.trailing, 4)
+                    .help(menuLabel)
+                    .accessibilityLabel(menuLabel)
+                }
+                .accessibilityElement(children: .contain)
+            } else {
+                content()
+            }
+        }
             .background(Color.primary.opacity(hovering ? BellLayout.hoverOpacity : 0),
                         in: RoundedRectangle(cornerRadius: radius, style: .continuous))
             .contentShape(Rectangle())
@@ -456,14 +463,18 @@ struct ProjectPinRow<Content: View>: View {
     }
 
     @ViewBuilder private var menu: some View {
-        Button("新建会话", systemImage: "plus", action: newSession)
-        if let newReview {
-            Button("新建审查", systemImage: "text.magnifyingglass", action: newReview)
+        Section("从项目开始") {
+            Button("新建会话", systemImage: "plus", action: newSession)
+            if let newReview {
+                Button("新建审查", systemImage: "text.magnifyingglass", action: newReview)
+            }
+            Button("记一条问题…", systemImage: "exclamationmark.bubble", action: newIssue)
+            Button("处理评审意见…", systemImage: "text.badge.checkmark", action: handleReview)
         }
-        Button("记一条问题…", systemImage: "exclamationmark.bubble", action: newIssue)
-        Button("处理评审意见…", systemImage: "text.badge.checkmark", action: handleReview)
-        Button(title, systemImage: symbol, action: toggle)
-        Button("在访达中显示", systemImage: "folder", action: reveal)
+        Section("项目") {
+            Button(title, systemImage: symbol, action: toggle)
+            Button("在访达中显示", systemImage: "folder", action: reveal)
+        }
         if let remove {
             Divider()
             Button("从列表中移除", systemImage: "minus.circle", role: .destructive, action: remove)

@@ -30,9 +30,13 @@ final class PanelState {
     private var searchOrigin: (tasks: Bool, report: ReportPage?, tool: ToolPage?, detail: String?)?
     private(set) var taskSearchFocusRequest = false
     private(set) var linksSearchFocusRequest = 0
+    private(set) var sessionListFocusRequest = 0
+
+    func requestSessionListFocus() { sessionListFocusRequest &+= 1 }
+    func hideSessionKeyboardSelection() { selectionShown = false }
 
     func focusTaskSearch() {
-        if tasksNarrow { taskID = nil }
+        if tasksNarrow { showsNarrowTaskDetail = false }
         taskSearchFocusRequest = true
     }
 
@@ -52,14 +56,52 @@ final class PanelState {
     var query = ""
     /// The 开发任务 page shows instead of sessions.
     private(set) var tasksVisible = false
-    /// The task open on that page. Where the page is too narrow for two columns, the
-    /// detail shows only while this is set.
+    /// Last explicitly picked task, independent of showing list or detail in narrow mode.
     var taskID: UUID?
+    var showsNarrowTaskDetail = false
     var taskQuery = ""
+    var taskStatusFilter: DevTask.Status?
+    var taskProjectFilter: String?
+    var firstVisibleTask: UUID?
+
+    func selectTask(_ id: UUID) {
+        taskID = id
+        showsNarrowTaskDetail = true
+    }
+
+    func visibleTask(in ids: [UUID], narrow: Bool) -> UUID? {
+        let selected = taskID.flatMap { ids.contains($0) ? $0 : nil }
+        if narrow { return showsNarrowTaskDetail ? selected : nil }
+        return selected ?? ids.first
+    }
     /// The quick-add field above the task list.
     var addingTask = false
+    var newTaskTitle = ""
+
+    func openTaskCreator() {
+        if tasksNarrow { showsNarrowTaskDetail = false }
+        addingTask = true
+    }
+
+    func closeTaskCreator(saved: Bool = false, discard: Bool = false) {
+        if saved || discard { newTaskTitle = "" }
+        addingTask = false
+    }
     /// Recording an issue that belongs to no task yet: it becomes a task of its own.
     var issueCapture: IssueCapture?
+    @ObservationIgnored private var captureDrafts: [IssueCapture: TaskCaptureDraft] = [:]
+
+    func captureDraft(for capture: IssueCapture) -> TaskCaptureDraft {
+        if let draft = captureDrafts[capture] { return draft }
+        let draft = TaskCaptureDraft()
+        captureDrafts[capture] = draft
+        return draft
+    }
+
+    func closeIssueCapture(saved: Bool = false) {
+        if saved, let issueCapture { captureDrafts.removeValue(forKey: issueCapture) }
+        issueCapture = nil
+    }
     /// The task whose detail shows the box for a new issue.
     var addingIssueTo: UUID?
     /// The task whose detail shows the box for a review report.
@@ -86,10 +128,46 @@ final class PanelState {
     var draftToFocus: TaskDraftKey?
     /// The 代码审查 or 周报 page, shown instead of sessions.
     private(set) var reportPage: ReportPage?
+    private(set) var reportComposing = false
+    let reviewWorkspace = ReviewWindowState()
+    let weeklyWorkspace = WeeklyWindowState()
+
+    var reportRecordID: String? {
+        switch reportPage {
+        case .reviews: reviewWorkspace.selection.first
+        case .weekly: weeklyWorkspace.selection.first
+        case nil: nil
+        }
+    }
+
+    var showsReportDetail: Bool { reportPage != nil && (reportComposing || reportRecordID != nil) }
+
+    func openReportRecord(_ id: String, on page: ReportPage) {
+        showReportPage(page)
+        switch page {
+        case .reviews: reviewWorkspace.selection = [id]
+        case .weekly: weeklyWorkspace.selection = [id]
+        }
+    }
+
+    func composeReport(on page: ReportPage, repository: String? = nil) {
+        showReportPage(page)
+        if page == .reviews, let repository { reviewWorkspace.repository = repository }
+        reportComposing = true
+    }
+
+    func closeReportDetail() {
+        reportComposing = false
+        reviewWorkspace.selection = []
+        weeklyWorkspace.selection = []
+    }
+
     private(set) var toolPage: ToolPage?
     /// The tool page last open, where the narrow panel's single 工具 button returns.
     private(set) var lastToolPage = ToolPage.links
     private(set) var toolProject: String?
+
+    func selectToolProject(_ project: String?) { toolProject = project }
     /// A tab chosen explicitly stays selected while background status changes arrive.
     private var detailTabs: [UUID: TaskDetailTab] = [:]
     /// The summary folded or unfolded by hand, kept the same way.
@@ -105,16 +183,14 @@ final class PanelState {
         detailTabs[task.id] = tab
     }
 
+    /// Closing an editor is not deletion; reopening the same form restores its draft.
     func cancelTaskForm(in task: DevTask) -> Bool {
         switch detailTab(of: task) {
         case .issues where addingIssueTo == task.id:
-            taskForms[task.id]?.issue = IssueDraft()
             addingIssueTo = nil
         case .delivery where addingReviewTo == task.id:
-            taskForms[task.id]?.review = ""
             addingReviewTo = nil
         case .reference where addingMemoTo == task.id:
-            taskForms[task.id]?.memo = ""
             addingMemoTo = nil
         default:
             return false
@@ -176,6 +252,7 @@ final class PanelState {
             reportPage = nil
             toolPage = nil
         }
+        selectionShown = false
         isGlobalSearch = global
         searchVisible = true
         searchFocusRequest &+= 1
@@ -185,6 +262,7 @@ final class PanelState {
     func closeSearch(restorePage: Bool = false) {
         guard searchVisible else { return }
         searchVisible = false
+        selectionShown = false
         isGlobalSearch = false
         query = ""
         selectedID = selectionBeforeSearch
@@ -272,7 +350,6 @@ final class PanelState {
         addingIssueTo = nil
         addingReviewTo = nil
         addingMemoTo = nil
-        taskForms.removeAll()
         reviewToOpen = nil
     }
 
@@ -287,6 +364,7 @@ final class PanelState {
 
     /// Opens 代码审查 or 周报, or with nil goes back to the sessions.
     func showReportPage(_ page: ReportPage?) {
+        closeReportDetail()
         detailID = nil
         closeSearch()
         needsAttentionOnly = false
@@ -308,7 +386,9 @@ final class PanelState {
     func openTask(_ id: UUID, focusTitle: Bool = false) {
         showTasks(true)
         taskQuery = ""
-        taskID = id
+        taskStatusFilter = nil
+        taskProjectFilter = nil
+        selectTask(id)
         taskToRename = focusTitle ? id : nil
     }
 
@@ -460,7 +540,6 @@ final class PanelState {
         addingIssueTo = nil
         addingReviewTo = nil
         addingMemoTo = nil
-        taskForms.removeAll()
         reviewToOpen = nil
         let target = focusOnShow.flatMap { id in
             store.tracker.live[id] ?? store.tracker.recent.first { $0.id == id }
@@ -476,6 +555,7 @@ final class PanelState {
 
     /// Shows one session in its place: its project picked, its row selected.
     func focus(on session: Session, _ store: SessionStore) {
+        selectionShown = false // External focus does not explicitly choose a keyboard row.
         if detailID != session.id { detailID = nil }
         closeSearch()
         needsAttentionOnly = false
@@ -499,21 +579,13 @@ final class PanelState {
         selectFirst(store)
     }
 
-    /// ← and → in the sidebar.
-    func moveProject(by offset: Int, _ store: SessionStore) {
-        let projects = projects(store)
-        guard let current = projects.firstIndex(where: { $0.id == pickedEntry(store)?.id }) else { return }
-        let next = min(max(current + offset, 0), projects.count - 1)
-        pick(project: projects[next].id, store)
-    }
-
     private func selectFirst(_ store: SessionStore) {
+        selectionShown = false
         let rows = selectableSessions(store)
         selectedID = (rows.first { $0.state == .waiting && !$0.isEnded } ?? rows.first)?.id
     }
 
-    func moveSelection(by offset: Int, _ store: SessionStore) {
-        let rows = selectableSessions(store)
+    func moveSelection(by offset: Int, visible rows: [Session]) {
         guard !rows.isEmpty else { return }
         // The first press shows where the selection already is.
         if !selectionShown && rows.contains(where: { $0.id == selectedID }) {
@@ -609,7 +681,16 @@ enum ReportPage {
 }
 
 /// Where an issue recorded on its own comes from.
-struct IssueCapture: Equatable {
+@MainActor
+@Observable
+final class TaskCaptureDraft {
+    var issue = IssueDraft()
+    var review = ""
+    var folder: String?
+    var task: UUID?
+}
+
+struct IssueCapture: Hashable {
     /// The project it was recorded for, whose directory the new task gets.
     let project: String?
     /// From 新建会话: a session starts on the issue right away.

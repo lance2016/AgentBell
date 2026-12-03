@@ -16,6 +16,8 @@ final class BubbleController {
     var onEvict: (([Notice]) -> Void)?
     /// Whatever is on screen changed; the mascot follows a 做完 bubble.
     var onChange: (() -> Void)?
+    /// A snoozed bubble goes through the same privacy, meeting and fallback rules again.
+    var onSnooze: ((Notice) -> Void)?
     /// Settings › 通知 can turn the bubbles off.
     var enabled = true { didSet { if !enabled { clear() } } }
     var iconVisible = false { didSet { if !iconVisible { clear() } } }
@@ -30,11 +32,9 @@ final class BubbleController {
     private var queue = BubbleQueue()
     private var showsAll = false
     private var expiry: [String: Task<Void, Never>] = [:]
+    private var hardExpiry: [String: Task<Void, Never>] = [:]
     /// Seconds of attention each fading bubble still has.
     private var remaining: [String: TimeInterval] = [:]
-    /// Reminders put off, by id, each coming back when its wait ends.
-    private var snoozed: [String: Task<Void, Never>] = [:]
-
     private var shownTail: HorizontalEdge?
     private let anchor = BubbleAnchor()
 
@@ -65,18 +65,35 @@ final class BubbleController {
         panel.contentView = hosting
     }
 
-    func apply(_ changes: Notices.Changes) {
-        guard enabled && iconVisible else { return }
+    @discardableResult
+    func apply(_ changes: Notices.Changes) -> BubbleOffer {
+        for id in changes.withdraw {
+            forget(id)
+        }
+        guard enabled && iconVisible else { return BubbleOffer() }
         let evicted = queue.apply(changes)
         for notice in evicted { forget(notice.id) }
-        if !evicted.isEmpty { onEvict?(evicted) }
+        // The router handles new arrivals separately; only previously accepted
+        // reminders need a second chance when a later bubble pushes them out.
+        let arriving = Set(changes.post.map(\.id))
+        let previousEvictions = evicted.filter { !arriving.contains($0.id) }
+        if !previousEvictions.isEmpty { onEvict?(previousEvictions) }
         for notice in changes.post {
-            snoozed.removeValue(forKey: notice.id)?.cancel()
             if let lifetime = notice.kind.bubbleLifetime, queue.items.contains(where: { $0.id == notice.id }) {
                 schedule(notice.id, after: lifetime)
+                if let maxAge = notice.kind.maxQueuedAge { limitAge(notice.id, to: maxAge) }
             }
         }
         render()
+
+        // Check our windows, not just whether there was recent input somewhere.
+        guard !paused, panel.isVisible, icon.occlusionState.contains(.visible),
+              let screen = icon.screen else { return BubbleOffer() }
+        let accepted = arriving.intersection(queue.items.map(\.id))
+        guard panel.occlusionState.contains(.visible), Self.userIsActive,
+              screen.frame.contains(NSEvent.mouseLocation)
+        else { return BubbleOffer(accepted: accepted) }
+        return BubbleOffer(accepted: accepted, presented: accepted.intersection(queue.shown(all: showsAll).map(\.id)))
     }
 
     /// Counts down only the seconds it is on screen and the user is at the computer:
@@ -94,6 +111,14 @@ final class BubbleController {
         }
     }
 
+    private func limitAge(_ id: String, to age: TimeInterval) {
+        guard hardExpiry[id] == nil else { return }
+        hardExpiry[id] = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(age)) } catch { return }
+            self?.remove(id)
+        }
+    }
+
     /// Reading a bubble stops its clock; leaving it gives a few more seconds.
     private func hover(_ notice: Notice, inside: Bool) {
         guard notice.kind.bubbleLifetime != nil, queue.items.contains(where: { $0.id == notice.id }) else { return }
@@ -104,16 +129,10 @@ final class BubbleController {
         }
     }
 
-    /// Out of the way now, back in `BubbleQueue.snooze` with a beep, as when it first came.
+    /// Hand it back to the common router so hiding the desktop doesn't drop a snooze.
     private func snooze(_ notice: Notice) {
         remove(notice.id)
-        snoozed[notice.id] = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(BubbleQueue.snooze))
-            guard !Task.isCancelled, let self else { return }
-            self.snoozed[notice.id] = nil
-            self.apply(Notices.Changes(post: [notice]))
-            if !self.paused && self.queue.items.contains(where: { $0.id == notice.id }) { NSSound.beep() }
-        }
+        onSnooze?(notice)
     }
 
     /// Not hidden for a meeting, and not folded away behind the lead.
@@ -132,7 +151,7 @@ final class BubbleController {
     }
 
     func containsPointer(_ pointer: CGPoint) -> Bool {
-        panel.isVisible && panel.frame.contains(pointer)
+        !paused && panel.isVisible && panel.frame.contains(pointer)
     }
 
     /// Follows the icon while it is dragged or changes shape; the tail turns round when
@@ -157,15 +176,16 @@ final class BubbleController {
     /// Its clock, once it is gone.
     private func forget(_ id: String) {
         expiry.removeValue(forKey: id)?.cancel()
+        hardExpiry.removeValue(forKey: id)?.cancel()
         remaining.removeValue(forKey: id)
     }
 
     private func clear() {
         expiry.values.forEach { $0.cancel() }
         expiry = [:]
+        hardExpiry.values.forEach { $0.cancel() }
+        hardExpiry = [:]
         remaining = [:]
-        snoozed.values.forEach { $0.cancel() }
-        snoozed = [:]
         queue = BubbleQueue()
         render()
     }
@@ -204,6 +224,7 @@ final class BubbleController {
     /// Fades in, so a bubble arrives instead of popping up.
     private func show() {
         if !panel.isVisible { panel.alphaValue = 0 }
+        panel.ignoresMouseEvents = false
         panel.orderFrontRegardless()
         if panel.alphaValue < 1 { fade(to: 1, duration: 0.15) }
     }
@@ -211,8 +232,9 @@ final class BubbleController {
     /// Fades out; a bubble that arrives meanwhile cancels the hiding.
     private func hide() {
         guard panel.isVisible else { return }
+        panel.ignoresMouseEvents = true
         fade(to: 0, duration: 0.2) { [weak self] in
-            guard let self, self.queue.items.isEmpty else { return }
+            guard let self, self.paused || self.queue.items.isEmpty else { return }
             self.panel.orderOut(nil)
         }
     }

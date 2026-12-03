@@ -60,7 +60,7 @@ struct IssueComposer: View {
 
     private var buttons: some View {
         HStack(spacing: 8) {
-            Button("取消", action: onCancel)
+            Button("收起", action: onCancel)
                 .help("Esc")
             Button(saveTitle, action: save)
                 .keyboardShortcut(.return, modifiers: .command)

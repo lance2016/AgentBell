@@ -52,7 +52,7 @@ struct MergeRequestPublisherTests {
           case "$4" in
             user) printf '%s' '{"username":"me"}' ;;
             'projects/platform%2Fteam%2Frobot') printf '%s' '{"default_branch":"develop"}' ;;
-            'projects/platform%2Fteam%2Frobot/merge_requests?state=opened&source_branch=feat%2Fx') printf '[]' ;;
+            'projects/platform%2Fteam%2Frobot/merge_requests?'*) printf '[]' ;;
             'projects/platform%2Fteam%2Frobot/members/all?per_page=100&page=1')
               printf '%s' '[{"username":"root","name":"Administrator","state":"active"},{"username":"tianpei.zu","name":"祖天培","state":"active"},{"username":"gone","name":"离职","state":"blocked"},{"username":"max.huang","name":"黄波浪","state":"active"}]' ;;
             *) exit 10 ;;
@@ -181,6 +181,117 @@ struct MergeRequestPublisherTests {
         try await repo.git(["reset", "-q", "--hard", "HEAD~1"])
         let made = try await MergeRequestPublisher.publish(draft, check: check, glab: glab, now: Date())
         #expect(made.url == link)
+    }
+
+    @Test func recoversCreatedMRWhenGlabLosesTheReply() async throws {
+        let repo = try await Repository()
+        defer { repo.remove() }
+        try await repo.git(["switch", "-c", "feat/x"])
+        let now = Date()
+        let stamp = ISO8601DateFormatter().string(from: now)
+        let flag = repo.root.appendingPathComponent("sent").path
+        let glab = try repo.fakeGlab("""
+        if [ "$1" = api ]; then
+          case "$4" in
+            user) printf '%s' '{"username":"me"}';;
+            'projects/platform%2Fteam%2Frobot') printf '%s' '{"default_branch":"main"}';;
+            *state=all*)
+              [ -e '\(flag)' ] || exit 12
+              printf '%s' '[{"web_url":"\(link)","source_branch":"feat/x","target_branch":"main","source_project_id":4,"target_project_id":4,"title":"Retry","description":"Body","state":"opened","author":{"username":"me"},"created_at":"\(stamp)"}]';;
+            *) printf '[]';;
+          esac
+          exit 0
+        fi
+        touch '\(flag)'
+        exit 1
+        """)
+        let check = try await MergeRequestPublisher.check(directory: repo.clone, glab: glab)
+        let progress = ProgressLog()
+        let result = try await MergeRequestPublisher.publish(recoveryDraft, check: check, glab: glab, now: now) {
+            await progress.record($0)
+        }
+        #expect(result.url == link)
+        #expect(result.state == .opened)
+        #expect(await progress.events == [.checking, .pushing, .pushed, .sending, .confirming])
+        #expect(!(try await repo.git(["ls-remote", "--heads", "origin", "refs/heads/feat/x"])).isEmpty)
+    }
+
+    @Test func checksGitLabAgainBeforeRetryAndDoesNotCreateTwice() async throws {
+        let repo = try await Repository()
+        defer { repo.remove() }
+        try await repo.git(["switch", "-c", "feat/x"])
+        let now = Date()
+        let stamp = ISO8601DateFormatter().string(from: now)
+        let visibility = repo.root.appendingPathComponent("visible")
+        let writes = repo.root.appendingPathComponent("writes")
+        let glab = try repo.fakeGlab("""
+        if [ "$1" = api ]; then
+          case "$4" in
+            user) printf '%s' '{"username":"me"}';;
+            'projects/platform%2Fteam%2Frobot') printf '%s' '{"default_branch":"main"}';;
+            *state=all*)
+              if [ -e '\(visibility.path)' ]; then
+                printf '%s' '[{"web_url":"\(link)","source_branch":"feat/x","target_branch":"main","title":"Retry","description":"Body","state":"opened","author":{"username":"me"},"created_at":"\(stamp)"}]'
+              else
+                printf '[]'
+              fi ;;
+            *) printf '[]';;
+          esac
+          exit 0
+        fi
+        echo write >> '\(writes.path)'
+        exit 1
+        """)
+        let check = try await MergeRequestPublisher.check(directory: repo.clone, glab: glab)
+        let failure = await #expect(throws: MergeRequestPublisher.DeliveryFailure.self) {
+            try await MergeRequestPublisher.publish(recoveryDraft, check: check, glab: glab, now: now)
+        }
+        let pending = try #require(failure?.pending)
+        #expect(failure?.pushConfirmed == true)
+        try Data().write(to: visibility)
+        let result = try await MergeRequestPublisher.publish(recoveryDraft, check: check, glab: glab, now: now, pending: pending)
+        #expect(result.url == link)
+        #expect(try String(contentsOf: writes, encoding: .utf8) == "write\n")
+    }
+
+    @Test func doesNotTreatUnchangedPreexistingMRAsSuccessfulUpdate() async throws {
+        let repo = try await Repository()
+        defer { repo.remove() }
+        try await repo.git(["switch", "-c", "feat/x"])
+        let writes = repo.root.appendingPathComponent("writes")
+        let glab = try repo.fakeGlab("""
+        if [ "$1" = api ]; then
+          case "$4" in
+            user) printf '%s' '{"username":"me"}';;
+            'projects/platform%2Fteam%2Frobot') printf '%s' '{"default_branch":"main"}';;
+            *merge_requests* ) printf '%s' '[{"web_url":"\(link)","source_branch":"feat/x","target_branch":"main","title":"Retry","description":"Body","state":"opened"}]';;
+            *) printf '[]';;
+          esac
+          exit 0
+        fi
+        echo write >> '\(writes.path)'
+        exit 1
+        """)
+        let check = try await MergeRequestPublisher.check(directory: repo.clone, glab: glab)
+        #expect(check.existing?.url == link)
+        let failure = await #expect(throws: MergeRequestPublisher.DeliveryFailure.self) {
+            try await MergeRequestPublisher.publish(recoveryDraft, check: check, glab: glab, now: .now)
+        }
+        let pending = try #require(failure?.pending)
+        #expect(failure?.message.contains("无法确认") == true)
+        await #expect(throws: MergeRequestPublisher.DeliveryFailure.self) {
+            try await MergeRequestPublisher.publish(recoveryDraft, check: check, glab: glab, now: .now, pending: pending)
+        }
+        #expect(try String(contentsOf: writes, encoding: .utf8) == "write\n")
+    }
+
+    private var recoveryDraft: MergeRequestPublisher.Draft {
+        .init(title: "Retry", description: "Body", targetBranch: "main", assignees: [], reviewers: [], pushFirst: true)
+    }
+
+    private actor ProgressLog {
+        var events: [MergeRequestPublisher.DeliveryProgress] = []
+        func record(_ event: MergeRequestPublisher.DeliveryProgress) { events.append(event) }
     }
 
     // MARK: - Helpers

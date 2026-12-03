@@ -1,4 +1,5 @@
 import BellCore
+import Darwin
 import Foundation
 
 /// Puts a downloaded release next to the installed app, and swaps it in after the app quits.
@@ -12,9 +13,8 @@ enum UpdateInstaller {
         /// Holds the unpacked app; removed after the swap.
         let directory: URL
         let app: URL
+        let destination: URL
     }
-
-    private static let stagingPrefix = ".AgentBell-update-"
 
     static func stage(
         _ release: Release,
@@ -28,7 +28,10 @@ enum UpdateInstaller {
         guard FileManager.default.isWritableFile(atPath: parent.path) else {
             throw Failure(message: "没有权限替换 \(parent.path) 里的 \(AppBrand.displayName)，请从下载页手动安装")
         }
-        removeLeftovers(in: parent)
+        let destination = UpdateSwap.destination(for: installed)
+        if destination != installed && FileManager.default.fileExists(atPath: destination.path) {
+            throw Failure(message: "旁边已有 CodeMarten.app。请先确认要保留哪一份，再更新。")
+        }
 
         let signature = String(decoding: try await download(signatureURL, progress: nil), as: UTF8.self)
         let archive = try await download(archiveURL, progress: progress)
@@ -36,44 +39,123 @@ enum UpdateInstaller {
             throw Failure(message: "安装包签名不对，已放弃安装")
         }
 
-        let directory = parent.appendingPathComponent(stagingPrefix + UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        let directory = parent.appendingPathComponent(UpdateSwap.directoryPrefix + UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
         do {
             let zip = directory.appendingPathComponent("update.zip")
             try archive.write(to: zip)
             try await run("/usr/bin/ditto", ["-x", "-k", zip.path, directory.path])
             try FileManager.default.removeItem(at: zip)
-            let app = directory.appendingPathComponent(installed.lastPathComponent)
+            let names = [UpdateSwap.canonicalApp, UpdateSwap.legacyApp, installed.lastPathComponent]
+            guard let app = names.map({ directory.appendingPathComponent($0) })
+                .first(where: { FileManager.default.fileExists(atPath: $0.path) })
+            else { throw Failure(message: "没有找到更新包里的应用，已放弃安装") }
             try await check(app, version: release.version)
-            return Staged(directory: directory, app: app)
+            return Staged(directory: directory, app: app, destination: destination)
         } catch {
             try? FileManager.default.removeItem(at: directory)
             throw error
         }
     }
 
-    /// Starts a shell that waits for this process to exit, moves the old app aside, moves
-    /// the new one in (putting the old one back if that fails), and opens the result.
+    /// Reuses the already signed executable as a post-exit helper, without running
+    /// AppKit a second time. The helper starts while this bundle is still in place.
     static func swapAfterExit(_ staged: Staged, replacing installed: URL) throws {
-        let script = """
-        while kill -0 "$1" 2>/dev/null; do sleep 0.2; done
-        if mv "$3" "$4/previous.app"; then
-          mv "$2" "$3" || mv "$4/previous.app" "$3"
-        fi
-        open "$3"
-        rm -rf "$4"
-        """
+        guard let executable = Bundle.main.executableURL else {
+            throw Failure(message: "找不到更新助手，请手动安装")
+        }
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.executableURL = executable
         process.arguments = [
-            "-c", script, "agentbell-update",
-            String(ProcessInfo.processInfo.processIdentifier),
-            staged.app.path, installed.path, staged.directory.path,
+            UpdateSwap.helperArgument, String(ProcessInfo.processInfo.processIdentifier),
+            staged.app.path, installed.path, staged.destination.path, staged.directory.path, "update",
         ]
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         try process.run()
+    }
+
+    /// Called before NSApplication is created. Used by downloaded and developer installs.
+    static func runHelper(arguments: [String]) -> Never? {
+        guard arguments.first == UpdateSwap.helperArgument else { return nil }
+        guard arguments.count == 7, let pid = Int32(arguments[1]), pid >= 0,
+              ["update", "install", "install-no-launch"].contains(arguments[6]),
+              arguments[6] != "update" || pid > 0
+        else { exit(64) }
+        let staged = URL(fileURLWithPath: arguments[2])
+        let installed = URL(fileURLWithPath: arguments[3])
+        let destination = URL(fileURLWithPath: arguments[4])
+        let directory = URL(fileURLWithPath: arguments[5])
+        let mode = arguments[6]
+
+        let deadline = ProcessInfo.processInfo.systemUptime + 45
+        while pid > 0 && kill(pid, 0) == 0 {
+            guard ProcessInfo.processInfo.systemUptime < deadline else { exit(2) }
+            Thread.sleep(forTimeInterval: 0.15)
+        }
+
+        let result = UpdateSwap.apply(
+            staged: staged, installed: installed, destination: destination, directory: directory,
+            allowMissingInstalled: mode != "update",
+            launch: { app, ready in mode == "install-no-launch" ? .ready : try launchAndWait(app, ready: ready) },
+            reopen: { app in
+                guard mode != "install-no-launch" else { return }
+                let open = Process()
+                open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+                open.arguments = ["-a", app.path]
+                open.standardInput = FileHandle.nullDevice
+                open.standardOutput = FileHandle.nullDevice
+                open.standardError = FileHandle.nullDevice
+                try? open.run()
+            }
+        )
+        exit(result.rawValue)
+    }
+
+    private static func launchAndWait(_ app: URL, ready: URL) throws -> UpdateSwap.Startup {
+        let open = Process()
+        open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        // -W waits until the launched app exits. Don't force a second instance: if
+        // someone already opened it, wait conservatively and keep the backup.
+        open.arguments = ["-W", "-a", app.path, "--args", UpdateSwap.readyArgument, ready.path, app.path]
+        open.standardInput = FileHandle.nullDevice
+        open.standardOutput = FileHandle.nullDevice
+        open.standardError = FileHandle.nullDevice
+        try open.run()
+        let deadline = ProcessInfo.processInfo.systemUptime + 45
+        var readySince: TimeInterval?
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            if !open.isRunning { return .exited(open.terminationStatus) }
+            let now = ProcessInfo.processInfo.systemUptime
+            if let readySince, now - readySince >= 0.8 { return .ready }
+            if readySince == nil, (try? String(contentsOf: ready, encoding: .utf8)) == UpdateSwap.readyContents {
+                readySince = now
+            }
+            Thread.sleep(forTimeInterval: 0.15)
+        }
+        return !open.isRunning ? .exited(open.terminationStatus) : .unconfirmed
+    }
+
+    /// The new instance alone receives this launch argument. Send the acknowledgement
+    /// only after startup, and write only to the unique staging directory beside us.
+    static func confirmStartup(arguments: [String]) {
+        guard let flag = arguments.firstIndex(of: UpdateSwap.readyArgument),
+              arguments.indices.contains(flag + 2)
+        else { return }
+        let url = URL(fileURLWithPath: arguments[flag + 1]).resolvingSymlinksInPath()
+        let directory = url.deletingLastPathComponent()
+        let launchedApp = Bundle.main.bundleURL.resolvingSymlinksInPath()
+        let expectedApp = URL(fileURLWithPath: arguments[flag + 2]).resolvingSymlinksInPath()
+        let parent = launchedApp.deletingLastPathComponent()
+        guard launchedApp.path == expectedApp.path,
+              url.lastPathComponent == UpdateSwap.readyFile,
+              directory.lastPathComponent.hasPrefix(UpdateSwap.directoryPrefix),
+              directory.deletingLastPathComponent().path == parent.path,
+              FileManager.default.fileExists(atPath: directory.path)
+        else { return }
+        try? Data(UpdateSwap.readyContents.utf8).write(to: url, options: .atomic)
     }
 
     private static func download(_ url: URL, progress: (@Sendable (Double?) -> Void)?) async throws -> Data {
@@ -97,7 +179,7 @@ enum UpdateInstaller {
         return data
     }
 
-    /// The unpacked app must be AgentBell, the version the release names, and intact.
+    /// The unpacked app must match our stable bundle ID, the release version and its signature.
     private static func check(_ app: URL, version: String) async throws {
         let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))
         guard info?["CFBundleIdentifier"] as? String == Bundle.main.bundleIdentifier,
@@ -109,13 +191,5 @@ enum UpdateInstaller {
     private static func run(_ tool: String, _ arguments: [String], failure: String = "安装包解压失败") async throws {
         let output = try await ProcessRunner.run(URL(fileURLWithPath: tool), arguments: arguments, timeout: 60)
         guard output.exitCode == 0 else { throw Failure(message: failure) }
-    }
-
-    /// Staging folders from an update that was downloaded but never restarted into.
-    private static func removeLeftovers(in parent: URL) {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: parent.path)) ?? []
-        for name in names where name.hasPrefix(stagingPrefix) {
-            try? FileManager.default.removeItem(at: parent.appendingPathComponent(name))
-        }
     }
 }

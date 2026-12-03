@@ -173,7 +173,9 @@ struct QuickLinksView: View {
         if let project {
             sections.append(((project as NSString).lastPathComponent, store.links.filter { $0.project == project }))
         }
-        sections.append(("通用", store.links.filter { $0.project == nil }))
+        if project == nil || !embedded {
+            sections.append(("通用", store.links.filter { $0.project == nil }))
+        }
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return sections.compactMap { title, links in
             let matching = term.isEmpty ? links : links.filter { $0.name.localizedStandardContains(term) }
@@ -232,8 +234,10 @@ struct QuickLinksView: View {
                     ContentUnavailableView("没有匹配的链接", systemImage: "magnifyingglass")
                         .frame(maxHeight: .infinity)
                 } else if embedded {
-                    ContentUnavailableView("还没有自己的链接", systemImage: "link",
-                                           description: Text("可以给同一个链接添加开发、测试等不同环境的地址。"))
+                    ContentUnavailableView(project == nil ? "还没有通用链接" : "该项目还没有链接", systemImage: "link",
+                                           description: Text(project == nil
+                                             ? "通用链接可在所有项目使用。也可从上方切换到某个项目。"
+                                             : "添加后只在这个项目显示。其他链接可在上方切回「通用」。"))
                     .frame(maxHeight: .infinity)
                 } else {
                     Text("还没有快捷链接")
@@ -351,6 +355,7 @@ struct QuickLinksView: View {
                 QuickLinkIcon(link: link)
                 Text(link.name).lineLimit(2)
                 Spacer(minLength: 4)
+                if symbol != "pencil" { ToolEnvironmentBadge(label: "不分环境") }
                 Image(systemName: symbol)
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.secondary)
@@ -366,14 +371,19 @@ struct QuickLinksView: View {
         ForEach(link.destinations) { destination in
             if let url = destination.url {
                 Button { open(url) } label: {
-                    Text(destination.label)
-                        .lineLimit(1)
-                        .font(.caption)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 4)
+                    if ToolEnvironment.isProduction(destination.environment) {
+                        ToolEnvironmentBadge(label: "正式", production: true)
+                            .padding(.horizontal, 2)
+                    } else {
+                        Text(destination.label)
+                            .lineLimit(1)
+                            .font(.caption)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 4)
+                    }
                 }
                 .buttonStyle(.bordered)
-                .accessibilityLabel("\(link.name)，\(destination.label)")
+                .accessibilityLabel("\(link.name)，\(ToolEnvironment.isProduction(destination.environment) ? "正式" : destination.label)")
                 .help("\(destination.label) · \(url.absoluteString)")
             }
         }

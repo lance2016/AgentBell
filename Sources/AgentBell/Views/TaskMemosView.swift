@@ -161,7 +161,7 @@ private struct MemoComposer: View {
             editor
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
-                Button("取消", action: onCancel)
+                Button("收起", action: onCancel)
                     .help("Esc")
                 Button("保存备忘") { if canSave { onSave(TaskMemo(text: text)) } }
                     .keyboardShortcut(.return, modifiers: .command)

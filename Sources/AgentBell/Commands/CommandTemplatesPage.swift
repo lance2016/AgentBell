@@ -15,11 +15,9 @@ struct CommandTemplatesPage: View {
     @State private var draft: CommandTemplate?
 
     private var sections: [(title: String, templates: [CommandTemplate])] {
-        var sections = [("通用", store.templates.filter { $0.project == nil })]
-        if let project {
-            sections.insert(((project as NSString).lastPathComponent, store.templates.filter { $0.project == project }), at: 0)
-        }
-        return sections.filter { !$0.1.isEmpty }
+        let matching = store.templates.filter { $0.project == project }
+        let label = project.map { ($0 as NSString).lastPathComponent } ?? "通用"
+        return matching.isEmpty ? [] : [(label, matching)]
     }
 
     var body: some View {
@@ -34,8 +32,10 @@ struct CommandTemplatesPage: View {
                     .buttonStyle(.borderedProminent)
                 }
                 if sections.isEmpty && store.error == nil {
-                    ContentUnavailableView("还没有常用命令", systemImage: "terminal",
-                                           description: Text("用 {{name}} 标出变量，填入值后就能复制命令或查询。"))
+                    ContentUnavailableView(project == nil ? "还没有通用命令" : "该项目还没有常用命令", systemImage: "terminal",
+                                           description: Text(project == nil
+                                             ? "用 {{name}} 标出变量，填入值后就能复制命令或查询。"
+                                             : "新建模板会保存到这个项目。也可以在上方切回「通用」。"))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     ScrollView {
@@ -64,9 +64,6 @@ struct CommandTemplatesPage: View {
         let count = width >= BellLayout.splitToolWidth && section.templates.count > 1 ? 2 : 1
         let columns = Array(repeating: GridItem(.flexible(), spacing: BellLayout.sectionGap, alignment: .top), count: count)
         return VStack(alignment: .leading, spacing: 8) {
-            if project != nil {
-                WorkspaceSectionTitle(title: section.title)
-            }
             LazyVGrid(columns: columns, alignment: .leading, spacing: BellLayout.sectionGap) {
                 ForEach(section.templates) { template in
                     CommandTemplateRow(template: template) { draft = template }

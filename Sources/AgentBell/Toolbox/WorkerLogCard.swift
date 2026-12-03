@@ -20,6 +20,9 @@ struct WorkerLogCard: View {
         environments.first { $0.name == environmentName } ?? environments[0]
     }
 
+    private var production: Bool { ToolEnvironment.isProduction(environment.name) }
+    private var environmentLabel: String { production ? "正式" : environment.name }
+
     private var parsedRoom: WorkerLogPath.Room? { WorkerLogPath.Room(room) }
 
     private func directory(_ service: WorkerLogPath.Service) -> String? {
@@ -81,7 +84,7 @@ struct WorkerLogCard: View {
     private var environmentPicker: some View {
         Picker("环境", selection: Binding(get: { environment.name }, set: { environmentName = $0 })) {
             ForEach(environments, id: \.name) { env in
-                Text(env.name).tag(env.name)
+                Text(ToolEnvironment.isProduction(env.name) ? "正式 · \(env.name)" : env.name).tag(env.name)
             }
         }
         .labelsHidden()
@@ -130,6 +133,7 @@ struct WorkerLogCard: View {
                 HStack(spacing: 8) {
                     Text(verbatim: service.rawValue)
                         .font(.rowDetail.weight(.semibold))
+                    ToolEnvironmentBadge(label: environmentLabel, production: production)
                     Spacer(minLength: 4)
                     serviceActions(service)
                 }
@@ -153,6 +157,7 @@ struct WorkerLogCard: View {
             .buttonStyle(.bordered)
             .tint(service == .worker ? .accentColor : nil)
             .disabled(consoleURL(service) == nil)
+            .accessibilityLabel("\(service.rawValue)，\(environmentLabel)，打开 OSS")
             .help(service == .worker ? "在浏览器打开这个会话的 worker 日志目录（在房间名里按回车也可以）"
                                      : "在浏览器打开当天的 \(service.rawValue) 日志目录")
             Button { copy(service) } label: {
@@ -160,6 +165,7 @@ struct WorkerLogCard: View {
                       systemImage: copied == service ? "checkmark" : "doc.on.doc")
             }
             .buttonStyle(.bordered)
+            .accessibilityLabel("\(service.rawValue)，\(environmentLabel)，\(copied == service ? "已复制" : "复制路径")")
         }
         .controlSize(.small)
         .fixedSize()
