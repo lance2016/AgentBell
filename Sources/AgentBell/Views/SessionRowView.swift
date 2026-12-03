@@ -105,7 +105,7 @@ struct SessionRowView: View {
                 }
                 .padding(.trailing, 6 + innerInset)
             } else {
-                Button(action: onActivate) {
+                Button(action: onDetail) {
                     rowContent {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Text(SearchHighlight.text(session.title, term: highlight))
@@ -122,12 +122,12 @@ struct SessionRowView: View {
                     }
                 }
                 .buttonStyle(.plain)
-                .help(primaryTitle)
+                .help("查看会话详情")
                 .accessibilityLabel(Copy.accessibilityLabel(session, now: now))
                 .accessibilityAddTraits(selected ? .isSelected : [])
-                .accessibilityHint(primaryTitle)
+                .accessibilityHint("查看会话详情")
                 .accessibilityValue(accessibilityValue)
-                .accessibilityAction(named: "查看详情", onDetail)
+                .accessibilityAction(named: Text(primaryTitle), onActivate)
                 .accessibilityAction(named: "复制恢复命令", onCopy)
                 .accessibilityAction(named: Text(revealTitle), onReveal)
                 .accessibilityAction(named: "重命名") { renaming = true }
@@ -158,9 +158,7 @@ struct SessionRowView: View {
         .contextMenu { commands }
     }
 
-    /// The row's commands, the same in its ··· menu and its context menu. A click already
-    /// goes back to the terminal, so the menu opens on the rest: first what happens inside
-    /// AgentBell, then what goes outside it, the destructive one last on its own. The keys
+    /// The row's commands, the same in its ··· menu and its context menu. The keys
     /// shown are the panel's own, acting on the selected row.
     @ViewBuilder private var commands: some View {
         Button("查看详情", systemImage: "info.circle", action: onDetail)

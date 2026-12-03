@@ -568,9 +568,9 @@ struct AboutSettings: View {
                 HStack(spacing: 16) {
                     BellAppIcon(size: 56)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("AgentBell").font(.panelHeader)
+                        Text(AppBrand.displayName).font(.panelHeader)
                         Text(version).foregroundStyle(.secondary)
-                        Text("同时开着好几个 Claude Code 时，告诉你哪个在等你、哪个做完了，点一下回到那个终端")
+                        Text("你的 Mac 开发工作台。找会话、接着做任务，随手打开常用工具。")
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)

@@ -75,7 +75,7 @@ struct MergeRequestPublisherTests {
         try await repo.git(["checkout", "app.txt"])
         let check = try await MergeRequestPublisher.check(directory: repo.clone, glab: glab)
         #expect(!check.hasUncommittedChanges)
-        var draft = MergeRequestPublisher.Draft(title: "Retry", description: "## 改了什么\n重试", targetBranch: "develop",
+        var draft = MergeRequestPublisher.Draft(title: "Retry", description: "## 改了什么\n重试", targetBranch: "main",
                                                 assignees: ["me"], reviewers: ["li.si", "wang"], pushFirst: false)
         await #expect(throws: ReviewFailure.self) {
             try await MergeRequestPublisher.publish(draft, check: check, glab: glab, now: Date())
@@ -85,7 +85,7 @@ struct MergeRequestPublisherTests {
         let made = try await MergeRequestPublisher.publish(draft, check: check, glab: glab, now: Date())
         #expect(made.url == link)
         #expect(made.sourceBranch == "feat/x")
-        #expect(made.targetBranch == "develop")
+        #expect(made.targetBranch == "main")
         let pushed = try await repo.git(["ls-remote", "--heads", "origin", "refs/heads/feat/x"])
         #expect(!pushed.isEmpty)
         let arguments = try String(contentsOf: calls, encoding: .utf8)
@@ -120,11 +120,74 @@ struct MergeRequestPublisherTests {
         #expect(error?.message.contains("本地没有的提交") == true)
     }
 
+    @Test func tellsWhetherTheBranchNeedsARebaseOntoTheTarget() async throws {
+        let repo = try await Repository()
+        defer { repo.remove() }
+        try await repo.git(["switch", "-c", "feat/x"])
+        try repo.write("mine\n", to: "mine.txt")
+        try await repo.git(["add", "mine.txt"])
+        try await repo.git(["commit", "-qm", "mine"])
+        #expect(try await MergeRequestPublisher.baseState(directory: repo.clone, target: "main") == .upToDate)
+
+        try await repo.pushToMain(fromOther: "theirs\n")
+        #expect(try await MergeRequestPublisher.baseState(directory: repo.clone, target: "main") == .behind(1))
+        await #expect(throws: ReviewFailure.self) {
+            try await MergeRequestPublisher.baseState(directory: repo.clone, target: "no-such-branch")
+        }
+
+        try await repo.git(["rebase", "-q", "origin/main"])
+        #expect(try await MergeRequestPublisher.baseState(directory: repo.clone, target: "main") == .upToDate)
+    }
+
+    @Test func refusesToPublishWhenBehindTheTargetOrMovedSinceTheCheck() async throws {
+        let repo = try await Repository()
+        defer { repo.remove() }
+        try await repo.git(["switch", "-c", "feat/x"])
+        try repo.write("mine\n", to: "mine.txt")
+        try await repo.git(["add", "mine.txt"])
+        try await repo.git(["commit", "-qm", "mine"])
+        try await repo.git(["push", "-q", "origin", "feat/x"])
+        let glab = try repo.fakeGlab("""
+        if [ "$1" = api ]; then
+          case "$4" in
+            user) printf '%s' '{"username":"me"}' ;;
+            'projects/platform%2Fteam%2Frobot') printf '%s' '{"default_branch":"main"}' ;;
+            *) printf '[]' ;;
+          esac
+          exit 0
+        fi
+        printf '%s\n' ' \(link)'
+        """)
+        let draft = MergeRequestPublisher.Draft(title: "Retry", description: "x", targetBranch: "main",
+                                                assignees: [], reviewers: [], pushFirst: false)
+
+        try await repo.pushToMain(fromOther: "theirs\n")
+        let behind = try await MergeRequestPublisher.check(directory: repo.clone, glab: glab)
+        let rebaseError = await #expect(throws: ReviewFailure.self) {
+            try await MergeRequestPublisher.publish(draft, check: behind, glab: glab, now: Date())
+        }
+        #expect(rebaseError?.message.contains("rebase") == true)
+
+        try await repo.git(["rebase", "-q", "origin/main"])
+        try await repo.git(["push", "-qf", "origin", "feat/x"])
+        let check = try await MergeRequestPublisher.check(directory: repo.clone, glab: glab)
+        try repo.write("later\n", to: "mine.txt")
+        try await repo.git(["commit", "-qam", "later"])
+        let movedError = await #expect(throws: ReviewFailure.self) {
+            try await MergeRequestPublisher.publish(draft, check: check, glab: glab, now: Date())
+        }
+        #expect(movedError?.message.contains("新的提交") == true)
+
+        try await repo.git(["reset", "-q", "--hard", "HEAD~1"])
+        let made = try await MergeRequestPublisher.publish(draft, check: check, glab: glab, now: Date())
+        #expect(made.url == link)
+    }
+
     // MARK: - Helpers
 
     private func check(project: ReviewProject, existing: TaskMergeRequest?) -> MergeRequestPublisher.Check {
         MergeRequestPublisher.Check(
-            directory: URL(fileURLWithPath: "/tmp"), project: project, branch: "feat/x", defaultTarget: "main",
+            directory: URL(fileURLWithPath: "/tmp"), project: project, branch: "feat/x", head: "abc", defaultTarget: "main",
             username: "me", existing: existing, hasUncommittedChanges: false, push: .pushed, lastCommitAt: Date(),
             members: []
         )
@@ -172,6 +235,16 @@ struct MergeRequestPublisherTests {
             try Data("#!/bin/sh\n\(body)\n".utf8).write(to: url)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
             return url
+        }
+
+        /// Someone else's commit on origin's `main`, from a clone of their own.
+        func pushToMain(fromOther text: String) async throws {
+            let other = root.appendingPathComponent("other-\(UUID().uuidString)")
+            try await git(["clone", "-q", "-b", "main", root.appendingPathComponent("remote.git").path, other.path], in: root)
+            try Data(text.utf8).write(to: other.appendingPathComponent("theirs.txt"))
+            try await git(["add", "theirs.txt"], in: other)
+            try await git(["-c", "user.email=o@example.test", "-c", "user.name=O", "commit", "-qm", "theirs"], in: other)
+            try await git(["push", "-q", "origin", "main"], in: other)
         }
 
         func remove() { try? FileManager.default.removeItem(at: root) }

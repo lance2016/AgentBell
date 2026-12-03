@@ -189,7 +189,7 @@ struct ConnectionDiagnostics: View {
         switch store.notifier.permission {
         case .allowed: systemNotices
             ? "已允许，测试只检查系统通知通道"
-            : "AgentBell 的系统通知开关已关闭，仍可单独发送测试"
+            : "\(AppBrand.displayName) 的系统通知开关已关闭，仍可单独发送测试"
         case .notAsked: "允许后可发送测试提醒"
         case .denied: "系统通知未开启"
         case .unknown: "正在检查权限…"

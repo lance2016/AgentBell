@@ -272,7 +272,7 @@ struct ProjectCheckSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             GitSheetHeading(title: "推送前检查", detail: status?.root ?? cwd)
-            Text("在 AgentBell 里推送、强制推送或提交 MR（先推送）之前，先在仓库根目录用登录 shell 运行这条命令，失败就不推送。留空表示不检查。"
+            Text("在 \(AppBrand.displayName) 里推送、强制推送或提交 MR 之前，先在仓库根目录用登录 shell 运行这条命令，失败就不推送、不提交。一般填流水线第一步的格式检查。留空表示不检查。"
                  + "$BASE_SHA 是当前分支和 origin 默认分支的分叉点，和 GitLab CI 脚本里常用的一样。同一个仓库的 worktree 共用这条设置。")
                 .font(.rowDetail)
                 .foregroundStyle(.secondary)

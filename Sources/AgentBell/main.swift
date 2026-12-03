@@ -130,7 +130,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Quiet, like a light reminder: a bubble that fades, a banner only without bubbles.
         store.updates.onFound = { [weak store] release in
             store?.notifier.postBackground(.update, id: release.version,
-                                           title: "AgentBell \(release.version) 可以更新了",
+                                           title: "\(AppBrand.displayName) \(release.version) 可以更新了",
                                            body: "点一下安装，装好后重启即可", kind: .lightReminder)
         }
         store.updates.start()
@@ -238,14 +238,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let main = NSMenu()
 
         let app = NSMenu()
-        app.addItem(withTitle: "关于 AgentBell", action: #selector(showAbout), keyEquivalent: "").target = self
+        app.addItem(withTitle: "关于 \(AppBrand.displayName)", action: #selector(showAbout), keyEquivalent: "").target = self
         app.addItem(withTitle: "检查更新…", action: #selector(checkForUpdates), keyEquivalent: "").target = self
         app.addItem(.separator())
         app.addItem(withTitle: "设置…", action: #selector(showSettings), keyEquivalent: ",").target = self
         app.addItem(.separator())
-        app.addItem(withTitle: "隐藏 AgentBell", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-        app.addItem(withTitle: "退出 AgentBell", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        main.addItem(submenu: app, title: "AgentBell")
+        app.addItem(withTitle: "隐藏 \(AppBrand.displayName)", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(withTitle: "退出 \(AppBrand.displayName)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        main.addItem(submenu: app, title: AppBrand.displayName)
 
         let edit = NSMenu(title: "编辑")
         edit.addItem(withTitle: "撤销", action: Selector(("undo:")), keyEquivalent: "z")

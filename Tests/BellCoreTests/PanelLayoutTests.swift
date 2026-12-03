@@ -29,6 +29,17 @@ struct PanelLayoutTests {
         #expect(PanelLayout.listed([closedReport, session("b", root: "/b")]).map(\.id) == ["b"])
     }
 
+    @Test func sidebarDoesNotDiscoverGeneratedDirectoriesButHonorsPins() {
+        let summary = "/Users/me/Library/Application Support/AgentBell/小结/123"
+        let temp = "/private/var/folders/ab/xyz/T"
+        let scratchpad = "/private/tmp/claude-501/task/scratchpad"
+        let notes = "/Users/me/Documents/Notes"
+        let nearby = "/Users/me/Library/Application Support/AgentBell Extras"
+        let live = [summary, temp, scratchpad, notes, nearby].map { session($0, root: $0) }
+        #expect(Set(PanelLayout.projects(live: live, recent: []).map(\.id)) == Set([notes, nearby]))
+        #expect(PanelLayout.projects(live: live, recent: [], pinned: [scratchpad]).first?.id == scratchpad)
+    }
+
     @Test func sidebarListsLiveProjectsThenOnesWithOnlyClosedSessions() {
         var closedA = session("closedA", root: "/a")
         closedA.endedAt = t0 + 50
@@ -182,6 +193,13 @@ struct PanelLayoutTests {
 }
 
 struct CopyTests {
+    @Test func statusLabelsUseTheSuppliedDisplayName() {
+        #expect(Copy.statusItemLabel(.idle, appName: "CodeMarten") == "CodeMarten")
+        #expect(Copy.statusItemLabel(.working, appName: "CodeMarten") == "CodeMarten，有会话在工作")
+        #expect(Copy.statusItemLabel(.waiting(count: 2), appName: "CodeMarten") == "CodeMarten，2 个会话等你")
+        #expect(Copy.statusItemLabel(.failed, appName: "CodeMarten") == "CodeMarten，有会话出错")
+    }
+
     let t0 = Date(timeIntervalSince1970: 1_000_000)
 
     func session(_ state: RoundState) -> Session {

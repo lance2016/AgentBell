@@ -143,7 +143,7 @@ final class PanelController {
             backing: .buffered,
             defer: true
         )
-        window.title = "AgentBell"
+        window.title = AppBrand.displayName
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = false
@@ -400,7 +400,7 @@ final class PanelController {
             guard case .ready(let executable) = store.claude,
                   FileManager.default.isExecutableFile(atPath: executable.path)
             else {
-                launchAlert("请在 AgentBell 设置中选择可用的 Claude Code 可执行文件。")
+                launchAlert("请在 \(AppBrand.displayName) 设置中选择可用的 Claude Code 可执行文件。")
                 return
             }
 
@@ -432,7 +432,7 @@ final class PanelController {
             defer { launchTask = nil }
             guard case .ready(let executable) = store.claude,
                   FileManager.default.isExecutableFile(atPath: executable.path) else {
-                launchAlert("请在 AgentBell 设置中选择可用的 Claude Code 可执行文件。")
+                launchAlert("请在 \(AppBrand.displayName) 设置中选择可用的 Claude Code 可执行文件。")
                 return
             }
 
@@ -442,7 +442,7 @@ final class PanelController {
                 let checkouts = await ProjectCheckout.list(root: workspace.projectRoot)
                     .sorted { ($0.branch == workspace.branch ? 0 : 1) < ($1.branch == workspace.branch ? 0 : 1) }
                 guard isShown else { return }
-                let reason = "原工作目录已移除，或当前分支与保存时不同。请选择恢复会话的目录。AgentBell 不会切换分支。"
+                let reason = "原工作目录已移除，或当前分支与保存时不同。请选择恢复会话的目录。\(AppBrand.displayName) 不会切换分支。"
                 if checkouts.isEmpty {
                     let alert = NSAlert()
                     alert.messageText = "选择恢复目录"
@@ -510,7 +510,7 @@ final class PanelController {
             defer { launchTask = nil }
             guard case .ready(let executable) = store.claude,
                   FileManager.default.isExecutableFile(atPath: executable.path) else {
-                launchAlert("请在 AgentBell 设置中选择可用的 Claude Code 可执行文件。")
+                launchAlert("请在 \(AppBrand.displayName) 设置中选择可用的 Claude Code 可执行文件。")
                 return
             }
             let root = store.tasks.root
@@ -529,7 +529,7 @@ final class PanelController {
             defer { launchTask = nil }
             guard case .ready(let executable) = store.claude,
                   FileManager.default.isExecutableFile(atPath: executable.path) else {
-                launchAlert("请在 AgentBell 设置中选择可用的 Claude Code 可执行文件。")
+                launchAlert("请在 \(AppBrand.displayName) 设置中选择可用的 Claude Code 可执行文件。")
                 return
             }
             guard Self.isDirectory(run.workspace) else {
@@ -578,7 +578,7 @@ final class PanelController {
             defer { launchTask = nil }
             guard case .ready(let executable) = store.claude,
                   FileManager.default.isExecutableFile(atPath: executable.path) else {
-                launchAlert("请在 AgentBell 设置中选择可用的 Claude Code 可执行文件。")
+                launchAlert("请在 \(AppBrand.displayName) 设置中选择可用的 Claude Code 可执行文件。")
                 return
             }
             guard let workspace = chooseWorkspace(of: task) else { return }
@@ -637,7 +637,7 @@ final class PanelController {
     private func confirmStart(_ warnings: [String]) -> Bool {
         let alert = NSAlert()
         alert.messageText = "确认在这里开始处理？"
-        alert.informativeText = warnings.joined(separator: "\n") + "\n\nAgentBell 不会切换分支，也不会动这些改动。"
+        alert.informativeText = warnings.joined(separator: "\n") + "\n\n\(AppBrand.displayName) 不会切换分支，也不会动这些改动。"
         alert.addButton(withTitle: "仍然开始")
         alert.addButton(withTitle: "取消")
         dismiss()
@@ -736,7 +736,7 @@ final class PanelController {
             defer { launchTask = nil }
             guard case .ready(let executable) = store.claude,
                   FileManager.default.isExecutableFile(atPath: executable.path) else {
-                launchAlert("请在 AgentBell 设置中选择可用的 Claude Code 可执行文件。")
+                launchAlert("请在 \(AppBrand.displayName) 设置中选择可用的 Claude Code 可执行文件。")
                 return
             }
             await launchClaude(executable: executable, directory: session.cwd, resumeSessionID: session.id)
@@ -751,7 +751,7 @@ final class PanelController {
             defer { launchTask = nil }
             guard case .ready(let executable) = store.claude,
                   FileManager.default.isExecutableFile(atPath: executable.path) else {
-                launchAlert("请在 AgentBell 设置中选择可用的 Claude Code 可执行文件。")
+                launchAlert("请在 \(AppBrand.displayName) 设置中选择可用的 Claude Code 可执行文件。")
                 return
             }
             guard Self.isDirectory(session.cwd) else {
@@ -908,7 +908,7 @@ final class PanelController {
         case (126, false, _) where listNavigation: state.moveSelection(by: -1, store)
         case (123, false, _) where sidebar: state.moveProject(by: -1, store)
         case (124, false, _) where sidebar: state.moveProject(by: 1, store)
-        // ↩ (or Enter) does what a click on the selected row does, as its menus say.
+        // ↩ keeps the quick terminal jump; clicking the row opens its details.
         case (36, false, _) where listNavigation, (76, false, _) where listNavigation:
             guard let session = selectedSession() else { return false }
             activate(session)
@@ -929,12 +929,17 @@ final class PanelController {
         case (53, _, _) where state.reportPage != nil: state.showReportPage(nil)
         case (53, _, _) where state.toolPage != nil && editingText: panel.makeFirstResponder(nil)
         case (53, _, _) where state.toolPage != nil: state.showToolPage(nil, store)
-        case (53, _, _) where state.searchVisible: state.closeSearch()
+        case (53, _, _) where state.searchVisible: state.closeSearch(restorePage: true)
         case (53, _, _) where state.needsAttentionOnly: state.showAttention(false, store)
         case (53, _, _) where presentation == .popover: hide()
-        case (_, true, "f") where !inDetail && state.toolPage == nil && !state.tasksVisible && state.reportPage == nil && key.modifiers == .command:
+        case (_, true, _) where key.keyCode == 3 && key.modifiers == [.command, .shift]:
             guard state.canBrowse(store) else { return false }
             state.showSearch()
+        case (_, true, _) where key.keyCode == 3 && key.modifiers == .command:
+            if state.tasksVisible && state.issueCapture == nil { state.focusTaskSearch() }
+            else if state.toolPage == .links { state.focusLinksSearch() }
+            else if sessionPage && !inDetail && state.canBrowse(store) { state.showSearch(global: state.isGlobalSearch) }
+            else { return false }
         // With text focused (the search field, or selected words of the conversation),
         // ⌘C copies that text, not the resume command.
         case (_, true, "c") where sessionPage && editor == nil && key.modifiers == .command:

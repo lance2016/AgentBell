@@ -194,7 +194,7 @@ final class Notifier: NSObject {
         await refresh()
         guard permission == .allowed else { return false }
         let content = UNMutableNotificationContent()
-        content.title = "AgentBell 测试提醒"
+        content.title = "\(AppBrand.displayName) 测试提醒"
         content.body = "看到这条提醒，说明 macOS 通知可以送达。"
         content.sound = .default
         let request = UNNotificationRequest(identifier: "agentbell.test-notification", content: content, trigger: nil)

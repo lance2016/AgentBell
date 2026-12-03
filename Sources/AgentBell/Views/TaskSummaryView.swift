@@ -25,7 +25,7 @@ struct TaskSummaryView: View {
     private var stage: TaskSummaries.Stage? { summaries.stages[task.id] }
     /// The latest linked directory still on disk: where the MR's branch is read.
     private var mergeRequestDirectory: String? {
-        task.workspaces.map(\.cwd).last { FileManager.default.fileExists(atPath: $0) }
+        task.recentDirectories.first { FileManager.default.fileExists(atPath: $0) }
     }
 
     var body: some View {
@@ -94,7 +94,8 @@ struct TaskSummaryView: View {
         } else {
             inlineButton("打开", symbol: "macwindow") { actions.openSummary(task.id) }
                 .help("在单独的窗口里看全文和编辑，可以和终端并排放")
-            inlineButton(task.mergeRequest == nil ? "提交 MR" : "更新 MR", symbol: "arrow.triangle.pull") {
+            // Create or update is only known once the branch is read: the form says which.
+            inlineButton("提交 MR", symbol: "arrow.triangle.pull") {
                 if let mergeRequestDirectory { store.mergeRequests.open(task.id, directory: mergeRequestDirectory) }
             }
             .disabled(mergeRequestDirectory == nil)

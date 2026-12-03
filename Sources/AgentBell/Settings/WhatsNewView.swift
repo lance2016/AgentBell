@@ -45,7 +45,7 @@ struct WhatsNewView: View {
             VStack(spacing: 6) {
                 BellAppIcon(size: 56)
                 Text("这一版的新变化").font(.title2.weight(.semibold))
-                Text("AgentBell \(version)").foregroundStyle(.secondary)
+                Text("\(AppBrand.displayName) \(version)").foregroundStyle(.secondary)
             }
             VStack(alignment: .leading, spacing: 16) {
                 ForEach(ReleaseNotes.items) { item in
@@ -93,7 +93,7 @@ struct WhatsNewView: View {
                 .accessibilityLabel("支付宝收款码")
             VStack(alignment: .leading, spacing: 4) {
                 Text("请作者喝杯咖啡").font(.system(size: 13, weight: .semibold))
-                Text("AgentBell 免费开源。觉得好用的话，用支付宝扫一扫就行。")
+                Text("\(AppBrand.displayName) 免费开源。觉得好用的话，用支付宝扫一扫就行。")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

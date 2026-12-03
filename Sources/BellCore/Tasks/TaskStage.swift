@@ -52,11 +52,13 @@ public enum TaskDetailTab: Sendable, Hashable, CaseIterable {
 
 extension DevTask {
     /// The first that holds, in this order: a review left to deal with comes before the
-    /// MR, which waits on it.
+    /// MR, which waits on it. A closed MR is delivered again, from the branch at hand.
     public var stage: TaskStage {
         if status == .done { return .done }
         if reviews.contains(where: { !$0.isHandled }) { return .handlingReview }
-        if let mergeRequest { return mergeRequest.state == .merged ? .merged : .awaitingMerge }
+        if let mergeRequest, mergeRequest.state != .closed {
+            return mergeRequest.state == .merged ? .merged : .awaitingMerge
+        }
         if !summary.isEmpty { return .delivering }
         if !sessions.isEmpty { return .developing }
         return .notStarted

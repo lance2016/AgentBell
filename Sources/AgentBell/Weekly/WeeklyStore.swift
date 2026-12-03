@@ -139,7 +139,7 @@ final class WeeklyStore {
         runs[job.id] = Task { [weak self] in
             do {
                 guard case .ready(let executable) = claude else {
-                    throw ReviewFailure("找不到 Claude Code。请先在 AgentBell 通用设置选择可用的 Claude。")
+                    throw ReviewFailure("找不到 Claude Code。请先在 \(AppBrand.displayName) 通用设置选择可用的 Claude。")
                 }
                 let read: WeeklyMaterial
                 if let material = job.material {

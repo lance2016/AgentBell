@@ -11,7 +11,7 @@ extension PanelView {
             let expanded = state.showsClosed(project)
             let page = state.closedPage(items, of: project)
             let unread = page.compactMap(\.saved)
-            let sessions = state.closedSessions(page, store)
+            let sessions = state.closedSessions(page, store).filter { state.matches($0) }
             VStack(spacing: 0) {
                 closedHeading(project, count: items.count, expanded: expanded)
                 if expanded {
@@ -54,7 +54,7 @@ extension PanelView {
         .padding(.horizontal, 12)
         .frame(height: 40)
         .contentShape(Rectangle())
-        .help("关闭的会话一直留到 Claude Code 清理它的记录，默认 30 天。点一行在终端恢复")
+        .help("关闭的会话一直留到 Claude Code 清理它的记录，默认 30 天。点一行查看详情，也可单独在终端恢复")
         if foldable {
             Button { state.toggleHistory(for: project.id) } label: { heading }
                 .buttonStyle(BellButtonStyle())

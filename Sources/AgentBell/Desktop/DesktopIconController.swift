@@ -604,7 +604,7 @@ final class DesktopIconController: NSObject {
         }
         layoutDock()
         pointerMoved()
-        let status = mascot.appearance == .completed ? "刚完成一轮任务" : Copy.statusItemLabel(mascot.status)
+        let status = mascot.appearance == .completed ? "刚完成一轮任务" : Copy.statusItemLabel(mascot.status, appName: AppBrand.displayName)
         let label = mascot.inMeeting ? "会议模式中，提醒先攒着。\(status)" : status
         mouse.toolTip = mascot.appearance == .idle && !mascot.inMeeting ? nil : label
         mouse.setAccessibilityLabel(label)

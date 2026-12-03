@@ -1,7 +1,8 @@
 import Foundation
 
-/// 推送前检查: one shell command per repository, run before AgentBell pushes it (推送,
-/// 强制推送, 提交 MR with 先推送). Kept in AgentBell's defaults, never in the repository,
+/// 推送前检查: one shell command per repository, usually the format check its pipeline
+/// starts with, run before AgentBell pushes it (推送, 强制推送) and before 提交 MR, whose
+/// form runs it as one of its 提交前检查. Kept in AgentBell's defaults, never in the repository,
 /// keyed by the repository's common git folder so its worktrees share it. None by default.
 enum ProjectChecks {
     private static let defaultsKey = "projectChecks"

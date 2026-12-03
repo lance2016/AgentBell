@@ -32,6 +32,7 @@ struct TasksPage: View {
 
     @FocusState private var addFocused: Bool
     @FocusState private var searchFocused: Bool
+    @ViewState private var firstVisibleTask: UUID?
     @ViewState private var newTitle = ""
     @State private var captureIssueDraft = IssueDraft()
     @State private var captureReviewDraft = ""
@@ -51,12 +52,12 @@ struct TasksPage: View {
     /// The task whose 删除任务… was picked in the list's context menu.
     @ViewState private var deleting: DevTask?
 
-    private static let twoColumnWidth: CGFloat = 560
+    private static let twoColumnWidth: CGFloat = 640
     private static let defaultListWidth: Double = 260
     private static let minListWidth: CGFloat = 200
     private static let maxListWidth: CGFloat = 420
     /// What the detail keeps however wide the list is dragged.
-    private static let minDetailWidth: CGFloat = 320
+    private static let minDetailWidth: CGFloat = 370
     private static let noProject = ""
 
     private var tasks: TaskStore { store.tasks }
@@ -162,17 +163,20 @@ struct TasksPage: View {
                     LazyVStack(spacing: 2) {
                         ForEach(shown) { task in
                             TaskRow(task: task, query: state.taskQuery, picked: task.id == picked,
-                                    now: context.date) {
+                                    now: context.date,
+                                    mrRefreshFailed: store.mergeRequests.refreshFailures[task.id] != nil) {
                                 state.issueCapture = nil
                                 state.taskID = task.id
                             }
                             .contextMenu { rowCommands(task) }
                         }
                     }
+                    .scrollTargetLayout()
                     .padding(.bottom, 12)
                 }
                 if shown.isEmpty { emptyList }
             }
+            .scrollPosition(id: $firstVisibleTask, anchor: .top)
         }
         .padding(.horizontal, 10)
         .padding(.top, 12)
@@ -228,8 +232,19 @@ struct TasksPage: View {
                 tabs(spacing: 4)
                 Spacer(minLength: 0)
             }
-            tabs(spacing: 0)
-            ScrollView(.horizontal, showsIndicators: false) { tabs(spacing: 0) }
+            tabs(spacing: 0).fixedSize(horizontal: true, vertical: false)
+            HStack {
+                Picker("任务状态", selection: $statusFilter) {
+                    Text("全部（\(matching.count)）").tag(DevTask.Status?.none)
+                    ForEach(DevTask.Status.listOrder, id: \.self) { status in
+                        Text("\(status.title)（\(matching.count { $0.status == status })）")
+                            .tag(Optional(status))
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                Spacer(minLength: 0)
+            }
         }
     }
 
@@ -265,9 +280,16 @@ struct TasksPage: View {
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            TextField("搜索任务、问题、项目或分支", text: Bindable(state).taskQuery)
+            TextField("搜索任务", text: Bindable(state).taskQuery)
                 .textFieldStyle(.plain)
                 .focused($searchFocused)
+                .task(id: state.taskSearchFocusRequest) {
+                    guard state.taskSearchFocusRequest else { return }
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    searchFocused = true
+                    state.didFocusTaskSearch()
+                }
                 .accessibilityLabel("搜索任务、问题、项目或分支")
             if !state.taskQuery.isEmpty {
                 Button {
@@ -497,6 +519,7 @@ private struct TaskRow: View {
     let query: String
     let picked: Bool
     let now: Date
+    let mrRefreshFailed: Bool
     let onPick: () -> Void
 
     private var matchedIssue: TaskIssue? {
@@ -556,6 +579,20 @@ private struct TaskRow: View {
                 }
                 .font(.rowDetail)
                 .foregroundStyle(.secondary)
+                if let request = task.mergeRequest {
+                    let title = request.number.map { "!\($0)" } ?? "MR"
+                    let status = switch request.state {
+                    case .merged: "已合并"
+                    case .closed: "已关闭"
+                    case .opened: "待合并"
+                    case nil: "待同步"
+                    }
+                    Text("\(title) · \(status)" + (mrRefreshFailed ? " · 同步失败" : ""))
+                        .font(.rowMeta)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .help(request.checkedAt.map { "上次同步：\($0.formatted())" } ?? "尚未同步 MR 状态")
+                }
                 if let line {
                     Text(line)
                         .font(.rowDetail)

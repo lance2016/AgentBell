@@ -2,7 +2,8 @@ import Foundation
 
 /// Submits a task's summary as a GitLab merge request with `glab`. `check` only reads:
 /// the branch, whether it is committed and pushed, the signed-in user and any open MR
-/// from the branch. `publish` pushes only when the draft asks it to.
+/// from the branch. `baseState` fetches the target to tell whether a rebase is needed.
+/// `publish` checks both again, and pushes only when the draft asks it to.
 public enum MergeRequestPublisher {
     public enum PushState: Sendable, Equatable {
         case pushed
@@ -10,6 +11,14 @@ public enum MergeRequestPublisher {
         case ahead(Int)
         /// No branch of that name on origin.
         case notOnRemote
+    }
+
+    /// The branch against origin's copy of the target it is merged into.
+    public enum BaseState: Sendable, Equatable {
+        /// Holds every commit of the target: nothing to rebase.
+        case upToDate
+        /// The target has this many commits the branch lacks: rebase onto it first.
+        case behind(Int)
     }
 
     /// Someone on the GitLab project, to pick as assignee or reviewer.
@@ -36,6 +45,8 @@ public enum MergeRequestPublisher {
         public let directory: URL
         public let project: ReviewProject
         public let branch: String
+        /// The commit checked; publishing refuses another.
+        public let head: String
         /// The project's default branch, the usual target.
         public let defaultTarget: String
         /// The signed-in GitLab user, the default assignee.
@@ -119,7 +130,7 @@ public enum MergeRequestPublisher {
             TaskMergeRequest(url: $0.web_url, sourceBranch: $0.source_branch, targetBranch: $0.target_branch, at: Date())
         }
         return Check(
-            directory: directory, project: project, branch: branch, defaultTarget: info.default_branch ?? "main",
+            directory: directory, project: project, branch: branch, head: head, defaultTarget: info.default_branch ?? "main",
             username: user.username, existing: existing, hasUncommittedChanges: !uncommitted.isEmpty, push: push,
             lastCommitAt: Date(timeIntervalSince1970: TimeInterval(committed) ?? 0), members: members
         )
@@ -157,6 +168,29 @@ public enum MergeRequestPublisher {
         return .ahead(count)
     }
 
+    // MARK: - Base
+
+    /// Fetches the target from origin, then counts its commits the branch lacks. The fetch
+    /// only moves `origin/<target>`; nothing local changes.
+    public static func baseState(directory: URL, target: String) async throws -> BaseState {
+        let git = try ReviewRunner.gitExecutable()
+        let tracking = "refs/remotes/origin/" + target
+        _ = try await ReviewRunner.runGit(
+            git, directory, ["fetch", "--no-tags", "origin", "+refs/heads/\(target):\(tracking)"],
+            failure: "无法从 origin 拉取 \(target)。请检查目标分支名、公司网络和 Git 权限。", timeout: 60
+        )
+        let counted = ReviewRunner.string(try await ReviewRunner.runGit(
+            git, directory, ["rev-list", "--count", "HEAD..\(tracking)"], failure: "无法比较当前分支和 \(target)。"
+        ))
+        guard let behind = Int(counted) else { throw ReviewFailure("无法比较当前分支和 \(target)。") }
+        return behind == 0 ? .upToDate : .behind(behind)
+    }
+
+    /// What to run in the workspace to rebase onto the target.
+    public static func rebaseCommand(target: String) -> String {
+        "git fetch origin \(target) && git rebase origin/\(target)"
+    }
+
     // MARK: - Publish
 
     public static func publish(_ draft: Draft, check: Check) async throws -> TaskMergeRequest {
@@ -166,6 +200,16 @@ public enum MergeRequestPublisher {
     static func publish(_ draft: Draft, check: Check, glab: URL?, now: Date) async throws -> TaskMergeRequest {
         guard let glab else {
             throw ReviewFailure("提交 MR 需要 GitLab CLI（glab）。安装后请登录 \(check.project.host)。")
+        }
+        let head = ReviewRunner.string(try await ReviewRunner.runGit(
+            try ReviewRunner.gitExecutable(), check.directory, ["rev-parse", "HEAD"], failure: "无法读取当前提交。"
+        ))
+        guard head == check.head else {
+            throw ReviewFailure("检查之后分支上有了新的提交或切换了分支，请重新检查后再提交。")
+        }
+        if case .behind(let count) = try await baseState(directory: check.directory, target: draft.targetBranch) {
+            throw ReviewFailure("\(check.branch) 落后 origin/\(draft.targetBranch) \(count) 个提交，需要先 rebase：\n"
+                                + rebaseCommand(target: draft.targetBranch))
         }
         if check.push != .pushed {
             guard draft.pushFirst else { throw ReviewFailure("分支还没推送到 origin，勾选「先推送」后再提交。") }

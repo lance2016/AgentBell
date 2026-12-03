@@ -23,20 +23,20 @@ struct ToolSettingsTransferMenu: View {
             Divider()
             let archive = exportArchive
             Button("导出整套工具配置…", systemImage: "square.and.arrow.up") {
-                export(archive, as: "AgentBell 工具配置")
+                export(archive, as: "\(AppBrand.displayName) 工具配置")
             }
             .disabled(archive.isEmpty)
             Menu("按类别导出") {
                 Button("快捷链接…") {
-                    if let links = archive.links { export(links, as: "AgentBell 快捷链接") }
+                    if let links = archive.links { export(links, as: "\(AppBrand.displayName) 快捷链接") }
                 }
                 .disabled(archive.links == nil)
                 Button("常用命令…") {
-                    if let commands = archive.commands { export(commands, as: "AgentBell 常用命令") }
+                    if let commands = archive.commands { export(commands, as: "\(AppBrand.displayName) 常用命令") }
                 }
                 .disabled(archive.commands == nil)
                 Button("会话日志配置…") {
-                    if let toolbox = archive.toolbox { export(toolbox, as: "AgentBell 工具箱配置") }
+                    if let toolbox = archive.toolbox { export(toolbox, as: "\(AppBrand.displayName) 工具箱配置") }
                 }
                 .disabled(archive.toolbox == nil)
             }
@@ -105,7 +105,7 @@ struct ToolSettingsTransferMenu: View {
         } catch let error as LocalizedError where error.errorDescription != nil {
             message = error.errorDescription
         } catch is DecodingError {
-            message = "无法识别文件内容，请选择 AgentBell 导出的 JSON。"
+            message = "无法识别文件内容，请选择 \(AppBrand.displayName) 导出的 JSON。"
         } catch {
             message = "无法读取文件，请确认文件可访问。"
         }

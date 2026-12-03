@@ -21,7 +21,7 @@ struct RenameField: View {
     let title: String
     let size: Size
     var placeholder = "会话名称"
-    var help = "只改 AgentBell 里显示的名字，Claude Code 里的会话名不变"
+    var help = "只改 \(AppBrand.displayName) 里显示的名字，Claude Code 里的会话名不变"
     /// Throws when the name could not be saved; the field then stays open with the error.
     let onSave: (String) throws -> Void
     let onCancel: () -> Void

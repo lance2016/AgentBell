@@ -55,7 +55,7 @@ enum DeveloperLogs {
             .compactMap { $0 }
             .joined(separator: " · ")
         let base: [(String, String)] = [
-            ("AgentBell", "\(version) (\(build))"),
+            (AppBrand.displayName, "\(version) (\(build))"),
             ("macOS", ProcessInfo.processInfo.operatingSystemVersionString),
             ("claude", claudeState(store.claude)),
             ("钩子", hookState),

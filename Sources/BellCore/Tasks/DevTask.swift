@@ -93,7 +93,7 @@ public struct DevTask: Sendable, Equatable, Identifiable {
         if old.issues != new.issues { return "更新了问题" }
         if old.reviews != new.reviews { return "更新了评审" }
         if old.summary != new.summary || old.summaryRun != new.summaryRun { return "更新了小结" }
-        if old.mergeRequest != new.mergeRequest { return "提交了 MR" }
+        if old.mergeRequest != new.mergeRequest { return new.mergeRequest == nil ? "解除了 MR 关联" : "提交了 MR" }
         if new.sessions.count > old.sessions.count { return "关联了会话" }
         if old.sessions != new.sessions { return "更新了工作区" }
         return nil
@@ -172,6 +172,17 @@ public struct DevTask: Sendable, Equatable, Identifiable {
             if latest[session.cwd] == nil || session.sessionID != nil { latest[session.cwd] = session }
         }
         return order.compactMap { latest[$0] }
+    }
+
+    /// Each linked directory once, the one linked most recently first: where the work
+    /// is delivered from.
+    public var recentDirectories: [String] {
+        var latest: [String: (at: Date, index: Int)] = [:]
+        for (index, session) in sessions.enumerated() {
+            if let current = latest[session.cwd], session.linkedAt < current.at { continue }
+            latest[session.cwd] = (session.linkedAt, index)
+        }
+        return latest.sorted { ($0.value.at, $0.value.index) > ($1.value.at, $1.value.index) }.map(\.key)
     }
 
     /// The sessions before the latest one in a directory, newest first.

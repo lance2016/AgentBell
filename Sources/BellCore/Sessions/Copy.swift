@@ -172,12 +172,12 @@ public enum Copy {
         return name.isEmpty ? tool : name
     }
 
-    public static func statusItemLabel(_ status: OverallStatus) -> String {
+    public static func statusItemLabel(_ status: OverallStatus, appName: String) -> String {
         switch status {
-        case .idle: return "AgentBell"
-        case .working: return "AgentBell，有会话在工作"
-        case .waiting(let count): return "AgentBell，\(count) 个会话等你"
-        case .failed: return "AgentBell，有会话出错"
+        case .idle: return appName
+        case .working: return "\(appName)，有会话在工作"
+        case .waiting(let count): return "\(appName)，\(count) 个会话等你"
+        case .failed: return "\(appName)，有会话出错"
         }
     }
 }

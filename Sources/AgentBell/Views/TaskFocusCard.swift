@@ -19,6 +19,7 @@ struct TaskFocusCard: View {
     @ViewState private var git: WorkspaceGit.Status?
     @ViewState private var gitChecked = false
     @ViewState private var gitSheet: GitSheet?
+    @ViewState private var confirmingUnlink = false
 
     var body: some View {
         let stage = task.stage
@@ -53,6 +54,12 @@ struct TaskFocusCard: View {
                 gitChecked = true
                 try? await Task.sleep(for: .seconds(10))
             }
+        }
+        .confirmationDialog("解除 MR 关联？", isPresented: $confirmingUnlink) {
+            Button("解除关联", role: .destructive) { store.mergeRequests.unlink(task.id) }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("任务不再记录这个 MR，之后可以重新生成小结、提交新的 MR。GitLab 上的 MR 不受影响，还开着的话需要自己去关。")
         }
         .sheet(item: $gitSheet, onDismiss: refreshGit) { sheet in
             if let git, let deliveryDirectory {
@@ -151,6 +158,10 @@ struct TaskFocusCard: View {
             }
         }
         if let step { steps(current: step) }
+        if let closed = task.mergeRequest, closed.state == .closed {
+            meta(Text("\(closed.number.map { "!\($0)" } ?? "MR")（\(closed.sourceBranch)）已关闭，"
+                      + "按当前分支重新提交，任务会改为关联新的 MR"))
+        }
         if task.sessionsAfterSummary > 0 {
             meta(Text("小结生成后又有 \(task.sessionsAfterSummary) 个会话，提交 MR 前可以重新生成").foregroundStyle(Color.amberText))
         }
@@ -202,17 +213,25 @@ struct TaskFocusCard: View {
     }
 
     @ViewBuilder private var awaitingMerge: some View {
-        let closed = task.mergeRequest?.state == .closed
-        headline(closed ? "MR 已关闭，可以继续修改后重新提交" : "MR 已提交，等待评审和合并")
+        headline("MR 已提交，等待评审和合并")
         mergeRequestLine
         buttons {
             openMergeRequestButton(prominent: true)
-            if closed {
-                secondary("重新提交 MR…", symbol: "arrow.triangle.pull") {
+            Menu {
+                Button("更新或换分支提交 MR…", systemImage: "arrow.triangle.pull") {
                     if let deliveryDirectory { store.mergeRequests.open(task.id, directory: deliveryDirectory) }
                 }
                 .disabled(deliveryDirectory == nil)
+                Divider()
+                Button("解除 MR 关联…", systemImage: "xmark.circle") { confirmingUnlink = true }
+            } label: {
+                Image(systemName: "ellipsis")
             }
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("更新 MR、换分支提交，或解除关联后重新交付")
+            .accessibilityLabel("更多 MR 操作")
         }
     }
 
@@ -371,7 +390,7 @@ struct TaskFocusCard: View {
 
     /// The latest linked directory still on disk: where the branch is read and the MR made.
     private var deliveryDirectory: String? {
-        task.workspaces.map(\.cwd).last { FileManager.default.fileExists(atPath: $0) }
+        task.recentDirectories.first { FileManager.default.fileExists(atPath: $0) }
     }
 
     private func refreshGit() {

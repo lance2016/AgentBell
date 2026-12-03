@@ -30,6 +30,12 @@ final class TaskMergeRequests {
 
     @ObservationIgnored private let tasks: TaskStore
     @ObservationIgnored private var jobs: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var refreshLoop: Task<Void, Never>?
+    @ObservationIgnored private var lastAttempts: [UUID: Date] = [:]
+    private static let refreshInterval: TimeInterval = 60
+    /// A closed MR is rarely reopened: asked about now and then, not every minute.
+    private static let closedRefreshInterval: TimeInterval = 600
+    private static let refreshBatchSize = 2
 
     init(tasks: TaskStore) {
         self.tasks = tasks
@@ -67,9 +73,9 @@ final class TaskMergeRequests {
         Self.rememberReviewers(draft.reviewers, for: check.project)
         stages[id] = .submitting(check)
         // Not cancelled by closing: a push or an MR half sent is worse than one finished.
+        // The form ran 推送前检查 on this commit already; publishing refuses any other.
         jobs[id] = Task { [weak self] in
             do {
-                if draft.pushFirst && check.push != .pushed { try await Self.runProjectCheck(in: check.directory.path) }
                 let made = try await MergeRequestPublisher.publish(draft, check: check)
                 self?.tasks.update(id) { current in
                     var next = current
@@ -86,17 +92,39 @@ final class TaskMergeRequests {
 
     // MARK: - State
 
-    /// Asked when a task's detail opens: only once an MR is submitted, until GitLab says
-    /// it is merged, and at most once a minute.
-    func refreshIfDue(_ task: DevTask) {
-        guard task.status != .done, let mergeRequest = task.mergeRequest, mergeRequest.state != .merged else { return }
-        if let checked = mergeRequest.checkedAt, Date().timeIntervalSince(checked) < 60 { return }
-        refresh(task.id)
+    /// One bounded watcher for the application, independent of task selection or open windows.
+    /// Uses the last attempt as well as the last successful check, so errors cannot starve
+    /// other tasks and a flaky GitLab host is not retried on every view update.
+    func startWatching() {
+        guard refreshLoop == nil else { return }
+        refreshLoop = Task { [weak self] in
+            while !Task.isCancelled {
+                guard self != nil else { return }
+                self?.refreshBatch(now: .now)
+                do { try await Task.sleep(for: .seconds(Self.refreshInterval)) }
+                catch { return }
+            }
+        }
+    }
+
+    private func refreshBatch(now: Date) {
+        let capacity = max(0, Self.refreshBatchSize - refreshing.count)
+        guard capacity > 0 else { return }
+        let pending = tasks.tasks.compactMap { task -> (UUID, Date)? in
+            guard task.status != .done, let request = task.mergeRequest,
+                  request.state != .merged, !refreshing.contains(task.id) else { return nil }
+            let checked = max(request.checkedAt ?? request.at, lastAttempts[task.id] ?? .distantPast)
+            let interval = request.state == .closed ? Self.closedRefreshInterval : Self.refreshInterval
+            guard now.timeIntervalSince(checked) >= interval else { return nil }
+            return (task.id, checked)
+        }
+        for (id, _) in pending.sorted(by: { $0.1 < $1.1 }).prefix(capacity) { refresh(id) }
     }
 
     func refresh(_ id: UUID) {
         guard !refreshing.contains(id), let mergeRequest = tasks.task(id)?.mergeRequest else { return }
         refreshing.insert(id)
+        lastAttempts[id] = .now
         refreshFailures[id] = nil
         Task { [weak self] in
             do {
@@ -109,14 +137,16 @@ final class TaskMergeRequests {
         }
     }
 
-    /// The repository's 推送前检查, when it has one, before 先推送 sends the branch.
-    private static func runProjectCheck(in directory: String) async throws {
-        guard let status = await WorkspaceGit.status(cwd: directory),
-              let command = ProjectChecks.command(for: status.repositoryKey) else { return }
-        let result = try await WorkspaceGit.runCheck(command, status: status)
-        guard !result.passed else { return }
-        let tail = result.output.split(separator: "\n", omittingEmptySubsequences: false).suffix(30).joined(separator: "\n")
-        throw WorkspaceGit.Failure("推送前检查没通过，没有推送，也没有提交 MR。\n\n" + tail)
+    /// Forgets the task's MR, to deliver it again from the start. GitLab is not touched:
+    /// an MR still open there stays open. A state being asked for meanwhile is dropped.
+    func unlink(_ id: UUID) {
+        tasks.update(id) { current in
+            var next = current
+            next.mergeRequest = nil
+            return next
+        }
+        refreshFailures[id] = nil
+        lastAttempts[id] = nil
     }
 
     // MARK: - Reviewers

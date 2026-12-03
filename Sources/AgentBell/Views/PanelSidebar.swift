@@ -262,11 +262,16 @@ extension PanelView {
     /// One project in the content pane: its sessions on a card, and the closed ones
     /// folded away on a card under it. Its name and how it stands are the pane's title.
     func projectPage(_ project: ProjectEntry, now: Date) -> some View {
-        VStack(spacing: 10) {
-            if !project.live.isEmpty {
-                sessionCards(project.live, now: now)
+        let live = project.live.filter { state.matches($0) }
+        return VStack(spacing: 10) {
+            if !live.isEmpty {
+                sessionCards(live, now: now)
             }
-            closedCard(project, now: now)
+            if state.isFiltering && live.isEmpty && state.closedItems(project, store).isEmpty {
+                ContentUnavailableView("没有匹配的项目会话", systemImage: "magnifyingglass")
+            } else {
+                closedCard(project, now: now)
+            }
         }
         .frame(maxWidth: .infinity)
     }

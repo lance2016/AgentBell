@@ -215,7 +215,7 @@ struct NewReviewForm: View {
         guard canStart else { return }
         problem = nil
         guard case .ready = store.claude else {
-            problem = "找不到 Claude Code。请先在 AgentBell 通用设置选择可用的 Claude。"
+            problem = "找不到 Claude Code。请先在 \(AppBrand.displayName) 通用设置选择可用的 Claude。"
             return
         }
         let request: ReviewRequest

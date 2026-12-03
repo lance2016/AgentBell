@@ -137,7 +137,7 @@ struct PanelView: View {
                 searchField
             } else {
                 BellAppIcon(size: 28)
-                Text("AgentBell").font(.panelHeader)
+                Text(AppBrand.displayName).font(.panelHeader)
                 Spacer(minLength: 0)
                 searchButton
             }
@@ -172,7 +172,7 @@ struct PanelView: View {
             } else if let page = state.toolPage {
                 pageTitle(page.title)
             } else if state.showsResults {
-                pageTitle("搜索")
+                pageTitle("全局会话搜索")
             } else if state.needsAttentionOnly {
                 pageTitle("待处理")
             } else if let project = state.pickedEntry(store) {
@@ -463,8 +463,8 @@ struct PanelView: View {
 
     @ViewBuilder private var searchButton: some View {
         if state.canBrowse(store) {
-            toolButton("搜索会话", symbol: "magnifyingglass", note: "搜索会话（⌘F）") {
-                state.showSearch()
+            toolButton(searchPrompt, symbol: "magnifyingglass", note: "搜索当前页面（⌘F）；全局搜索（⇧⌘F）") {
+                state.showSearch(global: false)
             }
         }
     }
@@ -492,7 +492,7 @@ struct PanelView: View {
         return Group {
             if let page = state.toolPage {
                 switch page {
-                case .links: QuickLinksPage(project: state.toolProject)
+                case .links: QuickLinksPage(project: state.toolProject, searchFocusRequest: state.linksSearchFocusRequest)
                 case .commands: CommandTemplatesPage(project: state.toolProject)
                 case .toolbox: ToolboxPage()
                 }
@@ -570,12 +570,17 @@ struct PanelView: View {
 
     private func attentionPage(now: Date) -> some View {
         let all = state.attentionSessions(store)
+        let shown = state.shownAttentionSessions(store).filter { state.matches($0) }
         return VStack(alignment: .leading, spacing: 10) {
             if all.isEmpty {
                 ContentUnavailableView("没有待处理会话", systemImage: "checkmark.circle")
             } else {
                 if PanelState.canFilter(all) { attentionFilters(all) }
-                sessionCards(state.shownAttentionSessions(store), now: now, showProject: true)
+                if shown.isEmpty {
+                    ContentUnavailableView("没有匹配的待处理会话", systemImage: "magnifyingglass")
+                } else {
+                    sessionCards(shown, now: now, showProject: true)
+                }
             }
         }
         .frame(maxWidth: .infinity)
@@ -598,11 +603,18 @@ struct PanelView: View {
     private var searchField: some View {
         HStack(spacing: 10) {
             searchBox
-            Button("取消") { state.closeSearch() }
+            Button("取消") { state.closeSearch(restorePage: true) }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
                 .help("关闭搜索（Esc）")
         }
+    }
+
+    private var searchPrompt: String {
+        if state.isGlobalSearch { return "全局搜索会话或项目" }
+        if state.needsAttentionOnly { return "搜索待处理会话" }
+        if showsSidebar { return "搜索当前项目的会话" }
+        return "搜索会话"
     }
 
     /// The field itself. Beside the sidebar it stays in the header when there is room:
@@ -613,19 +625,19 @@ struct PanelView: View {
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            TextField("搜索会话或项目", text: Bindable(state).query)
+            TextField(searchPrompt, text: Bindable(state).query)
                 .textFieldStyle(.plain)
                 .focused($searchFocused)
-                .help("也可搜索 Worktree 分支或代码审查范围")
-                .accessibilityLabel("搜索会话、项目名、Worktree 分支或代码审查范围")
+                .help("跨项目搜索会话、Worktree 分支或代码审查范围（⇧⌘F）")
+                .accessibilityLabel(searchPrompt)
                 .onChange(of: state.query) { _, query in
-                    if showsSidebar && !query.isEmpty { state.showSearch() }
+                    if showsSidebar && !query.isEmpty && !state.searchVisible { state.showSearch(global: false) }
                     if state.searchVisible { state.selectedID = nil }
                 }
             if !state.query.isEmpty {
                 Button {
                     if showsSidebar {
-                        state.closeSearch()
+                        state.closeSearch(restorePage: true)
                     } else {
                         state.query = ""
                         searchFocused = true
@@ -694,7 +706,7 @@ struct PanelView: View {
             switch store.notifier.permission {
             case .allowed, .unknown:
                 if let release = store.updates.available {
-                    noticeRow("AgentBell \(release.version) 已发布", actionTitle: "安装", symbol: "arrow.down.circle",
+                    noticeRow("\(AppBrand.displayName) \(release.version) 已发布", actionTitle: "安装", symbol: "arrow.down.circle",
                               action: actions.installUpdate)
                 }
             case .notAsked:
@@ -790,7 +802,7 @@ struct PanelView: View {
                                onToggle: state.searchVisible ? nil : { state.recentExpanded.toggle() })
                     .modifier(SessionGroupSurface())
             }
-            if let question = state.highlightTerm, hasRecords {
+            if state.isGlobalSearch, let question = state.highlightTerm, hasRecords {
                 askRecordsRow(question)
             }
         }
@@ -1015,7 +1027,7 @@ struct PanelView: View {
                 }
             } else {
                 setupMessage("连接 Claude Code", symbol: "bell",
-                             description: "连接后，AgentBell 可在会话需要确认、完成或出错时提醒你。") {
+                             description: "连接后，\(AppBrand.displayName) 可在会话需要确认、完成或出错时提醒你。") {
                     HStack {
                         Button("连接", action: actions.connectHooks).buttonStyle(.bordered)
                         Button("查看连接说明", action: actions.explainHooks).buttonStyle(.link)

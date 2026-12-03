@@ -9,8 +9,10 @@ struct QuickLinkCatalogView: View {
     let open: (URL) -> Void
     @Binding var environment: QuickLinkCatalog.Environment
     var embeddedWidth: CGFloat?
+    var searchFocusRequest = 0
 
     @State private var search = ""
+    @FocusState private var searchFocused: Bool
     private var stackedToolbar: Bool { (embeddedWidth ?? .infinity) < 510 }
     private var usesColumns: Bool { (embeddedWidth ?? .infinity) >= 370 }
 
@@ -31,9 +33,11 @@ struct QuickLinkCatalogView: View {
             let toolbar = stackedToolbar ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
             toolbar {
                 HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
                     TextField("搜索服务、日志或域名", text: $search)
                         .textFieldStyle(.plain)
+                        .focused($searchFocused)
+                        .onChange(of: searchFocusRequest) { _, _ in searchFocused = true }
                     if !search.isEmpty {
                         Button("清除搜索", systemImage: "xmark.circle.fill") { search = "" }
                             .labelStyle(.iconOnly)

@@ -151,6 +151,7 @@ final class SessionStore {
 
     func start() {
         tasks.load()
+        mergeRequests.startWatching()
         tracker.restore(
             SavedState.load([String: HookState].self, from: SavedState.roundsFile) ?? [:],
             sessions: SavedState.load([Session].self, from: SavedState.sessionsFile) ?? [],

@@ -41,7 +41,7 @@ enum EntryMenu {
         menu.addItem(.separator())
 
         if let hide { menu.addItem(hide) }
-        menu.addItem(withTitle: "退出 AgentBell", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: "退出 \(AppBrand.displayName)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         return menu
     }
 

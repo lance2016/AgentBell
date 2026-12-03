@@ -42,6 +42,7 @@ struct QuickLinksLauncher: View {
     let open: (URL) -> Void
     let edit: (QuickLink?) -> Void
     let embeddedWidth: CGFloat?
+    let searchFocusRequest: Int
 
     @State private var showingPersonalLinks: Bool
     @State private var environment = QuickLinkCatalog.Environment.test
@@ -49,7 +50,7 @@ struct QuickLinksLauncher: View {
     init(
         store: QuickLinkStore, catalog: QuickLinkCatalog?, project: String?,
         open: @escaping (URL) -> Void, startInPersonalLinks: Bool = false,
-        embeddedWidth: CGFloat? = nil, edit: @escaping (QuickLink?) -> Void
+        embeddedWidth: CGFloat? = nil, searchFocusRequest: Int = 0, edit: @escaping (QuickLink?) -> Void
     ) {
         self.store = store
         self.catalog = catalog
@@ -57,6 +58,7 @@ struct QuickLinksLauncher: View {
         self.open = open
         self.edit = edit
         self.embeddedWidth = embeddedWidth
+        self.searchFocusRequest = searchFocusRequest
         _showingPersonalLinks = State(initialValue: startInPersonalLinks)
     }
 
@@ -75,7 +77,7 @@ struct QuickLinksLauncher: View {
                         }
                     }
                     QuickLinkCatalogView(catalog: catalog, open: open, environment: $environment,
-                                         embeddedWidth: embeddedWidth)
+                                         embeddedWidth: embeddedWidth, searchFocusRequest: searchFocusRequest)
                 }
             }
             .frame(width: embeddedWidth ?? Self.catalogWidth)
@@ -97,7 +99,8 @@ struct QuickLinksLauncher: View {
 
     private func personalLinks(showTitle: Bool, leading: AnyView? = nil) -> some View {
         QuickLinksView(store: store, project: project, open: open, edit: edit,
-                       showTitle: showTitle, embeddedWidth: embeddedWidth, leading: leading)
+                       showTitle: showTitle, embeddedWidth: embeddedWidth, leading: leading,
+                       searchFocusRequest: searchFocusRequest)
     }
 }
 
@@ -108,6 +111,7 @@ struct QuickLinksPage: View {
     }
 
     let project: String?
+    var searchFocusRequest = 0
     @State private var editing: EditRequest?
 
     var body: some View {
@@ -115,7 +119,8 @@ struct QuickLinksPage: View {
         WorkspacePage { width in
             QuickLinksLauncher(
                 store: links.store, catalog: links.catalog, project: project,
-                open: { NSWorkspace.shared.open($0) }, embeddedWidth: width
+                open: { NSWorkspace.shared.open($0) }, embeddedWidth: width,
+                searchFocusRequest: searchFocusRequest
             ) { link in
                 editing = EditRequest(link: link)
             }
@@ -158,7 +163,10 @@ struct QuickLinksView: View {
     private var embedded: Bool { embeddedWidth != nil }
     /// What leads the bar, such as the switch between the catalog and these links.
     var leading: AnyView?
+    var searchFocusRequest = 0
     @State private var managing = false
+    @State private var query = ""
+    @FocusState private var searchFocused: Bool
 
     private var sections: [(title: String, links: [QuickLink])] {
         var sections = [(String, [QuickLink])]()
@@ -166,7 +174,11 @@ struct QuickLinksView: View {
             sections.append(((project as NSString).lastPathComponent, store.links.filter { $0.project == project }))
         }
         sections.append(("通用", store.links.filter { $0.project == nil }))
-        return sections.filter { !$0.1.isEmpty }
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return sections.compactMap { title, links in
+            let matching = term.isEmpty ? links : links.filter { $0.name.localizedStandardContains(term) }
+            return matching.isEmpty ? nil : (title, matching)
+        }
     }
 
     var body: some View {
@@ -189,6 +201,26 @@ struct QuickLinksView: View {
                 }
             }
 
+            if embedded {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    TextField("搜索我的链接", text: $query).textFieldStyle(.plain).focused($searchFocused)
+                    if !query.isEmpty {
+                        Button("清除搜索", systemImage: "xmark.circle.fill") {
+                            query = ""
+                            searchFocused = true
+                        }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                    }
+                }
+                .padding(7)
+                .background(BellLayout.controlFill, in: RoundedRectangle(cornerRadius: BellLayout.controlRadius))
+                .padding(.top, 10)
+                .onChange(of: searchFocusRequest) { _, _ in searchFocused = true }
+            }
+
             if let error = store.error {
                 InlineError(error)
                     .padding(.horizontal, embedded ? 0 : 12)
@@ -196,7 +228,10 @@ struct QuickLinksView: View {
             }
 
             if sections.isEmpty {
-                if embedded {
+                if embedded && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    ContentUnavailableView("没有匹配的链接", systemImage: "magnifyingglass")
+                        .frame(maxHeight: .infinity)
+                } else if embedded {
                     ContentUnavailableView("还没有自己的链接", systemImage: "link",
                                            description: Text("可以给同一个链接添加开发、测试等不同环境的地址。"))
                     .frame(maxHeight: .infinity)

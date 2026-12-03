@@ -48,7 +48,7 @@ final class HookController {
             isListening = true
             listenerProblem = nil
         } catch HookServer.StartError.inUse {
-            listenerProblem = "另一个 AgentBell 正在运行，这一个收不到会话提醒。请退出其中一个。"
+            listenerProblem = "另一个 \(AppBrand.displayName) 正在运行，这一个收不到会话提醒。请退出其中一个。"
             log.warning("hook socket is in use by another copy")
         } catch {
             listenerProblem = "无法启动事件监听，请重试。会话提醒暂不可用。"
@@ -123,7 +123,7 @@ final class HookController {
         case HookSettingsError.unexpectedHooksShape: return "settings.json 里 hooks 的格式和预想的不一样，没有改动"
         case HookSettingsError.readFailed: return "读不了 ~/.claude/settings.json"
         case HookSettingsError.writeFailed: return "写不进 ~/.claude/settings.json，没有改动"
-        case InstallError.notInBundle: return "要从打包好的 AgentBell.app 里连接"
+        case InstallError.notInBundle: return "请打开打包好的 \(AppBrand.displayName) 应用，再连接"
         default: return "没能装好钩子程序"
         }
     }

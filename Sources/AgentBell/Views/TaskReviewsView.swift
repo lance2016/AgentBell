@@ -320,7 +320,7 @@ struct ReviewComposer: View {
                 .focused($focused)
                 .accessibilityLabel("评审报告")
             if text.isEmpty {
-                Text("贴进评审报告。AgentBell 审查生成的报告会带上分支和源提交。")
+                Text("贴进评审报告。\(AppBrand.displayName) 审查生成的报告会带上分支和源提交。")
                     .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(.tertiary)
                     .padding(.leading, 5)

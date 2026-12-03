@@ -137,6 +137,17 @@ struct DevTaskTests {
             == "关联了会话")
     }
 
+    @Test func mergeRequestSubmittedOrUnlinkedIsNamed() {
+        var task = DevTask(title: "照片分享", createdAt: now)
+        var submitted = task
+        submitted.mergeRequest = TaskMergeRequest(url: "https://git.example.com/a/b/-/merge_requests/1",
+                                                  sourceBranch: "feat/x", targetBranch: "main", at: now)
+        #expect(DevTask.changeSummary(from: task, to: submitted) == "提交了 MR")
+        task = submitted
+        submitted.mergeRequest = nil
+        #expect(DevTask.changeSummary(from: task, to: submitted) == "解除了 MR 关联")
+    }
+
     @Test func noChangeSaysNothing() {
         let task = DevTask(title: "照片分享", createdAt: now)
         #expect(DevTask.changeSummary(from: task, to: task) == nil)

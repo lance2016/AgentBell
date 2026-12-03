@@ -24,8 +24,25 @@ final class PanelState {
     private(set) var needsAttentionOnly = false
     var collapsedProjects: Set<String> = []
     private(set) var searchVisible = false
+    private(set) var isGlobalSearch = false
     private(set) var searchFocusRequest = 0
     private var selectionBeforeSearch: String?
+    private var searchOrigin: (tasks: Bool, report: ReportPage?, tool: ToolPage?, detail: String?)?
+    private(set) var taskSearchFocusRequest = false
+    private(set) var linksSearchFocusRequest = 0
+
+    func focusTaskSearch() {
+        if tasksNarrow { taskID = nil }
+        taskSearchFocusRequest = true
+    }
+
+    func didFocusTaskSearch() {
+        taskSearchFocusRequest = false
+    }
+
+    func focusLinksSearch() {
+        linksSearchFocusRequest &+= 1
+    }
     private var expandedSidebarHistory: Set<String> = []
     /// The sidebar's 更早的项目 fold.
     var olderProjectsExpanded = false
@@ -118,7 +135,7 @@ final class PanelState {
     /// Results take the page's place while a search shows. Beside the sidebar only once
     /// something is typed: an empty field leaves the page as it was.
     var showsResults: Bool {
-        searchVisible && (PanelStyle.current == .list || isFiltering)
+        searchVisible && isGlobalSearch
     }
 
     /// What the rows mark as matching, while a search shows.
@@ -148,25 +165,37 @@ final class PanelState {
         }
     }
 
-    func showSearch() {
-        if searchVisible {
-            searchFocusRequest &+= 1
-            return
+    func showSearch(global: Bool = true) {
+        if !searchVisible {
+            selectionBeforeSearch = selectedID
+            searchOrigin = (tasksVisible, reportPage, toolPage, detailID)
         }
-        selectionBeforeSearch = selectedID
-        tasksVisible = false
-        reportPage = nil
-        toolPage = nil
+        if global {
+            detailID = nil
+            tasksVisible = false
+            reportPage = nil
+            toolPage = nil
+        }
+        isGlobalSearch = global
         searchVisible = true
+        searchFocusRequest &+= 1
         selectedID = nil
     }
 
-    func closeSearch() {
+    func closeSearch(restorePage: Bool = false) {
         guard searchVisible else { return }
         searchVisible = false
+        isGlobalSearch = false
         query = ""
         selectedID = selectionBeforeSearch
         selectionBeforeSearch = nil
+        if restorePage, let origin = searchOrigin {
+            tasksVisible = origin.tasks
+            reportPage = origin.report
+            toolPage = origin.tool
+            detailID = origin.detail
+        }
+        searchOrigin = nil
     }
 
     func canBrowse(_ store: SessionStore) -> Bool {
@@ -310,7 +339,11 @@ final class PanelState {
     func olderProjects(_ store: SessionStore) -> [ProjectEntry] {
         let listed = Set(projects(store).map(\.id))
         return store.history.projects.values
-            .filter { !listed.contains($0.id) && $0.latest > (store.hiddenProjects[$0.id] ?? .distantPast) }
+            .filter {
+                (PanelLayout.isAutomaticProject($0.id) || store.pinnedProjects.contains($0.id))
+                    && !listed.contains($0.id)
+                    && $0.latest > (store.hiddenProjects[$0.id] ?? .distantPast)
+            }
             .sorted { $0.latest > $1.latest }
             .map { ProjectEntry(id: $0.id, name: $0.name, live: [], closed: []) }
     }
@@ -319,7 +352,20 @@ final class PanelState {
     /// ones only Claude Code's files hold, so they stay until Claude Code deletes them.
     func closedItems(_ entry: ProjectEntry, _ store: SessionStore) -> [SessionHistory.Closed] {
         let saved = store.history.entries(entry.id, excluding: Set(entry.live.map(\.id)))
-        return SessionHistory.closed(seen: entry.closed, saved: saved)
+        let items = SessionHistory.closed(seen: entry.closed, saved: saved)
+        guard isFiltering else { return items }
+        return items.filter { item in
+            switch item {
+            case .seen(let session): return matches(session)
+            case .saved(let entry):
+                if var session = store.history.session(entry) {
+                    session.alias = store.tracker.titles[entry.file.id]
+                    return matches(session)
+                }
+                // An unread title cannot be ruled out. Read the normal page at a time.
+                return true
+            }
+        }
     }
 
     /// What the 已关闭 card lists: a page at a time, and nothing while it is folded.
@@ -350,7 +396,7 @@ final class PanelState {
 
     /// A project with nothing open shows its closed sessions without a click.
     func showsClosed(_ entry: ProjectEntry) -> Bool {
-        entry.live.isEmpty || expandedSidebarHistory.contains(entry.id)
+        isFiltering || entry.live.isEmpty || expandedSidebarHistory.contains(entry.id)
     }
 
     func toggleHistory(for project: String) {
@@ -383,14 +429,18 @@ final class PanelState {
             return PanelLayout.groups(store.liveSessions.filter { matches($0) }, pinned: store.pinnedProjects).flatMap(\.sessions)
                 + PanelLayout.listed(store.tracker.recent).filter { matches($0) }
         }
-        if needsAttentionOnly { return shownAttentionSessions(store) }
+        if needsAttentionOnly { return shownAttentionSessions(store).filter { matches($0) } }
         switch PanelStyle.current {
         case .list:
-            let live = PanelLayout.groups(store.liveSessions, pinned: store.pinnedProjects).filter { isExpanded($0.id) }.flatMap(\.sessions)
-            return recentExpanded ? live + PanelLayout.listed(store.tracker.recent) : live
+            let live = PanelLayout.groups(store.liveSessions.filter { matches($0) }, pinned: store.pinnedProjects)
+                .filter { isExpanded($0.id) }.flatMap(\.sessions)
+            return recentExpanded || searchVisible
+                ? live + PanelLayout.listed(store.tracker.recent).filter { matches($0) }
+                : live
         case .sidebar:
             guard let entry = pickedEntry(store) else { return [] }
-            return entry.live + closedSessions(closedPage(closedItems(entry, store), of: entry), store)
+            return entry.live.filter { matches($0) }
+                + closedSessions(closedPage(closedItems(entry, store), of: entry), store).filter { matches($0) }
         }
     }
 

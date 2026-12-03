@@ -26,7 +26,7 @@ enum UpdateInstaller {
         }
         let parent = installed.deletingLastPathComponent()
         guard FileManager.default.isWritableFile(atPath: parent.path) else {
-            throw Failure(message: "没有权限替换 \(parent.path) 里的 AgentBell，请从下载页手动安装")
+            throw Failure(message: "没有权限替换 \(parent.path) 里的 \(AppBrand.displayName)，请从下载页手动安装")
         }
         removeLeftovers(in: parent)
 

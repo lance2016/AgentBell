@@ -78,7 +78,7 @@ enum TerminalJumper {
                 let download = app.downloadPage?.host().map { "（\($0)）" } ?? ""
                 return "\(app.outdatedNote(version))。请先更新\(download)，或在「设置 › 通用」换一个终端。"
             case .permissionDenied(let app):
-                return "请在「系统设置 › 隐私与安全性 › 自动化」允许 AgentBell 控制\(app.inSentence)。"
+                return "请在「系统设置 › 隐私与安全性 › 自动化」允许 \(AppBrand.displayName) 控制\(app.inSentence)。"
                     .replacingOccurrences(of: " 。", with: "。")
             case .failed(.ghostty):
                 return "无法创建 Ghostty 标签页。请确认 Ghostty 为 1.4 或更新版本，并已启用 AppleScript。"

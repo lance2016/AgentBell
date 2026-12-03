@@ -3,7 +3,8 @@ import SwiftUI
 
 /// 提交 MR, as a sheet over the task: the branch is checked first, then a form already
 /// filled in (title from the task, assignee yourself, the default or last reviewers) is
-/// sent with the summary as the description. Nothing leaves the Mac until 创建 MR.
+/// sent with the summary as the description, once 提交前检查 (rebase, format) passed.
+/// Nothing leaves the Mac until 创建 MR.
 struct MergeRequestSheet: View {
     let task: DevTask
     let stage: TaskMergeRequests.Stage
@@ -79,6 +80,8 @@ private struct MergeRequestForm: View {
     @ViewState private var reviewers: [String]
     /// Pushing is sent to origin: ticked by hand, never by default.
     @ViewState private var pushFirst = false
+    /// 提交前检查 all through, for this commit and target.
+    @ViewState private var checksPassed = false
 
     init(task: DevTask, check: MergeRequestPublisher.Check, submitting: Bool, mergeRequests: TaskMergeRequests) {
         self.task = task
@@ -100,9 +103,17 @@ private struct MergeRequestForm: View {
     private var needsPush: Bool { check.push != .pushed }
 
     private var canSubmit: Bool {
-        !submitting && !check.hasUncommittedChanges && (!needsPush || pushFirst) && !task.summary.isEmpty
+        !submitting && checksPassed && !check.hasUncommittedChanges && (!needsPush || pushFirst) && !task.summary.isEmpty
             && !title.trimmingCharacters(in: .whitespaces).isEmpty
             && !target.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    /// The task's MR from another branch, still open: submitting makes a second MR and the
+    /// task follows the new one.
+    private var otherOpenRequest: TaskMergeRequest? {
+        guard check.existing == nil, let request = task.mergeRequest,
+              request.state != .closed, request.state != .merged, request.sourceBranch != check.branch else { return nil }
+        return request
     }
 
     /// Commits made after the summary was written may be missing from it.
@@ -129,6 +140,14 @@ private struct MergeRequestForm: View {
                     }
                     TextField("合并到", text: $target, prompt: Text(check.defaultTarget))
                     TextField("标题", text: $title, prompt: Text("MR 标题"))
+                    if let other = otherOpenRequest {
+                        Text("任务关联的 \(other.number.map { "!\($0)" } ?? "MR")（\(other.sourceBranch)）还开着。"
+                             + "这次会从 \(check.branch) 新建一个 MR，任务改为关联新的 MR；"
+                             + "原来的不会被关闭，不要的话到 GitLab 上关掉。")
+                            .font(.rowDetail)
+                            .foregroundStyle(Color.amberText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 } header: {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(heading)
@@ -176,6 +195,8 @@ private struct MergeRequestForm: View {
                 if check.hasUncommittedChanges || needsPush {
                     Section { checks }
                 }
+                MergeRequestChecks(directory: check.directory.path, branch: check.branch, target: target,
+                                   passed: $checksPassed)
             }
             .formStyle(.grouped)
             .disabled(submitting)
@@ -190,11 +211,11 @@ private struct MergeRequestForm: View {
                 Button("取消") { mergeRequests.close(task.id) }
                     .keyboardShortcut(.cancelAction)
                     .disabled(submitting)
-                Button(check.existing == nil ? "创建 MR" : "更新 MR", action: submit)
+                Button(check.existing != nil ? "更新 MR" : otherOpenRequest != nil ? "创建新 MR" : "创建 MR", action: submit)
                     .keyboardShortcut(.return, modifiers: .command)
                     .buttonStyle(.borderedProminent)
                     .disabled(!canSubmit)
-                    .help("⌘↩")
+                    .help(checksPassed ? "⌘↩" : "提交前检查都通过后才能提交")
             }
             .padding(16)
         }

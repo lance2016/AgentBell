@@ -59,13 +59,6 @@ struct TaskDetailView: View {
             editTitle()
             didFocusTitle()
         }
-        .task(id: task.status == .done ? nil : task.mergeRequest?.url) {
-            while !Task.isCancelled, let current = tasks.task(task.id),
-                  current.status != .done, let request = current.mergeRequest, request.state != .merged {
-                store.mergeRequests.refreshIfDue(current)
-                try? await Task.sleep(for: .seconds(60))
-            }
-        }
         // What is being added shows in its tab, which stays picked once added.
         .onChange(of: state.addingIssueTo) { _, id in if id == task.id { state.show(.issues, of: task) } }
         .onChange(of: state.addingReviewTo) { _, id in if id == task.id { state.show(.delivery, of: task) } }

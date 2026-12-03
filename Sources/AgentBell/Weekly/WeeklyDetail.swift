@@ -21,7 +21,7 @@ enum WeeklyActions {
     static func resume(_ record: WeeklyRecord, store: SessionStore) {
         guard let sessionID = record.sessionID, canResume(record) else { return }
         guard case .ready(let executable) = store.claude else {
-            alert("找不到 Claude Code", "请先在 AgentBell 通用设置选择可用的 Claude。")
+            alert("找不到 Claude Code", "请先在 \(AppBrand.displayName) 通用设置选择可用的 Claude。")
             return
         }
         Task {
@@ -125,7 +125,7 @@ struct NewWeeklyForm: View {
                         ForEach(ReviewModel.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
                 } footer: {
-                    Text("会把勾选的素材交给所选模型整理：会话里的提问和每轮最后的回答、开发任务的小结和处理过的问题、审查记录。AgentBell 发起的审查、周报和小结会话本身不算在会话记录里。")
+                    Text("会把勾选的素材交给所选模型整理：会话里的提问和每轮最后的回答、开发任务的小结和处理过的问题、审查记录。\(AppBrand.displayName) 发起的审查、周报和小结会话本身不算在会话记录里。")
                         .foregroundStyle(.secondary)
                 }
                 if let problem {
@@ -240,7 +240,7 @@ struct NewWeeklyForm: View {
     private func start() {
         guard canStart else { return }
         guard case .ready = store.claude else {
-            problem = "找不到 Claude Code。请先在 AgentBell 通用设置选择可用的 Claude。"
+            problem = "找不到 Claude Code。请先在 \(AppBrand.displayName) 通用设置选择可用的 Claude。"
             return
         }
         let fresh = current.flatMap { Date().timeIntervalSince($0.at) < Self.freshness ? $0.material : nil }

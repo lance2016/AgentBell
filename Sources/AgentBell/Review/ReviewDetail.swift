@@ -29,7 +29,7 @@ enum ReviewActions {
     static func resume(_ record: ReviewRecord, store: SessionStore) {
         guard let sessionID = record.sessionID, canResume(record) else { return }
         guard case .ready(let executable) = store.claude else {
-            alert("找不到 Claude Code", "请先在 AgentBell 通用设置选择可用的 Claude。")
+            alert("找不到 Claude Code", "请先在 \(AppBrand.displayName) 通用设置选择可用的 Claude。")
             return
         }
         Task {

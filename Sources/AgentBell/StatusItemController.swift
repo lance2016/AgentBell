@@ -63,7 +63,7 @@ final class StatusItemController: NSObject {
         } else {
             button.title = ""
         }
-        button.setAccessibilityLabel(Copy.statusItemLabel(status))
+        button.setAccessibilityLabel(Copy.statusItemLabel(status, appName: AppBrand.displayName))
     }
 
     @objc private func clicked() {

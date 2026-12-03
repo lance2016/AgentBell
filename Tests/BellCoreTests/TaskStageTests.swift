@@ -53,10 +53,27 @@ struct TaskStageTests {
         #expect(task.stage == .awaitingMerge)
         task.mergeRequest = mergeRequest(.opened)
         #expect(task.stage == .awaitingMerge)
-        task.mergeRequest = mergeRequest(.closed)
-        #expect(task.stage == .awaitingMerge)
         task.mergeRequest = mergeRequest(.merged)
         #expect(task.stage == .merged)
+    }
+
+    @Test func closedMergeRequestGoesBackToDelivering() {
+        var task = DevTask(title: "重试", sessions: [workspace("s1")], summary: "x", mergeRequest: mergeRequest(.closed),
+                           createdAt: now)
+        #expect(task.stage == .delivering)
+        task.summary = ""
+        #expect(task.stage == .developing)
+    }
+
+    @Test func deliversFromTheDirectoryLinkedLast() {
+        let task = DevTask(title: "重试",
+                           sessions: [workspace("s1", cwd: "/work/robot", at: 0), workspace("s2", cwd: "/work/robot-b", at: 60),
+                                      workspace("s3", cwd: "/work/robot", at: 120)],
+                           createdAt: now)
+        #expect(task.workspaces.map(\.cwd) == ["/work/robot", "/work/robot-b"])
+        #expect(task.recentDirectories == ["/work/robot", "/work/robot-b"])
+        let later = task.linking(workspace("s4", cwd: "/work/robot-b", at: 180))
+        #expect(later.recentDirectories == ["/work/robot-b", "/work/robot"])
     }
 
     @Test func openReviewComesBeforeTheMergeRequest() {
