@@ -223,4 +223,25 @@ struct DailyReminderTests {
         #expect(odd.stretches == [540..<1080])
         #expect(WorkSchedule.decode(Data("garbage".utf8)) == .standard)
     }
+
+    @Test func scheduleSaysWhyItWouldNotRing() {
+        #expect(WorkSchedule.standard.problem == nil)
+        var schedule = WorkSchedule.standard
+        schedule.lunchOn = false
+        schedule.lunchStart = 20 * 60
+        #expect(schedule.problem == nil)
+
+        var backwards = WorkSchedule.standard
+        backwards.end = backwards.start
+        #expect(backwards.stretches.isEmpty)
+        #expect(backwards.problem?.contains("下班时间") == true)
+
+        var lunch = WorkSchedule.standard
+        lunch.lunchEnd = lunch.lunchStart
+        #expect(lunch.problem?.contains("午休结束") == true)
+
+        lunch.lunchStart = 19 * 60
+        lunch.lunchEnd = 20 * 60
+        #expect(lunch.problem?.contains("不在上班时间") == true)
+    }
 }

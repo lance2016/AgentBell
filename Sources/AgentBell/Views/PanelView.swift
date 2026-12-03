@@ -44,7 +44,7 @@ struct PanelView: View {
     /// In the session window the panel draws under the title bar, around the traffic lights.
     let inWindow: Bool
 
-    @AppStorage(PanelStyle.key) private var style = PanelStyle.list
+    @AppStorage(PanelStyle.key) private var style = PanelStyle.defaultStyle
     /// The sidebar folded to its icons, kept across launches.
     @AppStorage("sidebarCollapsed") var sidebarCollapsed = false
     @Environment(\.accessibilityReduceMotion) var reduceMotion
@@ -54,6 +54,8 @@ struct PanelView: View {
     @FocusState private var listFocus: ListFocus?
     /// The session list's own width, which decides how much a row says.
     @State private var listWidth: CGFloat = 0
+    /// The one-column panel's width, so its header can line up with the page's column.
+    @State private var paneWidth: CGFloat = 0
 
     /// As in System Settings: the sidebar stays put while the content pane moves between
     /// a project's sessions, search results and a session's detail.
@@ -89,6 +91,7 @@ struct PanelView: View {
                         footer
                     }
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { paneWidth = $0 }
             }
         }
         .ignoresSafeArea()
@@ -148,10 +151,26 @@ struct PanelView: View {
             if detail != nil { QuickLinksButton(project: state.currentProject(store)) }
             if detail == nil && state.toolPage == nil { headerAction }
         }
-        .padding(.leading, inWindow ? BellLayout.trafficLightsWidth : 16)
-        .padding(.trailing, BellLayout.inset)
+        .padding(.leading, max(inWindow ? BellLayout.trafficLightsWidth : 16, columnInset(paneWidth: paneWidth)))
+        .padding(.trailing, columnInset(paneWidth: paneWidth))
         .modifier(PanelHeaderSurface(inWindow: inWindow))
         .background(BellLayout.contentFill)
+    }
+
+    /// The width of the page's centred column, so the header's title and actions sit over
+    /// its edges; nil when the page fills the pane, as the task list beside its detail does.
+    private var pageColumnWidth: CGFloat? {
+        if state.detailSession(store) != nil { return BellLayout.readingWidth }
+        if state.toolPage != nil { return BellLayout.workspaceWidth }
+        if state.tasksVisible { return nil }
+        if state.reportPage != nil {
+            return state.showsReportDetail ? BellLayout.reportWidth : BellLayout.readingWidth
+        }
+        return BellLayout.workspaceWidth
+    }
+
+    private func columnInset(paneWidth: CGFloat) -> CGFloat {
+        pageColumnWidth.map { BellLayout.columnInset(paneWidth: paneWidth, maxWidth: $0) } ?? BellLayout.inset
     }
 
     /// Beside the sidebar: the current page or the way back from a detail, then search and
@@ -218,8 +237,8 @@ struct PanelView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.leading, leading)
-        .padding(.trailing, BellLayout.inset)
+        .padding(.leading, max(leading, columnInset(paneWidth: width)))
+        .padding(.trailing, columnInset(paneWidth: width))
         .modifier(PanelHeaderSurface(inWindow: inWindow))
     }
 
@@ -626,7 +645,7 @@ struct PanelView: View {
                 Spacer(minLength: 4)
                 attentionButton
             }
-            .padding(.horizontal, BellLayout.inset)
+            .centeredColumn()
             .padding(.top, 8)
         }
         sessionScroll {
@@ -714,6 +733,11 @@ struct PanelView: View {
                 .onChange(of: state.query) { _, query in
                     if showsSidebar && !query.isEmpty && !state.searchVisible { state.showSearch(global: false) }
                     if state.searchVisible { state.selectedID = nil }
+                }
+                // ⌘F, type, ↩: on into the results without the mouse.
+                .onSubmit { _ = state.enterSessionList(visible: state.selectableSessions(store)) }
+                .onKeyPress(.downArrow) {
+                    state.enterSessionList(visible: state.selectableSessions(store)) ? .handled : .ignored
                 }
             if !state.query.isEmpty {
                 Button {
@@ -819,7 +843,8 @@ struct PanelView: View {
         }
         .padding(10)
         .modifier(SessionGroupSurface())
-        .padding([.horizontal, .top], BellLayout.inset)
+        .centeredColumn()
+        .padding(.top, BellLayout.inset)
     }
 
     func sessionScroll<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {

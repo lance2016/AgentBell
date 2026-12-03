@@ -115,6 +115,11 @@ enum BellLayout {
     static let reportWidth: CGFloat = 820
     static let sectionGap: CGFloat = 12
     static let splitToolWidth: CGFloat = 800
+    /// Where a centred column of `maxWidth` starts in a pane this wide: the header uses
+    /// it on both sides so its title and actions line up with the page below.
+    static func columnInset(paneWidth: CGFloat, maxWidth: CGFloat) -> CGFloat {
+        max(inset, (paneWidth - maxWidth) / 2 + inset)
+    }
     static func sidebarWidth(for width: CGFloat) -> CGFloat {
         min(232, max(176, width * 0.29))
     }

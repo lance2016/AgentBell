@@ -32,6 +32,7 @@ struct TasksPage: View {
 
     @FocusState private var addFocused: Bool
     @FocusState private var searchFocused: Bool
+    @FocusState private var listFocused: Bool
     @Environment(\.presentTaskOpenPanel) private var presentOpenPanel
     /// The list's width, dragged at the divider and kept across launches.
     @AppStorage("tasks.listWidth") private var listWidth: Double = TaskSplitLayout.defaultWidth
@@ -185,25 +186,46 @@ struct TasksPage: View {
             }
             statusTabs(matching)
             if state.addingTask { addField }
-            ScrollView {
-                TimelineView(.everyMinute) { context in
-                    LazyVStack(spacing: 2) {
-                        ForEach(shown) { task in
-                            TaskRow(task: task, query: state.taskQuery, picked: task.id == picked,
-                                    now: context.date,
-                                    mrRefreshFailed: store.mergeRequests.refreshFailures[task.id] != nil) {
-                                state.closeIssueCapture()
-                                state.selectTask(task.id)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    TimelineView(.everyMinute) { context in
+                        LazyVStack(spacing: 2) {
+                            ForEach(shown) { task in
+                                TaskRow(task: task, query: state.taskQuery, picked: task.id == picked,
+                                        now: context.date,
+                                        mrRefreshFailed: store.mergeRequests.refreshFailures[task.id] != nil) {
+                                    state.closeIssueCapture()
+                                    state.selectTask(task.id)
+                                }
+                                .contextMenu { rowCommands(task) }
                             }
-                            .contextMenu { rowCommands(task) }
                         }
+                        .scrollTargetLayout()
+                        .padding(.bottom, 12)
                     }
-                    .scrollTargetLayout()
-                    .padding(.bottom, 12)
+                    if shown.isEmpty { emptyList }
                 }
-                if shown.isEmpty { emptyList }
+                .scrollPosition(id: Bindable(state).firstVisibleTask, anchor: .top)
+                // As in the session list: ↑ ↓ pick a task, ↩ opens it when the list is
+                // alone; beside the detail the pick shows at once.
+                .focusable()
+                .focused($listFocused)
+                .accessibilityLabel("任务列表")
+                .accessibilityHint(state.tasksNarrow ? "用上下方向键选择任务，回车打开" : "用上下方向键选择任务")
+                .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
+                    guard press.modifiers.isEmpty,
+                          let id = state.moveTaskSelection(by: press.key == .upArrow ? -1 : 1,
+                                                           in: shown.map(\.id), narrow: state.tasksNarrow)
+                    else { return .ignored }
+                    state.closeIssueCapture()
+                    proxy.scrollTo(id)
+                    return .handled
+                }
+                .onKeyPress(.return) {
+                    guard state.tasksNarrow else { return .ignored }
+                    return state.openPickedTask(in: shown.map(\.id)) ? .handled : .ignored
+                }
             }
-            .scrollPosition(id: Bindable(state).firstVisibleTask, anchor: .top)
         }
         .padding(.horizontal, 10)
         .padding(.top, 12)
@@ -316,6 +338,11 @@ struct TasksPage: View {
                     guard !Task.isCancelled else { return }
                     searchFocused = true
                     state.didFocusTaskSearch()
+                }
+                // On into the list, to pick a match with the arrows.
+                .onKeyPress(.downArrow) {
+                    listFocused = true
+                    return .handled
                 }
                 .accessibilityLabel("搜索任务、问题、项目或分支")
             if !state.taskQuery.isEmpty {

@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Settings › 外观: where AgentBell shows up, how the panel is laid out, and the desktop role.
 struct DesktopSettings: View {
-    @AppStorage(PanelStyle.key) private var style = PanelStyle.list
+    @AppStorage(PanelStyle.key) private var style = PanelStyle.defaultStyle
     @AppStorage(Entry.menuBarKey) private var menuBarIcon = true
     @AppStorage(Entry.desktopKey) private var desktopIcon = true
     @AppStorage(Entry.desktopSizeKey) private var desktopSize = Entry.defaultDesktopSize

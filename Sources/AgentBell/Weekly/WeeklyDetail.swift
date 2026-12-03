@@ -133,6 +133,7 @@ struct NewWeeklyForm: View {
                 }
             }
             .formStyle(.grouped)
+            .formColumn()
 
             Divider()
             HStack {
@@ -143,7 +144,8 @@ struct NewWeeklyForm: View {
                     .keyboardShortcut(.defaultAction)
                     .disabled(!canStart)
             }
-            .padding(16)
+            .padding(.vertical, 16)
+            .centeredColumn(maxWidth: BellLayout.reportWidth)
         }
         .navigationTitle("生成\(state.period.kind)")
         .task(id: state.period) {
@@ -338,7 +340,8 @@ struct WeeklyReportDetail: View {
                 TextEditor(text: $text)
                     .font(.system(.body, design: .monospaced))
                     .scrollContentBackground(.hidden)
-                    .padding(16)
+                    .padding(.vertical, 16)
+                    .centeredColumn(maxWidth: BellLayout.reportWidth)
                     .accessibilityLabel("周报内容")
             } else {
                 ScrollView {
@@ -373,7 +376,15 @@ struct WeeklyReportDetail: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if embedded {
-                WorkspaceToolbar { modePicker.fixedSize() } trailing: {
+                WorkspaceToolbar(columnWidth: BellLayout.reportWidth) {
+                    modePicker.fixedSize()
+                    if let saveStatus {
+                        Text(saveStatus)
+                            .font(.rowDetail)
+                            .foregroundStyle(saveFailed && text != saved ? Color.bellRed : Color.secondary)
+                            .lineLimit(1)
+                    }
+                } trailing: {
                     if let detach {
                         Button {
                             save()
@@ -426,8 +437,14 @@ struct WeeklyReportDetail: View {
     }
 
     private var subtitle: String {
+        saveStatus ?? "\(record.sessionCount) 个会话 · \(record.model.title)"
+    }
+
+    /// Whether the edits reached the file: while editing, and after a failed write until
+    /// one works.
+    private var saveStatus: String? {
         if saveFailed && text != saved { return "保存失败，未保存" }
-        guard mode == .edit else { return "\(record.sessionCount) 个会话 · \(record.model.title)" }
+        guard mode == .edit else { return nil }
         return text == saved ? "已保存" : "正在保存…"
     }
 

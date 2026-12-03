@@ -54,6 +54,7 @@ final class WeeklyWindowController {
     func show(selecting id: String?) {
         weekly.reload()
         state.selection = id.map { [$0] } ?? []
+        DockPresence.show(window)
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
     }

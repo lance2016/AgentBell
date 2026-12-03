@@ -8,6 +8,8 @@ enum PanelStyle: String, CaseIterable, Identifiable {
     case sidebar
 
     static let key = "panel.style"
+    /// Until the user picks one: the sidebar, which keeps every page one click away.
+    static let defaultStyle = PanelStyle.sidebar
 
     var id: String { rawValue }
 
@@ -19,6 +21,6 @@ enum PanelStyle: String, CaseIterable, Identifiable {
     }
 
     static var current: PanelStyle {
-        UserDefaults.standard.string(forKey: key).flatMap(PanelStyle.init(rawValue:)) ?? .list
+        UserDefaults.standard.string(forKey: key).flatMap(PanelStyle.init(rawValue:)) ?? defaultStyle
     }
 }

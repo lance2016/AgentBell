@@ -161,7 +161,8 @@ struct ReportDetail: View {
                     TextEditor(text: draftText)
                         .font(.system(.body, design: .monospaced))
                         .scrollContentBackground(.hidden)
-                        .padding(16)
+                        .padding(.vertical, 16)
+                        .centeredColumn(maxWidth: BellLayout.reportWidth)
                         .accessibilityLabel("审查报告内容")
                 }
             } else {
@@ -221,7 +222,9 @@ struct ReportDetail: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if embedded || editing {
-                WorkspaceToolbar { Text(editing ? "编辑审查报告" : "审查报告").font(.rowTitle) } trailing: {
+                WorkspaceToolbar(columnWidth: BellLayout.reportWidth) {
+                    Text(editing ? "编辑审查报告" : "审查报告").font(.rowTitle)
+                } trailing: {
                     if editing {
                         Button("收起") { editing = false }
                             .help("收起编辑器并保留草稿")
@@ -376,6 +379,7 @@ struct MarkdownReport: View {
         case heading(Int, String)
         case text(String)
         case code(String)
+        case table(rows: [[String]], header: Bool)
     }
 
     private let blocks: [Block]
@@ -400,11 +404,49 @@ struct MarkdownReport: View {
                         .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+                case .table(let rows, let header):
+                    tableView(rows, header: header)
                 }
             }
         }
         .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Cells in proportional type, so Chinese columns line up; the header row bold and
+    /// ruled off. A row short of cells leaves the rest empty.
+    private func tableView(_ rows: [[String]], header: Bool) -> some View {
+        let columns = rows.map(\.count).max() ?? 0
+        return Grid(alignment: .topLeading, horizontalSpacing: 16, verticalSpacing: 8) {
+            ForEach(rows.indices, id: \.self) { row in
+                GridRow {
+                    ForEach(0..<columns, id: \.self) { column in
+                        Text(Self.inline(column < rows[row].count ? rows[row][column] : ""))
+                            .font(header && row == 0 ? .body.weight(.semibold) : .body)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                if header && row == 0 { Divider() }
+            }
+        }
+        .padding(10)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+    }
+
+    /// A run of `|` lines: their cells, without the `| --- |` rule, which when it comes
+    /// second marks the first line as the header.
+    nonisolated static func table(_ lines: [String]) -> (rows: [[String]], header: Bool) {
+        func isRule(_ line: String) -> Bool {
+            line.contains("-") && line.allSatisfy { "|:- ".contains($0) }
+        }
+        let rows = lines.filter { !isRule($0) }.map { line -> [String] in
+            var cells = line.trimmingCharacters(in: .whitespaces)
+            if cells.hasPrefix("|") { cells.removeFirst() }
+            if cells.hasSuffix("|") { cells.removeLast() }
+            return cells.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+        }
+        return (rows, lines.count > 1 && isRule(lines[1]))
     }
 
     /// Inline styles only (code, bold, links), for one-line titles as well.
@@ -421,7 +463,10 @@ struct MarkdownReport: View {
 
         func flush() {
             if !paragraph.isEmpty { blocks.append(.text(paragraph.joined(separator: "\n"))) }
-            if !table.isEmpty { blocks.append(.code(table.joined(separator: "\n"))) }
+            if !table.isEmpty {
+                let parsed = Self.table(table)
+                blocks.append(.table(rows: parsed.rows, header: parsed.header))
+            }
             paragraph = []
             table = []
         }

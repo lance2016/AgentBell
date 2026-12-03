@@ -113,6 +113,50 @@ struct WorkspaceNavigationTests {
         #expect(!nav.handleSessionListKey(.open, focused: true, visible: shown, using: { jumps.append($0) }))
     }
 
+    @Test func returnInSearchFieldHandsTheKeyboardToTheFirstMatch() {
+        let nav = PanelState()
+        let first = session("first-match", root: "/fixtures/alpha")
+        let second = session("second-match", root: "/fixtures/beta")
+        let request = nav.sessionListFocusRequest
+
+        #expect(!nav.enterSessionList(visible: []))
+        #expect(nav.sessionListFocusRequest == request)
+
+        #expect(nav.enterSessionList(visible: [first, second]))
+        #expect(nav.selectedID == first.id)
+        #expect(nav.selectionShown)
+        #expect(nav.sessionListFocusRequest != request)
+
+        var jumps: [Session] = []
+        #expect(nav.handleSessionListKey(.open, focused: true, visible: [first, second], using: { jumps.append($0) }))
+        #expect(jumps.map(\.id) == [first.id])
+    }
+
+    @Test func arrowsMoveThroughShownTasksAndReturnOpensOneWhenNarrow() {
+        let nav = PanelState()
+        let ids = [UUID(), UUID(), UUID()]
+
+        #expect(nav.moveTaskSelection(by: 1, in: [], narrow: false) == nil)
+        // Wide: the detail already shows the first task, so ↓ goes to the second.
+        #expect(nav.moveTaskSelection(by: 1, in: ids, narrow: false) == ids[1])
+        #expect(nav.moveTaskSelection(by: 5, in: ids, narrow: false) == ids[2])
+        #expect(nav.moveTaskSelection(by: -1, in: ids, narrow: false) == ids[1])
+        // A task the filter hides is not a place to move from.
+        nav.taskID = UUID()
+        #expect(nav.moveTaskSelection(by: -1, in: ids, narrow: false) == ids[0])
+
+        // Narrow: nothing is picked yet, so the first press lands on the first task,
+        // and only ↩ opens it.
+        nav.taskID = nil
+        nav.showsNarrowTaskDetail = false
+        #expect(nav.moveTaskSelection(by: 1, in: ids, narrow: true) == ids[0])
+        #expect(!nav.showsNarrowTaskDetail)
+        #expect(nav.moveTaskSelection(by: 1, in: ids, narrow: true) == ids[1])
+        #expect(nav.openPickedTask(in: ids))
+        #expect(nav.showsNarrowTaskDetail)
+        #expect(!nav.openPickedTask(in: [ids[0]]))
+    }
+
     @Test func reportRecordAndComposerReturnToTheirOwnWorkspaceLists() {
         let nav = PanelState()
         nav.openReportRecord("review-id", on: .reviews)

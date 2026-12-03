@@ -69,6 +69,24 @@ final class PanelState {
         showsNarrowTaskDetail = true
     }
 
+    /// ↑ or ↓ in the task list: the task above or below the one picked, among those shown.
+    /// Narrow, only the list's highlight moves; ↩ then opens it (`openPickedTask`).
+    func moveTaskSelection(by offset: Int, in ids: [UUID], narrow: Bool) -> UUID? {
+        guard !ids.isEmpty else { return nil }
+        let current = (narrow ? taskID.flatMap { ids.contains($0) ? $0 : nil } : visibleTask(in: ids, narrow: false))
+            .flatMap { ids.firstIndex(of: $0) }
+        let next = ids[current.map { min(max($0 + offset, 0), ids.count - 1) } ?? 0]
+        taskID = next
+        return next
+    }
+
+    /// ↩ in the narrow task list: the highlighted task's detail in the list's place.
+    func openPickedTask(in ids: [UUID]) -> Bool {
+        guard let taskID, ids.contains(taskID) else { return false }
+        showsNarrowTaskDetail = true
+        return true
+    }
+
     func visibleTask(in ids: [UUID], narrow: Bool) -> UUID? {
         let selected = taskID.flatMap { ids.contains($0) ? $0 : nil }
         if narrow { return showsNarrowTaskDetail ? selected : nil }
@@ -583,6 +601,16 @@ final class PanelState {
         selectionShown = false
         let rows = selectableSessions(store)
         selectedID = (rows.first { $0.state == .waiting && !$0.isEnded } ?? rows.first)?.id
+    }
+
+    /// ↩ or ↓ in the search field: the list takes the keyboard with its first match picked
+    /// and shown, so the arrows and ↩ carry on from there.
+    func enterSessionList(visible rows: [Session]) -> Bool {
+        guard let first = rows.first else { return false }
+        selectedID = first.id
+        selectionShown = true
+        requestSessionListFocus()
+        return true
     }
 
     func moveSelection(by offset: Int, visible rows: [Session]) {

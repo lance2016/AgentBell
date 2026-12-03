@@ -1,6 +1,7 @@
 import SwiftUI
 
 /// Fits a page to the available pane, including when the sidebar is folded or resized.
+/// Wider than the page's cap, the column stays in the middle of the pane.
 struct WorkspacePage<Content: View>: View {
     @ViewBuilder let content: (CGFloat) -> Content
 
@@ -11,18 +12,31 @@ struct WorkspacePage<Content: View>: View {
             content(contentWidth)
                 .frame(width: contentWidth)
                 .padding(.horizontal, BellLayout.inset)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
     }
 }
 
 extension View {
-    func workspaceColumn(maxWidth: CGFloat = BellLayout.workspaceWidth, top: CGFloat = BellLayout.inset) -> some View {
+    /// A capped column in the middle of the pane, inset from its edges. The header finds
+    /// the same edges with `BellLayout.columnInset`.
+    func centeredColumn(maxWidth: CGFloat = BellLayout.workspaceWidth) -> some View {
         frame(maxWidth: maxWidth - 2 * BellLayout.inset, alignment: .leading)
             .padding(.horizontal, BellLayout.inset)
+            .frame(maxWidth: .infinity)
+    }
+
+    func workspaceColumn(maxWidth: CGFloat = BellLayout.workspaceWidth, top: CGFloat = BellLayout.inset) -> some View {
+        centeredColumn(maxWidth: maxWidth)
             .padding(.top, top)
             .padding(.bottom, BellLayout.inset)
-            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// A grouped form kept to a readable width in the middle of a wide pane.
+    func formColumn() -> some View {
+        scrollContentBackground(.hidden)
+            .frame(maxWidth: BellLayout.reportWidth)
+            .frame(maxWidth: .infinity)
     }
 }
 
@@ -60,6 +74,8 @@ extension View {
 /// Keeps page actions in view and wraps them below the leading controls when space is tight.
 struct WorkspaceToolbar<Leading: View, Trailing: View>: View {
     var horizontalInset: CGFloat = 12
+    /// Lines the bar up with a centred content column of this width, at the column's inset.
+    var columnWidth: CGFloat? = nil
     @ViewBuilder let leading: () -> Leading
     @ViewBuilder let trailing: () -> Trailing
 
@@ -79,14 +95,28 @@ struct WorkspaceToolbar<Leading: View, Trailing: View>: View {
                     }
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-            .padding(.horizontal, horizontalInset)
+            .frame(minHeight: 28)
+            .modifier(ToolbarColumn(horizontalInset: horizontalInset, columnWidth: columnWidth))
             .padding(.vertical, 10)
             CardDivider()
         }
     }
 }
 
+private struct ToolbarColumn: ViewModifier {
+    let horizontalInset: CGFloat
+    let columnWidth: CGFloat?
+
+    func body(content: Content) -> some View {
+        if let columnWidth {
+            content.centeredColumn(maxWidth: columnWidth)
+        } else {
+            content
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, horizontalInset)
+        }
+    }
+}
 
 /// Compact scope row shared by tools, aligned with their content column.
 struct WorkspaceColumnScope<Content: View>: View {
@@ -95,9 +125,8 @@ struct WorkspaceColumnScope<Content: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             content()
-                .frame(maxWidth: BellLayout.workspaceWidth - 2 * BellLayout.inset, minHeight: 34, alignment: .leading)
-                .padding(.horizontal, BellLayout.inset)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(minHeight: 34)
+                .centeredColumn()
             CardDivider()
         }
     }

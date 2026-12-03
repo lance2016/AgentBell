@@ -61,8 +61,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         // In the Dock and the app switcher while the window is open, as a regular app.
-        window.onVisibilityChange = { shown in
-            NSApp.setActivationPolicy(shown ? .regular : .accessory)
+        window.onVisibilityChange = { [weak window] shown in
+            if let window { DockPresence.set(ObjectIdentifier(window), open: shown) }
         }
         let statusItem = StatusItemController(store: store, panel: panel)
         statusItem.openSettings = { settings.show() }

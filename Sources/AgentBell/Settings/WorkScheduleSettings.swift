@@ -25,6 +25,9 @@ struct WorkScheduleSection: View {
                         .controlSize(.mini)
                 }
             }
+            if let problem = schedule.problem {
+                InlineError(problem)
+            }
             LabeledContent {
                 HStack(spacing: 8) {
                     holidayStatus

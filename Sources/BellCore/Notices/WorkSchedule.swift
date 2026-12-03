@@ -30,6 +30,16 @@ public struct WorkSchedule: Sendable, Equatable, Codable {
         return [start..<max(start, lunchStart), min(end, lunchEnd)..<end].filter { !$0.isEmpty }
     }
 
+    /// Why the reminders would not keep to it as the user meant, said beside the pickers;
+    /// nil when it reads as written.
+    public var problem: String? {
+        if start >= end { return "下班时间要晚于上班时间，否则间隔提醒都不会响" }
+        guard lunchOn else { return nil }
+        if lunchStart >= lunchEnd { return "午休结束要晚于开始，否则午休不起作用" }
+        if lunchEnd <= start || lunchStart >= end { return "午休不在上班时间里，不起作用" }
+        return nil
+    }
+
     /// "09:00–18:00".
     public var hoursText: String { "\(DailyReminder.timeText(start))–\(DailyReminder.timeText(end))" }
     /// "12:00–13:30".

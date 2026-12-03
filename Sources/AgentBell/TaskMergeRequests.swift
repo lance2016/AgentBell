@@ -26,6 +26,8 @@ final class TaskMergeRequests {
     private(set) var deliveryProgress: [UUID: MergeRequestPublisher.DeliveryProgress] = [:]
     private(set) var deliveryFailures: [UUID: MergeRequestPublisher.DeliveryFailure] = [:]
     private(set) var savedDrafts: [UUID: MergeRequestPublisher.Draft] = [:]
+    /// The workspace each saved draft was typed for: its target branch only fits there.
+    private(set) var draftDirectories: [UUID: String] = [:]
     @ObservationIgnored private var pendingChecks: [UUID: MergeRequestPublisher.Check] = [:]
     @ObservationIgnored private var deliveryDirectories: [UUID: String] = [:]
     /// Tasks whose MR state is being asked of GitLab.
@@ -76,6 +78,12 @@ final class TaskMergeRequests {
         }
     }
 
+    /// Keeps what was typed in the form before it is checked again, which rebuilds it.
+    func keepDraft(_ id: UUID, _ draft: MergeRequestPublisher.Draft, directory: String) {
+        savedDrafts[id] = draft
+        draftDirectories[id] = directory
+    }
+
     /// Closes the form. A submission already sent runs to its end.
     func close(_ id: UUID) {
         if case .submitting = stages[id] { return }
@@ -89,6 +97,7 @@ final class TaskMergeRequests {
         let previous = deliveryFailures[id]
         let pending = previous?.pending
         savedDrafts[id] = draft
+        draftDirectories[id] = check.directory.path
         deliveryDirectories[id] = check.directory.path
         deliveryProgress[id] = .checking
         deliveryFailures[id] = nil
@@ -150,6 +159,7 @@ final class TaskMergeRequests {
             return next
         }
         savedDrafts[id] = nil
+        draftDirectories[id] = nil
         pendingChecks[id] = nil
         deliveryDirectories[id] = nil
         deliveryFailures[id] = nil

@@ -135,6 +135,7 @@ final class SettingsWindowController {
         if let tab, let index = SettingsTab.allCases.firstIndex(of: tab) {
             tabs.selectedTabViewItemIndex = index
         }
+        DockPresence.show(window)
         NSApp.activate()
         if !window.isVisible { fitWindowToScreen(window) }
         window.makeKeyAndOrderFront(nil)

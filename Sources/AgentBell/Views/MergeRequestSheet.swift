@@ -89,8 +89,10 @@ private struct MergeRequestForm: View {
         self.submitting = submitting
         self.mergeRequests = mergeRequests
         let saved = mergeRequests.savedDrafts[task.id]
+        // Another workspace may be another repository, with branches of its own.
+        let savedTarget = mergeRequests.draftDirectories[task.id] == check.directory.path ? saved?.targetBranch : nil
         _title = ViewState(initialValue: saved?.title ?? task.title)
-        _target = ViewState(initialValue: saved?.targetBranch ?? check.existing?.targetBranch ?? check.defaultTarget)
+        _target = ViewState(initialValue: savedTarget ?? check.existing?.targetBranch ?? check.defaultTarget)
         _assignees = ViewState(initialValue: saved?.assignees ?? [check.username])
         _reviewers = ViewState(initialValue: saved?.reviewers ?? TaskMergeRequests.initialReviewers(for: check.project)
             .filter { $0 != check.username })
@@ -116,10 +118,17 @@ private struct MergeRequestForm: View {
         }
     }
 
-    private var canSubmit: Bool {
-        !submitting && checksPassed && !check.hasUncommittedChanges && (!needsPush || pushFirst) && !task.summary.isEmpty
-            && !title.trimmingCharacters(in: .whitespaces).isEmpty
-            && !target.trimmingCharacters(in: .whitespaces).isEmpty
+    private var canSubmit: Bool { !submitting && blockedReason == nil }
+
+    /// Why the submit button is greyed out, said beside it: the first thing to fix.
+    private var blockedReason: String? {
+        if check.hasUncommittedChanges { return "工作区有未提交的改动，先提交再创建 MR" }
+        if needsPush && !pushFirst { return "\(pushDetail)，勾选「先推送到 origin」后才能提交" }
+        if task.summary.isEmpty { return "任务还没有小结，先生成小结作为 MR 描述" }
+        if title.trimmingCharacters(in: .whitespaces).isEmpty { return "填写 MR 标题" }
+        if target.trimmingCharacters(in: .whitespaces).isEmpty { return "填写要合并到的分支" }
+        if !checksPassed { return "提交前检查都通过后才能提交" }
+        return nil
     }
 
     /// The task's MR from another branch, still open: submitting makes a second MR and the
@@ -157,7 +166,7 @@ private struct MergeRequestForm: View {
                                 }
                             }
                         } else {
-                            Button("重新检查分支") { mergeRequests.open(task.id, directory: check.directory.path) }
+                            Button("重新检查分支") { recheck(in: check.directory.path) }
                                 .controlSize(.small)
                         }
                     } header: { Text(awaitingConfirmation ? "MR 待确认" : "提交未完成") }
@@ -166,7 +175,7 @@ private struct MergeRequestForm: View {
                     if directories.count > 1 {
                         Picker("工作区", selection: Binding(
                             get: { check.directory.path },
-                            set: { mergeRequests.open(task.id, directory: $0) }
+                            set: { recheck(in: $0) }
                         )) {
                             ForEach(directories, id: \.self) {
                                 Text(($0 as NSString).lastPathComponent).tag($0)
@@ -232,8 +241,8 @@ private struct MergeRequestForm: View {
                             .foregroundStyle(Color.amberText)
                     }
                 }
-                if check.hasUncommittedChanges || needsPush {
-                    Section { checks }
+                if check.hasUncommittedChanges {
+                    Section { uncommittedChanges }
                 }
                 MergeRequestChecks(directory: check.directory.path, branch: check.branch, target: target,
                                    passed: $checksPassed)
@@ -242,20 +251,34 @@ private struct MergeRequestForm: View {
             .disabled(submitting)
 
             Divider()
-            HStack(spacing: 8) {
-                if submitting {
-                    ProgressView().controlSize(.small)
-                    Text(progressLabel).font(.rowDetail).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 10) {
+                if !submitting, let blockedReason {
+                    Text(blockedReason)
+                        .font(.rowDetail)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer(minLength: 0)
-                Button("取消") { mergeRequests.close(task.id) }
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(submitting)
-                Button(submitLabel, action: submit)
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!canSubmit)
-                    .help(checksPassed ? "⌘↩" : "提交前检查都通过后才能提交")
+                HStack(spacing: 8) {
+                    if submitting {
+                        ProgressView().controlSize(.small)
+                        Text(progressLabel).font(.rowDetail).foregroundStyle(.secondary)
+                    } else if needsPush {
+                        // Beside the button it unlocks, not below the fold of the form.
+                        Toggle("先推送到 origin", isOn: $pushFirst)
+                            .toggleStyle(.checkbox)
+                            .help(pushDetail)
+                            .disabled(awaitingConfirmation)
+                    }
+                    Spacer(minLength: 0)
+                    Button("取消") { mergeRequests.close(task.id) }
+                        .keyboardShortcut(.cancelAction)
+                        .disabled(submitting)
+                    Button(submitLabel, action: submit)
+                        .keyboardShortcut(.return, modifiers: .command)
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!canSubmit)
+                        .help(blockedReason ?? "⌘↩")
+                }
             }
             .padding(16)
         }
@@ -279,28 +302,36 @@ private struct MergeRequestForm: View {
         return "任务小结 · " + run.at.formatted(.dateTime.month().day().hour().minute()) + " 生成"
     }
 
-    @ViewBuilder private var checks: some View {
-        if check.hasUncommittedChanges {
-            HStack {
-                Text("工作区有未提交的改动，先提交再创建 MR。")
-                    .foregroundStyle(Color.bellRed)
-                Spacer(minLength: 8)
-                Button("重新检查") { mergeRequests.open(task.id, directory: check.directory.path) }
-                    .controlSize(.small)
-            }
-        }
-        if needsPush {
-            Toggle(isOn: $pushFirst) {
-                Text("先推送到 origin")
-                Text(check.push == .notOnRemote ? "远端还没有这个分支" : pushedCount)
-            }
-            .toggleStyle(.checkbox)
+    private var uncommittedChanges: some View {
+        HStack {
+            Text("工作区有未提交的改动，先提交再创建 MR。")
+                .foregroundStyle(Color.bellRed)
+            Spacer(minLength: 8)
+            Button("重新检查") { recheck(in: check.directory.path) }
+                .controlSize(.small)
         }
     }
 
-    private var pushedCount: String {
+    private var pushDetail: String {
         if case .ahead(let count) = check.push { return "有 \(count) 个提交还没推送" }
-        return ""
+        return "远端还没有这个分支"
+    }
+
+    /// Checks the branch again, keeping what was typed: the check rebuilds the form.
+    private func recheck(in directory: String) {
+        mergeRequests.keepDraft(task.id, draft, directory: check.directory.path)
+        mergeRequests.open(task.id, directory: directory)
+    }
+
+    private var draft: MergeRequestPublisher.Draft {
+        MergeRequestPublisher.Draft(
+            title: title.trimmingCharacters(in: .whitespaces),
+            description: task.summary,
+            targetBranch: target.trimmingCharacters(in: .whitespaces),
+            assignees: assignees,
+            reviewers: reviewers,
+            pushFirst: pushFirst
+        )
     }
 
     private func peopleRow<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
@@ -312,13 +343,6 @@ private struct MergeRequestForm: View {
 
     private func submit() {
         guard canSubmit else { return }
-        mergeRequests.submit(task.id, draft: MergeRequestPublisher.Draft(
-            title: title.trimmingCharacters(in: .whitespaces),
-            description: task.summary,
-            targetBranch: target.trimmingCharacters(in: .whitespaces),
-            assignees: assignees,
-            reviewers: reviewers,
-            pushFirst: pushFirst
-        ))
+        mergeRequests.submit(task.id, draft: draft)
     }
 }

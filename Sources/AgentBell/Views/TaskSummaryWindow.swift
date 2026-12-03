@@ -42,6 +42,7 @@ final class TaskSummaryWindowController {
         let title = store.tasks.task(id)?.title ?? ""
         window.title = title.isEmpty ? "未命名任务" : title
         window.subtitle = "小结"
+        DockPresence.show(window)
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
     }
@@ -66,7 +67,8 @@ private struct TaskSummaryWindowView: View {
                         TextEditor(text: Binding(get: { task.summary }, set: { setSummary($0, of: task.id) }))
                             .font(.system(size: 13, design: .monospaced))
                             .scrollContentBackground(.hidden)
-                            .padding(12)
+                            .padding(.vertical, 12)
+                            .centeredColumn(maxWidth: BellLayout.reportWidth)
                             .accessibilityLabel("小结原文")
                     } else {
                         ScrollView {
@@ -107,8 +109,8 @@ private struct TaskSummaryWindowView: View {
                 copied = true
             }
             Button(editing ? "完成" : "编辑", systemImage: editing ? "checkmark" : "pencil") { editing.toggle() }
-                .keyboardShortcut(editing ? .defaultAction : nil)
-                .help(editing ? "结束编辑" : "改小结的 Markdown 原文，边改边保存")
+                .keyboardShortcut(editing ? KeyboardShortcut(.return, modifiers: .command) : nil)
+                .help(editing ? "结束编辑（⌘↩）" : "改小结的 Markdown 原文，边改边保存")
         }
         .controlSize(.small)
         .padding(.horizontal, 12)

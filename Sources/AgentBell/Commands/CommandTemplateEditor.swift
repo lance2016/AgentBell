@@ -79,8 +79,11 @@ struct CommandTemplateEditor: View {
                 }
                 Spacer()
                 Button("取消", role: .cancel, action: close).keyboardShortcut(.cancelAction)
+                // ⌘↩, not ↩: the template's body is several lines.
                 Button("保存") { if store.save(draft) { close() } }
-                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .help("保存（⌘↩）")
                     .disabled(draft.validated == nil)
             }
             .padding(12)

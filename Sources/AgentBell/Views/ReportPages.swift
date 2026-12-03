@@ -158,7 +158,7 @@ private struct ReportWorkspaceBar<Content: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            WorkspaceToolbar {
+            WorkspaceToolbar(columnWidth: BellLayout.reportWidth) {
                 Button(action: back) { Label("返回列表", systemImage: "chevron.left") }
                     .buttonStyle(.borderless)
             } trailing: {

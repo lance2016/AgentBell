@@ -75,6 +75,7 @@ struct NewReviewForm: View {
                 }
             }
             .formStyle(.grouped)
+            .formColumn()
 
             Divider()
             HStack {
@@ -85,7 +86,8 @@ struct NewReviewForm: View {
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(!canStart)
             }
-            .padding(16)
+            .padding(.vertical, 16)
+            .centeredColumn(maxWidth: BellLayout.reportWidth)
         }
         .navigationTitle("新建审查")
         .onAppear { messageFocused = true }

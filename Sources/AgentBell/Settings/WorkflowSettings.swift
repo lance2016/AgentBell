@@ -157,8 +157,11 @@ private struct TemplateEditor: View {
                         Text("你对模板的修改会被替换，无法撤销。")
                     }
                 Spacer()
+                // ⌘↩, not ↩: Return starts a line in the template above.
                 Button("完成") { dismiss() }
-                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .help("完成（⌘↩）")
             }
             .padding(16)
             .closesOnEscape(dismiss)

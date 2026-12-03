@@ -16,7 +16,7 @@ struct ToolboxPage: View {
                     IDConverterCard()
                         .frame(maxWidth: 520, alignment: .leading)
                 }
-                .frame(maxWidth: min(width, BellLayout.readingWidth), alignment: .leading)
+                .frame(width: width, alignment: .leading)
                 .padding(.vertical, BellLayout.inset)
             }
         }
