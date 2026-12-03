@@ -72,7 +72,8 @@ struct TemplateTransferMenu<Item: TemplateTransferItem>: View {
     }
 }
 
-private struct TemplateArchiveDocument: FileDocument {
+/// A JSON file to save, shared with the toolbox settings' export.
+struct TemplateArchiveDocument: FileDocument {
     static let readableContentTypes: [UTType] = [.json]
     static let maximumSize = 64 * 1024 * 1024
     let data: Data

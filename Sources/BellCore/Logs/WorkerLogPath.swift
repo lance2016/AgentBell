@@ -8,7 +8,7 @@ import Foundation
 /// private toolbox file (see `ToolboxConfig`).
 public enum WorkerLogPath {
     /// One environment the tool offers, in the order of the picker.
-    public struct Environment: Decodable, Equatable, Sendable {
+    public struct Environment: Codable, Equatable, Sendable {
         /// The `<env>` folder, such as `pre`.
         public let name: String
         /// The OSS console page for a folder, with `{path}` where the folder goes.

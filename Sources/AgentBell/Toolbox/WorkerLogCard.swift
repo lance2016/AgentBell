@@ -106,6 +106,8 @@ struct WorkerLogCard: View {
                     .font(.rowDetail)
                     .foregroundStyle(.secondary)
             }
+            Spacer(minLength: 8)
+            ToolboxConfigMenu()
         }
     }
 

@@ -17,7 +17,7 @@ enum ReleaseNotes {
     static let items = [
         Item(symbol: "briefcase",
              title: "工具箱",
-             detail: "侧栏多了「工具」一组。工具箱里有 ID 转换；装了团队配置的，还能按房间名找到会话日志在 OSS 上的目录。"),
+             detail: "侧栏多了「工具」一组。工具箱里有 ID 转换；导入同事给的配置后，还能按房间名找到会话日志在 OSS 上的目录。"),
         Item(symbol: "arrow.down.circle",
              title: "更新提醒",
              detail: "有新版本时会冒一个气泡，点一下就能安装。同一个版本一天最多提醒一次。"),
