@@ -77,6 +77,7 @@ final class PanelController {
     func searchCurrentPage() -> Bool {
         if state.tasksVisible && state.issueCapture == nil { state.focusTaskSearch() }
         else if state.toolPage == .links { state.focusLinksSearch() }
+        else if state.reportPage != nil { return state.focusReportSearch() }
         else if state.toolPage == nil, !state.tasksVisible, state.reportPage == nil,
                 state.detailSession(store) == nil, state.canBrowse(store) {
             state.showSearch(global: state.isGlobalSearch)
@@ -173,7 +174,7 @@ final class PanelController {
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = false
         window.isReleasedWhenClosed = false
-        window.contentMinSize = NSSize(width: BellLayout.width(for: .list), height: 420)
+        window.contentMinSize = NSSize(width: BellLayout.minWindowWidth, height: 420)
         window.center()
         // Restores the size and place the user left it at, if any.
         // Renamed with the larger default, so a size saved for the old layout is not kept.
@@ -948,6 +949,7 @@ final class PanelController {
         // In a field on the tasks page, such as a task's title or next step, Esc ends the
         // editing; what was typed is already kept. A second Esc then leaves as before.
         case (53, _, _) where state.tasksVisible && editingText: panel.makeFirstResponder(nil)
+        case (53, _, _) where state.tasksVisible && state.dismissTaskTransients(): break
         case (53, _, _) where state.tasksVisible && state.tasksNarrow && state.visibleTaskID != nil: state.showsNarrowTaskDetail = false
         case (53, _, _) where state.tasksVisible: state.showTasks(false)
         case (53, _, _) where state.reportPage != nil && editingText: panel.makeFirstResponder(nil)
@@ -966,14 +968,22 @@ final class PanelController {
             return focusSessionList()
         // With text focused (the search field, or selected words of the conversation),
         // ⌘C copies that text, not the resume command.
+        // The row they act on lights up, so a key never acts on a row nobody can see.
         case (_, true, "c") where sessionPage && editor == nil && key.modifiers == .command:
+            if state.detailSession(store) == nil, selectedSession() != nil { state.showSelection() }
             (state.detailSession(store) ?? selectedSession()).map {
                 copyResume($0, message: "已复制恢复命令")
             }
-        case (_, true, "i") where sessionPage && !inDetail && !editingText && key.modifiers == .command: state.detailID = selectedSession()?.id
+        case (_, true, "i") where sessionPage && !inDetail && !editingText && key.modifiers == .command:
+            state.detailID = selectedSession()?.id
         case (_, true, "n") where key.modifiers == .command:
             if let page = state.reportPage {
                 state.composeReport(on: page)
+                return true
+            }
+            // On the tasks page ⌘N adds a task, as the + in its header does.
+            if state.tasksVisible && state.detailID == nil {
+                state.openTaskCreator()
                 return true
             }
             guard let project = state.currentProject(store) else { return false }

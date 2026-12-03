@@ -70,6 +70,7 @@ private struct TaskSummaryWindowView: View {
                             .padding(.vertical, 12)
                             .centeredColumn(maxWidth: BellLayout.reportWidth)
                             .accessibilityLabel("小结原文")
+                            .onExitCommand { editing = false }
                     } else {
                         ScrollView {
                             MarkdownReport(task.summary)
@@ -86,6 +87,12 @@ private struct TaskSummaryWindowView: View {
         .frame(minWidth: 420, minHeight: 320)
         .onChange(of: state.taskID) { _, _ in
             editing = false
+            copied = false
+        }
+        // "已复制" is a moment's answer, as on a task's review reply, not a state.
+        .task(id: copied) {
+            guard copied else { return }
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
             copied = false
         }
     }

@@ -50,7 +50,9 @@ struct TaskFocusCard: View {
             while !Task.isCancelled {
                 let status = await WorkspaceGit.status(cwd: deliveryDirectory)
                 guard !Task.isCancelled else { return }
-                git = status
+                // Kept while a sheet drawn from it is open, so one failed read does not
+                // blank the sheet.
+                if status != nil || gitSheet == nil { git = status }
                 gitChecked = true
                 try? await Task.sleep(for: .seconds(10))
             }

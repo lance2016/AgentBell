@@ -310,6 +310,8 @@ private struct TaskReferenceView: View {
 
     @Binding var draft: String
     @State private var addingMilestone = false
+    /// The milestone just added, for its name to take the focus.
+    @State private var newMilestone: Int?
 
     var body: some View {
         VStack(spacing: 8) {
@@ -346,15 +348,19 @@ private struct TaskReferenceView: View {
                     CardDivider(leading: 12)
                     VStack(alignment: .leading, spacing: 8) {
                         if addingMilestone {
-                            AddMilestoneButtons(task: task, tasks: tasks) { addingMilestone = false }
+                            AddMilestoneButtons(task: task, tasks: tasks) { index in
+                                addingMilestone = false
+                                newMilestone = index
+                            }
                         }
-                        TaskMilestonesView(task: task, tasks: tasks)
+                        TaskMilestonesView(task: task, tasks: tasks, focusRequest: $newMilestone)
                     }
                     .padding(12)
                 }
             }
             .modifier(SessionGroupSurface())
         }
+        .dismissedByEscape(addingMilestone, in: state) { addingMilestone = false }
     }
 }
 
@@ -388,14 +394,18 @@ struct RecordFold {
 struct TaskRecordRow<Detail: View, Actions: View, Content: View>: View {
     let title: String
     let fold: RecordFold?
+    /// A warning under the heading, folded or not, that wraps rather than being cut off
+    /// as the one-line hint would be.
+    let note: Text?
     let detail: Detail
     let actions: Actions
     let content: Content
 
-    init(title: String, fold: RecordFold? = nil,
+    init(title: String, fold: RecordFold? = nil, note: Text? = nil,
          @ViewBuilder detail: () -> Detail, @ViewBuilder actions: () -> Actions, @ViewBuilder content: () -> Content) {
         self.title = title
         self.fold = fold
+        self.note = note
         self.detail = detail()
         self.actions = actions()
         self.content = content()
@@ -420,6 +430,16 @@ struct TaskRecordRow<Detail: View, Actions: View, Content: View>: View {
             .padding(.horizontal, 6)
             .padding(.vertical, 6)
             .frame(minHeight: 44)
+            if let note {
+                // Lined up with the title, past the chevron when there is one.
+                note
+                    .font(.rowDetail)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, fold == nil ? 12 : 32)
+                    .padding(.trailing, 12)
+                    .padding(.bottom, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             if fold?.isOpen ?? true { content }
         }
         .accessibilityElement(children: .contain)

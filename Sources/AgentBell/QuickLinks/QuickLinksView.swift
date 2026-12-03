@@ -43,15 +43,22 @@ struct QuickLinksLauncher: View {
     let edit: (QuickLink?) -> Void
     let embeddedWidth: CGFloat?
     let searchFocusRequest: Int
+    /// In a window of its own it grows with the window, from the popover's size.
+    let resizable: Bool
+    /// Told whether the team catalog is the source shown, which no project scope narrows.
+    let showsCatalogChanged: (Bool) -> Void
 
     @State private var showingPersonalLinks: Bool
-    @State private var environment = QuickLinkCatalog.Environment.test
+    /// Kept across openings: people mostly work in one environment at a time.
+    @AppStorage("quickLinks.environment") private var environment = QuickLinkCatalog.Environment.test
 
     init(
         store: QuickLinkStore, catalog: QuickLinkCatalog?, project: String?,
         open: @escaping (URL) -> Void, startInPersonalLinks: Bool = false,
-        embeddedWidth: CGFloat? = nil, searchFocusRequest: Int = 0, edit: @escaping (QuickLink?) -> Void
+        embeddedWidth: CGFloat? = nil, searchFocusRequest: Int = 0, resizable: Bool = false,
+        showsCatalogChanged: @escaping (Bool) -> Void = { _ in }, edit: @escaping (QuickLink?) -> Void
     ) {
+        self.showsCatalogChanged = showsCatalogChanged
         self.store = store
         self.catalog = catalog
         self.project = project
@@ -59,10 +66,18 @@ struct QuickLinksLauncher: View {
         self.edit = edit
         self.embeddedWidth = embeddedWidth
         self.searchFocusRequest = searchFocusRequest
+        self.resizable = resizable
         _showingPersonalLinks = State(initialValue: startInPersonalLinks)
     }
 
     var body: some View {
+        sources
+            .onChange(of: showingPersonalLinks, initial: true) { _, personal in
+                showsCatalogChanged(catalog != nil && !personal)
+            }
+    }
+
+    @ViewBuilder private var sources: some View {
         if let catalog {
             // The source stays put on the bar while the actions beside it follow it.
             VStack(alignment: .leading, spacing: 0) {
@@ -77,13 +92,15 @@ struct QuickLinksLauncher: View {
                         }
                     }
                     QuickLinkCatalogView(catalog: catalog, open: open, environment: $environment,
-                                         embeddedWidth: embeddedWidth, searchFocusRequest: searchFocusRequest)
+                                         embeddedWidth: embeddedWidth, searchFocusRequest: searchFocusRequest,
+                                         fillsHeight: resizable)
                 }
             }
-            .frame(width: embeddedWidth ?? Self.catalogWidth)
+            .modifier(LauncherFrame(width: embeddedWidth ?? Self.catalogWidth, resizable: resizable))
         } else {
             personalLinks(showTitle: embeddedWidth == nil)
-                .frame(width: embeddedWidth ?? Self.personalWidth)
+                .modifier(LauncherFrame(width: embeddedWidth ?? Self.personalWidth, resizable: resizable,
+                                        growsTaller: false))
         }
     }
 
@@ -104,6 +121,23 @@ struct QuickLinksLauncher: View {
     }
 }
 
+/// Fixed in the popover and on the page; in the window, at least that wide. Only the catalog
+/// grows taller: the personal list keeps its own cap, so its window fits it.
+private struct LauncherFrame: ViewModifier {
+    let width: CGFloat
+    let resizable: Bool
+    var growsTaller = true
+
+    func body(content: Content) -> some View {
+        if resizable {
+            content.frame(minWidth: width, maxWidth: .infinity, maxHeight: growsTaller ? .infinity : nil,
+                          alignment: .top)
+        } else {
+            content.frame(width: width)
+        }
+    }
+}
+
 struct QuickLinksPage: View {
     private struct EditRequest: Identifiable {
         let id = UUID()
@@ -112,6 +146,7 @@ struct QuickLinksPage: View {
 
     let project: String?
     var searchFocusRequest = 0
+    var showsCatalogChanged: (Bool) -> Void = { _ in }
     @State private var editing: EditRequest?
 
     var body: some View {
@@ -120,7 +155,7 @@ struct QuickLinksPage: View {
             QuickLinksLauncher(
                 store: links.store, catalog: links.catalog, project: project,
                 open: { NSWorkspace.shared.open($0) }, embeddedWidth: width,
-                searchFocusRequest: searchFocusRequest
+                searchFocusRequest: searchFocusRequest, showsCatalogChanged: showsCatalogChanged
             ) { link in
                 editing = EditRequest(link: link)
             }

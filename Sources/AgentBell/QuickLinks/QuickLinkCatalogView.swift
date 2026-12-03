@@ -10,11 +10,14 @@ struct QuickLinkCatalogView: View {
     @Binding var environment: QuickLinkCatalog.Environment
     var embeddedWidth: CGFloat?
     var searchFocusRequest = 0
+    /// In the window the list takes the height left; the popover keeps a fixed one.
+    var fillsHeight = false
 
     @State private var search = ""
     @FocusState private var searchFocused: Bool
     private var stackedToolbar: Bool { (embeddedWidth ?? .infinity) < 510 }
     private var usesColumns: Bool { (embeddedWidth ?? .infinity) >= 370 }
+    private var fixedListHeight: CGFloat? { embeddedWidth == nil && !fillsHeight ? 264 : nil }
 
     private var groups: [Section] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -79,8 +82,8 @@ struct QuickLinkCatalogView: View {
                     .id(environment)
                 }
             }
-            .frame(height: embeddedWidth == nil ? 264 : nil)
-            .frame(maxHeight: embeddedWidth == nil ? nil : .infinity)
+            .frame(height: fixedListHeight)
+            .frame(maxHeight: fixedListHeight == nil ? .infinity : nil)
 
             if embeddedWidth == nil {
                 CardDivider()

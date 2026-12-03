@@ -8,6 +8,7 @@ struct DesktopSettings: View {
     @AppStorage(Entry.desktopKey) private var desktopIcon = true
     @AppStorage(Entry.desktopSizeKey) private var desktopSize = Entry.defaultDesktopSize
     @AppStorage(Entry.desktopRoleKey) private var desktopRole = Entry.defaultDesktopRole
+    @AppStorage(Entry.hidesOverFullScreenKey) private var hidesOverFullScreen = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selectedStatus = DesktopMascotAppearance.idle
     @State private var selectedInteraction = MascotInteraction.meeting
@@ -58,6 +59,10 @@ struct DesktopSettings: View {
                         }
                     }
                     desktopSizeRow
+                    Toggle(isOn: $hidesOverFullScreen) {
+                        Text("其他应用全屏时隐藏")
+                        Text("角色和气泡都不显示，演示或共享屏幕时不会露出来；系统通知照常发")
+                    }
                 }
 
                 if let artwork = DesktopMascotArtwork.bundled(for: desktopRole) {

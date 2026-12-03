@@ -49,6 +49,7 @@ struct TaskReviewsView: View {
             expanded = selection.number
             state.reviewToOpen = nil
         }
+        .dismissedByEscape(expanded != nil, in: state) { expanded = nil }
     }
 
     private func addButton(_ action: @escaping () -> Void) -> some View {

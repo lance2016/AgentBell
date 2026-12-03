@@ -7,6 +7,8 @@ import Observation
 final class StatusItemController: NSObject {
     var openSettings: (() -> Void)?
     var checkForUpdates: (() -> Void)?
+    /// The desktop icon's bubbles, so the menu bar menu can put them away too.
+    weak var bubbles: BubbleController?
 
     private let store: SessionStore
     private let panel: PanelController
@@ -85,7 +87,8 @@ final class StatusItemController: NSObject {
             openSession: { [weak self] id in self?.panel.open(sessionID: id) },
             openQuickLinks: { [weak self] in self?.panel.openQuickLinks() },
             openSettings: { [weak self] in self?.openSettings?() },
-            checkForUpdates: { [weak self] in self?.checkForUpdates?() }
+            checkForUpdates: { [weak self] in self?.checkForUpdates?() },
+            dismissBubbles: bubbles?.hasShownBubbles == true ? { [weak self] in self?.bubbles?.dismissAll() } : nil
         )
         let menu = EntryMenu.make(store: store, actions: actions)
         guard let button = item.button else { return }

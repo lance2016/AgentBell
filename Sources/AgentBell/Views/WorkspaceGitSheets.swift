@@ -25,7 +25,7 @@ struct CommitSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        GitSheetFrame {
             GitSheetHeading(title: amend ? "修改上一次提交" : "提交", detail: status.root)
             DestinationBox(lines: [("分支", branch)])
             if status.isProtected {
@@ -70,6 +70,7 @@ struct CommitSheet: View {
                 FailureView(failure: failure, live: live, actions: actions,
                             hint: "钩子自动改了格式的话，再提交一次就行；行太长这类问题要手改，可以把输出贴给会话处理。")
             }
+        } buttons: {
             GitSheetButtons(running: running, runningText: "正在提交，会跑仓库的提交钩子…", close: close) {
                 Button(failure == nil ? "提交" : "再提交一次", action: commit)
                     .keyboardShortcut(.return, modifiers: .command)
@@ -77,8 +78,6 @@ struct CommitSheet: View {
                     .disabled(!canCommit)
             }
         }
-        .padding(20)
-        .frame(width: GitSheetHeading.width)
         .interactiveDismissDisabled(running)
         .task { files = await GitSnapshot.load(cwd: status.root)?.changes ?? [] }
     }
@@ -132,7 +131,7 @@ struct PushSheet: View {
     @ViewState private var check: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        GitSheetFrame {
             switch phase {
             case .loading:
                 GitSheetHeading(title: "推送", detail: cwd)
@@ -140,7 +139,6 @@ struct PushSheet: View {
                     ProgressView().controlSize(.small)
                     Text("正在读取 origin 上的分支…").font(.rowDetail).foregroundStyle(.secondary)
                 }
-                GitSheetButtons(running: false, runningText: "", close: close) { EmptyView() }
             case .ready(let plan):
                 planView(plan, failure: nil)
             case .checking(let plan), .pushing(let plan):
@@ -151,14 +149,24 @@ struct PushSheet: View {
                 } else {
                     GitSheetHeading(title: "推送", detail: cwd)
                     FailureView(failure: failure, live: live, actions: actions, hint: nil)
+                }
+            }
+        } buttons: {
+            switch phase {
+            case .loading:
+                GitSheetButtons(running: false, runningText: "", close: close) { EmptyView() }
+            case .ready(let plan), .checking(let plan), .pushing(let plan):
+                planButtons(plan, failure: nil)
+            case .failed(let plan, let failure):
+                if let plan {
+                    planButtons(plan, failure: failure)
+                } else {
                     GitSheetButtons(running: false, runningText: "", close: close) {
                         Button("重试") { Task { await load() } }
                     }
                 }
             }
         }
-        .padding(20)
-        .frame(width: GitSheetHeading.width)
         .interactiveDismissDisabled(isRunning)
         .task { await load() }
     }
@@ -223,6 +231,9 @@ struct PushSheet: View {
             FailureView(failure: failure, live: live, actions: actions,
                         hint: "检查或推送没成功，什么都没覆盖。可以把输出贴给会话处理，改好后再推送。")
         }
+    }
+
+    private func planButtons(_ plan: WorkspaceGit.PushPlan, failure: WorkspaceGit.Failure?) -> some View {
         GitSheetButtons(running: isRunning, runningText: runningText, close: close) {
             if failure != nil {
                 Button("重新读取") { Task { await load() } }
@@ -311,6 +322,81 @@ struct ProjectCheckSheet: View {
 }
 
 // MARK: - Pieces
+
+/// The tallest a sheet may be: what the window it hangs from leaves, so its buttons stay
+/// in sight in the 520-pt menu bar panel while a large window gives the form room.
+enum SheetHeight {
+    /// Until the window is known: fits the menu bar panel with room for its arrow.
+    static let fallback: CGFloat = 480
+    /// Beyond this a sheet reads as a page, not a dialog.
+    static let ceiling: CGFloat = 720
+    static let floor: CGFloat = 320
+
+    static func limit(parent: CGFloat?) -> CGFloat {
+        guard let parent else { return fallback }
+        return min(ceiling, max(floor, parent - 40))
+    }
+}
+
+/// Reports the height of the window the sheet it sits in hangs from; nil until the sheet
+/// is attached, or when it is not a sheet.
+struct SheetParentHeight: NSViewRepresentable {
+    let onChange: (CGFloat?) -> Void
+
+    func makeNSView(context: Context) -> Probe { Probe(onChange: onChange) }
+    func updateNSView(_ view: Probe, context: Context) {}
+
+    final class Probe: NSView {
+        let onChange: (CGFloat?) -> Void
+
+        init(onChange: @escaping (CGFloat?) -> Void) {
+            self.onChange = onChange
+            super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            // The sheet window is attached to its parent just after its views move in.
+            DispatchQueue.main.async { [weak self] in
+                self?.onChange(self?.window?.sheetParent?.frame.height)
+            }
+        }
+    }
+}
+
+/// A Git sheet: its body scrolls once taller than the sheet may be, with the buttons
+/// under it, always in sight. As tall as the body otherwise.
+private struct GitSheetFrame<Content: View, Buttons: View>: View {
+    @ViewBuilder let content: Content
+    @ViewBuilder let buttons: Buttons
+
+    @ViewState private var contentHeight: CGFloat = 0
+    @ViewState private var parentHeight: CGFloat?
+
+    /// Room the buttons take under the body.
+    private var buttonsHeight: CGFloat { 56 }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) { content }
+                    .padding(20)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: min(contentHeight, SheetHeight.limit(parent: parentHeight) - buttonsHeight))
+            Divider()
+            buttons
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+        }
+        .frame(width: GitSheetHeading.width)
+        .background(SheetParentHeight { parentHeight = $0 })
+    }
+}
 
 private struct GitSheetHeading: View {
     static let width: CGFloat = 440

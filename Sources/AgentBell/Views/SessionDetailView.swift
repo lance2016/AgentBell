@@ -454,12 +454,12 @@ struct SessionDetailView: View {
     /// The count opens 改动, where the files are.
     private func changesRow(_ count: Int) -> some View {
         Button { tab = .changes } label: {
-            HStack(spacing: 8) {
-                Text("改动").foregroundStyle(.secondary).fixedSize()
-                Spacer(minLength: 12)
+            HStack(spacing: 12) {
+                infoKey("改动")
                 Text(count == 0 ? "没有未提交的改动" : "\(count) 个文件")
                     .foregroundStyle(count == 0 ? .secondary : .primary)
                     .monospacedDigit()
+                Spacer(minLength: 0)
                 chevron
             }
             .font(.system(size: 13))
@@ -729,17 +729,25 @@ struct SessionDetailView: View {
         return "\(calendar.component(.month, from: date))月\(calendar.component(.day, from: date))日 \(time)"
     }
 
-    /// Key on the left, value on the right.
+    /// Key in a column of its own, value right after it: on a wide card the eye does not
+    /// have to cross the whole width to pair them.
     private func infoRow<Value: View>(_ title: String, @ViewBuilder value: () -> Value) -> some View {
-        HStack(spacing: 8) {
-            Text(title).foregroundStyle(.secondary).fixedSize()
-            Spacer(minLength: 12)
+        HStack(spacing: 12) {
+            infoKey(title)
             HStack(spacing: 6) { value() }.lineLimit(1)
+            Spacer(minLength: 0)
         }
         .font(.system(size: 13))
         .padding(.horizontal, 12)
         .frame(minHeight: 34)
         .accessibilityElement(children: .combine)
+    }
+
+    private func infoKey(_ title: String) -> some View {
+        Text(title)
+            .foregroundStyle(.secondary)
+            .fixedSize()
+            .frame(minWidth: 72, alignment: .leading)
     }
 
     private func placeholder(_ text: String) -> some View {

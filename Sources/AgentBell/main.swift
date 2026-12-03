@@ -85,6 +85,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.notifier.onChanges = { [weak desktop] changes in desktop?.applyNotices(changes) }
         desktop.bubbles.onEvict = { [weak store] notices in store?.notifier.evicted(notices) }
         desktop.bubbles.onSnooze = { [weak store] notice in store?.notifier.snooze(notice) }
+        // The menu bar menu offers 关闭所有提醒 while bubbles are up.
+        statusItem.bubbles = desktop.bubbles
         // A notification for a session that has ended opens the panel instead; the
         // window when the menu bar icon is off.
         store.notifier.onOpen = { [weak panel, weak window] id in

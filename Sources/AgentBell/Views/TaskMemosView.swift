@@ -30,6 +30,7 @@ struct TaskMemosView: View {
                 row(index)
             }
         }
+        .dismissedByEscape(expanded != nil, in: state) { expanded = nil }
     }
 
     @ViewBuilder private func row(_ index: Int) -> some View {

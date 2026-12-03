@@ -18,7 +18,7 @@ final class PanelState {
     var outdatedTerminal: (app: TerminalApp, version: String)?
     var selectedID: String?
     /// The selection is drawn only once the arrow keys moved it, as in a menu; until
-    /// then it only tells ⌘C and ⌘I which row they act on.
+    /// then it only tells ⌘C and ⌘I which row they act on, and ⌘C draws it as it copies.
     private(set) var selectionShown = false
     var recentExpanded = false
     private(set) var needsAttentionOnly = false
@@ -30,10 +30,12 @@ final class PanelState {
     private var searchOrigin: (tasks: Bool, report: ReportPage?, tool: ToolPage?, detail: String?)?
     private(set) var taskSearchFocusRequest = false
     private(set) var linksSearchFocusRequest = 0
+    private(set) var reportSearchFocusRequest = 0
     private(set) var sessionListFocusRequest = 0
 
     func requestSessionListFocus() { sessionListFocusRequest &+= 1 }
     func hideSessionKeyboardSelection() { selectionShown = false }
+    func showSelection() { selectionShown = selectedID != nil }
 
     func focusTaskSearch() {
         if tasksNarrow { showsNarrowTaskDetail = false }
@@ -46,6 +48,13 @@ final class PanelState {
 
     func focusLinksSearch() {
         linksSearchFocusRequest &+= 1
+    }
+
+    /// ⌘F on a report list. Not from a report or the new-report form, which ⌘F would leave.
+    func focusReportSearch() -> Bool {
+        guard reportPage != nil, !showsReportDetail else { return false }
+        reportSearchFocusRequest &+= 1
+        return true
     }
     private var expandedSidebarHistory: Set<String> = []
     /// The sidebar's 更早的项目 fold.
@@ -105,6 +114,23 @@ final class PanelState {
         if saved || discard { newTaskTitle = "" }
         addingTask = false
     }
+    /// Passing states on the tasks page kept in a view, such as picking issues or a memo
+    /// opened: each registers how to put it away while open, so Esc closes it first.
+    @ObservationIgnored private var taskDismissals: [UUID: () -> Void] = [:]
+
+    func registerTaskDismissal(_ id: UUID, _ dismiss: (() -> Void)?) {
+        taskDismissals[id] = dismiss
+    }
+
+    /// Puts away every passing state; false when none was open.
+    func dismissTaskTransients() -> Bool {
+        guard !taskDismissals.isEmpty else { return false }
+        let dismissals = taskDismissals.values
+        taskDismissals = [:]
+        dismissals.forEach { $0() }
+        return true
+    }
+
     /// Recording an issue that belongs to no task yet: it becomes a task of its own.
     var issueCapture: IssueCapture?
     @ObservationIgnored private var captureDrafts: [IssueCapture: TaskCaptureDraft] = [:]

@@ -14,7 +14,6 @@ struct ToolboxPage: View {
                         WorkerLogCard(environments: config.environments)
                     }
                     IDConverterCard()
-                        .frame(maxWidth: 520, alignment: .leading)
                 }
                 .frame(width: width, alignment: .leading)
                 .padding(.vertical, BellLayout.inset)

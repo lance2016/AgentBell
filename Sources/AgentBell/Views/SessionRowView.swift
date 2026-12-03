@@ -124,7 +124,9 @@ struct SessionRowView: View {
                 }
                 .buttonStyle(.plain)
                 .focused($focus, equals: .detail)
-                .help("查看会话详情")
+                // The full title, cut short in the row, and both ways out of it: a click
+                // shows the detail, ↩ on the selected row goes to the terminal.
+                .help("\(session.title)\n点按查看详情，选中后按 ↩ \(primaryTitle)")
                 .accessibilityLabel(Copy.accessibilityLabel(session, now: now))
                 .accessibilityAddTraits(selected ? .isSelected : [])
                 .accessibilityHint("查看会话详情")
@@ -158,14 +160,16 @@ struct SessionRowView: View {
         .background(selected ? BellLayout.selectionFill : hovered ? BellLayout.controlFill : .clear, in: shape)
         .padding(.horizontal, BellLayout.rowInset - innerInset)
         .onHover { hovered = $0 }
-        .contextMenu { commands }
+        .contextMenu { commands(showingKeys: true) }
     }
 
     /// The row's commands, the same in its ··· menu and its context menu. The keys
-    /// shown are the panel's own, acting on the selected row.
-    @ViewBuilder private var commands: some View {
+    /// shown are the panel's own, acting on the selected row. Only the context menu shows
+    /// them: the ··· menu stays in the window, where its key equivalents would answer ↩
+    /// for whichever row comes first rather than the selected one.
+    @ViewBuilder private func commands(showingKeys: Bool) -> some View {
         Button("查看详情", systemImage: "info.circle", action: onDetail)
-            .keyboardShortcut("i", modifiers: .command)
+            .keyboardShortcut(showingKeys ? KeyboardShortcut("i", modifiers: .command) : nil)
         Button("重命名…", systemImage: "pencil") { renaming = true }
         Menu("加入任务", systemImage: "checklist") {
             TaskMenuItems(session: session, tasks: tasks, actions: taskActions)
@@ -173,9 +177,9 @@ struct SessionRowView: View {
         Button("生成小结", systemImage: "doc.text") { taskActions.summarize(session) }
         Divider()
         Button(primaryTitle, systemImage: primarySymbol, action: onActivate)
-            .keyboardShortcut(.return, modifiers: [])
+            .keyboardShortcut(showingKeys ? KeyboardShortcut(.return, modifiers: []) : nil)
         Button("复制恢复命令", systemImage: "doc.on.doc", action: onCopy)
-            .keyboardShortcut("c", modifiers: .command)
+            .keyboardShortcut(showingKeys ? KeyboardShortcut("c", modifiers: .command) : nil)
         Button(revealTitle, systemImage: "folder", action: onReveal)
         if let onClose {
             Divider()
@@ -187,7 +191,7 @@ struct SessionRowView: View {
     /// picked, its place always kept, so the lamp stays the loudest thing and rows never jump.
     private var moreMenu: some View {
         let shown = hovered || selected || focus != nil
-        return Menu { commands } label: {
+        return Menu { commands(showingKeys: false) } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 13))
         }

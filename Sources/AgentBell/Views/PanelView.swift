@@ -50,8 +50,10 @@ struct PanelView: View {
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.presentTaskOpenPanel) private var presentProjectPicker
     @FocusState private var searchFocused: Bool
-    private enum ListFocus: Hashable { case sessionList }
-    @FocusState private var listFocus: ListFocus?
+    enum ListFocus: Hashable { case sessionList, sidebar }
+    /// Whether 快捷链接 shows the team catalog, which the personal tool scope does not narrow.
+    @State private var linksShowCatalog = false
+    @FocusState var listFocus: ListFocus?
     /// The session list's own width, which decides how much a row says.
     @State private var listWidth: CGFloat = 0
     /// The one-column panel's width, so its header can line up with the page's column.
@@ -149,7 +151,11 @@ struct PanelView: View {
                 searchButton
             }
             if detail != nil { QuickLinksButton(project: state.currentProject(store)) }
-            if detail == nil && state.toolPage == nil { headerAction }
+            // As beside the sidebar: a narrow header gives the open field the new session's room.
+            if detail == nil && state.toolPage == nil
+                && !(state.searchVisible && paneWidth < BellLayout.headerSearchWidth) {
+                headerAction
+            }
         }
         .padding(.leading, max(inWindow ? BellLayout.trafficLightsWidth : 16, columnInset(paneWidth: paneWidth)))
         .padding(.trailing, columnInset(paneWidth: paneWidth))
@@ -166,7 +172,8 @@ struct PanelView: View {
         if state.reportPage != nil {
             return state.showsReportDetail ? BellLayout.reportWidth : BellLayout.readingWidth
         }
-        return BellLayout.workspaceWidth
+        // Sessions read as lines of text, as their detail does: the same column.
+        return BellLayout.readingWidth
     }
 
     private func columnInset(paneWidth: CGFloat) -> CGFloat {
@@ -339,7 +346,7 @@ struct PanelView: View {
         }
         .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
         .fixedSize()
-        .help("记一条任务，只填标题也行")
+        .help("记一条任务，只填标题也行（⌘N）")
     }
 
     private func tasksButton(compact: Bool) -> some View {
@@ -529,6 +536,12 @@ struct PanelView: View {
                     .font(.rowDetail)
                     .foregroundStyle(.secondary)
                     .accessibilityLabel("工具范围：通用")
+            } else if state.toolPage == .links && linksShowCatalog {
+                // The team catalog is the same in every project; the scope only narrows my links.
+                Label("团队目录不分项目", systemImage: "globe")
+                    .font(.rowDetail)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("工具范围：团队目录不分项目")
             } else {
                 HStack(spacing: 8) {
                     Text("个人工具范围").font(.rowDetail).foregroundStyle(.secondary)
@@ -589,7 +602,10 @@ struct PanelView: View {
                 VStack(spacing: 0) {
                     toolScopeBar
                     switch page {
-                    case .links: QuickLinksPage(project: state.toolProject, searchFocusRequest: state.linksSearchFocusRequest)
+                    case .links:
+                        QuickLinksPage(project: state.toolProject, searchFocusRequest: state.linksSearchFocusRequest) {
+                            linksShowCatalog = $0
+                        }
                     case .commands: CommandTemplatesPage(project: state.toolProject)
                     case .toolbox: ToolboxPage()
                     }
@@ -628,10 +644,12 @@ struct PanelView: View {
                 TasksPage(store: store, state: state, actions: actions.tasks)
             } else if state.reportPage == .reviews {
                 ReviewsPage(reviews: reviews, store: store, state: state, detach: actions.openReview,
-                            openTask: { state.openTask($0) }, openSettings: { actions.openWorkflowSettings(.review) })
+                            openTask: { state.openTask($0) }, openSettings: { actions.openWorkflowSettings(.review) },
+                            searchFocusRequest: state.reportSearchFocusRequest)
             } else if state.reportPage == .weekly {
                 WeeklyPage(weekly: weekly, store: store, state: state, detach: actions.openWeekly,
-                           openSettings: { actions.openWorkflowSettings(.weekly) })
+                           openSettings: { actions.openWorkflowSettings(.weekly) },
+                           searchFocusRequest: state.reportSearchFocusRequest)
             } else {
                 sessionBrowser
             }
@@ -645,7 +663,7 @@ struct PanelView: View {
                 Spacer(minLength: 4)
                 attentionButton
             }
-            .centeredColumn()
+            .centeredColumn(maxWidth: BellLayout.readingWidth)
             .padding(.top, 8)
         }
         sessionScroll {
@@ -662,8 +680,9 @@ struct PanelView: View {
                     listContent(now: context.date)
                 }
             }
-            .workspaceColumn()
+            // The rows' own width, inside the column's insets, decides how much a row says.
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { listWidth = $0 }
+            .workspaceColumn(maxWidth: BellLayout.readingWidth)
         }
         .id(browserID)
     }
@@ -674,6 +693,7 @@ struct PanelView: View {
         return VStack(alignment: .leading, spacing: 10) {
             if all.isEmpty {
                 ContentUnavailableView("没有待处理会话", systemImage: "checkmark.circle")
+                    .fillsPane()
             } else {
                 if PanelState.canFilter(all) { attentionFilters(all) }
                 if shown.isEmpty {
@@ -728,7 +748,10 @@ struct PanelView: View {
             TextField(searchPrompt, text: Bindable(state).query)
                 .textFieldStyle(.plain)
                 .focused($searchFocused)
-                .help("跨项目搜索会话、Worktree 分支或代码审查范围（⇧⌘F）")
+                // Beside the sidebar the header's field keeps to the picked project.
+                .help(state.isGlobalSearch || !showsSidebar
+                      ? "搜索会话、Worktree 分支或代码审查范围"
+                      : "\(searchPrompt)；搜索所有项目按 ⇧⌘F")
                 .accessibilityLabel(searchPrompt)
                 .onChange(of: state.query) { _, query in
                     if showsSidebar && !query.isEmpty && !state.searchVisible { state.showSearch(global: false) }
@@ -843,7 +866,7 @@ struct PanelView: View {
         }
         .padding(10)
         .modifier(SessionGroupSurface())
-        .centeredColumn()
+        .centeredColumn(maxWidth: BellLayout.readingWidth)
         .padding(.top, BellLayout.inset)
     }
 
@@ -907,7 +930,9 @@ struct PanelView: View {
                                   newReview: reviewAction(for: group.id),
                                   newIssue: { state.captureIssue(project: group.id) },
                                   handleReview: { state.captureIssue(project: group.id, review: true) },
-                                  reveal: { actions.revealProject(group.id) }) {
+                                  reveal: { actions.revealProject(group.id) },
+                                  // As in the sidebar: the project's commands not only on a right-click.
+                                  menuLabel: "更多项目操作：\(group.name)") {
                         let heading = projectHeading(group.name, pinned: pinned,
                                                      count: group.sessions.count,
                                                      expanded: state.searchVisible ? nil : expanded)
@@ -968,18 +993,17 @@ struct PanelView: View {
         .help("在终端开一个 Claude 会话，查开发任务、周报和审查记录来回答")
     }
 
+    /// The system's empty state, as on every other page, in the middle of the pane.
     var emptySessions: some View {
-        VStack(spacing: 8) {
-            Image(systemName: state.isFiltering ? "magnifyingglass" : "terminal")
-                .font(.system(size: 22, weight: .light))
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            Text(state.isFiltering ? "没有匹配的会话" : "在终端运行 Claude Code 后，会话会显示在这里")
-                .font(.rowDetail)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
+        Group {
+            if state.isFiltering {
+                ContentUnavailableView("没有匹配的会话", systemImage: "magnifyingglass")
+            } else {
+                ContentUnavailableView("还没有会话", systemImage: "terminal",
+                                       description: Text("在终端运行 Claude Code 后，会话会显示在这里"))
+            }
         }
-        .frame(maxWidth: .infinity, minHeight: 128)
+        .fillsPane()
     }
 
     private func projectHeading(_ name: String, pinned: Bool, count: Int?, expanded: Bool?) -> some View {

@@ -48,7 +48,10 @@ struct WorkspaceGitBar: View {
     }
 
     private func refresh() async {
-        status = await WorkspaceGit.status(cwd: cwd)
+        let fresh = await WorkspaceGit.status(cwd: cwd)
+        // A read that fails while a sheet is open keeps the last one, or the sheet,
+        // drawn from it, would go blank.
+        if fresh != nil || sheet == nil { status = fresh }
     }
 
     // MARK: - Sync

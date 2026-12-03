@@ -46,6 +46,19 @@ enum Entry {
 
     static var menuBar: Bool { UserDefaults.standard.object(forKey: menuBarKey) as? Bool ?? true }
     static var desktop: Bool { UserDefaults.standard.object(forKey: desktopKey) as? Bool ?? true }
+
+    /// Off by default: the mascot has always floated over full-screen apps too.
+    static let hidesOverFullScreenKey = "entry.desktopHidesOverFullScreen"
+    static var hidesOverFullScreen: Bool { UserDefaults.standard.bool(forKey: hidesOverFullScreenKey) }
+
+    /// The mascot's and its bubbles' Spaces. Only `.fullScreenAuxiliary` lets a window onto
+    /// another app's full-screen Space, so leaving it out has the window server keep both
+    /// off there: no polling, no guessing from window frames, no extra permission.
+    static func desktopCollectionBehavior(hidesOverFullScreen: Bool) -> NSWindow.CollectionBehavior {
+        hidesOverFullScreen
+            ? [.canJoinAllSpaces, .stationary, .ignoresCycle]
+            : [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+    }
 }
 
 /// Never takes the keyboard: a click on the icon leaves the terminal focused.
@@ -105,7 +118,7 @@ final class DesktopIconController: NSObject {
         panel.isFloatingPanel = true
         panel.acceptsMouseMovedEvents = true
         panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        panel.collectionBehavior = Entry.desktopCollectionBehavior(hidesOverFullScreen: Entry.hidesOverFullScreen)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
@@ -159,6 +172,12 @@ final class DesktopIconController: NSObject {
             self, selector: #selector(reduceMotionChanged),
             name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil
         )
+        // On main: defaults can change on any thread.
+        NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyFullScreenRule() }
+        }
         observe(store)
         observeMeeting()
     }
@@ -461,6 +480,15 @@ final class DesktopIconController: NSObject {
         layoutDock()
     }
 
+    /// Settings › 外观 › 其他应用全屏时隐藏: the bubbles go where the mascot goes. Off a
+    /// full-screen Space the icon reads as not visible, so new notices take the system route.
+    private func applyFullScreenRule() {
+        let behavior = Entry.desktopCollectionBehavior(hidesOverFullScreen: Entry.hidesOverFullScreen)
+        guard behavior != panel.collectionBehavior else { return }
+        panel.collectionBehavior = behavior
+        bubbles.collectionBehavior = behavior
+    }
+
     @objc private func reduceMotionChanged() {
         updatePointerMonitoring()
         updateGaze()
@@ -646,7 +674,8 @@ final class DesktopIconController: NSObject {
             openSession: { [weak self] id in self?.openSession?(id) },
             openQuickLinks: { [weak self] in self?.openQuickLinks?() },
             openSettings: { [weak self] in self?.openSettings?() },
-            checkForUpdates: { [weak self] in self?.checkForUpdates?() }
+            checkForUpdates: { [weak self] in self?.checkForUpdates?() },
+            dismissBubbles: self.bubbles.hasShownBubbles ? { [weak self] in self?.bubbles.dismissAll() } : nil
         )
         return EntryMenu.make(store: store, actions: actions, mascot: mascotItems, hide: hide)
     }

@@ -95,6 +95,17 @@ enum DeveloperLogs {
 struct DeveloperLogsView: View {
     let model: SettingsModel
     let store: SessionStore
+    /// The settings window's content size: the sheet never hangs off its edges.
+    let available: CGSize
+
+    static let preferredSize = CGSize(width: 820, height: 480)
+
+    /// As large as preferred, as small as the window allows, and never smaller than the
+    /// window's own minimum, which also covers a size not measured yet.
+    static func size(within available: CGSize) -> CGSize {
+        CGSize(width: min(preferredSize.width, max(available.width, SettingsWindowController.minContentWidth)),
+               height: min(preferredSize.height, max(available.height, SettingsWindowController.minContentHeight)))
+    }
 
     @Environment(\.dismiss) private var dismiss
     @ViewState private var lines: [Row] = []
@@ -110,6 +121,7 @@ struct DeveloperLogsView: View {
     }
 
     private var shown: [Row] { lines.filter { $0.level >= minimum } }
+    private var sheetSize: CGSize { Self.size(within: available) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -138,7 +150,7 @@ struct DeveloperLogsView: View {
             Divider()
             content
         }
-        .frame(width: 820, height: 480)
+        .frame(width: sheetSize.width, height: sheetSize.height)
         .task { await load() }
         .confirmationDialog("清空运行日志？", isPresented: $confirmingClear) {
             Button("清空", role: .destructive) {

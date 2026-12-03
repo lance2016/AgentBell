@@ -41,4 +41,34 @@ struct SettingsPresentationTests {
         #expect(restored.active.map(\.id) == ["current"])
         #expect(restored.older.map(\.id) == ["historical", "quiet"])
     }
+
+    @Test func logsSheetStaysInsideTheSettingsWindow() {
+        let narrow = DeveloperLogsView.size(within: CGSize(width: 580, height: 610))
+        #expect(narrow == CGSize(width: 580, height: 480))
+        let widest = DeveloperLogsView.size(within: CGSize(width: 760, height: 940))
+        #expect(widest.width <= 760)
+        // Before the page is measured, the window's own minimum stands in.
+        let unmeasured = DeveloperLogsView.size(within: .zero)
+        #expect(unmeasured == CGSize(width: SettingsWindowController.minContentWidth,
+                                     height: SettingsWindowController.minContentHeight))
+    }
+
+    @Test func notificationPermissionHasOneDetailPerState() {
+        let details = [
+            PermissionSettings.notificationDetail(.unknown, canPresent: false),
+            PermissionSettings.notificationDetail(.notAsked, canPresent: false),
+            PermissionSettings.notificationDetail(.denied, canPresent: false),
+            PermissionSettings.notificationDetail(.allowed, canPresent: false),
+            PermissionSettings.notificationDetail(.allowed, canPresent: true),
+        ]
+        #expect(Set(details).count == details.count)
+        #expect(details.allSatisfy { !$0.hasSuffix("。") && !$0.contains("！") })
+    }
+
+    @Test func eachSettingsActionHasItsOwnLabel() {
+        let labels = [SettingsAction.allowNotifications, SettingsAction.openSystemSettings,
+                      SettingsAction.showPermissions, SettingsAction.showNotifications,
+                      SettingsAction.showAppearance, SettingsAction.showDiagnostics]
+        #expect(Set(labels).count == labels.count)
+    }
 }

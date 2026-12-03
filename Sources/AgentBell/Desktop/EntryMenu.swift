@@ -12,6 +12,8 @@ enum EntryMenu {
         let openQuickLinks: () -> Void
         let openSettings: () -> Void
         let checkForUpdates: () -> Void
+        /// Set only while bubbles are on screen.
+        var dismissBubbles: (() -> Void)?
     }
 
     /// `mascot` holds what only the desktop icon has; `hide` takes the icon away. A context
@@ -25,6 +27,11 @@ enum EntryMenu {
                 guard let store, let session = PanelLayout.nextAttention(store.liveSessions) else { return }
                 actions.openSession(session.id)
             })
+        }
+        // The bubbles never take the keyboard, so Esc can't put them away: this can.
+        // 关闭, as on each bubble's ×; 收起 there means folding the stack.
+        if let dismiss = actions.dismissBubbles {
+            menu.addItem(ActionItem("关闭所有提醒", run: dismiss))
         }
         menu.addItem(choices("排列方式", PanelStyle.allCases, selected: PanelStyle.current, title: \.title, key: PanelStyle.key))
         menu.addItem(.separator())

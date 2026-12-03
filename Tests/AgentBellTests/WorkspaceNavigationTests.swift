@@ -211,6 +211,64 @@ struct WorkspaceNavigationTests {
         #expect(TaskSplitLayout.adjusted(200, by: -TaskSplitLayout.step, total: 640) == 200)
     }
 
+    @Test func taskSplitListGrowsWithLargeWindowsUpToItsCap() {
+        #expect(TaskSplitLayout.clamped(900, total: 1000) == 420)
+        #expect(abs(TaskSplitLayout.clamped(900, total: 1400) - 490) < 0.001)
+        #expect(TaskSplitLayout.clamped(900, total: 2560) == 560)
+        #expect(TaskSplitLayout.adjusted(548, by: TaskSplitLayout.step, total: 2560) == 560)
+    }
+
+    @Test func sheetHeightFitsItsWindowWithinBounds() {
+        #expect(SheetHeight.limit(parent: nil) == 480)
+        #expect(SheetHeight.limit(parent: 520) == 480)
+        #expect(SheetHeight.limit(parent: 300) == 320)
+        #expect(SheetHeight.limit(parent: 1400) == 720)
+    }
+
+    @Test func peoplePickerHighlightStaysWithinMatches() {
+        #expect(PeoplePicker.highlight(0, by: 1, count: 3) == 1)
+        #expect(PeoplePicker.highlight(2, by: 1, count: 3) == 2)
+        #expect(PeoplePicker.highlight(0, by: -1, count: 3) == 0)
+        #expect(PeoplePicker.highlight(5, by: -1, count: 3) == 2)
+        #expect(PeoplePicker.highlight(0, by: 1, count: 0) == 0)
+    }
+
+    @Test func escapePutsAwayPassingTaskStatesBeforeLeavingThePage() {
+        let nav = PanelState()
+        var picking = true
+        var milestone = true
+        let pickingID = UUID()
+        nav.registerTaskDismissal(pickingID) { picking = false }
+        nav.registerTaskDismissal(UUID()) { milestone = false }
+        nav.registerTaskDismissal(pickingID, nil)
+
+        #expect(nav.dismissTaskTransients())
+        #expect(picking)
+        #expect(!milestone)
+        #expect(!nav.dismissTaskTransients())
+    }
+
+    @Test func findOnAReportListFocusesItsSearchButNotFromAnOpenReport() {
+        let nav = PanelState()
+        #expect(!nav.focusReportSearch())
+        nav.showReportPage(.weekly)
+        #expect(nav.focusReportSearch())
+        #expect(nav.reportSearchFocusRequest == 1)
+        nav.openReportRecord("record", on: .weekly)
+        #expect(!nav.focusReportSearch())
+        #expect(nav.reportSearchFocusRequest == 1)
+    }
+
+    @Test func sidebarArrowsStepThroughProjectsAndHoldAtTheEnds() {
+        let ids = ["/a", "/b", "/c"]
+        #expect(PanelState.adjacent(in: ids, from: "/b", by: 1) == "/c")
+        #expect(PanelState.adjacent(in: ids, from: "/b", by: -1) == "/a")
+        #expect(PanelState.adjacent(in: ids, from: "/c", by: 1) == "/c")
+        #expect(PanelState.adjacent(in: ids, from: "/a", by: -1) == "/a")
+        #expect(PanelState.adjacent(in: ids, from: "/gone", by: 1) == "/a")
+        #expect(PanelState.adjacent(in: [], from: nil, by: 1) == nil)
+    }
+
     private func session(_ id: String, root: String) -> Session {
         let cwd = root + "/worktree/review"
         return Session(id: id, pid: 0, cwd: cwd, project: ProjectInfo(root: root, branch: "main", worktree: cwd),

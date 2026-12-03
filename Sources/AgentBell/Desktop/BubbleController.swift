@@ -52,7 +52,7 @@ final class BubbleController {
         )
         panel.isFloatingPanel = true
         panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        panel.collectionBehavior = Entry.desktopCollectionBehavior(hidesOverFullScreen: Entry.hidesOverFullScreen)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
@@ -138,6 +138,18 @@ final class BubbleController {
     /// Not hidden for a meeting, and not folded away behind the lead.
     private func isShown(_ id: String) -> Bool {
         !paused && queue.shown(all: showsAll).contains { $0.id == id }
+    }
+
+    /// Bubbles someone can see, folded or not; a meeting keeps them out of sight.
+    var hasShownBubbles: Bool { !paused && !queue.items.isEmpty }
+
+    /// Puts every bubble away at once, as their × buttons would one by one.
+    func dismissAll() { clear() }
+
+    /// Goes onto full-screen Spaces with the icon, or stays off them with it.
+    var collectionBehavior: NSWindow.CollectionBehavior {
+        get { panel.collectionBehavior }
+        set { panel.collectionBehavior = newValue }
     }
 
     /// A 做完 bubble someone can see.

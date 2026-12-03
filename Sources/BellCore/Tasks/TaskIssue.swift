@@ -112,6 +112,15 @@ public struct TaskIssue: Sendable, Equatable, Identifiable {
         return copy
     }
 
+    /// Put back as `snapshot` was, for the editor's 还原. Attachments and sessions stay as
+    /// they are now: their files and sessions are not undone with the text.
+    public func restoring(_ snapshot: TaskIssue) -> TaskIssue {
+        var copy = snapshot
+        copy.attachments = attachments
+        copy.sessionIDs = sessionIDs
+        return copy
+    }
+
     /// Dropped without a reason yet: the record asks for one.
     public var needsReason: Bool {
         status == .dropped && reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

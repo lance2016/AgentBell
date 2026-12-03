@@ -32,6 +32,13 @@ extension View {
             .padding(.bottom, BellLayout.inset)
     }
 
+    /// An empty state alone on a scrolling page: as tall as the visible pane, less the
+    /// column's insets, so it sits in the middle rather than at the top.
+    func fillsPane() -> some View {
+        frame(maxWidth: .infinity)
+            .containerRelativeFrame(.vertical) { height, _ in max(0, height - 2 * BellLayout.inset) }
+    }
+
     /// A grouped form kept to a readable width in the middle of a wide pane.
     func formColumn() -> some View {
         scrollContentBackground(.hidden)

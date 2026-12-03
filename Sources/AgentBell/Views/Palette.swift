@@ -126,6 +126,8 @@ enum BellLayout {
     /// The sidebar folded to its icons: a 36 pt row inside 10 pt edges.
     static let collapsedSidebarWidth: CGFloat = 56
     static let expandedSidebarMinWindowWidth: CGFloat = 560
+    /// The narrowest session window: the folded sidebar beside a pane as wide as the list.
+    static let minWindowWidth: CGFloat = 400 + collapsedSidebarWidth
     static let groupRadius: CGFloat = 12
     /// Between the cards of open sessions beside the sidebar.
     static let cardGap: CGFloat = 8

@@ -22,6 +22,29 @@ struct TaskIssueTests {
         ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted()
     }
 
+    // MARK: - Restoring
+
+    @Test func restoringPutsBackTextAndStatusButKeepsAttachmentsAndSessions() {
+        let snapshot = TaskIssue(title: "登录超时", detail: "连续点两次", links: ["https://a"],
+                                 attachments: ["1-log.txt"], createdAt: now)
+        var edited = snapshot.setting(.dropped, reason: "不复现", at: now).handled(by: "s-1")
+        edited.title = "改坏的标题"
+        edited.detail = ""
+        edited.links = []
+        edited.attachments = ["1-log.txt", "1-shot.png"]
+
+        let restored = edited.restoring(snapshot)
+        #expect(restored.title == "登录超时")
+        #expect(restored.detail == "连续点两次")
+        #expect(restored.links == ["https://a"])
+        #expect(restored.status == .open)
+        #expect(restored.reason.isEmpty)
+        #expect(restored.attachments == ["1-log.txt", "1-shot.png"])
+        #expect(restored.sessionIDs == ["s-1"])
+        // Nothing but attachments or sessions changed: nothing to put back.
+        #expect(snapshot.handled(by: "s-2").restoring(snapshot) == snapshot.handled(by: "s-2"))
+    }
+
     // MARK: - Recording
 
     @Test func pastedTextGivesTitleAndDetail() {

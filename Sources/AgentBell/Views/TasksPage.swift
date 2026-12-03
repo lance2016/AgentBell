@@ -539,14 +539,26 @@ struct TasksPage: View {
         }
     }
 
+    /// With tasks hidden by the search, the status tab or the project, says so and offers
+    /// the way back; only with none at all does it say how to make one.
     private var emptyList: some View {
-        let filtering = !state.taskQuery.trimmingCharacters(in: .whitespaces).isEmpty
-        return Text(filtering ? "没有匹配的任务" : "还没有任务。点「新建任务」或「记问题」，或在会话详情里点「加入任务」。")
-            .font(.rowDetail)
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, 12)
-            .frame(maxWidth: .infinity, minHeight: 96)
+        let filtered = !tasks.tasks.isEmpty
+        return VStack(spacing: 8) {
+            Text(filtered ? "没有符合筛选条件的任务" : "还没有任务。点「新建任务」或「记问题」，或在会话详情里点「加入任务」。")
+                .font(.rowDetail)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            if filtered {
+                Button("清除筛选") {
+                    state.taskQuery = ""
+                    statusFilter = nil
+                    projectFilter = nil
+                }
+                .help("清除搜索词、状态和项目筛选")
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, minHeight: 96)
     }
 
     // MARK: - Detail
@@ -589,9 +601,9 @@ private struct TaskRow: View {
         return names
     }
 
-    /// The projects, how many workspaces when more than one, the coming milestone, and
-    /// what is left to deal with; the milestone red once it has passed. A lone workspace
-    /// goes unsaid, so the milestone is not the part cut off.
+    /// The projects, how many workspaces when more than one, and the coming milestone;
+    /// the milestone red once it has passed. A lone workspace goes unsaid, so the
+    /// milestone is not the part cut off.
     private var meta: Text {
         let count = task.workspaces.count
         let place = projects.joined(separator: "、") + (count > 1 ? " · \(count) 个工作区" : "")
@@ -601,8 +613,6 @@ private struct TaskRow: View {
             text = text + Text(" · ") + Text("\(milestone.name) \(milestone.countdown(from: now))")
                 .foregroundStyle(overdue ? Color.bellRed : .secondary)
         }
-        let open = task.openIssues.count
-        if open > 0 { text = text + Text(" · \(open) 条待处理") }
         return text
     }
 
@@ -625,7 +635,17 @@ private struct TaskRow: View {
                     TaskStatusTag(status: task.status, onSelection: picked)
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    meta.lineLimit(1)
+                    // The count is its own piece, so the place and milestone give way
+                    // before it does.
+                    HStack(alignment: .firstTextBaseline, spacing: 0) {
+                        meta.lineLimit(1)
+                        let open = task.openIssues.count
+                        if open > 0 {
+                            Text(" · \(open) 条待处理")
+                                .monospacedDigit()
+                                .fixedSize()
+                        }
+                    }
                     Spacer(minLength: 0)
                     Text(now.relativeLabel(since: task.updatedAt))
                         .foregroundStyle(.tertiary)

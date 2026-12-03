@@ -27,30 +27,43 @@ extension PanelView {
             }
             .padding(.horizontal, 10)
             .padding(.top, inWindow ? 0 : 12)
-            // The tools apart from the pages about work, then the projects, each under
-            // its own heading.
-            sidebarHeading("工具", compact: compact)
-            VStack(spacing: 2) {
-                ForEach(ToolPage.allCases, id: \.self) { page in
-                    sidebarPage(page.title, symbol: page.symbol, count: 0, picked: state.toolPage == page,
-                                compact: compact, note: page.note) {
-                        state.showToolPage(page, store)
+            ScrollViewReader { proxy in
+                // The tools scroll with the projects: in a short window the pages above
+                // stay put and the projects keep more than a row.
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        // The tools apart from the pages about work, then the projects,
+                        // each under its own heading.
+                        sidebarHeading("工具", compact: compact)
+                        VStack(spacing: 2) {
+                            ForEach(ToolPage.allCases, id: \.self) { page in
+                                sidebarPage(page.title, symbol: page.symbol, count: 0, picked: state.toolPage == page,
+                                            compact: compact, note: page.note) {
+                                    state.showToolPage(page, store)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityLabel("工具")
+                        sidebarHeading("项目", compact: compact)
+                        VStack(spacing: 2) {
+                            ForEach(projectGroups.active) { project in
+                                sidebarProject(project, picked: picked, compact: compact, showCount: true)
+                            }
+                            olderProjects(projectGroups.older, picked: picked, compact: compact)
+                        }
+                        .padding(.horizontal, 10)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityLabel("项目")
                     }
                 }
-            }
-            .padding(.horizontal, 10)
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("工具")
-            sidebarHeading("项目", compact: compact)
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(spacing: 2) {
-                        ForEach(projectGroups.active) { project in
-                            sidebarProject(project, picked: picked, compact: compact, showCount: true)
-                        }
-                        olderProjects(projectGroups.older, picked: picked, compact: compact)
-                    }
-                    .padding(.horizontal, 10)
+                .focusable()
+                .focused($listFocus, equals: .sidebar)
+                .accessibilityHint("用上下方向键切换项目")
+                .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
+                    guard press.modifiers.isEmpty else { return .ignored }
+                    return state.pickAdjacentProject(by: press.key == .upArrow ? -1 : 1, store) ? .handled : .ignored
                 }
                 .onAppear {
                     if let picked { proxy.scrollTo(picked) }
@@ -62,7 +75,6 @@ extension PanelView {
                     if let id = current.first, !previous.contains(id) { proxy.scrollTo(id, anchor: .top) }
                 }
             }
-            .accessibilityLabel("项目")
             Divider().padding(.horizontal, 16)
             Group {
                 if compact {
@@ -257,7 +269,9 @@ extension PanelView {
                 sessionCards(live, now: now)
             }
             if state.isFiltering && live.isEmpty && state.closedItems(project, store).isEmpty {
-                ContentUnavailableView("没有匹配的项目会话", systemImage: "magnifyingglass")
+                ContentUnavailableView("没有匹配的项目会话", systemImage: "magnifyingglass",
+                                       description: Text("搜索所有项目按 ⇧⌘F"))
+                    .fillsPane()
             } else {
                 closedCard(project, now: now)
             }
@@ -291,6 +305,26 @@ extension PanelState {
         let groups = sidebarProjectGroups(store)
         let showOlder = olderProjectsExpanded || groups.older.contains { $0.id == pickedEntry(store)?.id }
         return groups.active + (showOlder ? groups.older : [])
+    }
+
+    /// ↑↓ in the focused sidebar pick the project above or below, as in Finder's sidebar.
+    /// While a page or search is shown, the first press comes back to the project.
+    func pickAdjacentProject(by offset: Int, _ store: SessionStore) -> Bool {
+        let onProject = !needsAttentionOnly && !tasksVisible && reportPage == nil && toolPage == nil && !showsResults
+        let current = detailSession(store)?.project.root ?? pickedEntry(store)?.id
+        let ids = sidebarProjects(store).map(\.id)
+        guard let target = onProject ? Self.adjacent(in: ids, from: current, by: offset) : current ?? ids.first
+        else { return false }
+        // At either end the key is still taken, so it does not beep.
+        if onProject, detailID == nil, target == current { return true }
+        pick(project: target, store)
+        return true
+    }
+
+    /// The id `offset` rows from `current`, held at the ends; the first when `current` is not listed.
+    nonisolated static func adjacent(in ids: [String], from current: String?, by offset: Int) -> String? {
+        guard let index = ids.firstIndex(where: { $0 == current }) else { return ids.first }
+        return ids[min(max(index + offset, 0), ids.count - 1)]
     }
 }
 
@@ -338,8 +372,10 @@ private struct ProjectItem: View {
             .frame(width: 22, height: 22)
             .background(BellLayout.controlFill, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
             .overlay(alignment: .topTrailing) {
+                // The same lamp as a session row, so its shape (or, with "Differentiate
+                // without colour", its symbol) says the state, not only its colour.
                 if let lamp {
-                    Circle().fill(lamp.color).frame(width: 7, height: 7).offset(x: 2, y: -2)
+                    LampView(kind: lamp).scaleEffect(0.8).offset(x: 4, y: -4)
                 }
             }
             .frame(maxWidth: .infinity)

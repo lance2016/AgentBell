@@ -314,6 +314,8 @@ struct WeeklyReportDetail: View {
     let store: SessionStore
     let delete: () -> Void
     var embedded = false
+    /// In the panel the report's bar also leads back to the list.
+    var back: (() -> Void)? = nil
     var detach: (() -> Void)? = nil
 
     private enum Mode: Hashable { case preview, edit }
@@ -377,6 +379,7 @@ struct WeeklyReportDetail: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             if embedded {
                 WorkspaceToolbar(columnWidth: BellLayout.reportWidth) {
+                    if let back { ReportBackButton(action: back) }
                     modePicker.fixedSize()
                     if let saveStatus {
                         Text(saveStatus)
@@ -386,13 +389,10 @@ struct WeeklyReportDetail: View {
                     }
                 } trailing: {
                     if let detach {
-                        Button {
+                        ReportDetachButton {
                             save()
                             if text == saved { detach() }
-                        } label: {
-                            Label("在独立窗口打开", systemImage: "macwindow")
                         }
-                        .buttonStyle(.borderless)
                     }
                     Menu("更多操作", systemImage: "ellipsis.circle") { reportActions }
                         .fixedSize()

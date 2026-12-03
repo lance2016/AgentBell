@@ -29,7 +29,7 @@ struct TaskSummaryView: View {
     }
 
     var body: some View {
-        TaskRecordRow(title: "小结", fold: fold) {
+        TaskRecordRow(title: "小结", fold: fold, note: warning) {
             detail
         } actions: {
             headingActions
@@ -72,13 +72,20 @@ struct TaskSummaryView: View {
             Text("生成失败，展开看原因").foregroundStyle(Color.bellRed)
         } else if !task.summary.isEmpty {
             Text(task.summaryRun.map { $0.at.formatted(.dateTime.month().day().hour().minute()) + " 生成" } ?? "手写")
-            if task.sessionsAfterSummary > 0 {
-                Text("，之后又有 \(task.sessionsAfterSummary) 个会话").foregroundStyle(Color.amberText)
-            }
-            if let problems = summaries.problems[task.id], !problems.isEmpty {
-                Text("，\(problems.count) 个问题待确认").foregroundStyle(Color.amberText)
-            }
         }
+    }
+
+    /// What may make the summary out of date, on a line of its own under the heading so
+    /// a narrow card wraps it instead of cutting it off.
+    private var warning: Text? {
+        guard !idleAndEmpty, stage?.running != true, !task.summary.isEmpty else { return nil }
+        if case .failed = stage { return nil }
+        var parts: [String] = []
+        if task.sessionsAfterSummary > 0 { parts.append("生成之后又有 \(task.sessionsAfterSummary) 个会话") }
+        if let problems = summaries.problems[task.id], !problems.isEmpty {
+            parts.append("\(problems.count) 个问题待确认")
+        }
+        return parts.isEmpty ? nil : Text(parts.joined(separator: "，")).foregroundStyle(Color.amberText)
     }
 
     @ViewBuilder private var headingActions: some View {

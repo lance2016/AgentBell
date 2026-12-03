@@ -59,6 +59,9 @@ struct QuickLinkEditor: View {
                                 .buttonStyle(.borderless)
                             }
                         }
+                        if let problem = draft.problem(with: destination) {
+                            InlineError(problem)
+                        }
                     }
                     Button("添加环境", systemImage: "plus") {
                         draft.destinations.append(.init())
@@ -90,7 +93,11 @@ struct QuickLinkEditor: View {
                             Button("选择图片…") { choosingImage = true }
                         }
                     }
-                    if let iconMessage { Text(iconMessage).font(.caption).foregroundStyle(.secondary) }
+                    if let iconMessage {
+                        Text(iconMessage).font(.caption).foregroundStyle(.secondary)
+                    } else if draft.icon == .image && draft.iconData == nil {
+                        InlineError("选一张图片，或换一种图标来源")
+                    }
                 }
             }
             .formStyle(.grouped)
@@ -107,6 +114,8 @@ struct QuickLinkEditor: View {
                 Button("保存", action: save)
                     .keyboardShortcut(.defaultAction)
                     .disabled(draft.validated == nil)
+                    // Blank fields are not marked in red, so the button says what it waits for.
+                    .help(draft.validated == nil ? "填好名称和网址后才能保存" : "保存（↩）")
             }
             .padding(12)
         }
@@ -176,25 +185,35 @@ final class QuickLinksWindow {
         let launcher = QuickLinksLauncher(store: store, catalog: catalog, project: project, open: { [weak self] url in
             self?.close()
             NSWorkspace.shared.open(url)
-        }, startInPersonalLinks: personalLinks) { [weak self] link in
+        }, startInPersonalLinks: personalLinks, resizable: true) { [weak self] link in
             self?.edit(link, project: project, returnToList: true)
         }
+        // Esc closes the window, as it does the popover; the editor has its own 取消 for it.
+        .background {
+            Button("关闭") { [weak self] in self?.close() }
+                .keyboardShortcut(.cancelAction)
+                .hidden()
+        }
         let width = catalog == nil ? QuickLinksLauncher.personalWidth : QuickLinksLauncher.catalogWidth
-        present(launcher, size: NSSize(width: width, height: 480), fitting: true)
+        // The personal list sets its own height; the catalog keeps room for a few rows.
+        present(launcher, size: NSSize(width: width, height: 480),
+                minSize: NSSize(width: width, height: catalog == nil ? 0 : 320), fitting: true)
     }
 
     func edit(_ link: QuickLink?, project: String?, returnToList: Bool = false) {
         present(QuickLinkEditor(store: store, existing: link, project: project) { [weak self] in
             if returnToList { self?.show(project: project, personalLinks: true) } else { self?.close() }
-        }, size: NSSize(width: 460, height: 455))
+        }, size: NSSize(width: 460, height: 455), minSize: NSSize(width: 420, height: 360))
     }
 
-    private func present<V: View>(_ view: V, size: NSSize, fitting: Bool = false) {
-        let window = window ?? NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+    private func present<V: View>(_ view: V, size: NSSize, minSize: NSSize, fitting: Bool = false) {
+        let window = window ?? NSWindow(contentRect: .zero, styleMask: [.titled, .closable, .resizable],
+                                        backing: .buffered, defer: false)
         let wasVisible = window.isVisible
         window.title = "快捷链接"
         window.isReleasedWhenClosed = false
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        window.contentMinSize = minSize
         let host = NSHostingController(rootView: view)
         window.contentViewController = host
         window.setContentSize(fitting ? host.sizeThatFits(in: size) : size)

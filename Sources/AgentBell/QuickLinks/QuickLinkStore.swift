@@ -70,6 +70,21 @@ struct QuickLink: TemplateTransferItem, Equatable {
         return link
     }
 
+    /// Why `destination` keeps the link from saving, said beside it in the editor. A blank
+    /// address is left unsaid: its prompt already asks for one.
+    func problem(with destination: Destination) -> String? {
+        let address = destination.address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !address.isEmpty else { return nil }
+        guard destination.url != nil else { return "网址要以 http:// 或 https:// 开头，并带上域名" }
+        guard destinations.count > 1 else { return nil }
+        let environment = destination.environment.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if environment.isEmpty { return "有多个网址时，每个都要填环境名" }
+        let same = destinations.filter {
+            $0.environment.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == environment
+        }
+        return same.count > 1 ? "环境名重复了" : nil
+    }
+
     func duplicates(_ other: Self) -> Bool {
         name == other.name && project == other.project
             && destinations.count == other.destinations.count

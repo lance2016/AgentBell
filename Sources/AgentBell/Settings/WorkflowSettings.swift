@@ -166,6 +166,7 @@ private struct TemplateEditor: View {
             .padding(16)
             .closesOnEscape(dismiss)
         }
-        .frame(width: 480)
+        // No wider than the settings window at its narrowest, or the sheet hangs off it.
+        .frame(width: SettingsWindowController.minContentWidth)
     }
 }

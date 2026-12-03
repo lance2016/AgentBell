@@ -76,6 +76,7 @@ struct TaskIssuesView: View {
             IssueEditorSheet(number: selected.id, taskID: task.id, tasks: tasks, actions: actions) { selection = nil }
                 .frame(idealWidth: 540, maxWidth: 540)
         }
+        .dismissedByEscape(picked != nil, in: state) { picked = nil }
     }
 
     @ViewBuilder private func headingActions(openCount: Int) -> some View {
@@ -283,7 +284,16 @@ private struct IssueEditor: View {
     @ViewState private var noReply = false
     @ViewState private var linksText = ""
     @ViewState private var confirmingDelete = false
+    /// The issue as the sheet opened on it: changes save as they are made, so 还原 is
+    /// the way back.
+    @ViewState private var snapshot: TaskIssue?
+    /// The attachment whose × was clicked, waiting for its confirmation.
+    @ViewState private var removingAttachment: String?
     @FocusState private var reasonFocused: Bool
+
+    private var changed: Bool {
+        snapshot.map { issue.restoring($0) != issue } ?? false
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -299,7 +309,10 @@ private struct IssueEditor: View {
             CardDivider()
             footer
         }
-        .onAppear { linksText = issue.links.joined(separator: "\n") }
+        .onAppear {
+            linksText = issue.links.joined(separator: "\n")
+            if snapshot == nil { snapshot = issue }
+        }
         .onDrop(of: [.fileURL, .image], isTargeted: nil) { providers in
             IssueAttachment.load(providers) { tasks.attach($0, toIssue: issue.number, of: taskID) }
             return true
@@ -388,6 +401,9 @@ private struct IssueEditor: View {
             .menuIndicator(.hidden)
             .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
             .accessibilityLabel("更多操作")
+            Button("还原") { restore() }
+                .disabled(!changed)
+                .help("改回打开这个窗口时的样子，附件不变")
             Spacer(minLength: 0)
             if issue.status == .open {
                 Button("交给新会话", systemImage: "play") {
@@ -401,6 +417,12 @@ private struct IssueEditor: View {
                 .keyboardShortcut(.cancelAction)
         }
         .padding(12)
+    }
+
+    private func restore() {
+        guard let snapshot else { return }
+        tasks.updateIssue(issue.number, of: taskID) { $0.restoring(snapshot) }
+        linksText = snapshot.links.joined(separator: "\n")
     }
 
     /// The session's answer about this issue, shown to confirm or edit before it is
@@ -477,32 +499,53 @@ private struct IssueEditor: View {
         VStack(alignment: .leading, spacing: 4) {
             ForEach(issue.attachments, id: \.self) { name in
                 let url = tasks.attachmentURL(name, of: taskID)
-                Button {
-                    if let url { NSWorkspace.shared.open(url) }
-                } label: {
-                    Label(name, systemImage: IssueDocument.isImage(name) ? "photo" : "doc")
-                        .labelStyle(TightLabelStyle())
-                        .font(.rowDetail)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("打开")
-                .contextMenu {
-                    if let url {
-                        Button("打开", systemImage: "arrow.up.forward.app") { NSWorkspace.shared.open(url) }
-                        Button("在访达中显示", systemImage: "folder") {
-                            NSWorkspace.shared.activateFileViewerSelecting([url])
+                HStack(spacing: 6) {
+                    Button {
+                        if let url { NSWorkspace.shared.open(url) }
+                    } label: {
+                        Label(name, systemImage: IssueDocument.isImage(name) ? "photo" : "doc")
+                            .labelStyle(TightLabelStyle())
+                            .font(.rowDetail)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("打开")
+                    .contextMenu {
+                        if let url {
+                            Button("打开", systemImage: "arrow.up.forward.app") { NSWorkspace.shared.open(url) }
+                            Button("在访达中显示", systemImage: "folder") {
+                                NSWorkspace.shared.activateFileViewerSelecting([url])
+                            }
+                        }
+                        Divider()
+                        Button("移除附件…", systemImage: "minus.circle", role: .destructive) {
+                            removingAttachment = name
                         }
                     }
-                    Divider()
-                    Button("移除附件", systemImage: "minus.circle", role: .destructive) {
-                        tasks.removeAttachment(name, fromIssue: issue.number, of: taskID)
+                    // Visible as in the composer, so removing is not a right-click secret.
+                    Button { removingAttachment = name } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
                     }
+                    .buttonStyle(.plain)
+                    .help("移除附件")
+                    .accessibilityLabel("移除 \(name)")
                 }
             }
+        }
+        // The file goes to the Trash at once, so it is asked first.
+        .confirmationDialog("移除附件「\(removingAttachment ?? "")」？",
+                            isPresented: Binding(get: { removingAttachment != nil },
+                                                 set: { if !$0 { removingAttachment = nil } }),
+                            presenting: removingAttachment) { name in
+            Button("移除附件", role: .destructive) {
+                tasks.removeAttachment(name, fromIssue: issue.number, of: taskID)
+            }
+            Button("取消", role: .cancel) {}
+        } message: { _ in
+            Text("文件会移到废纸篓。")
         }
     }
 

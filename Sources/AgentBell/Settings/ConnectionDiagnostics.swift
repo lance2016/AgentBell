@@ -6,6 +6,7 @@ struct ConnectionDiagnostics: View {
     let model: SettingsModel
     let store: SessionStore
     let openNotifications: () -> Void
+    let openPermissions: () -> Void
 
     private enum CLIStatus {
         case checking, missing, failed, incomplete, ready
@@ -76,7 +77,7 @@ struct ConnectionDiagnostics: View {
                     }
                     LabeledContent {
                         if !model.accessibilityAllowed {
-                            Button("去开启") { TerminalHighlight.askPermission() }
+                            Button(SettingsAction.showPermissions, action: openPermissions)
                         }
                     } label: {
                         Text("辅助功能")
@@ -115,7 +116,7 @@ struct ConnectionDiagnostics: View {
            let page = app.downloadPage {
             Link(model.installedTerminals.contains(app) ? "更新" : "下载", destination: page)
         } else if model.automation[app] == .denied {
-            Button("打开自动化设置") { NSWorkspace.shared.open(AutomationPermission.settingsURL) }
+            Button(SettingsAction.showPermissions, action: openPermissions)
         } else if let live = store.liveSessions.max(by: { $0.stateSince < $1.stateSince }) {
             Button("测试跳转") { testJump(live) }
                 .disabled(testingJump)
@@ -238,11 +239,10 @@ struct ConnectionDiagnostics: View {
     @ViewBuilder private var notificationAction: some View {
         switch store.notifier.permission {
         case .allowed where !systemNotices:
-            Button("打开通知偏好设置", action: openNotifications)
+            Button(SettingsAction.showNotifications, action: openNotifications)
+        // What macOS refuses is explained on 权限; here it is a status and the way there.
         case .allowed where !store.notifier.systemChannelAvailable:
-            if let url = Notifier.settingsURL {
-                Button("打开 macOS 通知设置") { NSWorkspace.shared.open(url) }
-            }
+            Button(SettingsAction.showPermissions, action: openPermissions)
         case .allowed:
             Button("发送测试") {
                 testingNotice = true
@@ -255,11 +255,9 @@ struct ConnectionDiagnostics: View {
             }
             .disabled(testingNotice)
         case .notAsked:
-            Button("允许通知") { Task { await store.notifier.requestPermission() } }
+            Button(SettingsAction.allowNotifications) { Task { await store.notifier.requestPermission() } }
         case .denied:
-            if let url = Notifier.settingsURL {
-                Button("打开系统设置") { NSWorkspace.shared.open(url) }
-            }
+            Button(SettingsAction.showPermissions, action: openPermissions)
         case .unknown:
             EmptyView()
         }
@@ -271,7 +269,7 @@ struct ConnectionDiagnostics: View {
         if let version = model.outdatedTerminals[app] { return "\(app.outdatedNote(version))，请先更新" }
         switch model.automation[app] ?? .targetNotRunning {
         case .allowed: return "\(app.title) 已授权，打开 Claude 会话后可测试跳转"
-        case .denied: return "\(app.title) 未获授权，请在 macOS 自动化设置中允许"
+        case .denied: return "\(app.title) 未获自动化授权，跳回时无法定位"
         case .notAsked: return "首次跳转到 \(app.title) 时，macOS 会询问权限"
         case .targetNotRunning: return "\(app.title) 当前未运行，打开 Claude 会话后可测试"
         }

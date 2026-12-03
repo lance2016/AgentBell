@@ -28,10 +28,7 @@ struct IDConverterCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("ID 转换", systemImage: "number")
-                .font(.rowDetail.weight(.medium))
-                .foregroundStyle(.secondary)
-                .accessibilityAddTraits(.isHeader)
+            WorkspaceSectionTitle(title: "ID 转换", symbol: "number")
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 10) {
                 GridRow {
                     fieldLabel("输入")
@@ -56,9 +53,7 @@ struct IDConverterCard: View {
                 }
             }
         }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(BellLayout.insetFill, in: RoundedRectangle(cornerRadius: BellLayout.controlRadius))
+        .toolCard()
         .task(id: copyTime) {
             guard copyTime != nil else { return }
             do {

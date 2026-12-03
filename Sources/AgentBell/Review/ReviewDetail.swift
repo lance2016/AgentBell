@@ -129,6 +129,9 @@ struct ReportDetail: View {
     let openTask: (UUID) -> Void
     let delete: () -> Void
     var embedded = false
+    /// In the panel the report's bar also leads back to the list and out to the window.
+    var back: (() -> Void)? = nil
+    var detach: (() -> Void)? = nil
 
     @ViewState private var report: String?
     @ViewState private var loaded = false
@@ -223,8 +226,10 @@ struct ReportDetail: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             if embedded || editing {
                 WorkspaceToolbar(columnWidth: BellLayout.reportWidth) {
+                    if let back { ReportBackButton(action: back) }
                     Text(editing ? "编辑审查报告" : "审查报告").font(.rowTitle)
                 } trailing: {
+                    if let detach { ReportDetachButton(action: detach) }
                     if editing {
                         Button("收起") { editing = false }
                             .help("收起编辑器并保留草稿")
@@ -238,6 +243,8 @@ struct ReportDetail: View {
                         .fixedSize()
                         Button("保存", action: saveReport)
                             .buttonStyle(.borderedProminent)
+                            .keyboardShortcut("s", modifiers: .command)
+                            .help("保存到报告文件（⌘S）")
                             .disabled(draft?.text == draft?.original)
                     } else {
                         editButton

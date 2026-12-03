@@ -151,8 +151,17 @@ private struct WeeklySidebar: View {
     let delete: (Set<String>) -> Void
     let stop: (String) -> Void
 
-    private var running: [WeeklyStore.Job] { weekly.jobs.filter(\.running) }
-    private var failed: [WeeklyStore.Job] { weekly.jobs.filter { !$0.running } }
+    @State private var query = ""
+
+    private var running: [WeeklyStore.Job] {
+        ReportSearch.filter(weekly.jobs.filter(\.running), query: query, text: WeeklyJobRow.searchText)
+    }
+    private var failed: [WeeklyStore.Job] {
+        ReportSearch.filter(weekly.jobs.filter { !$0.running }, query: query, text: WeeklyJobRow.searchText)
+    }
+    private var records: [WeeklyRecord] {
+        ReportSearch.filter(weekly.records, query: query, text: WeeklyRecordRow.searchText)
+    }
 
     var body: some View {
         List(selection: $selection) {
@@ -161,17 +170,20 @@ private struct WeeklySidebar: View {
                     ForEach(running) { WeeklyJobRow(job: $0).tag($0.id) }
                 }
             }
-            if !failed.isEmpty || !weekly.records.isEmpty {
+            if !failed.isEmpty || !records.isEmpty {
                 Section("已结束") {
                     ForEach(failed) { WeeklyJobRow(job: $0).tag($0.id) }
-                    ForEach(weekly.records) { WeeklyRecordRow(record: $0).tag($0.id) }
+                    ForEach(records) { WeeklyRecordRow(record: $0).tag($0.id) }
                 }
             }
         }
+        .searchable(text: $query, placement: .sidebar, prompt: "搜索周报")
         .overlay {
             if weekly.jobs.isEmpty && weekly.records.isEmpty {
                 ContentUnavailableView("还没有周报", systemImage: "calendar",
                                        description: Text("生成的周报会保存在这里，可以随时修改。"))
+            } else if running.isEmpty && failed.isEmpty && records.isEmpty {
+                ContentUnavailableView("没有匹配的记录", systemImage: "magnifyingglass")
             }
         }
         .contextMenu(forSelectionType: String.self) { ids in
@@ -202,6 +214,11 @@ private struct WeeklySidebar: View {
 /// A report still being written or failed, in the window's list and on the panel's page.
 struct WeeklyJobRow: View {
     let job: WeeklyStore.Job
+
+    /// The row's words, for the lists' search.
+    static func searchText(_ job: WeeklyStore.Job) -> [String] {
+        [job.title, job.model.title]
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -241,13 +258,22 @@ struct WeeklyJobRow: View {
 struct WeeklyRecordRow: View {
     let record: WeeklyRecord
 
+    /// The row's words, for the lists' search.
+    static func searchText(_ record: WeeklyRecord) -> [String] {
+        [record.title, finished(record), record.model.title]
+    }
+
+    private static func finished(_ record: WeeklyRecord) -> String {
+        record.finishedAt.formatted(date: .abbreviated, time: .shortened)
+    }
+
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "calendar").foregroundStyle(.secondary).frame(width: 16)
             VStack(alignment: .leading, spacing: 2) {
                 Text(record.title).fontWeight(.medium)
                 Text("\(record.sessionCount) 个会话 · \(record.turnCount) 轮对话").lineLimit(1).foregroundStyle(.secondary)
-                Text("\(record.finishedAt.formatted(date: .abbreviated, time: .shortened)) · \(record.model.title)")
+                Text("\(Self.finished(record)) · \(record.model.title)")
                     .font(.rowMeta)
                     .foregroundStyle(.secondary)
             }

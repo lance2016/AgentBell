@@ -11,8 +11,6 @@ struct MergeRequestSheet: View {
     let mergeRequests: TaskMergeRequests
 
     static let width: CGFloat = 400
-    /// Fits the menu bar panel (520 pt) with room for its arrow.
-    static let maxHeight: CGFloat = 480
 
     var body: some View {
         Group {
@@ -82,6 +80,8 @@ private struct MergeRequestForm: View {
     @ViewState private var pushFirst = false
     /// 提交前检查 all through, for this commit and target.
     @ViewState private var checksPassed = false
+    /// The window the sheet hangs from: a large one lets the form grow.
+    @ViewState private var parentHeight: CGFloat?
 
     init(task: DevTask, check: MergeRequestPublisher.Check, submitting: Bool, mergeRequests: TaskMergeRequests) {
         self.task = task
@@ -282,7 +282,8 @@ private struct MergeRequestForm: View {
             }
             .padding(16)
         }
-        .frame(maxHeight: MergeRequestSheet.maxHeight)
+        .frame(maxHeight: SheetHeight.limit(parent: parentHeight))
+        .background(SheetParentHeight { parentHeight = $0 })
     }
 
     private var submitLabel: String {

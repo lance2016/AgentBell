@@ -172,8 +172,17 @@ private struct ReviewSidebar: View {
     let delete: (Set<String>) -> Void
     let stop: (String) -> Void
 
-    private var running: [ReviewStore.Job] { reviews.jobs.filter(\.running) }
-    private var failed: [ReviewStore.Job] { reviews.jobs.filter { !$0.running } }
+    @State private var query = ""
+
+    private var running: [ReviewStore.Job] {
+        ReportSearch.filter(reviews.jobs.filter(\.running), query: query, text: JobRow.searchText)
+    }
+    private var failed: [ReviewStore.Job] {
+        ReportSearch.filter(reviews.jobs.filter { !$0.running }, query: query, text: JobRow.searchText)
+    }
+    private var records: [ReviewRecord] {
+        ReportSearch.filter(reviews.records, query: query, text: RecordRow.searchText)
+    }
 
     var body: some View {
         List(selection: $selection) {
@@ -182,17 +191,20 @@ private struct ReviewSidebar: View {
                     ForEach(running) { JobRow(job: $0).tag($0.id) }
                 }
             }
-            if !failed.isEmpty || !reviews.records.isEmpty {
+            if !failed.isEmpty || !records.isEmpty {
                 Section("已结束") {
                     ForEach(failed) { JobRow(job: $0).tag($0.id) }
-                    ForEach(reviews.records) { RecordRow(record: $0).tag($0.id) }
+                    ForEach(records) { RecordRow(record: $0).tag($0.id) }
                 }
             }
         }
+        .searchable(text: $query, placement: .sidebar, prompt: "搜索仓库或分支")
         .overlay {
             if reviews.jobs.isEmpty && reviews.records.isEmpty {
                 ContentUnavailableView("还没有审查", systemImage: "text.magnifyingglass",
                                        description: Text("审查完成后，报告会保存在这里。"))
+            } else if running.isEmpty && failed.isEmpty && records.isEmpty {
+                ContentUnavailableView("没有匹配的记录", systemImage: "magnifyingglass")
             }
         }
         .contextMenu(forSelectionType: String.self) { ids in
@@ -226,6 +238,11 @@ private struct ReviewSidebar: View {
 /// A review still running or failed, in the window's list and on the panel's 代码审查 page.
 struct JobRow: View {
     let job: ReviewStore.Job
+
+    /// The row's words, for the lists' search.
+    static func searchText(_ job: ReviewStore.Job) -> [String] {
+        [job.repositoryName, job.range ?? job.message, job.model.title]
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -266,13 +283,22 @@ struct JobRow: View {
 struct RecordRow: View {
     let record: ReviewRecord
 
+    /// The row's words, for the lists' search.
+    static func searchText(_ record: ReviewRecord) -> [String] {
+        [record.repositoryName, record.range, finished(record), record.model.title]
+    }
+
+    private static func finished(_ record: ReviewRecord) -> String {
+        record.finishedAt.formatted(date: .abbreviated, time: .shortened)
+    }
+
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "doc.text").foregroundStyle(.secondary).frame(width: 16)
             VStack(alignment: .leading, spacing: 2) {
                 Text(record.repositoryName).fontWeight(.medium)
                 Text(record.range).lineLimit(1).foregroundStyle(.secondary)
-                Text("\(record.finishedAt.formatted(date: .abbreviated, time: .shortened)) · \(record.model.title)")
+                Text("\(Self.finished(record)) · \(record.model.title)")
                     .font(.rowMeta)
                     .foregroundStyle(.secondary)
             }
