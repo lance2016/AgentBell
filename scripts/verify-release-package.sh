@@ -18,11 +18,14 @@ assert_value() {
 plutil -lint "$PLIST"
 assert_value CFBundleName CodeMarten
 assert_value CFBundleDisplayName CodeMarten
+assert_value CFBundleIconFile AppIcon
 assert_value CFBundleIdentifier com.agentbell.AgentBell
 assert_value CFBundleExecutable AgentBell
 assert_value CFBundleShortVersionString "$VERSION"
 [[ -x "$APP/Contents/MacOS/AgentBell" ]] || fail "app executable missing"
 [[ -x "$APP/Contents/MacOS/agent-bell-hook" ]] || fail "existing hook executable missing"
+[[ -s "$APP/Contents/Resources/AppIcon.icns" ]] || fail "app icon missing"
+cmp -s "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns" || fail "app icon differs from source artwork"
 codesign --verify --strict "$APP/Contents/MacOS/agent-bell-hook"
 codesign --verify --strict "$APP"
 printf 'Verified CodeMarten %s package and preserved app/hook identity.\n' "$VERSION"

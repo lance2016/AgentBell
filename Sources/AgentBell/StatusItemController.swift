@@ -2,7 +2,7 @@ import AppKit
 import BellCore
 import Observation
 
-/// The menu bar icon (UI_DESIGN.md §3). It never animates: "working" is a solid lamp.
+/// The menu bar icon (UI_DESIGN.md §3). It never animates; the badge shape gives the state.
 @MainActor
 final class StatusItemController: NSObject {
     var openSettings: (() -> Void)?
@@ -97,74 +97,67 @@ final class StatusItemController: NSObject {
     }
 }
 
-/// The clay terminal's screen, eyes, and antenna at menu bar scale.
-/// The antenna tip doubles as the status lamp.
+/// The BreadTerminal preview at native menu bar size. The two cutouts in the silhouette
+/// are its feet; the cutout screen and solid eyes remain readable at one point per pixel.
 enum MenuBarIcon {
+    // The rightmost badge point is x=18.7; leave a transparent margin, never crop it.
+    static let size = NSSize(width: 20, height: 18)
+
     static func image(for status: OverallStatus) -> NSImage {
-        let size = NSSize(width: 17, height: 18)
         let image = NSImage(size: size, flipped: false) { _ in
-            let ink: NSColor
-            let lamp: NSColor?
-            switch status {
-            case .idle: (ink, lamp) = (.black, nil)
-            case .working: (ink, lamp) = (.black, .black)
-            case .waiting: (ink, lamp) = (.labelColor, Palette.amberLamp)
-            case .failed: (ink, lamp) = (.labelColor, .systemRed)
-            }
-            draw(ink: ink, lamp: lamp, status: status)
+            NSColor.black.setFill()
+            NSColor.black.setStroke()
+            drawBread()
+            drawBadge(status)
             return true
         }
-        switch status {
-        case .idle, .working: image.isTemplate = true
-        case .waiting, .failed: image.isTemplate = false
-        }
+        image.isTemplate = true
         return image
     }
 
-    /// Keeps the amber lamp apart from a light menu bar.
-    private static let amberEdge = NSColor(srgbRed: 0.6, green: 0.34, blue: 0, alpha: 1)
-
-    private static func draw(ink: NSColor, lamp: NSColor?, status: OverallStatus) {
-        ink.setStroke()
-        let box = NSBezierPath(roundedRect: NSRect(x: 1.5, y: 2, width: 14, height: 10), xRadius: 3, yRadius: 3)
-        box.lineWidth = 1.5
-        box.stroke()
-
-        ink.setFill()
-        for x in [5.5, 9.5] {
-            NSBezierPath(ovalIn: NSRect(x: x, y: 5.5, width: 2, height: 3)).fill()
+    private static func drawBread() {
+        let bread = NSBezierPath()
+        bread.move(to: NSPoint(x: 2.7, y: 3.0))
+        bread.curve(to: NSPoint(x: 0.9, y: 8.0), controlPoint1: NSPoint(x: 1.5, y: 3), controlPoint2: NSPoint(x: 0.8, y: 4.8))
+        bread.curve(to: NSPoint(x: 7.5, y: 15.4), controlPoint1: NSPoint(x: 1.0, y: 12.4), controlPoint2: NSPoint(x: 3.6, y: 15.45))
+        bread.curve(to: NSPoint(x: 14.1, y: 8.0), controlPoint1: NSPoint(x: 11.4, y: 15.45), controlPoint2: NSPoint(x: 14.0, y: 12.4))
+        bread.curve(to: NSPoint(x: 12.35, y: 3), controlPoint1: NSPoint(x: 14.2, y: 4.8), controlPoint2: NSPoint(x: 13.55, y: 3))
+        bread.line(to: NSPoint(x: 11.05, y: 2.1))
+        bread.line(to: NSPoint(x: 9.30, y: 3.0))
+        bread.line(to: NSPoint(x: 5.72, y: 3.0))
+        bread.line(to: NSPoint(x: 4.0, y: 2.1))
+        bread.close()
+        let screen = NSBezierPath(roundedRect: NSRect(x: 3.05, y: 5.6, width: 8.9, height: 5.55), xRadius: 1.8, yRadius: 1.8)
+        bread.append(screen)
+        bread.windingRule = .evenOdd
+        bread.fill()
+        for x in [CGFloat(5.4), 8.2] {
+            NSBezierPath(roundedRect: NSRect(x: x,y: 6.97, width: 1.35, height: 2.75), xRadius: 0.67, yRadius: 0.67).fill()
         }
+    }
 
-        let antenna = NSBezierPath()
-        antenna.move(to: NSPoint(x: 8.75, y: 12))
-        antenna.line(to: NSPoint(x: 10.75, y: 14.5))
-        antenna.lineWidth = 1.5
-        antenna.lineCapStyle = .round
-        antenna.stroke()
-
-        let lampRect = NSRect(x: 9.75, y: 13.25, width: 4.5, height: 4.5)
-        if let lamp, status == .failed {
-            // A triangle, so a failure reads apart from a working lamp without its colour.
-            lamp.setFill()
-            let triangle = NSBezierPath()
-            triangle.move(to: NSPoint(x: lampRect.minX - 0.25, y: lampRect.minY - 0.25))
-            triangle.line(to: NSPoint(x: lampRect.maxX + 0.25, y: lampRect.minY - 0.25))
-            triangle.line(to: NSPoint(x: lampRect.midX, y: lampRect.maxY + 0.25))
-            triangle.close()
-            triangle.fill()
-        } else if let lamp {
-            lamp.setFill()
-            NSBezierPath(ovalIn: lampRect).fill()
-            if case .waiting = status {
-                amberEdge.setStroke()
-                let edge = NSBezierPath(ovalIn: lampRect.insetBy(dx: 0.25, dy: 0.25))
-                edge.lineWidth = 0.5
-                edge.stroke()
-            }
-        } else {
-            let ring = NSBezierPath(ovalIn: lampRect.insetBy(dx: 0.6, dy: 0.6))
-            ring.lineWidth = 1.2
+    /// Same state shapes as the selected preview. The waiting count and accessibility
+    /// announcement are handled separately in StatusItemController.
+    private static func drawBadge(_ status: OverallStatus) {
+        let cx: CGFloat = 16.7
+        let cy: CGFloat = 3.77
+        switch status {
+        case .idle:
+            let ring = NSBezierPath(ovalIn: NSRect(x: cx - 1.2, y: cy - 1.2, width: 2.4, height: 2.4))
+            ring.lineWidth = 0.9
             ring.stroke()
+        case .working:
+            NSBezierPath(ovalIn: NSRect(x: cx - 1.6, y: cy - 1.6, width: 3.2, height: 3.2)).fill()
+        case .waiting, .failed:
+            let isWaiting: Bool
+            if case .waiting = status { isWaiting = true } else { isWaiting = false }
+            let path = NSBezierPath()
+            path.move(to: NSPoint(x: cx, y: cy + 2.05))
+            path.line(to: NSPoint(x: cx + 2.0, y: cy - (isWaiting ? 0 : 1.55)))
+            if isWaiting { path.line(to: NSPoint(x: cx, y: cy - 2.05)) }
+            path.line(to: NSPoint(x: cx - 2.0, y: cy - (isWaiting ? 0 : 1.55)))
+            path.close()
+            path.fill()
         }
     }
 }

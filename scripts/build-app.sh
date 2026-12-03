@@ -59,7 +59,7 @@ if [ -n "$LOCAL_LINKS" ] || [ -n "$LOCAL_COMMANDS" ] || [ -n "$LOCAL_TOOLBOX" ];
 fi
 BUNDLE_ID="com.agentbell.AgentBell"
 DISPLAY_NAME="CodeMarten"
-VERSION="2.15.0"
+VERSION="2.16.0"
 
 cd "$ROOT"
 

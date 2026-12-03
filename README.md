@@ -128,6 +128,12 @@ CodeMarten 在本机读取会话列表、对话记录和 Git 状态，hook 事�
 ```bash
 swift test
 scripts/build-app.sh
+```
+
+重新生成面包终端图标时，先从原始机身渲染透明主图，再生成 macOS 图标包：
+
+```bash
+swift scripts/draw-app-icon.swift
 swift scripts/make-icon.swift
 ```
 
