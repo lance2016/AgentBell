@@ -54,7 +54,7 @@ final class PanelController {
     private let panel: NSWindow
     private let shape: PanelShapeView
     private var anchor: (() -> NSRect?)?
-    private var showingTaskOpenPanel = false
+    private var showingAttachedFilePanel = false
     private var outsideClickMonitor: Any?
     private var keyMonitor: Any?
     private var jumpTask: Task<Void, Never>?
@@ -399,24 +399,28 @@ final class PanelController {
             )
         )
         let root = PanelView(store: store, reviews: reviews, weekly: weekly, state: state, actions: actions, inWindow: presentation == .window)
-        shape.install(FirstClickHostingView(rootView: root.environment(\.presentTaskOpenPanel) { [weak self] picker, complete in
-            self?.presentTaskOpenPanel(picker, complete: complete)
-        }))
+        shape.install(FirstClickHostingView(rootView: root
+            .environment(\.presentTaskOpenPanel) { [weak self] picker, complete in
+                self?.presentFilePanel(picker) { complete(picker.urls) }
+            }
+            .environment(\.presentToolSavePanel) { [weak self] picker, complete in
+                self?.presentFilePanel(picker) { if let url = picker.url { complete(url) } }
+            }))
         return shape
     }
 
-    private func presentTaskOpenPanel(_ picker: NSOpenPanel, complete: @escaping @MainActor ([URL]) -> Void) {
+    private func presentFilePanel(_ picker: NSSavePanel, complete: @escaping @MainActor () -> Void) {
         let parent = panel.attachedSheet ?? panel
-        guard !showingTaskOpenPanel, parent.attachedSheet == nil else { return }
-        showingTaskOpenPanel = true
+        guard !showingAttachedFilePanel, parent.attachedSheet == nil else { return }
+        showingAttachedFilePanel = true
         picker.beginSheetModal(for: parent) { [weak self] response in
-            self?.showingTaskOpenPanel = false
-            if response == .OK { complete(picker.urls) }
+            self?.showingAttachedFilePanel = false
+            if response == .OK { complete() }
         }
     }
 
     private func hidePopoverUnlessPresentingSheet() {
-        guard !showingTaskOpenPanel, panel.attachedSheet == nil else { return }
+        guard !showingAttachedFilePanel, panel.attachedSheet == nil else { return }
         hide()
     }
 

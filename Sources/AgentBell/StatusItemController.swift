@@ -58,11 +58,7 @@ final class StatusItemController: NSObject {
     private func render(_ status: OverallStatus) {
         guard let button = item.button else { return }
         button.image = MenuBarIcon.image(for: status)
-        if case .waiting(let count) = status {
-            button.title = "\(count)"
-        } else {
-            button.title = ""
-        }
+        button.title = MenuBarIcon.title(for: status)
         button.setAccessibilityLabel(Copy.statusItemLabel(status, appName: AppBrand.displayName))
         button.setAccessibilityHelp("打开或收起工作台")
     }
@@ -97,67 +93,44 @@ final class StatusItemController: NSObject {
     }
 }
 
-/// The BreadTerminal preview at native menu bar size. The two cutouts in the silhouette
-/// are its feet; the cutout screen and solid eyes remain readable at one point per pixel.
+/// A terminal prompt at native menu bar size. The cursor conveys the state without
+/// relying on a colored or detached badge; waiting keeps the native numeric title.
 enum MenuBarIcon {
-    // The rightmost badge point is x=18.7; leave a transparent margin, never crop it.
-    static let size = NSSize(width: 20, height: 18)
+    static let size = NSSize(width: 18, height: 18)
+
+    static func title(for status: OverallStatus) -> String {
+        if case .waiting(let count) = status { return String(count) }
+        return ""
+    }
 
     static func image(for status: OverallStatus) -> NSImage {
         let image = NSImage(size: size, flipped: false) { _ in
             NSColor.black.setFill()
             NSColor.black.setStroke()
-            drawBread()
-            drawBadge(status)
+            line([NSPoint(x: 3.3, y: 12.8), NSPoint(x: 7.65, y: 8.9), NSPoint(x: 3.3, y: 5.05)], width: 1.6)
+            switch status {
+            case .working:
+                NSBezierPath(roundedRect: NSRect(x: 10.2, y: 4.7, width: 4.1, height: 7),
+                             xRadius: 0.85, yRadius: 0.85).fill()
+            case .failed:
+                line([NSPoint(x: 12.2, y: 12.6), NSPoint(x: 12.2, y: 8.05)], width: 1.55)
+                NSBezierPath(ovalIn: NSRect(x: 11.3, y: 4.4, width: 1.8, height: 1.8)).fill()
+            case .idle, .waiting:
+                line([NSPoint(x: 10.2, y: 5.1), NSPoint(x: 15.3, y: 5.1)], width: 1.6)
+            }
             return true
         }
         image.isTemplate = true
         return image
     }
 
-    private static func drawBread() {
-        let bread = NSBezierPath()
-        bread.move(to: NSPoint(x: 2.7, y: 3.0))
-        bread.curve(to: NSPoint(x: 0.9, y: 8.0), controlPoint1: NSPoint(x: 1.5, y: 3), controlPoint2: NSPoint(x: 0.8, y: 4.8))
-        bread.curve(to: NSPoint(x: 7.5, y: 15.4), controlPoint1: NSPoint(x: 1.0, y: 12.4), controlPoint2: NSPoint(x: 3.6, y: 15.45))
-        bread.curve(to: NSPoint(x: 14.1, y: 8.0), controlPoint1: NSPoint(x: 11.4, y: 15.45), controlPoint2: NSPoint(x: 14.0, y: 12.4))
-        bread.curve(to: NSPoint(x: 12.35, y: 3), controlPoint1: NSPoint(x: 14.2, y: 4.8), controlPoint2: NSPoint(x: 13.55, y: 3))
-        bread.line(to: NSPoint(x: 11.05, y: 2.1))
-        bread.line(to: NSPoint(x: 9.30, y: 3.0))
-        bread.line(to: NSPoint(x: 5.72, y: 3.0))
-        bread.line(to: NSPoint(x: 4.0, y: 2.1))
-        bread.close()
-        let screen = NSBezierPath(roundedRect: NSRect(x: 3.05, y: 5.6, width: 8.9, height: 5.55), xRadius: 1.8, yRadius: 1.8)
-        bread.append(screen)
-        bread.windingRule = .evenOdd
-        bread.fill()
-        for x in [CGFloat(5.4), 8.2] {
-            NSBezierPath(roundedRect: NSRect(x: x,y: 6.97, width: 1.35, height: 2.75), xRadius: 0.67, yRadius: 0.67).fill()
-        }
-    }
-
-    /// Same state shapes as the selected preview. The waiting count and accessibility
-    /// announcement are handled separately in StatusItemController.
-    private static func drawBadge(_ status: OverallStatus) {
-        let cx: CGFloat = 16.7
-        let cy: CGFloat = 3.77
-        switch status {
-        case .idle:
-            let ring = NSBezierPath(ovalIn: NSRect(x: cx - 1.2, y: cy - 1.2, width: 2.4, height: 2.4))
-            ring.lineWidth = 0.9
-            ring.stroke()
-        case .working:
-            NSBezierPath(ovalIn: NSRect(x: cx - 1.6, y: cy - 1.6, width: 3.2, height: 3.2)).fill()
-        case .waiting, .failed:
-            let isWaiting: Bool
-            if case .waiting = status { isWaiting = true } else { isWaiting = false }
-            let path = NSBezierPath()
-            path.move(to: NSPoint(x: cx, y: cy + 2.05))
-            path.line(to: NSPoint(x: cx + 2.0, y: cy - (isWaiting ? 0 : 1.55)))
-            if isWaiting { path.line(to: NSPoint(x: cx, y: cy - 2.05)) }
-            path.line(to: NSPoint(x: cx - 2.0, y: cy - (isWaiting ? 0 : 1.55)))
-            path.close()
-            path.fill()
-        }
+    private static func line(_ points: [NSPoint], width: CGFloat) {
+        let path = NSBezierPath()
+        path.move(to: points[0])
+        for point in points.dropFirst() { path.line(to: point) }
+        path.lineWidth = width
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+        path.stroke()
     }
 }

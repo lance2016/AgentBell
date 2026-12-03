@@ -164,7 +164,8 @@ struct QuickLinkEditor: View {
 final class QuickLinksWindow {
     static let shared = QuickLinksWindow()
     let store = QuickLinkStore()
-    let catalog = QuickLinkCatalog.load()
+    let catalogStore = QuickLinkCatalogStore()
+    var catalog: QuickLinkCatalog? { catalogStore.catalog }
     private var window: NSWindow?
 
     func show(project: String?) {
