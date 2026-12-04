@@ -271,9 +271,10 @@ final class PanelController {
     }
 
     /// The sidebar and the content pane's fill run up behind a transparent title bar, so
-    /// the window has no separate grey strip. Nothing interactive goes up there: SwiftUI
-    /// keeps the workspace inside the safe area below it, so the title bar's hit region
-    /// never overlaps the workspace's menus.
+    /// the window has no separate grey strip. The sidebar stays in the safe area below the
+    /// traffic lights; beside an open sidebar, the content pane's header sits at the
+    /// window's top edge. Folded, the sidebar is narrower than the traffic lights, so the
+    /// header stays below them.
     private static func makeWindow() -> NSWindow {
         // Roomier than the popover: wide enough beside the sidebar for the detail's two
         // columns. The user's own size wins once saved.
