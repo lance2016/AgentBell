@@ -62,6 +62,10 @@ public struct Session: Sendable, Equatable, Identifiable, Codable {
 
     public var isEnded: Bool { endedAt != nil }
 
+    /// The branch the session last worked on, which another session sharing its checkout
+    /// may since have switched away from; `project.branch` is what is checked out now.
+    public var workBranch: String? { transcript?.branch }
+
     /// A name given in AgentBell, else one given with /rename (from `claude agents` while
     /// open, from the transcript once closed), else what a review or a report covers, else Claude's
     /// own title, else the last prompt, from the transcript or, before the transcript has

@@ -77,6 +77,23 @@ final class SessionStore {
 
     var liveSessions: [Session] { Array(tracker.live.values) }
 
+    /// The branch a session last worked on (`Session.workBranch`), from its file when it
+    /// is not listed or was saved before sessions kept their branch.
+    func workBranch(of id: String, cwd: String) -> String? {
+        if let branch = listedSession(id)?.workBranch { return branch }
+        return history.branch(of: id, cwd: cwd)
+    }
+
+    /// The same, waiting for the file when it has to be read.
+    func readWorkBranch(of id: String, cwd: String) async -> String? {
+        if let branch = listedSession(id)?.workBranch { return branch }
+        return await HistoryStore.readBranch(of: id, cwd: cwd)
+    }
+
+    private func listedSession(_ id: String) -> Session? {
+        tracker.live[id] ?? tracker.recent.first { $0.id == id } ?? history.sessions[id]
+    }
+
     /// Where each live session runs, by id: worked out once per process, not per drawing.
     private(set) var hosts: [String: SessionHost] = [:]
     @ObservationIgnored private var hostPIDs: [String: Int32] = [:]

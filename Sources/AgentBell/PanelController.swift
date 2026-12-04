@@ -484,37 +484,54 @@ final class PanelController {
                 return
             }
 
+            // The branch the session last worked on, else the one it had when linked.
+            var expected = workspace.branch
+            if let id = workspace.sessionID, let branch = await store.readWorkBranch(of: id, cwd: workspace.cwd) {
+                expected = branch
+            }
             let original = ProjectInfo.lookup(cwd: workspace.cwd)
             var directory = workspace.cwd
-            if !Self.isDirectory(directory) || original.root != workspace.projectRoot || original.branch != workspace.branch {
+            let moved = !Self.isDirectory(directory) || original.root != workspace.projectRoot
+            if moved || (expected != nil && original.branch != expected) {
                 let checkouts = await ProjectCheckout.list(root: workspace.projectRoot)
-                    .sorted { ($0.branch == workspace.branch ? 0 : 1) < ($1.branch == workspace.branch ? 0 : 1) }
-                guard isShown else { return }
-                let reason = "原工作目录已移除，或当前分支与保存时不同。请选择恢复会话的目录。\(AppBrand.displayName) 不会切换分支。"
-                if checkouts.isEmpty {
-                    let alert = NSAlert()
-                    alert.messageText = "选择恢复目录"
-                    alert.informativeText = reason
-                    alert.addButton(withTitle: "选择文件夹…")
-                    alert.addButton(withTitle: "取消")
-                    dismiss()
-                    NSApp.activate()
-                    guard alert.runModal() == .alertFirstButtonReturn,
-                          let selected = chooseLaunchFolder(prompt: "恢复会话") else { return }
-                    directory = selected
-                } else {
-                    guard let selected = chooseCheckout(
-                        checkouts, projectRoot: workspace.projectRoot, title: "继续工作", message: reason, button: "恢复会话"
-                    ) else { return }
-                    directory = selected
+                    .sorted { ($0.branch == expected ? 0 : 1) < ($1.branch == expected ? 0 : 1) }
+                // Another checkout already on the branch: resume there rather than switch this one.
+                let here = Self.resolved(original.worktree ?? original.root)
+                let elsewhere = checkouts.contains { $0.branch == expected && Self.resolved($0.path) != here }
+                if moved || elsewhere {
+                    guard isShown else { return }
+                    let reason = moved ? "原工作目录已移除。请选择恢复会话的目录。"
+                        : "这个会话在 \(expected ?? "") 上，这个分支检出在另一个目录里。请选择恢复会话的目录。"
+                    if checkouts.isEmpty {
+                        let alert = NSAlert()
+                        alert.messageText = "选择恢复目录"
+                        alert.informativeText = reason
+                        alert.addButton(withTitle: "选择文件夹…")
+                        alert.addButton(withTitle: "取消")
+                        dismiss()
+                        NSApp.activate()
+                        guard alert.runModal() == .alertFirstButtonReturn,
+                              let selected = chooseLaunchFolder(prompt: "恢复会话") else { return }
+                        directory = selected
+                    } else {
+                        guard let selected = chooseCheckout(
+                            checkouts, projectRoot: workspace.projectRoot, title: "继续工作", message: reason, button: "恢复会话"
+                        ) else { return }
+                        directory = selected
+                    }
                 }
             }
             if let live = workspace.sessionID.flatMap({ store.tracker.live[$0] }) {
                 activate(live)
                 return
             }
+            guard await returnToBranch(expected, in: directory, sessionID: workspace.sessionID) else { return }
             await launchClaude(executable: executable, directory: directory, resumeSessionID: workspace.sessionID)
         }
+    }
+
+    private static func resolved(_ path: String) -> String {
+        URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
     }
 
     private static func isDirectory(_ path: String) -> Bool {
@@ -763,8 +780,13 @@ final class PanelController {
         guard jumpTask == nil else { return }
         state.terminalFallback = nil
         jumpTask = Task { [weak self] in
-            let outcome = await TerminalJumper.jump(to: session) { self?.dismiss() }
             guard let self else { return }
+            let branch = await self.store.readWorkBranch(of: session.id, cwd: session.cwd)
+            guard await self.returnToBranch(branch, in: session.cwd, sessionID: session.id) else {
+                self.jumpTask = nil
+                return
+            }
+            let outcome = await TerminalJumper.jump(to: session) { [weak self] in self?.dismiss() }
             self.jumpTask = nil
             switch outcome {
             case .focusedTerminal:
@@ -787,8 +809,65 @@ final class PanelController {
                 launchAlert("请在 \(AppBrand.displayName) 设置中选择可用的 Claude Code 可执行文件。")
                 return
             }
+            let branch = await store.readWorkBranch(of: session.id, cwd: session.cwd)
+            guard await returnToBranch(branch, in: session.cwd, sessionID: session.id) else { return }
             await launchClaude(executable: executable, directory: session.cwd, resumeSessionID: session.id)
         }
+    }
+
+    /// Before going back to a session in `directory`: when the checkout has since moved
+    /// off the session's branch, as when another session sharing it switched, switch back
+    /// (Settings › 通用 says whether to ask first), or say why it stays. False on cancel.
+    private func returnToBranch(_ branch: String?, in directory: String, sessionID: String?) async -> Bool {
+        let project = ProjectInfo.lookup(cwd: directory)
+        guard let branch, branch != project.branch else { return true }
+        let changes = await GitSnapshot.load(cwd: directory)?.changes.count { $0.kind != .untracked } ?? 0
+        let others = store.tracker.live.values
+            .filter { $0.id != sessionID && $0.project.sharesCheckout(with: project) }
+            .map(\.title)
+        let path = (directory as NSString).abbreviatingWithTildeInPath
+        let current = "\(path) 现在检出的是 \(project.branch ?? "游离 HEAD")。"
+        switch BranchReturn.verdict(sessionBranch: branch, current: project.branch, changedFiles: changes, others: others) {
+        case .onBranch:
+            return true
+        case .canSwitch:
+            if UserDefaults.standard.bool(forKey: TerminalJumper.switchBranchKey) {
+                return await switchBranch(branch, in: directory)
+            }
+            switch branchAlert("这个会话在 \(branch) 上", current + "\n\n可以先切回 \(branch) 再回到会话，也可以不切换。",
+                               buttons: ["切换到 \(branch)", "不切换，直接回去", "取消"]) {
+            case .alertFirstButtonReturn: return await switchBranch(branch, in: directory)
+            case .alertSecondButtonReturn: return true
+            default: return false
+            }
+        case .blocked(let reasons):
+            let message = current + "\n" + reasons.joined(separator: "\n") + "\n\n处理好之后再回来，或在终端里自己切换。"
+            return branchAlert("这个会话在 \(branch) 上，现在不能切换", message,
+                               buttons: ["仍然回去", "取消"]) == .alertFirstButtonReturn
+        }
+    }
+
+    private func switchBranch(_ branch: String, in directory: String) async -> Bool {
+        do {
+            try await WorkspaceGit.switchBranch(branch, cwd: directory)
+            store.pollNow()
+            return true
+        } catch {
+            let output = (error as? WorkspaceGit.Failure)?.output ?? ""
+            let message = [error.localizedDescription, output].filter { !$0.isEmpty }.joined(separator: "\n")
+            return branchAlert("没能切换到 \(branch)", message, buttons: ["仍然回去", "取消"]) == .alertFirstButtonReturn
+        }
+    }
+
+    private func branchAlert(_ title: String, _ message: String, buttons: [String]) -> NSApplication.ModalResponse {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        buttons.forEach { alert.addButton(withTitle: $0) }
+        dismiss()
+        NSApp.activate()
+        Self.showOnCurrentSpace(alert)
+        return alert.runModal()
     }
 
     /// A new session with this one's conversation up to the end of `turn`, opened in a

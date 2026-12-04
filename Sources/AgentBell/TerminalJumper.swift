@@ -91,6 +91,10 @@ enum TerminalJumper {
     /// Settings › 通用: zoom the session's split to fill its tab after a jump (Ghostty).
     static let zoomSplitKey = "terminal.zoomSplit"
 
+    /// Settings › 通用: going back to a session whose checkout another session moved to
+    /// another branch switches it back without asking, when that is safe.
+    static let switchBranchKey = "terminal.switchBranchOnReturn"
+
     /// The toggle shows only while Ghostty is the terminal picked in Settings, so it holds
     /// only then: picking another terminal turns it off without forgetting it.
     private static func zoomsSplit(_ terminal: TerminalApp) -> Bool {

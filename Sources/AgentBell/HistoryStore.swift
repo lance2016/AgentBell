@@ -19,6 +19,9 @@ final class HistoryStore {
     @ObservationIgnored private var scanning: Task<Void, Never>?
     @ObservationIgnored private var scannedAt: Date?
     private var reading: Set<String> = []
+    /// Branches read by `branch(of:cwd:)`, by session id.
+    private var branches: [String: String] = [:]
+    @ObservationIgnored private var branchReads: Set<String> = []
     private static let rescanAfter: TimeInterval = 30
 
     func refresh() {
@@ -72,6 +75,26 @@ final class HistoryStore {
                 }
             }
         }
+    }
+
+    /// The branch a session last worked on, for one known only from its file: a task's
+    /// long-closed session, or one saved before sessions kept their branch. Read once in
+    /// the background; nil until then.
+    func branch(of id: String, cwd: String) -> String? {
+        if let known = branches[id] { return known }
+        if branchReads.insert(id).inserted {
+            Task {
+                let branch = await Self.readBranch(of: id, cwd: cwd)
+                if let branch { branches[id] = branch }
+            }
+        }
+        return nil
+    }
+
+    nonisolated static func readBranch(of id: String, cwd: String) async -> String? {
+        await Task.detached(priority: .utility) {
+            Transcript.locate(sessionID: id, cwd: cwd).flatMap(Transcript.read)?.branch
+        }.value
     }
 
     private func isEmpty(_ entry: SessionHistory.Entry) -> Bool {

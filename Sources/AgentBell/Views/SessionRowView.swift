@@ -32,6 +32,8 @@ struct SessionRowView: View {
     var fillsCard = false
     /// Where the live session runs; nil once it has ended or is not known yet.
     var host: SessionHost? = nil
+    /// The branch the session last worked on (`SessionStore.workBranch`).
+    var workBranch: String? = nil
 
     @ViewState private var hovered = false
 
@@ -51,7 +53,18 @@ struct SessionRowView: View {
 
     private var review: ReviewCheckout? { session.project.review }
 
-    private var branch: String? { session.project.worktreeBranchLabel }
+    /// What a review compares, else the session's own branch.
+    private var branch: String? {
+        session.project.review?.range ?? workBranch ?? session.project.worktreeBranchLabel
+    }
+
+    /// What the open session's checkout holds now, when another session moved it off the
+    /// session's own branch.
+    private var movedTo: String? {
+        guard !session.isEnded, session.project.review == nil, let workBranch,
+              session.project.branch != workBranch else { return nil }
+        return session.project.branch ?? "游离 HEAD"
+    }
 
     /// The name of the linked checkout, including checkouts used for code review.
     private var worktreeName: String? {
@@ -259,8 +272,8 @@ struct SessionRowView: View {
     /// Closed rows retain their checkout when it identifies a linked worktree.
     @ViewBuilder private var meta: some View {
         let project = showProject ? session.project.name : nil
-        // A branch match can reveal the review range in a compact row.
-        let showsMeta = !compact || worktreeName != nil || SearchHighlight.contains(branch, highlight)
+        // A closed row keeps its branch: it says where resuming goes.
+        let showsMeta = !compact || worktreeName != nil || branch != nil
         let worktree = session.project.worktree
         let tag = kindTag
         if showsMeta, tag != nil || project != nil || branch != nil || worktree != nil {
@@ -279,7 +292,8 @@ struct SessionRowView: View {
                 }
                 if let branch {
                     MetaChip(text: branch, symbol: "arrow.triangle.branch", monospaced: true,
-                             color: .branchText, highlight: highlight)
+                             color: movedTo == nil ? .branchText : .amberText, highlight: highlight,
+                             helpText: movedTo.map { "目录现在检出的是 \($0)，回到会话时会提示切回 \(branch)" })
                         .layoutPriority(1)
                 }
             }

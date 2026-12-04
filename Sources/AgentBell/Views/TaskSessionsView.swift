@@ -92,8 +92,9 @@ struct TaskSessionsView: View {
     /// Project, branch and directory, with ··· at the end. The path is what you look for
     /// here, so it wraps rather than being cut.
     private func workspaceFacts(_ workspace: TaskWorkspace, live: Session?) -> some View {
-        // While the session runs, its branch is the one checked out now.
-        let branch = live?.project.branch ?? workspace.branch
+        let branch = branch(of: workspace)
+        // Another session sharing the checkout may have switched it since.
+        let movedTo = live.flatMap { $0.project.branch == branch ? nil : $0.project.branch ?? "游离 HEAD" }
         let path = (workspace.cwd as NSString).abbreviatingWithTildeInPath
         return HStack(alignment: .top, spacing: 8) {
             VStack(alignment: .leading, spacing: 4) {
@@ -107,6 +108,14 @@ struct TaskSessionsView: View {
                 metaLine(path, symbol: "folder")
                     .help(workspace.cwd)
                     .accessibilityLabel("目录 \(workspace.cwd)")
+                if let movedTo, let branch {
+                    Label("目录现在检出的是 \(movedTo)", systemImage: "exclamationmark.triangle")
+                        .labelStyle(TightLabelStyle())
+                        .font(.rowMeta)
+                        .foregroundStyle(Color.amberText)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .help("会话最后在 \(branch) 上工作。回到会话时会提示切回。")
+                }
             }
             Spacer(minLength: 8)
             workspaceMenu(workspace, live: live)
@@ -222,9 +231,15 @@ struct TaskSessionsView: View {
     /// When it was linked, and its branch when that differs from the latest session's.
     private func earlierCaption(_ session: TaskWorkspace) -> String {
         let time = session.linkedAt.formatted(.dateTime.month().day().hour().minute()) + " 加入"
-        let latestBranch = task.workspaces.first { $0.cwd == session.cwd }?.branch
-        let branch = session.branch.flatMap { $0 == latestBranch ? nil : "分支 \($0)" }
+        let latestBranch = task.workspaces.first { $0.cwd == session.cwd }.flatMap(branch(of:))
+        let branch = branch(of: session).flatMap { $0 == latestBranch ? nil : "分支 \($0)" }
         return [time, branch].compactMap { $0 }.joined(separator: "，")
+    }
+
+    /// The branch the session last worked on, read from its transcript; the branch it was
+    /// linked on when that is gone, and for a directory with no session.
+    private func branch(of workspace: TaskWorkspace) -> String? {
+        workspace.sessionID.flatMap { store.workBranch(of: $0, cwd: workspace.cwd) } ?? workspace.branch
     }
 
     // MARK: - Commands

@@ -27,6 +27,8 @@ struct SessionDetailView: View {
     let taskActions: TaskActions
     /// Where the live session runs; nil once it has ended or is not known yet.
     var host: SessionHost? = nil
+    /// The branch the session last worked on (`SessionStore.workBranch`).
+    var workBranch: String? = nil
 
     /// "终端", "VS Code" or "应用", for the lines that name where it runs.
     private var hostName: String {
@@ -687,11 +689,27 @@ struct SessionDetailView: View {
         }
     }
 
+    /// What the checkout holds now: from git once read, else from the last poll.
+    private var currentBranch: String? {
+        if case .loaded(let snapshot) = git { return snapshot.branch }
+        return session.project.branch
+    }
+
     @ViewBuilder private var gitRows: some View {
         CardDivider(leading: 12)
         // The checkout's own branch is a detached commit; what it compares is the point.
         if let range = session.project.review?.range {
             infoRow("审查") { Text(range).truncationMode(.middle) }
+            CardDivider(leading: 12)
+        }
+        if let workBranch, session.project.review == nil {
+            let moved = workBranch != currentBranch
+            infoRow("会话分支") {
+                Text(workBranch)
+                    .truncationMode(.middle)
+                    .foregroundStyle(moved ? Color.amberText : .primary)
+            }
+            .help(moved ? "会话最后在 \(workBranch) 上工作，目录现在检出的是别的分支。回到会话时会提示切回。" : "会话最后在这个分支上工作")
             CardDivider(leading: 12)
         }
         switch git {

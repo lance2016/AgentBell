@@ -282,6 +282,7 @@ struct GeneralSettings: View {
 
     @AppStorage(TerminalApp.defaultsKey) private var storedTerminal = ""
     @AppStorage(TerminalJumper.zoomSplitKey) private var zoomSplit = false
+    @AppStorage(TerminalJumper.switchBranchKey) private var switchBranch = false
 
     var body: some View {
         Form {
@@ -396,6 +397,10 @@ struct GeneralSettings: View {
                     Text("跳回后放大分屏")
                     Text("再按一次放大分屏的快捷键可还原")
                 }
+            }
+            Toggle(isOn: $switchBranch) {
+                Text("回到会话时自动切回它的分支")
+                Text("目录被别的会话切到其他分支时直接切回去，不再先问；有未提交的改动或同目录还有会话在运行时不切换，并说明原因")
             }
         }
     }

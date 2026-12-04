@@ -1125,7 +1125,8 @@ struct PanelView: View {
             tasks: store.tasks,
             taskActions: actions.tasks,
             fillsCard: fillsCard,
-            host: store.hosts[session.id]
+            host: store.hosts[session.id],
+            workBranch: store.workBranch(of: session.id, cwd: session.cwd)
         )
         .id(session.id)
     }
@@ -1154,7 +1155,8 @@ struct PanelView: View {
                     onRename: { try store.rename(session, to: $0) },
                     tasks: store.tasks,
                     taskActions: actions.tasks,
-                    host: store.hosts[session.id]
+                    host: store.hosts[session.id],
+                    workBranch: store.workBranch(of: session.id, cwd: session.cwd)
                 )
                 .workspaceColumn(maxWidth: BellLayout.readingWidth, top: 12)
             }

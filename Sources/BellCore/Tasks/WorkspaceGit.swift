@@ -223,6 +223,26 @@ public enum WorkspaceGit {
         }
     }
 
+    // MARK: - Switch
+
+    /// Checks out the branch a session worked on. Refused while tracked files have
+    /// uncommitted changes: they would come along to the other branch.
+    public static func switchBranch(_ branch: String, cwd: String) async throws {
+        guard let changes = await uncommittedChanges(root: cwd) else {
+            throw Failure("读取工作区改动失败，没有切换分支。")
+        }
+        guard changes.isEmpty else {
+            throw Failure("工作区有未提交的改动，没有切换分支。先提交或暂存这些改动：", output: changes)
+        }
+        let git = try ReviewRunner.gitExecutable()
+        guard let output = await run(git, URL(fileURLWithPath: cwd), ["switch", branch], timeout: 30) else {
+            throw Failure("切换超时或无法运行 git。")
+        }
+        guard output.exitCode == 0 else {
+            throw Failure("没能切换到 \(branch)。", output: combined(output))
+        }
+    }
+
     // MARK: - Push
 
     /// Fetches the branch from origin, then says what a push would send and, when the

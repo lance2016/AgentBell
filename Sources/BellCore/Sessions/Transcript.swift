@@ -18,6 +18,9 @@ public struct TranscriptSummary: Sendable, Equatable, Codable {
     /// untimed bookkeeping (title, mode, owner) when it reloads a session, which moves
     /// `modifiedAt` though nothing was said; nil when the tail holds no such line.
     public var lastTurnAt: Date?
+    /// The branch the session last worked on: Claude Code stamps each line it writes with
+    /// the branch checked out at the time. Nil outside a repository or on a detached HEAD.
+    public var branch: String?
 
     /// When the conversation last moved, as the rows count it.
     public var activeAt: Date { lastTurnAt ?? modifiedAt }
@@ -260,6 +263,7 @@ public enum Transcript {
     /// Parses the tail of a transcript. When `cutAtStart`, the first line is partial and skipped.
     static func summarize(tail: String, cutAtStart: Bool) -> TranscriptSummary {
         var summary = TranscriptSummary(modifiedAt: .distantPast)
+        summary.branch = lastBranch(in: tail)
         var lines = tail.split(separator: "\n", omittingEmptySubsequences: true)
         if cutAtStart, !lines.isEmpty { lines.removeFirst() }
         for line in lines {
@@ -304,6 +308,15 @@ public enum Transcript {
             }
         }
         return summary
+    }
+
+    /// The branch on the last line that carries one. A tool's output quoting a transcript
+    /// is escaped (`\"gitBranch\"`), so it never matches.
+    static func lastBranch(in tail: String) -> String? {
+        guard let found = tail.range(of: #""gitBranch":""#, options: .backwards) else { return nil }
+        let value = tail[found.upperBound...].prefix { $0 != "\"" && $0 != "\n" }
+        guard !value.isEmpty, value != "HEAD", !value.contains("\\") else { return nil }
+        return String(value)
     }
 
     /// What the user typed, or nil for everything else that is filed as a user line:
