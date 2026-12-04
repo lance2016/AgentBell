@@ -82,8 +82,28 @@ struct DevTaskTests {
             .linking(TaskWorkspace(session: web, at: now))
             .linking(TaskWorkspace(session: api, at: now))
             .linking(TaskWorkspace(session: later, at: now))
+            .addingIssue(TaskIssue(title: "超时", createdAt: now))
+            .updatingIssue(1) { $0.handled(by: "web-2").handled(by: "api-1") }
             .unlinking(workspace: web.cwd)
         #expect(task.sessions.map(\.sessionID) == ["api-1"])
+        #expect(task.issues.first?.sessionIDs == ["api-1"])
+    }
+
+    @Test func unlinkingOneSessionKeepsTheRestOfItsDirectory() {
+        let later = session("web-2", cwd: web.cwd, root: web.project.root, branch: nil)
+        let task = DevTask(title: "照片分享", createdAt: now)
+            .linking(TaskWorkspace(session: web, at: now))
+            .linking(TaskWorkspace(session: api, at: now))
+            .linking(TaskWorkspace(session: later, at: now))
+            .addingIssue(TaskIssue(title: "超时", createdAt: now))
+            .updatingIssue(1) { $0.handled(by: "web-2").handled(by: "web-1") }
+        let unlinked = task.unlinking(sessionID: "web-2")
+        #expect(unlinked.sessions.map(\.sessionID) == ["web-1", "api-1"])
+        #expect(unlinked.issues.first?.sessionIDs == ["web-1"])
+        #expect(unlinked.purpose(ofSession: "web-2") == nil)
+        #expect(DevTask.changeSummary(from: task, to: unlinked) == "移除了会话")
+        // The last session in a directory takes the directory with it.
+        #expect(unlinked.unlinking(sessionID: "api-1").workspaces.map(\.cwd) == [web.cwd])
     }
 
     @Test func searchMatchesTitleProjectAndBranch() {

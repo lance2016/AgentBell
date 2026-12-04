@@ -84,6 +84,10 @@ final class TaskStore {
         update(id) { $0.linking(TaskWorkspace(session: session, at: Date())) }
     }
 
+    func unlink(session sessionID: String, from id: UUID) {
+        update(id) { $0.unlinking(sessionID: sessionID) }
+    }
+
     func unlink(workspace cwd: String, from id: UUID) {
         update(id) { $0.unlinking(workspace: cwd) }
     }

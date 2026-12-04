@@ -89,6 +89,7 @@ public struct DevTask: Sendable, Equatable, Identifiable {
         if old.note != new.note { return "修改了说明" }
         if old.memos != new.memos { return "修改了备忘" }
         if old.milestones != new.milestones { return "修改了时间节点" }
+        if new.sessions.count < old.sessions.count { return "移除了会话" }
         if new.issues.count > old.issues.count { return "记了问题" }
         if old.issues != new.issues { return "更新了问题" }
         if old.reviews != new.reviews { return "更新了评审" }
@@ -207,8 +208,19 @@ public struct DevTask: Sendable, Equatable, Identifiable {
 
     /// Removes the directory with every session linked in it.
     public func unlinking(workspace cwd: String) -> DevTask {
-        var copy = self
+        let ids = sessions.filter { $0.cwd == cwd }.compactMap(\.sessionID)
+        var copy = ids.reduce(self) { $0.unlinking(sessionID: $1) }
         copy.sessions.removeAll { $0.cwd == cwd }
+        return copy
+    }
+
+    /// Takes one session off the task, as if it had never been linked: its directory
+    /// goes with it when nothing else was linked there, and no issue or review names it.
+    public func unlinking(sessionID: String) -> DevTask {
+        var copy = self
+        copy.sessions.removeAll { $0.sessionID == sessionID }
+        copy.issues = issues.map { $0.forgetting(session: sessionID) }
+        copy.reviews = reviews.map { $0.forgetting(session: sessionID) }
         return copy
     }
 

@@ -12,6 +12,8 @@ struct TaskSessionsView: View {
     let actions: TaskActions
 
     @ViewState private var removingWorkspace: TaskWorkspace?
+    /// A session added by mistake, about to come off the task.
+    @ViewState private var removingSession: TaskWorkspace?
     /// The workspace whose 推送前检查 is being set.
     @ViewState private var settingCheck: String?
     /// The directories whose earlier sessions are unfolded.
@@ -42,6 +44,16 @@ struct TaskSessionsView: View {
             Button("取消", role: .cancel) {}
         } message: { workspace in
             Text("\((workspace.cwd as NSString).abbreviatingWithTildeInPath) 和它的会话记录不再挂在这个任务下。目录和终端里的会话不受影响。")
+        }
+        .confirmationDialog("从任务中移除这个会话？",
+                            isPresented: Binding(get: { removingSession != nil }, set: { if !$0 { removingSession = nil } }),
+                            presenting: removingSession) { session in
+            Button("移除会话", role: .destructive) {
+                if let id = session.sessionID { store.tasks.unlink(session: id, from: task.id) }
+            }
+            Button("取消", role: .cancel) {}
+        } message: { _ in
+            Text("这个会话不再挂在任务下，问题和评审里也不再记它。同一目录的其他会话留着；终端里的会话不受影响。")
         }
         .sheet(isPresented: Binding(get: { settingCheck != nil }, set: { if !$0 { settingCheck = nil } })) {
             if let settingCheck {
@@ -191,6 +203,19 @@ struct TaskSessionsView: View {
                 .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
                 .fixedSize()
                 .help("在原目录恢复这个会话")
+            moreMenu(label: "更多操作：较早的会话") { earlierCommands(session) }
+        }
+        .contentShape(Rectangle())
+        .contextMenu { earlierCommands(session) }
+    }
+
+    @ViewBuilder private func earlierCommands(_ session: TaskWorkspace) -> some View {
+        if let command = session.resumeCommand {
+            Button("复制恢复命令", systemImage: "doc.on.doc") { copy(command) }
+        }
+        Divider()
+        Button("从任务中移除这个会话…", systemImage: "minus.circle", role: .destructive) {
+            removingSession = session
         }
     }
 
@@ -220,6 +245,12 @@ struct TaskSessionsView: View {
         Button("在访达中显示", systemImage: "folder") { actions.reveal(workspace.cwd) }
         Button("推送前检查…", systemImage: "checklist") { settingCheck = workspace.cwd }
         Divider()
+        // With one session, removing it and removing the directory are the same.
+        if workspace.sessionID != nil, !task.earlierSessions(in: workspace.cwd).isEmpty {
+            Button("从任务中移除最近的会话…", systemImage: "minus.circle", role: .destructive) {
+                removingSession = workspace
+            }
+        }
         Button("移除工作区…", systemImage: "minus.circle", role: .destructive) {
             removingWorkspace = workspace
         }
@@ -227,7 +258,11 @@ struct TaskSessionsView: View {
 
     /// The way to the context menu's commands for those who never right-click.
     private func workspaceMenu(_ workspace: TaskWorkspace, live: Session?) -> some View {
-        Menu { workspaceCommands(workspace, live: live) } label: {
+        moreMenu(label: "更多操作：\(workspace.projectName)") { workspaceCommands(workspace, live: live) }
+    }
+
+    private func moreMenu(label: String, @ViewBuilder _ commands: () -> some View) -> some View {
+        Menu { commands() } label: {
             Image(systemName: "ellipsis")
                 .frame(width: BellLayout.inlineControlSize, height: BellLayout.inlineControlSize)
         }
@@ -237,7 +272,7 @@ struct TaskSessionsView: View {
         .foregroundStyle(.secondary)
         .fixedSize()
         .help("更多")
-        .accessibilityLabel("更多操作：\(workspace.projectName)")
+        .accessibilityLabel(label)
     }
 
     /// Quiet: the one prominent button on the page is in the focus above.

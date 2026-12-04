@@ -381,6 +381,12 @@ final class PanelController {
                     let title = self.store.tasks.task(id)?.title ?? ""
                     self.state.showFeedback("已加入任务「\(title)」", for: session.id)
                 },
+                unlink: { [weak self] session, id in
+                    guard let self else { return }
+                    self.store.tasks.unlink(session: session.id, from: id)
+                    let title = self.store.tasks.task(id)?.title ?? ""
+                    self.state.showFeedback("已移出任务「\(title)」", for: session.id)
+                },
                 open: { [weak self] in self?.state.openTask($0) },
                 activate: { [weak self] in self?.activate($0) },
                 resume: { [weak self] in self?.resume($0) },

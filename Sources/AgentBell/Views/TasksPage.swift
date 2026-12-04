@@ -6,6 +6,8 @@ struct TaskActions {
     /// A new task named after the session, with its workspace linked.
     let newTask: (Session) -> Void
     let link: (Session, UUID) -> Void
+    /// Takes a session that was added by mistake off the task.
+    let unlink: (Session, UUID) -> Void
     let open: (UUID) -> Void
     /// Back to a workspace's session while it still runs.
     let activate: (Session) -> Void
@@ -777,6 +779,14 @@ struct TaskMenuItems: View {
             Section("已在任务中") {
                 ForEach(linked) { task in
                     Button(task.title.isEmpty ? "未命名任务" : task.title) { actions.open(task.id) }
+                }
+            }
+            // Easy to undo while the session is in the list: join the task again.
+            Section("移出任务") {
+                ForEach(linked) { task in
+                    Button(task.title.isEmpty ? "未命名任务" : task.title, systemImage: "minus.circle", role: .destructive) {
+                        actions.unlink(session, task.id)
+                    }
                 }
             }
         }

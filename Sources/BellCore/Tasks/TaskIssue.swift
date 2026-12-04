@@ -104,6 +104,13 @@ public struct TaskIssue: Sendable, Equatable, Identifiable {
         return copy
     }
 
+    /// The session was taken off the task.
+    public func forgetting(session sessionID: String) -> TaskIssue {
+        var copy = self
+        copy.sessionIDs.removeAll { $0 == sessionID }
+        return copy
+    }
+
     /// Resolved, with how, once a person confirmed it. Headings in the text become
     /// `###`, so they cannot be read back as a section of the issue's file.
     public func resolved(with resolution: String, at date: Date) -> TaskIssue {

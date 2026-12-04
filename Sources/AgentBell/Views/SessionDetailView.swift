@@ -412,6 +412,10 @@ struct SessionDetailView: View {
         }
         .buttonStyle(BellButtonStyle(radius: 0))
         .help("打开任务")
+        .contextMenu {
+            Button("打开任务", systemImage: "checklist") { taskActions.open(task.id) }
+            Button("移出任务", systemImage: "minus.circle", role: .destructive) { taskActions.unlink(session, task.id) }
+        }
     }
 
     /// Where the session works: which checkout, on which branch, and what is uncommitted.

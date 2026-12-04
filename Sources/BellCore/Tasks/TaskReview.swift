@@ -54,6 +54,13 @@ public struct TaskReview: Sendable, Equatable, Identifiable {
         return copy
     }
 
+    /// The session was taken off the task.
+    public func forgetting(session sessionID: String) -> TaskReview {
+        var copy = self
+        copy.sessionIDs.removeAll { $0 == sessionID }
+        return copy
+    }
+
     /// With what was done, once a person confirmed it. Its headings become `###`, so they
     /// cannot be read back as the file's own section.
     public func disposed(_ text: String, at date: Date) -> TaskReview {
