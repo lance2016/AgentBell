@@ -289,7 +289,7 @@ struct PeerSendingTests {
 
 struct NudgeTests {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
-    private let url = "https://gitlab.example.com/group/robot/-/merge_requests/739"
+    private let url = "https://gitlab.example.com/group/demo/-/merge_requests/42"
 
     private func note(_ person: String, minutesAgo: Double, url: String? = nil, rang: Bool = true) -> NudgeNote {
         NudgeNote(mergeRequest: url ?? self.url, person: person, at: now.addingTimeInterval(-minutesAgo * 60), rang: rang)
@@ -299,7 +299,7 @@ struct NudgeTests {
         let nudge = PeerMessage.nudge(sender: "张三", mergeRequest: url, title: "fix", head: "d588", at: now)
         let decoded = try PeerMessage.decode(nudge.encoded())
         #expect(decoded.kind == .nudge && decoded.mergeRequest == url && decoded.head == "d588")
-        let noLink = PeerMessage.nudge(sender: "a", mergeRequest: "!739", title: "fix", head: "d588", at: now)
+        let noLink = PeerMessage.nudge(sender: "a", mergeRequest: "!42", title: "fix", head: "d588", at: now)
         #expect(throws: PeerError.invalid) { try PeerMessage.decode(noLink.encoded()) }
     }
 
@@ -332,7 +332,7 @@ struct NudgeTests {
         #expect(!NudgePolicy.rings([note("李四", minutesAgo: 5)], mergeRequest: url, from: "张三", now: now))
         #expect(NudgePolicy.rings([note("李四", minutesAgo: 5, rang: false)], mergeRequest: url, from: "张三", now: now))
         #expect(NudgePolicy.rings([note("李四", minutesAgo: 40)], mergeRequest: url, from: "张三", now: now))
-        let five = (1...5).map { note("张三", minutesAgo: Double($0 * 60), url: url.replacingOccurrences(of: "739", with: "\($0)")) }
+        let five = (1...5).map { note("张三", minutesAgo: Double($0 * 60), url: url.replacingOccurrences(of: "42", with: "\($0)")) }
         #expect(!NudgePolicy.rings(five, mergeRequest: url, from: "张三", now: now))
         #expect(NudgePolicy.rings(five, mergeRequest: url, from: "李四", now: now))
     }

@@ -5,10 +5,10 @@ import Testing
 
 @MainActor
 struct AssignedReviewFlowTests {
-    private let url = "https://git.example.com/group/robot/-/merge_requests/739"
+    private let url = "https://git.example.com/group/demo/-/merge_requests/42"
 
     private func request(head: String) -> AssignedMergeRequest {
-        AssignedMergeRequest(url: url, iid: 739, project: "group/robot", title: "t", authorName: "张三",
+        AssignedMergeRequest(url: url, iid: 42, project: "group/demo", title: "t", authorName: "张三",
                              authorUsername: "zhangsan", head: head, updatedAt: Date(), isDraft: false)
     }
 
