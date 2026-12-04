@@ -24,8 +24,8 @@ public struct NoticePrefs: Sendable, Equatable {
     }
 }
 
-public struct Notice: Sendable, Equatable {
-    public enum Kind: String, Sendable {
+public struct Notice: Sendable, Equatable, Codable {
+    public enum Kind: String, Sendable, Codable {
         case waiting, failed, done
         /// One the user set up, such as a daily reminder or a milestone: it stays until
         /// put away and can be put off (see the bubble behaviour in `BubbleQueue`).
@@ -33,6 +33,9 @@ public struct Notice: Sendable, Equatable {
         /// One of the user's own every so often, such as drinking water: no sound, no
         /// banner beside a bubble, and it fades once seen.
         case lightReminder
+        /// News from someone, such as a colleague's report or an MR to review: worth a
+        /// look, but no session is stuck on it.
+        case message
     }
 
     public let session: String
@@ -77,6 +80,7 @@ extension Notice.Kind {
         case .failed: "有工作出错"
         case .done: "有工作已完成"
         case .reminder, .lightReminder: "有一条提醒"
+        case .message: "有一条新消息"
         }
     }
 }
@@ -99,9 +103,31 @@ public enum NoticeRoute: Equatable, Sendable {
         guard available else { return .none }
         guard bubblePresented else { return .banner }
         switch kind {
-        case .waiting, .failed, .reminder: return centerAvailable ? .centerOnly : .none
+        case .waiting, .failed, .reminder, .message: return centerAvailable ? .centerOnly : .none
         case .done, .lightReminder: return .none
         }
+    }
+}
+
+/// Several banners at once say it once: one summary banner, and each notice kept only in
+/// Notification Center, so it can still be opened or taken back on its own.
+public enum BannerBatch {
+    /// The routes with every banner moved to the center; nil when there is at most one.
+    public static func coalesce(_ routes: [NoticeRoute], centerAvailable: Bool) -> [NoticeRoute]? {
+        guard routes.filter({ $0 == .banner }).count > 1 else { return nil }
+        return routes.map { $0 == .banner ? (centerAvailable ? .centerOnly : .none) : $0 }
+    }
+
+    /// "3 个会话等你"; "会议期间有 3 件事" once a meeting lets go of what it held.
+    public static func title(count: Int, afterMeeting: Bool, sessionsOnly: Bool) -> String {
+        if afterMeeting { return "会议期间有 \(count) 件事" }
+        return sessionsOnly ? "\(count) 个会话等你" : "有 \(count) 条新通知"
+    }
+
+    /// The first few titles, one a line.
+    public static func body(_ titles: [String]) -> String {
+        let shown = titles.prefix(3).joined(separator: "\n")
+        return titles.count > 3 ? shown + "\n…" : shown
     }
 }
 

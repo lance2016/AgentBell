@@ -244,4 +244,22 @@ struct DailyReminderTests {
         lunch.lunchEnd = 20 * 60
         #expect(lunch.problem?.contains("不在上班时间") == true)
     }
+
+    @Test func clearingTheTitleDropsOnlyANewReminder() {
+        let saved = DailyReminder(title: "下班打卡", hour: 18, minute: 0)
+        var cleared = saved
+        cleared.title = "  "
+        cleared.hour = 19
+        // An existing one gets its words back and keeps the other edits.
+        let restored = cleared.finishedEditing(original: saved)
+        #expect(restored?.title == "下班打卡")
+        #expect(restored?.hour == 19)
+        // A new one left blank is dropped.
+        #expect(cleared.finishedEditing(original: nil) == nil)
+        // Words typed in are kept either way.
+        var renamed = saved
+        renamed.title = "记得打卡"
+        #expect(renamed.finishedEditing(original: saved) == renamed)
+        #expect(renamed.finishedEditing(original: nil) == renamed)
+    }
 }

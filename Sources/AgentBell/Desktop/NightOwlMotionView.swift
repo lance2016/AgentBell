@@ -69,9 +69,7 @@ struct NightOwlMotionView: View {
             do {
                 switch appearance {
                 case .idle:
-                    withAnimation(.easeInOut(duration: 1.55).repeatForever(autoreverses: true)) {
-                        stretch = 1.025
-                    }
+                    try await breathe()
                 case .working:
                     try await work()
                 case .waiting, .completed, .failed:
@@ -88,10 +86,21 @@ struct NightOwlMotionView: View {
             .resizable()
             .interpolation(.high)
             .frame(width: size, height: size)
-            // Under the breathing's repeatForever transaction SwiftUI cross-fades the image
-            // forever, keeping a copy at the old size after a resize. The motion is on the
-            // effects outside; the picture itself never animates.
+            // Under the breathing's transaction SwiftUI cross-fades the image, keeping a
+            // copy at the old size after a resize. The motion is on the effects outside;
+            // the picture itself never animates.
             .transaction { $0.animation = nil }
+    }
+
+    /// Settling in: a few breaths, then still. Idle says nothing new, so it does not
+    /// keep moving at the edge of the eye.
+    private func breathe() async throws {
+        for _ in 0..<3 {
+            withAnimation(.easeInOut(duration: 1.55)) { stretch = 1.025 }
+            try await Task.sleep(for: .milliseconds(1550))
+            withAnimation(.easeInOut(duration: 1.55)) { stretch = 1 }
+            try await Task.sleep(for: .milliseconds(1550))
+        }
     }
 
     private func work() async throws {

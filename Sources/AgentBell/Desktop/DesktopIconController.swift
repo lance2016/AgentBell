@@ -82,12 +82,15 @@ final class DesktopIconController: NSObject {
     private let store: SessionStore
     private static let frameName = "DesktopIcon"
     private static let dockKey = "desktopIcon.dock"
+    /// Where it was left away from the edges, on which display (`DesktopFreeAnchor`).
+    private static let freeKey = "desktopIcon.free"
     private let panel: IconPanel
     private let mouse = IconMouseView()
     private let mascot = DesktopMascotState()
     private lazy var hosting = NSHostingView(rootView: DesktopIconView(state: mascot))
     private var dock: Dock?
     private var preferredDock: DesktopDockAnchor?
+    private var preferredFree: DesktopFreeAnchor?
     private var expanded = false
     private var hoverTarget: Bool?
     private var hoverTask: Task<Void, Never>?
@@ -176,7 +179,10 @@ final class DesktopIconController: NSObject {
         NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.applyFullScreenRule() }
+            MainActor.assumeIsolated {
+                self?.applyFullScreenRule()
+                self?.updateLabel()
+            }
         }
         observe(store)
         observeMeeting()
@@ -436,7 +442,61 @@ final class DesktopIconController: NSObject {
             preferredDock = DesktopDockAnchor(edge: edge, display: display,
                 stableDisplay: saved["stableDisplay"] as? String, verticalFraction: saved["verticalFraction"] as? Double)
         }
-        if !restorePreferredDock() { layoutIcon(positionReference) }
+        if let saved = UserDefaults.standard.dictionary(forKey: Self.freeKey),
+           let display = (saved["display"] as? NSNumber)?.uint32Value,
+           let x = saved["x"] as? Double, let y = saved["y"] as? Double {
+            preferredFree = DesktopFreeAnchor(display: display, stableDisplay: saved["stableDisplay"] as? String, x: x, y: y)
+        }
+        if !restorePreferredDock() && !restorePreferredFree() { layoutIcon(positionReference) }
+    }
+
+    private func savePreferredFree(_ anchor: DesktopFreeAnchor?) {
+        preferredFree = anchor
+        guard let anchor else {
+            UserDefaults.standard.removeObject(forKey: Self.freeKey)
+            return
+        }
+        var values: [String: Any] = ["display": anchor.display, "x": anchor.x, "y": anchor.y]
+        values["stableDisplay"] = anchor.stableDisplay
+        UserDefaults.standard.set(values, forKey: Self.freeKey)
+    }
+
+    private func freeAnchor(_ frame: CGRect, on screen: NSScreen) -> DesktopFreeAnchor? {
+        guard let display = displayID(screen) else { return nil }
+        return DesktopFreeAnchor(icon: frame, display: display, stableDisplay: stableDisplayID(display),
+                                 visible: screen.visibleFrame)
+    }
+
+    /// Back where it was left, once its display is there again: unplugging one moves the
+    /// icon to another for the time being only.
+    private func restorePreferredFree() -> Bool {
+        guard let preferred = preferredFree else { return false }
+        for screen in NSScreen.screens {
+            guard let display = displayID(screen),
+                  preferred.matches(display: display, stableDisplay: stableDisplayID(display)) else { continue }
+            positionReference = CGRect(origin: preferred.origin(size: iconSize, visible: screen.visibleFrame), size: iconSize)
+            layoutIcon(positionReference)
+            return true
+        }
+        return false
+    }
+
+    /// The bottom right of the screen it is on, where it starts out.
+    private func homeFrame() -> CGRect? {
+        guard let screen = screenContaining(panel.frame) ?? NSScreen.main else { return nil }
+        return CGRect(origin: DesktopPlacement.defaultOrigin(size: iconSize, visible: screen.visibleFrame), size: iconSize)
+    }
+
+    private func goHome() {
+        guard let home = homeFrame() else { return }
+        cancelHover()
+        dock = nil
+        expanded = false
+        positionReference = home
+        layoutIcon(home)
+        panel.saveFrame(usingName: Self.frameName)
+        savePreferredDock(nil)
+        savePreferredFree(screenContaining(home).flatMap { freeAnchor(home, on: $0) })
     }
 
     private func undockForDrag() {
@@ -474,8 +534,10 @@ final class DesktopIconController: NSObject {
             savePreferredDock(DesktopDockAnchor(edge: dock.edge, display: dock.display, stableDisplay: stableDisplayID(dock.display),
                 verticalFraction: DesktopDockAnchor.fraction(for: positionReference.minY, side: mascot.size,
                                                             visible: screen.visibleFrame)))
+            savePreferredFree(nil)
         } else {
             savePreferredDock(nil)
+            savePreferredFree(screen.flatMap { freeAnchor(positionReference, on: $0) })
         }
         layoutDock()
     }
@@ -506,7 +568,7 @@ final class DesktopIconController: NSObject {
         if !restorePreferredDock() {
             if dock != nil { cancelHover(); expanded = false }
             dock = nil
-            keepOnScreen()
+            if !restorePreferredFree() { keepOnScreen() }
         }
         pointerMoved()
     }
@@ -648,9 +710,15 @@ final class DesktopIconController: NSObject {
         }
         layoutDock()
         pointerMoved()
+        updateLabel()
+    }
+
+    /// The tooltip names the shortcut too, so it follows a change in Settings.
+    private func updateLabel() {
         let status = mascot.appearance == .completed ? "刚完成一轮任务" : Copy.statusItemLabel(mascot.status, appName: AppBrand.displayName)
-        let label = mascot.inMeeting ? "会议模式中，提醒先攒着。\(status)" : status
-        mouse.toolTip = "\(label) · 点一下打开或收起工作台"
+        let label = mascot.inMeeting ? "会议模式中，通知先攒着。\(status)" : status
+        let shortcut = GlobalHotKeys.key(for: .openPanel).map { "（\(Shortcut.openPanel.title) \($0.label)）" } ?? ""
+        mouse.toolTip = "\(label) · 点一下打开或收起工作台\(shortcut)"
         mouse.setAccessibilityLabel(label)
         mouse.setAccessibilityHelp("打开或收起工作台")
     }
@@ -667,15 +735,22 @@ final class DesktopIconController: NSObject {
         mascotItems.append(EntryMenu.choices("大小", DesktopMascotSize.allCases,
                                              selected: DesktopMascotSize(storedPoints: Entry.desktopSize),
                                              title: \.title, key: Entry.desktopSizeKey))
-        let bubbles = ActionItem("显示消息气泡") {
+        let bubbles = ActionItem("显示气泡") {
             UserDefaults.standard.set(!Notifier.isOn(Notifier.Key.bubble), forKey: Notifier.Key.bubble)
         }
         bubbles.state = Notifier.isOn(Notifier.Key.bubble) ? .on : .off
+        // The bubbles may be all there is.
+        if bubbles.state == .on && !store.notifier.systemChannelAvailable {
+            bubbles.toolTip = "系统通知没开，关掉气泡后就不会再提醒"
+        }
         mascotItems.append(bubbles)
+        if let home = homeFrame(), panel.frame != home {
+            mascotItems.append(ActionItem("回到右下角") { [weak self] in self?.goHome() })
+        }
 
         // The menu bar icon is then the only way back in; without it, nothing would be.
         let hide = Entry.menuBar
-            ? ActionItem("隐藏桌面图标") { UserDefaults.standard.set(false, forKey: Entry.desktopKey) }
+            ? ActionItem("隐藏桌面角色") { UserDefaults.standard.set(false, forKey: Entry.desktopKey) }
             : nil
         let actions = EntryMenu.Actions(
             open: { [weak self] in self?.openWindow?() },

@@ -208,7 +208,15 @@ struct SessionDetailView: View {
             }
             .controlSize(.large)
             .fixedSize()
-            if terminalUnavailable {
+            if terminalUnavailable, let denied = TerminalJumper.deniedTerminal(of: session) {
+                // Refused in System Settings: say so, and where to allow it.
+                HStack(spacing: 4) {
+                    Label("没有控制\(denied.inSentence)的权限", systemImage: "exclamationmark.circle")
+                        .foregroundStyle(.secondary)
+                    quietButton(SettingsAction.openSystemSettings) { NSWorkspace.shared.open(AutomationPermission.settingsURL) }
+                }
+                .font(.rowDetail)
+            } else if terminalUnavailable {
                 HStack(spacing: 4) {
                     // In VS Code this is where it stops when the window is not certain.
                     Label(openTerminalApp == nil ? "找不到会话所在的\(hostName)"

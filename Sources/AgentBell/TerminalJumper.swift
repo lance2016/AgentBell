@@ -174,6 +174,18 @@ enum TerminalJumper {
         return .appOnly(hostPID)
     }
 
+    /// The terminal a live session runs in, when macOS refuses AgentBell control of it:
+    /// the jump then stops at the app, and the detail says why.
+    static func deniedTerminal(of session: Session) -> TerminalApp? {
+        guard !session.isEnded,
+              let hostPID = TerminalLocator.hostApp(of: session.pid, parent: ProcessInspector.parent(of:), isApp: isRegularApp),
+              let bundleID = NSRunningApplication(processIdentifier: hostPID)?.bundleIdentifier,
+              let terminal = TerminalApp(bundleID: bundleID),
+              AutomationPermission.of(terminal) == .denied
+        else { return nil }
+        return terminal
+    }
+
     /// Where a live session runs, for its row. Nil once it has ended or its process is gone.
     static func host(of session: Session) -> SessionHost? {
         guard !session.isEnded,
