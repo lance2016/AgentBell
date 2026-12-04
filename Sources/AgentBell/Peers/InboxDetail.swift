@@ -318,12 +318,12 @@ struct PeerSendMenu: View {
                 Text("局域网里还没有找到同事")
             }
             let author = ReviewHeader(report ?? "")?.mergeRequestAuthor
-            let authors = peers.peers.filter { $0.isAuthor(author) }
+            let authors = peers.peers.filter { $0.isPerson(author) }
             if authors.isEmpty {
                 peerButtons(peers.peers)
             } else {
                 Section("MR 提交人") { peerButtons(authors) }
-                Section { peerButtons(peers.peers.filter { !$0.isAuthor(author) }) }
+                Section { peerButtons(peers.peers.filter { !$0.isPerson(author) }) }
             }
             if peers.status == .ready {
                 Divider()

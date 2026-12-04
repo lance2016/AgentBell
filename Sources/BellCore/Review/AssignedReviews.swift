@@ -72,8 +72,9 @@ public enum AssignedReviews {
         return now.timeIntervalSince(request.updatedAt) < TimeInterval(recentDays) * 24 * 3600
     }
 
-    /// Asks each GitLab host glab is logged in to. Only reads.
-    public static func fetch() async throws -> [AssignedMergeRequest] {
+    /// Asks each GitLab host glab is logged in to, for the MRs and the user's username
+    /// there. Only reads.
+    public static func fetch() async throws -> (requests: [AssignedMergeRequest], usernames: [String]) {
         guard let glab = ReviewRunner.locateGlab() else {
             throw ReviewFailure("需要 GitLab CLI（glab）：安装后用 glab auth login 登录公司 GitLab。")
         }
@@ -83,18 +84,18 @@ public enum AssignedReviews {
             .first { !$0.isEmpty } ?? []
         guard !hosts.isEmpty else { throw ReviewFailure("glab 还没有登录 GitLab：请先运行 glab auth login。") }
         var found: [AssignedMergeRequest] = []
-        var reached = false
+        var usernames: [String] = []
         for host in hosts {
             guard let me = try? await api(User.self, glab, host, "user") else { continue }
-            reached = true
+            usernames.append(me.username)
             let path = "merge_requests?reviewer_username=\(encoded(me.username))&state=opened&scope=all&per_page=100"
             guard let data = try? await run(glab, host, path), let listed = decode(data, me: me.username) else {
                 throw ReviewFailure("查不到 \(host) 上等你审查的 MR。请检查公司网络和 glab 登录状态。")
             }
             found += listed
         }
-        guard reached else { throw ReviewFailure("连不上 GitLab。请检查公司网络和 glab 登录状态（\(hosts.joined(separator: "、"))）。") }
-        return found.sorted { $0.updatedAt > $1.updatedAt }
+        guard !usernames.isEmpty else { throw ReviewFailure("连不上 GitLab。请检查公司网络和 glab 登录状态（\(hosts.joined(separator: "、"))）。") }
+        return (found.sorted { $0.updatedAt > $1.updatedAt }, usernames)
     }
 
     /// GitLab's MR list, without the user's own MRs.
@@ -163,7 +164,8 @@ public enum AssignedReviews {
         try await JSONDecoder().decode(T.self, from: run(glab, host, path))
     }
 
-    private static func run(_ glab: URL, _ host: String, _ path: String) async throws -> Data {
+    /// `glab api` on `host`, for its output; throws when it fails.
+    static func run(_ glab: URL, _ host: String, _ path: String) async throws -> Data {
         let output = try await ProcessRunner.run(
             glab, arguments: ["api", "--hostname", host, path],
             environment: ClaudeCLI.environment(for: glab), timeout: 25,

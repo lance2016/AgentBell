@@ -8,6 +8,9 @@ public enum PeerBonjour {
     static let deviceKey = "id"
     /// The Mac's name, to tell apart two colleagues of the same name.
     static let hostKey = "host"
+    /// The user's GitLab usernames, comma separated, so an MR's people can be found
+    /// whatever display name they chose.
+    static let gitlabKey = "gitlab"
 }
 
 /// A copy of AgentBell on the network with receiving on.
@@ -16,13 +19,17 @@ public struct PeerEndpoint: Sendable, Equatable, Identifiable {
     public let deviceID: String
     /// The Mac's name, when it says.
     public let host: String?
+    /// Their GitLab usernames, once their copy has asked GitLab.
+    public let gitlabUsernames: [String]
     public let endpoint: NWEndpoint
     public var id: String { deviceID }
 
-    public init(name: String, deviceID: String, host: String? = nil, endpoint: NWEndpoint) {
+    public init(name: String, deviceID: String, host: String? = nil, gitlabUsernames: [String] = [],
+                endpoint: NWEndpoint) {
         self.name = name
         self.deviceID = deviceID
         self.host = host
+        self.gitlabUsernames = gitlabUsernames
         self.endpoint = endpoint
     }
 
@@ -32,16 +39,18 @@ public struct PeerEndpoint: Sendable, Equatable, Identifiable {
         return "\(name)（\(host)）"
     }
 
-    /// Whether this colleague goes by the MR author's name or GitLab username, as the
-    /// report header writes the author: `name（username）` or `username`.
-    public func isAuthor(_ author: String?) -> Bool {
-        let own = name.trimmingCharacters(in: .whitespaces).lowercased()
-        guard let author, !own.isEmpty else { return false }
+    /// Whether this colleague is a person written the way report headers write an MR's
+    /// author, `name（username）` or `username`: by their GitLab username, else by their
+    /// display name.
+    public func isPerson(_ author: String?) -> Bool {
+        guard let author else { return false }
         var names = [author]
         if author.hasSuffix("）"), let open = author.range(of: "（") {
             names = [String(author[..<open.lowerBound]), String(author[open.upperBound...].dropLast())]
         }
-        return names.contains { $0.trimmingCharacters(in: .whitespaces).lowercased() == own }
+        let wanted = Set(names.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty })
+        let own = [name] + gitlabUsernames
+        return own.contains { wanted.contains($0.trimmingCharacters(in: .whitespaces).lowercased()) }
     }
 }
 
@@ -50,7 +59,7 @@ public struct PeerEndpoint: Sendable, Equatable, Identifiable {
 /// Accepts connections, reads one message from each, hands it to `handler` on the
 /// listener's queue and answers with whether it was kept.
 public final class PeerListener: @unchecked Sendable {
-    public typealias Handler = @Sendable (PeerMessage) throws -> Void
+    public typealias Handler = @Sendable (PeerMessage) async throws -> Void
 
     /// A connection that sends nothing is closed after this long.
     static let readTimeout: TimeInterval = 15
@@ -62,13 +71,14 @@ public final class PeerListener: @unchecked Sendable {
     private let onFailure: @Sendable (String) -> Void
 
     /// Without `service` it listens without advertising, as the tests do.
-    public init(service: (name: String, deviceID: String, host: String)?, handler: @escaping Handler,
+    public init(service: (name: String, deviceID: String, host: String, gitlab: [String])?, handler: @escaping Handler,
                 onFailure: @escaping @Sendable (String) -> Void = { _ in }) throws {
         listener = try NWListener(using: .tcp)
         if let service {
             listener.service = NWListener.Service(
                 name: service.name, type: PeerBonjour.type, domain: nil,
-                txtRecord: NWTXTRecord([PeerBonjour.deviceKey: service.deviceID, PeerBonjour.hostKey: service.host]))
+                txtRecord: NWTXTRecord([PeerBonjour.deviceKey: service.deviceID, PeerBonjour.hostKey: service.host,
+                                        PeerBonjour.gitlabKey: service.gitlab.joined(separator: ",")]))
         }
         self.handler = handler
         self.onFailure = onFailure
@@ -108,8 +118,10 @@ public final class PeerListener: @unchecked Sendable {
         Task {
             let reply: PeerReply
             do {
-                try handler(PeerMessage.decode(await PeerWire.readFrame(from: connection)))
+                try await handler(PeerMessage.decode(await PeerWire.readFrame(from: connection)))
                 reply = .ok
+            } catch PeerError.refused(let reason) {
+                reply = PeerReply(error: reason)
             } catch {
                 reply = PeerReply(error: error.localizedDescription)
             }
@@ -203,7 +215,9 @@ public final class PeerBrowser: @unchecked Sendable {
                   case .bonjour(let txt) = result.metadata,
                   let id = txt[PeerBonjour.deviceKey], !id.isEmpty,
                   seen.insert(id).inserted else { return nil }
-            return PeerEndpoint(name: name, deviceID: id, host: txt[PeerBonjour.hostKey], endpoint: result.endpoint)
+            let gitlab = (txt[PeerBonjour.gitlabKey] ?? "").split(separator: ",").map(String.init)
+            return PeerEndpoint(name: name, deviceID: id, host: txt[PeerBonjour.hostKey], gitlabUsernames: gitlab,
+                                endpoint: result.endpoint)
         }
         .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }

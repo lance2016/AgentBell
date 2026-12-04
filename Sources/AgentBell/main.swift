@@ -140,6 +140,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                               body: request.title, kind: .waiting)
             }
         }
+        reviews.reload()
+        store.peers.hasReviewed = { [weak reviews] mergeRequest, head in
+            reviews?.records.contains { record in
+                record.head == head && record.mergeRequest.map { NudgePolicy.same($0, mergeRequest) } == true
+            } ?? false
+        }
+        store.peers.onNudge = { [weak store, weak reviews, weak desktop] message, rings in
+            reviews?.assigned.refresh()
+            guard rings, let store, let mergeRequest = message.mergeRequest else { return }
+            let number = ReviewHeader.number(ofMergeRequest: mergeRequest).map { "!\($0) " } ?? ""
+            store.notifier.postBackground(.assigned, id: mergeRequest, title: "\(message.sender) 戳了戳你",
+                                          body: "请审查 \(number)\(message.title ?? "")", kind: .waiting)
+            desktop?.poke()
+        }
         reviews.assigned.start()
         let reminders = MilestoneReminders(tasks: store.tasks, notifier: store.notifier)
         reminders.start()

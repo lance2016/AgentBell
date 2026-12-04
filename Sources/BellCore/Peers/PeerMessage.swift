@@ -1,18 +1,21 @@
 import Foundation
 
-/// What one AgentBell sends another over the local network: a review report, or a test
-/// that takes the same path without a real review. One message per connection, answered
-/// by a `PeerReply` once the receiver has saved it.
+/// What one AgentBell sends another over the local network: a review report, a test
+/// that takes the same path without a real review, or a nudge to review an MR. One
+/// message per connection, answered by a `PeerReply` once the receiver has kept it.
 public struct PeerMessage: Sendable, Equatable, Codable, Identifiable {
     public enum Kind: String, Sendable, Codable {
         case review
         case test
+        /// 戳一戳: please review `mergeRequest`. Carries no report.
+        case nudge
     }
 
     /// Bumped when an older AgentBell could no longer read what a newer one sends.
     public static let protocolVersion = 1
     static let maxSender = 100
     static let maxRepository = 200
+    static let maxTitle = 500
 
     public let version: Int
     /// A UUID: it names the receiver's inbox file.
@@ -25,9 +28,14 @@ public struct PeerMessage: Sendable, Equatable, Codable, Identifiable {
     /// there means nothing on the receiver's machine.
     public let repository: String?
     public let report: String
+    /// A nudge's MR: its link, title and the commit it is at.
+    public let mergeRequest: String?
+    public let title: String?
+    public let head: String?
 
     public init(kind: Kind, sender: String, repository: String?, report: String,
-                id: String = UUID().uuidString, sentAt: Date = Date()) {
+                id: String = UUID().uuidString, sentAt: Date = Date(),
+                mergeRequest: String? = nil, title: String? = nil, head: String? = nil) {
         version = Self.protocolVersion
         self.id = id
         self.kind = kind
@@ -35,6 +43,15 @@ public struct PeerMessage: Sendable, Equatable, Codable, Identifiable {
         self.sentAt = sentAt
         self.repository = repository
         self.report = report
+        self.mergeRequest = mergeRequest
+        self.title = title
+        self.head = head
+    }
+
+    public static func nudge(sender: String, mergeRequest: String, title: String, head: String,
+                             at date: Date = Date()) -> PeerMessage {
+        PeerMessage(kind: .nudge, sender: sender, repository: nil, report: "", sentAt: date,
+                    mergeRequest: mergeRequest, title: title, head: head)
     }
 
     /// A message that runs the whole path, from sending to the receiver's inbox and
@@ -56,7 +73,7 @@ public struct PeerMessage: Sendable, Equatable, Codable, Identifiable {
     public func encoded() throws -> Data { try PeerCoding.encoder.encode(self) }
 
     /// Only a message this version can read, from a sender with a name, whose id is a
-    /// UUID and whose report is not empty.
+    /// UUID, and with a report, or for a nudge a GitLab MR link.
     public static func decode(_ data: Data) throws -> PeerMessage {
         struct Versioned: Decodable { let version: Int }
         guard let versioned = try? PeerCoding.decoder.decode(Versioned.self, from: data) else {
@@ -68,9 +85,20 @@ public struct PeerMessage: Sendable, Equatable, Codable, Identifiable {
               !message.sender.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               message.sender.count <= maxSender,
               (message.repository?.count ?? 0) <= maxRepository,
-              !message.report.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+              (message.title?.count ?? 0) <= maxTitle,
+              message.carriesWhatItsKindNeeds
         else { throw PeerError.invalid }
         return message
+    }
+
+    private var carriesWhatItsKindNeeds: Bool {
+        switch kind {
+        case .review, .test:
+            return !report.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .nudge:
+            guard let mergeRequest, case .mergeRequest(_?, _) = try? ReviewRequest.parse(mergeRequest) else { return false }
+            return true
+        }
     }
 }
 

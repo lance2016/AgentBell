@@ -6,6 +6,7 @@ import SwiftUI
 /// A row starts a review of its MR, or opens the report when the latest commit has one.
 struct AssignedList: View {
     let assigned: AssignedReviewStore
+    let peers: PeerExchange
     let review: (AssignedMergeRequest) -> Void
     let openReport: (String) -> Void
 
@@ -108,7 +109,7 @@ struct AssignedList: View {
         let standing = assigned.standing(of: request)
         return HStack(spacing: 4) {
             Button { primary(request, standing) } label: {
-                AssignedRow(request: request, standing: standing)
+                AssignedRow(request: request, standing: standing, nudges: peers.nudges.received(for: request.url))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.leading, 12)
                     .padding(.vertical, 8)
@@ -130,6 +131,9 @@ struct AssignedList: View {
             if let id = standing.reportID {
                 Button("打开上次的报告") { openReport(id) }
             }
+            Divider()
+            let muted = peers.isMuted(request.url)
+            Button(muted ? "恢复戳一戳提醒" : "不再提醒这个 MR") { peers.setMuted(request.url, !muted) }
             Divider()
             Button("在浏览器打开") { openInBrowser(request) }
             Button("复制链接") {
@@ -183,6 +187,8 @@ struct AssignedList: View {
 struct AssignedRow: View {
     let request: AssignedMergeRequest
     let standing: ReviewStanding
+    /// The nudges about it in the last day, latest first.
+    var nudges: [NudgeNote] = []
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -191,6 +197,11 @@ struct AssignedRow: View {
                 Text("!\(request.iid) \(request.title)").fontWeight(.medium).lineLimit(1)
                 Text("提交人 \(request.author) · \(request.repositoryName)").lineLimit(1).foregroundStyle(.secondary)
                 Text(detail).font(.rowMeta).foregroundStyle(.secondary).lineLimit(1)
+                if let nudge = nudges.first {
+                    Label(nudges.count == 1 ? "\(nudge.person) 戳了你" : "\(nudge.person) 等人戳了你 \(nudges.count) 次",
+                          systemImage: "hand.point.right")
+                        .font(.rowMeta).foregroundStyle(Color.amberText).lineLimit(1)
+                }
             }
         }
         .accessibilityElement(children: .combine)

@@ -132,7 +132,7 @@ struct PeerTransportTests {
         let listener = try PeerListener(service: nil) { _ in throw PeerError.refused("磁盘满了") }
         defer { listener.stop() }
         let port = try await listener.start()
-        await #expect(throws: PeerError.refused(PeerError.refused("磁盘满了").localizedDescription)) {
+        await #expect(throws: PeerError.refused("磁盘满了")) {
             try await PeerClient.send(PeerMessage.test(sender: "a"), to: local(port))
         }
     }
@@ -219,16 +219,87 @@ struct PeerSendingTests {
         let byName = PeerEndpoint(name: "张三", deviceID: "a", endpoint: endpoint)
         let byUsername = PeerEndpoint(name: "ZhangSan ", deviceID: "b", endpoint: endpoint)
         let other = PeerEndpoint(name: "陈", deviceID: "c", endpoint: endpoint)
-        #expect(byName.isAuthor("张三（zhangsan）"))
-        #expect(byUsername.isAuthor("张三（zhangsan）"))
-        #expect(byUsername.isAuthor("zhangsan"))
-        #expect(!other.isAuthor("张三（zhangsan）"))
-        #expect(!byName.isAuthor(nil))
+        #expect(byName.isPerson("张三（zhangsan）"))
+        #expect(byUsername.isPerson("张三（zhangsan）"))
+        #expect(byUsername.isPerson("zhangsan"))
+        #expect(!other.isPerson("张三（zhangsan）"))
+        #expect(!byName.isPerson(nil))
     }
 
     @Test func copiesCarryTheUsersOwnWordsOnlyWhenSet() {
         #expect(ReportCopy.text("## Review", prefix: "") == "## Review")
         #expect(ReportCopy.text("## Review", prefix: " \n") == "## Review")
         #expect(ReportCopy.text("## Review", prefix: "先分析每条意见\n") == "先分析每条意见\n\n## Review")
+    }
+}
+
+struct NudgeTests {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+    private let url = "https://gitlab.example.com/group/robot/-/merge_requests/739"
+
+    private func note(_ person: String, minutesAgo: Double, url: String? = nil, rang: Bool = true) -> NudgeNote {
+        NudgeNote(mergeRequest: url ?? self.url, person: person, at: now.addingTimeInterval(-minutesAgo * 60), rang: rang)
+    }
+
+    @Test func nudgesCarryAnMRLinkAndNoReport() throws {
+        let nudge = PeerMessage.nudge(sender: "张三", mergeRequest: url, title: "fix", head: "d588", at: now)
+        let decoded = try PeerMessage.decode(nudge.encoded())
+        #expect(decoded.kind == .nudge && decoded.mergeRequest == url && decoded.head == "d588")
+        let noLink = PeerMessage.nudge(sender: "a", mergeRequest: "!739", title: "fix", head: "d588", at: now)
+        #expect(throws: PeerError.invalid) { try PeerMessage.decode(noLink.encoded()) }
+    }
+
+    @Test func aSenderWaitsBetweenNudgesAndStopsForTheDay() {
+        #expect(NudgePolicy.nextAllowed([], mergeRequest: url, to: "d", now: now) == nil)
+        let recent = [note("d", minutesAgo: 10)]
+        #expect(NudgePolicy.nextAllowed(recent, mergeRequest: url + "/diffs", to: "d", now: now)
+            == now.addingTimeInterval(20 * 60))
+        #expect(NudgePolicy.nextAllowed(recent, mergeRequest: url, to: "other", now: now) == nil)
+        let three = [note("d", minutesAgo: 600), note("d", minutesAgo: 300), note("d", minutesAgo: 60)]
+        #expect(NudgePolicy.nextAllowed(three, mergeRequest: url, to: "d", now: now)
+            == now.addingTimeInterval(-600 * 60 + NudgePolicy.day))
+        let yesterday = [note("d", minutesAgo: 25 * 60), note("d", minutesAgo: 24 * 60 + 1), note("d", minutesAgo: 60)]
+        #expect(NudgePolicy.nextAllowed(yesterday, mergeRequest: url, to: "d", now: now) == nil)
+    }
+
+    @Test func aReceiverRingsOncePerMRAWhileAndCapsEachSender() {
+        #expect(NudgePolicy.rings([], mergeRequest: url, from: "张三", now: now))
+        #expect(!NudgePolicy.rings([note("李四", minutesAgo: 5)], mergeRequest: url, from: "张三", now: now))
+        #expect(NudgePolicy.rings([note("李四", minutesAgo: 5, rang: false)], mergeRequest: url, from: "张三", now: now))
+        #expect(NudgePolicy.rings([note("李四", minutesAgo: 40)], mergeRequest: url, from: "张三", now: now))
+        let five = (1...5).map { note("张三", minutesAgo: Double($0 * 60), url: url.replacingOccurrences(of: "739", with: "\($0)")) }
+        #expect(!NudgePolicy.rings(five, mergeRequest: url, from: "张三", now: now))
+        #expect(NudgePolicy.rings(five, mergeRequest: url, from: "李四", now: now))
+    }
+
+    @Test func theLogKeepsOnlyTheLastDay() throws {
+        let log = NudgeLog(file: FileManager.default.temporaryDirectory.appendingPathComponent("nudges-\(UUID().uuidString).json"))
+        defer { try? FileManager.default.removeItem(at: log.file) }
+        try log.add(sent: note("d", minutesAgo: 25 * 60), now: now)
+        let record = try log.add(received: note("张三", minutesAgo: 1), now: now)
+        #expect(record.sent.isEmpty && record.received.count == 1)
+        #expect(log.load() == record)
+        #expect(record.received(for: url + "/diffs", now: now).map(\.person) == ["张三"])
+    }
+
+    @Test func targetsListTheMRsReviewers() throws {
+        let json = """
+        {"web_url":"\(url)","title":"fix","sha":"d588","reviewers":[{"username":"zhangsan","name":"张三"},{"username":"x"}]}
+        """
+        let target = try #require(NudgeTarget.decode(Data(json.utf8)))
+        #expect(target.reviewers.map(\.text) == ["张三（zhangsan）", "x"])
+        #expect(target.reviewers.map(\.displayName) == ["张三", "x"])
+        #expect(target.head == "d588")
+    }
+}
+
+struct PeerGitLabNameTests {
+    @Test func colleaguesAreFoundByTheirGitLabUsernameWhateverTheirDisplayName() {
+        let endpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: 1)
+        let colleague = PeerEndpoint(name: "Z.S.", deviceID: "a", gitlabUsernames: ["zhangsan"], endpoint: endpoint)
+        #expect(colleague.isPerson("张三（zhangsan）"))
+        #expect(colleague.isPerson("ZhangSan"))
+        #expect(!colleague.isPerson("李四（lisi）"))
+        #expect(!PeerEndpoint(name: "", deviceID: "b", endpoint: endpoint).isPerson("（）"))
     }
 }

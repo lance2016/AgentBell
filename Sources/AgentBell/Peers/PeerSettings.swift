@@ -18,6 +18,7 @@ struct PeerSettings: View {
     @State private var confirmingPeer: PeerEndpoint?
     @AppStorage(PeerExchange.Key.displayName) private var savedName = ""
     @AppStorage(PeerExchange.Key.copyPrefix) private var copyPrefix = ""
+    @AppStorage(PeerExchange.Key.nudgesEnabled) private var nudgesEnabled = true
 
     private static let selfTest = "self"
     private static let localNetworkSettings =
@@ -42,6 +43,10 @@ struct PeerSettings: View {
                     Text(savedName.isEmpty
                          ? "同事在「发给同事」菜单里看到的名字。现在用的是账户名，同事认不出时改成大家熟悉的称呼"
                          : "同事在「发给同事」菜单里看到的名字")
+                }
+                Toggle(isOn: $nudgesEnabled) {
+                    Text("接收戳一戳")
+                    Text("同事提醒你审查 MR 时，桌面上的麦麦会跳一下并弹出提醒。同一个 MR 30 分钟内只提醒一次，每人每天最多 5 次。单个 MR 可以在「待我审查」里右键设为不再提醒。")
                 }
                 LabeledContent("状态") { status }
                 LabeledContent {

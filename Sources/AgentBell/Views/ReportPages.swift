@@ -58,7 +58,8 @@ struct ReviewsPage: View {
                     case .own:
                         ownReviews
                     case .assigned:
-                        AssignedList(assigned: reviews.assigned, review: { state.reviewAssigned($0.url) },
+                        AssignedList(assigned: reviews.assigned, peers: store.peers,
+                                     review: { state.reviewAssigned($0.url) },
                                      openReport: { state.openReportRecord($0, on: .reviews) })
                     case .incoming:
                         InboxList(peers: store.peers, query: $incomingQuery,

@@ -51,7 +51,12 @@ final class AssignedReviewStore {
         phase = .checking
         Task {
             do {
-                apply(try await AssignedReviews.fetch())
+                let (found, usernames) = try await AssignedReviews.fetch()
+                // Advertised to colleagues, who find their MRs' people by it.
+                if UserDefaults.standard.stringArray(forKey: PeerExchange.Key.gitlabUsernames) != usernames {
+                    UserDefaults.standard.set(usernames, forKey: PeerExchange.Key.gitlabUsernames)
+                }
+                apply(found)
             } catch {
                 phase = .failed(error.localizedDescription)
             }

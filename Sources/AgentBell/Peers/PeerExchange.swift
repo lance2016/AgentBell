@@ -24,6 +24,12 @@ final class PeerExchange {
         static let deviceID = "peer.deviceID"
         /// Put before a report copied from the inbox; empty copies the report alone.
         static let copyPrefix = "peer.copyPrefix"
+        /// 戳一戳 from colleagues; defaults to on.
+        static let nudgesEnabled = "peer.nudge.enabled"
+        /// The MRs whose nudges are turned down.
+        static let mutedNudges = "peer.nudge.muted"
+        /// The user's GitLab usernames, as 待我审查 last learned them.
+        static let gitlabUsernames = "peer.gitlabUsernames"
     }
 
     /// Inbox items are opened on the 审查 page by this prefix and their id.
@@ -37,23 +43,31 @@ final class PeerExchange {
     private(set) var recentlyDeleted: InboxItem?
     /// Whom each review was sent to, by review id.
     private(set) var sent: [String: [SentNote]] = [:]
+    /// The nudges of the last day, both ways.
+    private(set) var nudges = NudgeRecord()
     /// A message was received and kept.
     @ObservationIgnored var onReceive: ((InboxItem) -> Void)?
+    /// A nudge was taken; `rings` is false when it is only counted.
+    @ObservationIgnored var onNudge: ((_ message: PeerMessage, _ rings: Bool) -> Void)?
+    /// Whether a saved report covers this MR at this commit: a nudge for it is turned down.
+    @ObservationIgnored var hasReviewed: (_ mergeRequest: String, _ head: String) -> Bool = { _, _ in false }
 
     @ObservationIgnored private var listener: PeerListener?
     @ObservationIgnored private var browser: PeerBrowser?
     @ObservationIgnored private var port: UInt16?
     /// This copy as Bonjour lists it, for a test sent to itself.
     @ObservationIgnored private var ownEndpoint: NWEndpoint?
-    /// The switch and name the network side was started with.
-    @ObservationIgnored private var applied: (enabled: Bool, name: String)?
+    /// The switch, name and GitLab usernames the network side was started with.
+    @ObservationIgnored private var applied: (enabled: Bool, name: String, gitlab: [String])?
     @ObservationIgnored private let archive = ReviewInbox()
     @ObservationIgnored private let sentLog = SentLog()
+    @ObservationIgnored private let nudgeLog = NudgeLog()
     @ObservationIgnored private var undoExpiry: Task<Void, Never>?
     static let undoSeconds = 6
     @ObservationIgnored private let log = AppLog("peer")
 
     static var isEnabled: Bool { UserDefaults.standard.object(forKey: Key.enabled) as? Bool ?? true }
+    static var nudgesEnabled: Bool { UserDefaults.standard.object(forKey: Key.nudgesEnabled) as? Bool ?? true }
 
     static var displayName: String {
         let saved = UserDefaults.standard.string(forKey: Key.displayName)?
@@ -81,6 +95,7 @@ final class PeerExchange {
     func start() {
         inbox = archive.load()
         sent = sentLog.load()
+        nudges = nudgeLog.load()
         apply()
         NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: nil, queue: .main
@@ -164,29 +179,94 @@ final class PeerExchange {
         try await PeerClient.send(.test(sender: Self.displayName), to: endpoint)
     }
 
+    // MARK: - 戳一戳
+
+    /// Nil when `peer` may be nudged about `mergeRequest` now, else from when.
+    func nextNudge(of mergeRequest: String, to peer: PeerEndpoint) -> Date? {
+        NudgePolicy.nextAllowed(nudges.sent, mergeRequest: mergeRequest, to: peer.deviceID)
+    }
+
+    func isMuted(_ mergeRequest: String) -> Bool {
+        (UserDefaults.standard.stringArray(forKey: Key.mutedNudges) ?? []).contains { NudgePolicy.same($0, mergeRequest) }
+    }
+
+    func setMuted(_ mergeRequest: String, _ muted: Bool) {
+        let others = (UserDefaults.standard.stringArray(forKey: Key.mutedNudges) ?? [])
+            .filter { !NudgePolicy.same($0, mergeRequest) }
+        UserDefaults.standard.set(muted ? others + [mergeRequest] : others, forKey: Key.mutedNudges)
+    }
+
+    func sendNudge(_ target: NudgeTarget, to peer: PeerEndpoint) async throws {
+        if let next = nextNudge(of: target.url, to: peer) {
+            throw ReviewFailure("\(next.formatted(date: .omitted, time: .shortened)) 之后才能再戳 \(peer.name)")
+        }
+        let message = PeerMessage.nudge(sender: Self.displayName, mergeRequest: target.url, title: target.title,
+                                        head: target.head)
+        do {
+            try await PeerClient.send(message, to: peer.endpoint)
+        } catch PeerError.refused(let reason) where reason == PeerError.invalid.localizedDescription {
+            throw ReviewFailure("\(peer.name) 的 \(AppBrand.displayName) 版本太旧，还收不了戳一戳，请对方更新到最新版")
+        }
+        log.info("nudged a colleague")
+        do {
+            nudges = try nudgeLog.add(sent: NudgeNote(mergeRequest: target.url, person: peer.deviceID, at: Date()))
+        } catch {
+            log.error("noting a nudge failed: \(error.localizedDescription)")
+        }
+    }
+
+    /// Turned down with a reason the sender sees; otherwise kept, and rung unless a
+    /// nudge of the same MR rang a moment ago or the sender has rung enough today.
+    private func receiveNudge(_ message: PeerMessage) throws {
+        guard Self.nudgesEnabled else { throw PeerError.refused("对方关闭了戳一戳") }
+        guard let mergeRequest = message.mergeRequest else { throw PeerError.invalid }
+        if isMuted(mergeRequest) { throw PeerError.refused("对方设置了这个 MR 不再提醒") }
+        if let head = message.head, !head.isEmpty, hasReviewed(mergeRequest, head) {
+            throw PeerError.refused("对方已经审过这个 MR 的最新提交")
+        }
+        let rings = NudgePolicy.rings(nudges.received, mergeRequest: mergeRequest, from: message.sender)
+        let note = NudgeNote(mergeRequest: mergeRequest, person: message.sender, at: Date(), rang: rings)
+        do {
+            nudges = try nudgeLog.add(received: note)
+        } catch {
+            log.error("noting a nudge failed: \(error.localizedDescription)")
+        }
+        log.info("received a nudge, rings: \(rings)")
+        onNudge?(message, rings)
+    }
+
     // MARK: - The network side
 
     /// Starts, stops or re-advertises to match Settings.
     private func apply() {
-        let wanted = (enabled: Self.isEnabled, name: Self.displayName)
-        guard applied?.enabled != wanted.enabled || applied?.name != wanted.name else { return }
+        let gitlab = UserDefaults.standard.stringArray(forKey: Key.gitlabUsernames) ?? []
+        let wanted = (enabled: Self.isEnabled, name: Self.displayName, gitlab: gitlab)
+        guard applied?.enabled != wanted.enabled || applied?.name != wanted.name || applied?.gitlab != wanted.gitlab
+        else { return }
         stopNetwork()
         applied = wanted
         if wanted.enabled {
-            startNetwork(name: wanted.name)
+            startNetwork(name: wanted.name, gitlab: wanted.gitlab)
         } else {
             status = .off
         }
     }
 
-    private func startNetwork(name: String) {
+    private func startNetwork(name: String, gitlab: [String]) {
         status = .starting
         let deviceID = Self.deviceID
         let archive = archive
         let listener: PeerListener
         do {
-            listener = try PeerListener(service: (name, deviceID, Host.current().localizedName ?? ""),
+            listener = try PeerListener(service: (name, deviceID, Host.current().localizedName ?? "", gitlab),
                                         handler: { [weak self] message in
+                if message.kind == .nudge {
+                    try await MainActor.run {
+                        guard let self else { throw PeerError.refused("对方的 \(AppBrand.displayName) 正在退出") }
+                        try self.receiveNudge(message)
+                    }
+                    return
+                }
                 let item = InboxItem(message: message, receivedAt: Date())
                 do {
                     try archive.save(item)

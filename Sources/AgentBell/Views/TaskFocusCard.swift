@@ -31,6 +31,7 @@ struct TaskFocusCard: View {
     @ViewState private var gitChecked = false
     @ViewState private var gitSheet: GitSheet?
     @ViewState private var confirmingUnlink = false
+    @ViewState private var nudging = false
 
     var body: some View {
         let stage = stage
@@ -238,6 +239,13 @@ struct TaskFocusCard: View {
         }
         buttons {
             openMergeRequestButton(prominent: true)
+            if let mergeRequest = delivery.mergeRequest {
+                secondary("戳一下审查人", symbol: "hand.point.right") { nudging = true }
+                    .help("提醒审查人来审这个 MR：对方桌面上的麦麦会跳一下并弹出提醒")
+                    .popover(isPresented: $nudging, arrowEdge: .bottom) {
+                        NudgePopover(mergeRequest: mergeRequest.url, peers: store.peers)
+                    }
+            }
             if unlinked > 0 {
                 secondary("更新描述…", symbol: "arrow.triangle.pull") {
                     if let deliveryDirectory { store.mergeRequests.open(key, directory: deliveryDirectory) }
