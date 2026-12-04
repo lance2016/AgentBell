@@ -3,16 +3,17 @@
 set -euo pipefail
 
 if [ "$#" -ne 3 ]; then
-  echo "usage: make-update-archives.sh path/to/CodeMarten.app output-directory version" >&2
+  echo "usage: make-update-archives.sh path/to/product.app output-directory version" >&2
   exit 64
 fi
 APP="$1"
 OUT="$2"
 VERSION="$3"
-case "$APP" in
-  */CodeMarten.app|CodeMarten.app) ;;
-  *) echo "unexpected bundle basename: $APP" >&2; exit 64 ;;
-esac
+CANONICAL="$(/usr/bin/plutil -extract AgentBellCanonicalAppBasename raw -expect string "$APP/Contents/Info.plist")"
+if [ "$(basename "$APP")" != "$CANONICAL" ]; then
+  echo "unexpected bundle basename: $APP (expected $CANONICAL)" >&2
+  exit 64
+fi
 case "$VERSION" in
   ""|*[!0-9.]*) echo "invalid dotted version: $VERSION" >&2; exit 64 ;;
 esac
@@ -26,5 +27,8 @@ LEGACY="AgentBell-$VERSION-macOS-AppleSilicon.zip"
 MODERN="CodeMarten-$VERSION-macOS-AppleSilicon-v2.zip"
 /usr/bin/ditto "$APP" "$TEMP/AgentBell.app"
 /usr/bin/ditto -c -k --keepParent "$TEMP/AgentBell.app" "$TEMP/$LEGACY"
-/usr/bin/ditto -c -k --keepParent "$APP" "$TEMP/$MODERN"
+# 2.15–2.18 look only for these wrapper names. The signed Info.plist inside
+# declares the real product filename, so neither wrapper needs to change.
+/usr/bin/ditto "$APP" "$TEMP/CodeMarten.app"
+/usr/bin/ditto -c -k --keepParent "$TEMP/CodeMarten.app" "$TEMP/$MODERN"
 /bin/mv -f "$TEMP/$LEGACY" "$TEMP/$MODERN" "$OUT/"

@@ -50,11 +50,10 @@ enum DesktopMascotRole: String, CaseIterable, Identifiable {
 
     var id: Self { self }
 
-    /// The bread terminal is 端端, after 终端; the girl who stays up late is 小夜,
-    /// after 夜猫子.
+    /// Display names can change; the raw values stay stable for saved preferences.
     var title: String {
         switch self {
-        case .terminal: "端端"
+        case .terminal: "麦麦"
         case .nightOwl: "小夜"
         }
     }

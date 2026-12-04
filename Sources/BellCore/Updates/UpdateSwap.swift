@@ -31,6 +31,20 @@ public enum UpdateSwap {
         return installed.deletingLastPathComponent().appendingPathComponent(canonicalApp)
     }
 
+    /// A case-only rename on a case-insensitive volume can resolve to the same
+    /// directory until we move the original aside. A separate entry or symlink
+    /// (even dangling) is always a conflict.
+    public static func destinationConflicts(_ destination: URL, replacing installed: URL) -> Bool {
+        guard destination.standardizedFileURL.path != installed.standardizedFileURL.path else { return false }
+        var target = stat()
+        let found = destination.path.withCString { lstat($0, &target) == 0 }
+        guard found else { return false }
+        var original = stat()
+        let hasOriginal = installed.path.withCString { lstat($0, &original) == 0 }
+        return !hasOriginal || (target.st_mode & S_IFMT) != S_IFDIR ||
+            target.st_dev != original.st_dev || target.st_ino != original.st_ino
+    }
+
     /// Discarding a directory here is safe only when the new bundle has proved it started
     /// (or launch was explicitly suppressed). Every other path leaves a recovery log and
     /// never deletes the previous copy if restoration fails.
@@ -57,7 +71,6 @@ public enum UpdateSwap {
         let ready = directory.appendingPathComponent(readyFile)
         let log = directory.appendingPathComponent("install.log")
         let hadInstalled = fm.fileExists(atPath: installed.path)
-        let differentPath = installed.standardizedFileURL.path != destination.standardizedFileURL.path
 
         func record(_ message: String) {
             let text = """
@@ -70,7 +83,7 @@ public enum UpdateSwap {
             try? Data(text.utf8).write(to: log, options: .atomic)
         }
 
-        if differentPath && fm.fileExists(atPath: destination.path) {
+        if destinationConflicts(destination, replacing: installed) {
             record("The destination already exists. No app was moved.")
             if hadInstalled { reopen(installed) }
             return .preserved

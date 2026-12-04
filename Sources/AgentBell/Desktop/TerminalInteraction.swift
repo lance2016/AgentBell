@@ -32,7 +32,7 @@ enum MascotInteraction: String, CaseIterable, Identifiable {
         switch self {
         case .peek:
             role == .terminal
-                ? "拖到屏幕边缘后，只露出一只眼。鼠标靠近时，端端会先用眼睛跟着你，再轻轻探出一点。移开后就缩回去。"
+                ? "拖到屏幕边缘后，只露出一只眼。鼠标靠近时，\(role.title)会先用眼睛跟着你，再轻轻探出一点。移开后就缩回去。"
                 : "拖到屏幕边缘收起。鼠标停在边缘时探出来，移开后再躲回去。"
         case .drag:
             role == .terminal
@@ -41,8 +41,8 @@ enum MascotInteraction: String, CaseIterable, Identifiable {
         case .sleep: "待机 45 秒没人理它，就顶着雾蓝西梅闭眼打盹。鼠标经过时它微微睁眼，停留片刻，它才亮屏醒来。"
         case .meeting:
             switch role {
-            case .terminal: "右键选「会议模式」，端端戴上葡萄，亮起紫色耳机，偶尔点点头。提醒会等散会后再显示。"
-            case .nightOwl: "右键选「会议模式」，小夜盘腿听会，膝上摊着本子，偶尔点点头。提醒会等散会后再显示。"
+            case .terminal: "右键选「会议模式」，\(role.title)戴上葡萄，亮起紫色耳机，偶尔点点头。提醒会等散会后再显示。"
+            case .nightOwl: "右键选「会议模式」，\(role.title)盘腿听会，膝上摊着本子，偶尔点点头。提醒会等散会后再显示。"
             }
         }
     }

@@ -5,6 +5,8 @@ import Foundation
 /// Puts a downloaded release next to the installed app, and swaps it in after the app quits.
 /// Staging beside the app keeps the final move on one volume, so it is a rename.
 enum UpdateInstaller {
+    private static let skipMigrationArgument = "--codemarten-skip-brand-migration"
+
     struct Failure: Error {
         let message: String
     }
@@ -28,10 +30,6 @@ enum UpdateInstaller {
         guard FileManager.default.isWritableFile(atPath: parent.path) else {
             throw Failure(message: "没有权限替换 \(parent.path) 里的 \(AppBrand.displayName)，请从下载页手动安装")
         }
-        let destination = UpdateSwap.destination(for: installed)
-        if destination != installed && FileManager.default.fileExists(atPath: destination.path) {
-            throw Failure(message: "旁边已有 CodeMarten.app。请先确认要保留哪一份，再更新。")
-        }
 
         let signature = String(decoding: try await download(signatureURL, progress: nil), as: UTF8.self)
         let archive = try await download(archiveURL, progress: progress)
@@ -51,7 +49,9 @@ enum UpdateInstaller {
             guard let app = names.map({ directory.appendingPathComponent($0) })
                 .first(where: { FileManager.default.fileExists(atPath: $0.path) })
             else { throw Failure(message: "没有找到更新包里的应用，已放弃安装") }
-            try await check(app, version: release.version)
+            let brand = try await check(app, version: release.version)
+            let destination = brand?.destination(for: installed) ?? UpdateSwap.destination(for: installed)
+            try requireFreeDestination(destination, replacing: installed)
             return Staged(directory: directory, app: app, destination: destination)
         } catch {
             try? FileManager.default.removeItem(at: directory)
@@ -59,9 +59,59 @@ enum UpdateInstaller {
         }
     }
 
+    private static func requireFreeDestination(_ destination: URL, replacing installed: URL) throws {
+        guard !UpdateSwap.destinationConflicts(destination, replacing: installed) else {
+            throw Failure(message: "旁边已有 \(destination.lastPathComponent)。请先确认要保留哪一份，再更新。")
+        }
+    }
+
+    /// Catch up after a previous updater installs our signed payload under its old
+    /// wrapper. If it is still waiting for our startup receipt, never race its swap.
+    static func prepareBrandMigration() async throws -> Staged? {
+        let arguments = CommandLine.arguments
+        guard !arguments.contains(skipMigrationArgument),
+              let info = Bundle.main.infoDictionary,
+              let brand = UpdateBrand(info: info) else { return nil }
+        let installed = Bundle.main.bundleURL.resolvingSymlinksInPath()
+        let destination = brand.destination(for: installed)
+        guard installed.path != destination.path else { return nil }
+        let fm = FileManager.default
+        let parent = installed.deletingLastPathComponent()
+        guard fm.isWritableFile(atPath: parent.path) else { return nil }
+        if let flag = arguments.firstIndex(of: UpdateSwap.readyArgument),
+           arguments.indices.contains(flag + 2) {
+            let previousStage = URL(fileURLWithPath: arguments[flag + 1]).resolvingSymlinksInPath()
+                .deletingLastPathComponent()
+            if previousStage.lastPathComponent.hasPrefix(UpdateSwap.directoryPrefix),
+               previousStage.deletingLastPathComponent().path == parent.path {
+                for _ in 0..<40 {
+                    if !fm.fileExists(atPath: previousStage.path) { break }
+                    try await Task.sleep(for: .milliseconds(125))
+                }
+                guard !fm.fileExists(atPath: previousStage.path) else { return nil }
+            }
+        }
+
+        try requireFreeDestination(destination, replacing: installed)
+        let directory = parent.appendingPathComponent(UpdateSwap.directoryPrefix + UUID().uuidString)
+        try fm.createDirectory(at: directory, withIntermediateDirectories: false,
+                               attributes: [.posixPermissions: 0o700])
+        do {
+            let app = directory.appendingPathComponent(brand.canonical, isDirectory: true)
+            try fm.copyItem(at: installed, to: app)
+            guard let version = info["CFBundleShortVersionString"] as? String,
+                  try await check(app, version: version) == brand
+            else { throw Failure(message: "应用内容校验失败，未改名") }
+            return Staged(directory: directory, app: app, destination: destination)
+        } catch {
+            try? fm.removeItem(at: directory)
+            throw error
+        }
+    }
+
     /// Reuses the already signed executable as a post-exit helper, without running
     /// AppKit a second time. The helper starts while this bundle is still in place.
-    static func swapAfterExit(_ staged: Staged, replacing installed: URL) throws {
+    static func swapAfterExit(_ staged: Staged, replacing installed: URL, migratingBrand: Bool = false) throws {
         guard let executable = Bundle.main.executableURL else {
             throw Failure(message: "找不到更新助手，请手动安装")
         }
@@ -69,7 +119,8 @@ enum UpdateInstaller {
         process.executableURL = executable
         process.arguments = [
             UpdateSwap.helperArgument, String(ProcessInfo.processInfo.processIdentifier),
-            staged.app.path, installed.path, staged.destination.path, staged.directory.path, "update",
+            staged.app.path, installed.path, staged.destination.path, staged.directory.path,
+            migratingBrand ? "brand-migration" : "update",
         ]
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
@@ -81,8 +132,8 @@ enum UpdateInstaller {
     static func runHelper(arguments: [String]) -> Never? {
         guard arguments.first == UpdateSwap.helperArgument else { return nil }
         guard arguments.count == 7, let pid = Int32(arguments[1]), pid >= 0,
-              ["update", "install", "install-no-launch"].contains(arguments[6]),
-              arguments[6] != "update" || pid > 0
+              ["update", "brand-migration", "install", "install-no-launch"].contains(arguments[6]),
+              !["update", "brand-migration"].contains(arguments[6]) || pid > 0
         else { exit(64) }
         let staged = URL(fileURLWithPath: arguments[2])
         let installed = URL(fileURLWithPath: arguments[3])
@@ -98,13 +149,14 @@ enum UpdateInstaller {
 
         let result = UpdateSwap.apply(
             staged: staged, installed: installed, destination: destination, directory: directory,
-            allowMissingInstalled: mode != "update",
+            allowMissingInstalled: mode == "install" || mode == "install-no-launch",
             launch: { app, ready in mode == "install-no-launch" ? .ready : try launchAndWait(app, ready: ready) },
             reopen: { app in
                 guard mode != "install-no-launch" else { return }
                 let open = Process()
                 open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-                open.arguments = ["-a", app.path]
+                open.arguments = ["-a", app.path] + (mode == "brand-migration"
+                    ? ["--args", skipMigrationArgument] : [])
                 open.standardInput = FileHandle.nullDevice
                 open.standardOutput = FileHandle.nullDevice
                 open.standardError = FileHandle.nullDevice
@@ -180,12 +232,17 @@ enum UpdateInstaller {
     }
 
     /// The unpacked app must match our stable bundle ID, the release version and its signature.
-    private static func check(_ app: URL, version: String) async throws {
-        let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))
-        guard info?["CFBundleIdentifier"] as? String == Bundle.main.bundleIdentifier,
-              info?["CFBundleShortVersionString"] as? String == version
+    private static func check(_ app: URL, version: String) async throws -> UpdateBrand? {
+        guard let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist")) as? [String: Any],
+              info["CFBundleIdentifier"] as? String == Bundle.main.bundleIdentifier,
+              info["CFBundleShortVersionString"] as? String == version
         else { throw Failure(message: "安装包内容不对，已放弃安装") }
         try await run("/usr/bin/codesign", ["--verify", "--strict", app.path], failure: "安装包签名校验没通过，已放弃安装")
+        let brand = UpdateBrand(info: info)
+        if brand == nil && (info[UpdateBrand.basenameKey] != nil || info[UpdateBrand.previousNamesKey] != nil) {
+            throw Failure(message: "安装包的应用名称无效，已放弃安装")
+        }
+        return brand
     }
 
     private static func run(_ tool: String, _ arguments: [String], failure: String = "安装包解压失败") async throws {

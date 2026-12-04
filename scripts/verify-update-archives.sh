@@ -3,7 +3,8 @@
 # No production signing key, network requests, installer, or app launch required.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP="${1:-$ROOT/build/CodeMarten.app}"
+source "$ROOT/scripts/app-brand.sh"
+APP="${1:-$ROOT/build/$APP_BASENAME}"
 VERSION="$(sed -n 's/^VERSION="\(.*\)"$/\1/p' "$ROOT/scripts/build-app.sh")"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/codemarten-archive-check.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT

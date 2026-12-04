@@ -21,6 +21,7 @@ done
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
+source "$ROOT/scripts/app-brand.sh"
 
 fail() { echo "error: $*" >&2; exit 1; }
 
@@ -29,9 +30,9 @@ VERSION="$(sed -n 's/^VERSION="\(.*\)"$/\1/p' scripts/build-app.sh)"
 TAG="v$VERSION"
 KEY="${AGENTBELL_UPDATE_KEY:-$HOME/.agentbell/updater.key}"
 OUT="$ROOT/build/release"
-NAME="CodeMarten-$VERSION-macOS-AppleSilicon"
+NAME="$DOWNLOAD_NAME-$VERSION-macOS-AppleSilicon"
 LEGACY="AgentBell-$VERSION-macOS-AppleSilicon"
-MODERN="$NAME-v2"
+MODERN="CodeMarten-$VERSION-macOS-AppleSilicon-v2"
 
 [ -f "$KEY" ] || fail "update signing key not found at $KEY"
 EMBEDDED="$(sed -n 's/.*publicKey = "\(.*\)"$/\1/p' Sources/BellCore/Updates/UpdateSignature.swift)"
@@ -47,10 +48,10 @@ if [ "$DRY_RUN" = 0 ]; then
 fi
 
 scripts/build-app.sh --no-launch
-APP="$ROOT/build/CodeMarten.app"
+APP="$ROOT/build/$APP_BASENAME"
 /bin/bash scripts/verify-release-package.sh "$APP"
 /bin/bash scripts/verify-update-archives.sh "$APP"
-swift test --filter 'UpdateSwapTests|ReleaseCheckTests|WorkspaceNavigationTests|MergeRequestPublisherTests'
+swift test --filter 'UpdateBrandTests|UpdateSwapTests|ReleaseCheckTests|WorkspaceNavigationTests|MergeRequestPublisherTests'
 # An ad-hoc signature differs on every build, so users would have to grant terminal
 # control and accessibility again after each update.
 SIGNATURE_INFO="$(codesign -dv "$APP" 2>&1)"
@@ -59,9 +60,9 @@ SIGNATURE_INFO="$(codesign -dv "$APP" 2>&1)"
 echo "==> packaging into $OUT"
 rm -rf "$OUT"
 mkdir -p "$OUT/dmg"
-ditto "$APP" "$OUT/dmg/CodeMarten.app"
+ditto "$APP" "$OUT/dmg/$APP_BASENAME"
 ln -s /Applications "$OUT/dmg/Applications"
-hdiutil create -quiet -volname CodeMarten -srcfolder "$OUT/dmg" -format UDZO "$OUT/$NAME.dmg"
+hdiutil create -quiet -volname "$DISPLAY_NAME" -srcfolder "$OUT/dmg" -format UDZO "$OUT/$NAME.dmg"
 rm -rf "$OUT/dmg"
 /bin/bash scripts/make-update-archives.sh "$APP" "$OUT" "$VERSION"
 for UPDATE in "$LEGACY" "$MODERN"; do
@@ -86,8 +87,8 @@ done
 
 ## 安装
 
-- 已经装了 AgentBell：在「设置 › 关于」里更新。旧版第一次在线升级仍保留 AgentBell.app 文件名，应用内已显示 CodeMarten；下一次用新版更新器升级，文件名会一并迁移。
-- 新装：打开 dmg，把 CodeMarten 拖进「应用程序」。手动从旧版升级时，先退出旧应用并把 AgentBell.app 移出「应用程序」，再拖入新版；不用迁移设置。这个版本没有经过 Apple 公证，第一次打开如果被拦，到「系统设置 › 隐私与安全性」里点「仍要打开」。
+- 已经装了 AgentBell：在「设置 › 关于」里更新。旧版升级后，新版启动时会尝试把旧文件名迁移为 $APP_BASENAME；如果旁边已有同名文件，保留两份，不会覆盖。
+- 新装：打开 dmg，把 $DISPLAY_NAME 拖进「应用程序」。手动从旧版升级时，先退出旧应用并把旧应用移出「应用程序」，再拖入新版；不用迁移设置。这个版本没有经过 Apple 公证，第一次打开如果被拦，到「系统设置 › 隐私与安全性」里点「仍要打开」。
 NOTES
 } > "$OUT/notes.md"
 
@@ -99,6 +100,6 @@ if [ "$DRY_RUN" = 1 ]; then
 fi
 
 echo "==> publishing $TAG"
-gh release create "$TAG" --target "$(git rev-parse HEAD)" --title "CodeMarten $VERSION" --notes-file "$OUT/notes.md" \
+gh release create "$TAG" --target "$(git rev-parse HEAD)" --title "$DISPLAY_NAME $VERSION" --notes-file "$OUT/notes.md" \
   "$OUT/$NAME.dmg" "$OUT/$LEGACY.zip" "$OUT/$LEGACY.zip.sig" "$OUT/$MODERN.zip" "$OUT/$MODERN.zip.sig"
 echo "==> done"

@@ -1,8 +1,8 @@
 #!/bin/bash
 #
-# Builds AgentBell.app from the Swift package.
+# Builds the branded app bundle from the Swift package.
 #
-#   scripts/build-app.sh            build release into build/CodeMarten.app and launch it
+#   scripts/build-app.sh            build the release app into build/ and launch it
 #   scripts/build-app.sh --install     replace the installed copy and launch it
 #   scripts/build-app.sh --no-launch   build, package and sign without opening the app
 #   scripts/build-app.sh --local-links FILE   bundle a private link catalog in build/local
@@ -53,13 +53,13 @@ while [ "$#" -gt 0 ]; do
 done
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP="$ROOT/build/CodeMarten.app"
+source "$ROOT/scripts/app-brand.sh"
+APP="$ROOT/build/$APP_BASENAME"
 if [ -n "$LOCAL_LINKS" ] || [ -n "$LOCAL_COMMANDS" ] || [ -n "$LOCAL_TOOLBOX" ]; then
-  APP="$ROOT/build/local/CodeMarten.app"
+  APP="$ROOT/build/local/$APP_BASENAME"
 fi
 BUNDLE_ID="com.agentbell.AgentBell"
-DISPLAY_NAME="CodeMarten"
-VERSION="2.18.0"
+VERSION="2.19.0"
 
 cd "$ROOT"
 
@@ -117,8 +117,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-    <key>CFBundleName</key><string>$DISPLAY_NAME</string>
-    <key>CFBundleDisplayName</key><string>$DISPLAY_NAME</string>
+    <key>CFBundleName</key><string>Product</string>
+    <key>CFBundleDisplayName</key><string>Product</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$VERSION</string>
     <key>CFBundleVersion</key><string>$VERSION</string>
@@ -128,10 +128,21 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>NSAppleEventsUsageDescription</key>
-    <string>$DISPLAY_NAME 要控制你的终端（Ghostty、iTerm2 或「终端」），回到会话所在的窗口和标签页，或在那里打开新会话。</string>
+    <string>Product</string>
 </dict>
 </plist>
 PLIST
+PLIST_PATH="$APP/Contents/Info.plist"
+/usr/bin/plutil -replace CFBundleName -string "$DISPLAY_NAME" "$PLIST_PATH"
+/usr/bin/plutil -replace CFBundleDisplayName -string "$DISPLAY_NAME" "$PLIST_PATH"
+/usr/bin/plutil -replace NSAppleEventsUsageDescription -string "$DISPLAY_NAME 要控制你的终端（Ghostty、iTerm2 或「终端」），回到会话所在的窗口和标签页，或在那里打开新会话。" "$PLIST_PATH"
+/usr/bin/plutil -insert AgentBellCanonicalAppBasename -string "$APP_BASENAME" "$PLIST_PATH"
+/usr/bin/plutil -insert AgentBellPreviousAppBasenames -array "$PLIST_PATH"
+i=0
+for previous in "${PREVIOUS_APP_BASENAMES[@]}"; do
+  /usr/bin/plutil -insert "AgentBellPreviousAppBasenames.$i" -string "$previous" "$PLIST_PATH"
+  i=$((i+1))
+done
 
 echo "==> signing"
 # macOS keys the "control Ghostty" grant to the code signature. An ad-hoc signature
@@ -154,24 +165,35 @@ quit_running_copy() {
 
 if [ "$INSTALL" = 1 ]; then
   echo "==> installing into /Applications"
-  DEST="/Applications/CodeMarten.app"
-  OLD="/Applications/AgentBell.app"
-  LEGACY_DUPLICATE=""
-  if [ -e "$DEST" ] || [ -L "$DEST" ]; then
-    if [ -e "$OLD" ] || [ -L "$OLD" ]; then
-      if [ -L "$DEST" ] || [ -L "$OLD" ] \
-        || [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$DEST/Contents/Info.plist" 2>/dev/null || true)" != "$BUNDLE_ID" ] \
-        || [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$OLD/Contents/Info.plist" 2>/dev/null || true)" != "$BUNDLE_ID" ]; then
-        echo "    both app names exist and one is not a recognized CodeMarten bundle; refusing to replace either" >&2
+  DEST="/Applications/$APP_BASENAME"
+  OLD="$DEST"
+  FOUND=0
+  # Extra copies under other known names, parked until the new app starts.
+  LEGACY_DUPLICATES=()
+  if [ -e "$DEST" ] || [ -L "$DEST" ]; then FOUND=1; fi
+  for previous in "${PREVIOUS_APP_BASENAMES[@]}"; do
+    path="/Applications/$previous"
+    [ "$path" != "$DEST" ] || continue
+    [ -e "$path" ] || [ -L "$path" ] || continue
+    if [ "$FOUND" = 1 ]; then
+      if [ ! -L "$OLD" ] && [ ! -L "$path" ] && [[ "$OLD" -ef "$path" ]]; then
+        # The alternate spelling can be the original on a case-insensitive volume.
+        if [ "$OLD" = "$DEST" ]; then OLD="$path"; fi
+        continue
+      fi
+      if [ -L "$OLD" ] || [ -L "$path" ] \
+        || [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$OLD/Contents/Info.plist" 2>/dev/null || true)" != "$BUNDLE_ID" ] \
+        || [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$path/Contents/Info.plist" 2>/dev/null || true)" != "$BUNDLE_ID" ]; then
+        echo "    several known app names exist and one is not a recognized $DISPLAY_NAME bundle; refusing to replace any" >&2
         exit 1
       fi
-      echo "    both app names exist; preserving the legacy copy until the new app starts"
-      LEGACY_DUPLICATE="$OLD"
-      OLD="$DEST"
-    else
-      OLD="$DEST"
+      echo "    $previous also exists; preserving it until the new app starts"
+      LEGACY_DUPLICATES+=("$path")
+      continue
     fi
-  fi
+    OLD="$path"
+    FOUND=1
+  done
   if [ -e "$OLD" ] || [ -L "$OLD" ]; then
     if [ -L "$OLD" ] || [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$OLD/Contents/Info.plist" 2>/dev/null || true)" != "$BUNDLE_ID" ]; then
       echo "    refusing to replace an unrelated app or symlink at $OLD" >&2
@@ -179,7 +201,7 @@ if [ "$INSTALL" = 1 ]; then
     fi
   fi
   STAGING="$(mktemp -d "/Applications/.CodeMarten-update-XXXXXX")"
-  STAGED_APP="$STAGING/CodeMarten.app"
+  STAGED_APP="$STAGING/$APP_BASENAME"
 
   # Until the helper starts, this directory cannot contain a previous app.
   trap 'rm -rf "$STAGING"' EXIT
@@ -192,11 +214,13 @@ if [ "$INSTALL" = 1 ]; then
     exit 1
   fi
 
-  # A prior manual install can leave both basenames behind. Park the recognized
-  # legacy bundle inside the staging directory so the swap helper can remove it
+  # A prior manual install can leave several basenames behind. Park the recognized
+  # legacy bundles inside the staging directory so the swap helper can remove them
   # only after the canonical bundle has launched successfully.
-  if [ -n "$LEGACY_DUPLICATE" ]; then
-    mv "$LEGACY_DUPLICATE" "$STAGING/AgentBell-legacy.app"
+  if [ "${#LEGACY_DUPLICATES[@]}" -gt 0 ]; then
+    for duplicate in "${LEGACY_DUPLICATES[@]}"; do
+      mv "$duplicate" "$STAGING/legacy-$(basename "$duplicate")"
+    done
   fi
 
   # The helper owns the stage from here. Never delete it on failure: it can contain
@@ -207,8 +231,10 @@ if [ "$INSTALL" = 1 ]; then
   if ! "$STAGED_APP/Contents/MacOS/AgentBell" --codemarten-update-swap \
         0 "$STAGED_APP" "$OLD" "$DEST" "$STAGING" "$MODE"; then
     echo "    installation did not complete; see $STAGING/install.log (if present) for recovery" >&2
-    if [ -n "$LEGACY_DUPLICATE" ] && [ -e "$STAGING/AgentBell-legacy.app" ]; then
-      echo "    the previous AgentBell.app is preserved at $STAGING/AgentBell-legacy.app" >&2
+    if [ "${#LEGACY_DUPLICATES[@]}" -gt 0 ]; then
+      for duplicate in "${LEGACY_DUPLICATES[@]}"; do
+        echo "    the previous $(basename "$duplicate") is preserved at $STAGING/legacy-$(basename "$duplicate")" >&2
+      done
     fi
     exit 1
   fi

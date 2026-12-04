@@ -131,6 +131,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         store.updates.start()
         UpdateInstaller.confirmStartup(arguments: CommandLine.arguments)
+        Task { [weak self] in
+            do {
+                guard let staged = try await UpdateInstaller.prepareBrandMigration() else { return }
+                guard let self, !self.hasRunningJobs, !self.store.updates.isInstalling else {
+                    try? FileManager.default.removeItem(at: staged.directory)
+                    return
+                }
+                do {
+                    try UpdateInstaller.swapAfterExit(
+                        staged, replacing: Bundle.main.bundleURL.resolvingSymlinksInPath(), migratingBrand: true)
+                    NSApp.terminate(nil)
+                } catch {
+                    try? FileManager.default.removeItem(at: staged.directory)
+                    throw error
+                }
+            } catch {
+                log.warning("app name migration deferred: \(String(describing: error))")
+            }
+        }
+    }
+
+    private var hasRunningJobs: Bool {
+        reviews?.jobs.contains(where: \.running) == true ||
+            weekly?.jobs.contains(where: \.running) == true || store.summaries.runningCount > 0
     }
 
     /// Another copy already running, such as `/Applications` next to `build/`. Two would

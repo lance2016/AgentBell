@@ -77,6 +77,13 @@ final class UpdateChecker {
         }
     }
 
+    var isInstalling: Bool {
+        switch state {
+        case .downloading, .ready: return true
+        default: return false
+        }
+    }
+
     func check() async {
         switch state {
         case .checking, .downloading, .ready: return

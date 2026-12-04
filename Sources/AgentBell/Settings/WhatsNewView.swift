@@ -25,8 +25,8 @@ enum ReleaseNotes {
              title: "会话日志和设置导入导出",
              detail: "会话日志多列出 api 和 scheduler 的目录。快捷链接、常用命令和工具箱配置在一个菜单里导入导出。"),
         Item(symbol: "sparkles",
-             title: "改名 CodeMarten",
-             detail: "只改显示名称，应用、hooks 和本地数据都不变。搜索只搜当前页，快捷链接也能搜了。"),
+             title: "叫我\(AppBrand.displayName)",
+             detail: "应用和面包终端都叫麦麦了。小橘子还在，原来的设置和记录也都保留。"),
     ]
 }
 

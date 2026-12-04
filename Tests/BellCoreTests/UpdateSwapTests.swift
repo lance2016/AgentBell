@@ -14,11 +14,11 @@ struct UpdateSwapTests {
         let failed: URL
         let log: URL
 
-        init(oldName: String = UpdateSwap.legacyApp, initiallyInstalled: Bool = true) throws {
+        init(oldName: String = UpdateSwap.legacyApp, initiallyInstalled: Bool = true, brand: UpdateBrand? = nil) throws {
             parent = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             directory = parent.appendingPathComponent(UpdateSwap.directoryPrefix + UUID().uuidString)
             installed = parent.appendingPathComponent(oldName)
-            destination = UpdateSwap.destination(for: installed)
+            destination = brand?.destination(for: installed) ?? UpdateSwap.destination(for: installed)
             staged = directory.appendingPathComponent(UpdateSwap.canonicalApp)
             backup = directory.appendingPathComponent("previous.app")
             failed = directory.appendingPathComponent("failed.app")
@@ -54,6 +54,50 @@ struct UpdateSwapTests {
         #expect(f.contents(of: f.installed) == nil)
         #expect(f.contents(of: f.destination) == "new")
         #expect(!f.fm.fileExists(atPath: f.directory.path))
+    }
+
+    @Test func adoptsSignedBrandDestinationFromCompatibilityWrapper() throws {
+        let brand = try #require(UpdateBrand(info: [
+            UpdateBrand.basenameKey: "New Workbench.app",
+            UpdateBrand.previousNamesKey: ["CodeMarten.app", "AgentBell.app"]
+        ]))
+        let f = try Fixture(oldName: "CodeMarten.app", brand: brand)
+        defer { f.cleanUp() }
+        let result = UpdateSwap.apply(staged: f.staged, installed: f.installed, destination: f.destination,
+                                      directory: f.directory, launch: { app, _ in
+            #expect(app.lastPathComponent == "New Workbench.app")
+            #expect(f.contents(of: f.backup) == "old")
+            return .ready
+        }, reopen: { _ in Issue.record("should not reopen old app") })
+        #expect(result == .installed)
+        #expect(f.contents(of: f.installed) == nil)
+        #expect(f.contents(of: f.destination) == "new")
+    }
+
+    @Test func danglingDestinationSymlinkIsNeverOverwritten() throws {
+        let f = try Fixture()
+        defer { f.cleanUp() }
+        try f.fm.createSymbolicLink(at: f.destination, withDestinationURL: f.parent.appendingPathComponent("missing"))
+        #expect(UpdateSwap.destinationConflicts(f.destination, replacing: f.installed))
+        let result = UpdateSwap.apply(staged: f.staged, installed: f.installed, destination: f.destination,
+                                      directory: f.directory, launch: { _, _ in
+            Issue.record("should not launch"); return .ready
+        }, reopen: { _ in })
+        #expect(result == .preserved)
+        #expect(f.contents(of: f.installed) == "old")
+        #expect((try? f.fm.destinationOfSymbolicLink(atPath: f.destination.path)) != nil)
+    }
+
+    @Test func caseOnlyRenameIsSupported() throws {
+        let brand = try #require(UpdateBrand(info: [
+            UpdateBrand.basenameKey: "CODEMARTEN.app", UpdateBrand.previousNamesKey: ["CodeMarten.app"]
+        ]))
+        let f = try Fixture(oldName: "CodeMarten.app", brand: brand)
+        defer { f.cleanUp() }
+        #expect(!UpdateSwap.destinationConflicts(f.destination, replacing: f.installed))
+        #expect(UpdateSwap.apply(staged: f.staged, installed: f.installed, destination: f.destination,
+                                 directory: f.directory, launch: { _, _ in .ready }, reopen: { _ in }) == .installed)
+        #expect(try f.fm.contentsOfDirectory(atPath: f.parent.path) == ["CODEMARTEN.app"])
     }
 
     @Test func normalAndCustomNamesRemainInPlace() throws {
