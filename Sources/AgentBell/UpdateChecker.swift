@@ -33,6 +33,7 @@ final class UpdateChecker {
 
     @ObservationIgnored private let log = AppLog("update")
     @ObservationIgnored private var staged: UpdateInstaller.Staged?
+    @ObservationIgnored private var download: Task<Void, Never>?
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var lastCheck: Date?
 
@@ -49,6 +50,10 @@ final class UpdateChecker {
     /// Checks now and again every `ReleaseCheck.checkInterval`. The timer only looks at the
     /// clock, hourly: it stops while the Mac sleeps, the clock does not.
     func start() {
+        // A download staged and never installed is left from an earlier run.
+        if !CommandLine.arguments.contains(UpdateSwap.readyArgument) {
+            UpdateInstaller.removeAbandonedStages(beside: Bundle.main.bundleURL)
+        }
         checkAndRemind()
         timer = Timer.scheduledTimer(withTimeInterval: 60 * 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -120,16 +125,37 @@ final class UpdateChecker {
         default: return
         }
         state = .downloading(release, progress: nil)
+        let task = Task { await stage(release) }
+        download = task
+        await task.value
+    }
+
+    /// Stops a download in progress and leaves nothing of it behind.
+    func cancelInstall() {
+        guard case .downloading(let release, _) = state else { return }
+        download?.cancel()
+        state = .available(release)
+        log.info("update \(release.version) download cancelled")
+    }
+
+    private func stage(_ release: Release) async {
         do {
-            staged = try await UpdateInstaller.stage(release, replacing: Bundle.main.bundleURL) { progress in
+            let staged = try await UpdateInstaller.stage(release, replacing: Bundle.main.bundleURL) { progress in
                 Task { @MainActor [weak self] in
                     guard let self, case .downloading = self.state else { return }
                     self.state = .downloading(release, progress: progress)
                 }
             }
+            // Cancelled while unpacking: the work finished, but the user no longer wants it.
+            guard !Task.isCancelled else {
+                try? FileManager.default.removeItem(at: staged.directory)
+                return
+            }
+            self.staged = staged
             state = .ready(release)
             log.info("update \(release.version) staged")
         } catch {
+            guard !Task.isCancelled else { return }
             log.error("update install failed: \(String(describing: error))")
             let message = (error as? UpdateInstaller.Failure)?.message ?? "下载没有完成，检查网络后再试一次"
             state = .installFailed(release, message)
