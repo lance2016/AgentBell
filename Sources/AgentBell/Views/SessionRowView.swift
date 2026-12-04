@@ -105,7 +105,7 @@ struct SessionRowView: View {
                 }
                 .padding(.trailing, 6 + innerInset)
             } else {
-                Button(action: onDetail) {
+                Button(action: onActivate) {
                     rowContent {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Text(SearchHighlight.text(session.title, term: highlight))
@@ -123,13 +123,13 @@ struct SessionRowView: View {
                 }
                 .buttonStyle(.plain)
                 // The full title, cut short in the row, and both ways out of it: a click
-                // shows the detail, ↩ on the selected row goes to the terminal.
-                .help("\(session.title)\n点按查看详情，选中后按 ↩ \(primaryTitle)")
+                // goes back to the session, as ↩ does; ⌘I and ··· show the detail.
+                .help("\(session.title)\n点按\(primaryTitle)，⌘I 查看详情")
                 .accessibilityLabel(Copy.accessibilityLabel(session, now: now))
                 .accessibilityAddTraits(selected ? .isSelected : [])
-                .accessibilityHint("查看会话详情")
+                .accessibilityHint(Text(primaryTitle))
                 .accessibilityValue(accessibilityValue)
-                .accessibilityAction(named: Text(primaryTitle), onActivate)
+                .accessibilityAction(named: "查看详情", onDetail)
                 .accessibilityAction(named: "复制恢复命令", onCopy)
                 .accessibilityAction(named: Text(revealTitle), onReveal)
                 .accessibilityAction(named: "重命名") { renaming = true }
