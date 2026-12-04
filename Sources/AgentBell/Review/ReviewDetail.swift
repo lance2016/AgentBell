@@ -329,7 +329,9 @@ struct ReportDetail: View {
             }
             Button("新建任务", systemImage: "plus") {
                 guard let report else { return }
-                let task = tasks.addTask(forReview: TaskReview(report: report, createdAt: Date()),
+                let task = tasks.addTask(forReview: TaskReview(report: report,
+                                                               repository: ProjectInfo.lookup(cwd: record.repository).name,
+                                                               createdAt: Date()),
                                          project: record.repository)
                 openTask(task.id)
             }
@@ -347,7 +349,8 @@ struct ReportDetail: View {
 
     private func attach(to id: UUID) {
         guard let report else { return }
-        store.tasks.addReview(TaskReview(report: report, createdAt: Date()), to: id)
+        let repository = ProjectInfo.lookup(cwd: record.repository).name
+        store.tasks.addReview(TaskReview(report: report, repository: repository, createdAt: Date()), to: id)
         openTask(id)
     }
 

@@ -2,9 +2,10 @@ import BellCore
 import Foundation
 import Observation
 
-/// Merge requests being prepared from tasks: the branch checked, then the form filled in
-/// and submitted. What is submitted ends up in the task (`mergeRequest`); this holds only
-/// the open forms, for this run of the app.
+/// Merge requests being prepared from tasks, one per repository: the branch checked, then
+/// the form filled in and submitted. What is submitted ends up in the repository's
+/// delivery (`TaskDelivery.mergeRequest`); this holds only the open forms, for this run
+/// of the app.
 @MainActor
 @Observable
 final class TaskMergeRequests {
@@ -22,23 +23,23 @@ final class TaskMergeRequests {
         }
     }
 
-    private(set) var stages: [UUID: Stage] = [:]
-    private(set) var deliveryProgress: [UUID: MergeRequestPublisher.DeliveryProgress] = [:]
-    private(set) var deliveryFailures: [UUID: MergeRequestPublisher.DeliveryFailure] = [:]
-    private(set) var savedDrafts: [UUID: MergeRequestPublisher.Draft] = [:]
+    private(set) var stages: [DeliveryKey: Stage] = [:]
+    private(set) var deliveryProgress: [DeliveryKey: MergeRequestPublisher.DeliveryProgress] = [:]
+    private(set) var deliveryFailures: [DeliveryKey: MergeRequestPublisher.DeliveryFailure] = [:]
+    private(set) var savedDrafts: [DeliveryKey: MergeRequestPublisher.Draft] = [:]
     /// The workspace each saved draft was typed for: its target branch only fits there.
-    private(set) var draftDirectories: [UUID: String] = [:]
-    @ObservationIgnored private var pendingChecks: [UUID: MergeRequestPublisher.Check] = [:]
-    @ObservationIgnored private var deliveryDirectories: [UUID: String] = [:]
+    private(set) var draftDirectories: [DeliveryKey: String] = [:]
+    @ObservationIgnored private var pendingChecks: [DeliveryKey: MergeRequestPublisher.Check] = [:]
+    @ObservationIgnored private var deliveryDirectories: [DeliveryKey: String] = [:]
     /// Tasks whose MR state is being asked of GitLab.
-    private(set) var refreshing: Set<UUID> = []
+    private(set) var refreshing: Set<DeliveryKey> = []
     /// Why the last ask failed, until the next one.
-    private(set) var refreshFailures: [UUID: String] = [:]
+    private(set) var refreshFailures: [DeliveryKey: String] = [:]
 
     @ObservationIgnored private let tasks: TaskStore
-    @ObservationIgnored private var jobs: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var jobs: [DeliveryKey: Task<Void, Never>] = [:]
     @ObservationIgnored private var refreshLoop: Task<Void, Never>?
-    @ObservationIgnored private var lastAttempts: [UUID: Date] = [:]
+    @ObservationIgnored private var lastAttempts: [DeliveryKey: Date] = [:]
     private static let refreshInterval: TimeInterval = 60
     /// A closed MR is rarely reopened: asked about now and then, not every minute.
     private static let closedRefreshInterval: TimeInterval = 600
@@ -48,128 +49,150 @@ final class TaskMergeRequests {
         self.tasks = tasks
     }
 
+    /// The task's open form, if any: one at a time, in the sheet over the task.
+    func openForm(of id: UUID) -> (key: DeliveryKey, stage: Stage)? {
+        stages.first { $0.key.task == id }.map { ($0.key, $0.value) }
+    }
+
+    /// Whether GitLab could not be asked about one of the task's MRs last time.
+    func refreshFailed(for id: UUID) -> Bool {
+        refreshFailures.keys.contains { $0.task == id }
+    }
+
     /// Opens the form for the task and checks the branch in `directory`. Only reads.
-    func open(_ id: UUID, directory requestedDirectory: String) {
-        if case .submitting = stages[id] { return }
-        jobs.removeValue(forKey: id)?.cancel()
+    /// One form per task at a time: another repository's, still open, is closed first,
+    /// and one being sent keeps the sheet until it ends.
+    func open(_ key: DeliveryKey, directory requestedDirectory: String) {
+        if case .submitting = stages[key] { return }
+        if let other = stages.keys.first(where: { $0.task == key.task && $0 != key }) {
+            if case .submitting = stages[other] { return }
+            close(other)
+        }
+        jobs.removeValue(forKey: key)?.cancel()
         // Opening the sheet lets the user check the last operation even if the
         // local worktree or a normal branch preflight is no longer available.
-        if let pendingCheck = pendingChecks[id] {
-            stages[id] = .ready(pendingCheck)
+        if let pendingCheck = pendingChecks[key] {
+            stages[key] = .ready(pendingCheck)
             return
         }
         let directory = requestedDirectory
-        if deliveryDirectories[id] != directory {
-            deliveryFailures[id] = nil
+        if deliveryDirectories[key] != directory {
+            deliveryFailures[key] = nil
         }
-        stages[id] = .checking(directory: directory)
-        jobs[id] = Task { [weak self] in
+        stages[key] = .checking(directory: directory)
+        jobs[key] = Task { [weak self] in
             do {
                 let check = try await MergeRequestPublisher.check(directory: URL(fileURLWithPath: directory))
                 guard !Task.isCancelled else { return }
-                self?.stages[id] = .ready(check)
+                self?.stages[key] = .ready(check)
             } catch where Task.isCancelled {
                 // Closed or reopened: nothing to show, and the job slot may be a newer one's.
                 return
             } catch {
-                self?.stages[id] = .failed(directory: directory, message: error.localizedDescription)
+                self?.stages[key] = .failed(directory: directory, message: error.localizedDescription)
             }
-            self?.jobs[id] = nil
+            self?.jobs[key] = nil
         }
     }
 
     /// Keeps what was typed in the form before it is checked again, which rebuilds it.
-    func keepDraft(_ id: UUID, _ draft: MergeRequestPublisher.Draft, directory: String) {
-        savedDrafts[id] = draft
-        draftDirectories[id] = directory
+    func keepDraft(_ key: DeliveryKey, _ draft: MergeRequestPublisher.Draft, directory: String) {
+        savedDrafts[key] = draft
+        draftDirectories[key] = directory
     }
 
     /// Closes the form. A submission already sent runs to its end.
-    func close(_ id: UUID) {
-        if case .submitting = stages[id] { return }
-        jobs.removeValue(forKey: id)?.cancel()
-        stages[id] = nil
-        deliveryProgress[id] = nil
+    func close(_ key: DeliveryKey) {
+        if case .submitting = stages[key] { return }
+        jobs.removeValue(forKey: key)?.cancel()
+        stages[key] = nil
+        deliveryProgress[key] = nil
     }
 
-    func submit(_ id: UUID, draft: MergeRequestPublisher.Draft) {
-        guard case .ready(let check) = stages[id] else { return }
-        let previous = deliveryFailures[id]
+    func submit(_ key: DeliveryKey, draft: MergeRequestPublisher.Draft) {
+        guard case .ready(let check) = stages[key] else { return }
+        let previous = deliveryFailures[key]
         let pending = previous?.pending
-        savedDrafts[id] = draft
-        draftDirectories[id] = check.directory.path
-        deliveryDirectories[id] = check.directory.path
-        deliveryProgress[id] = .checking
-        deliveryFailures[id] = nil
-        stages[id] = .submitting(check)
+        savedDrafts[key] = draft
+        draftDirectories[key] = check.directory.path
+        deliveryDirectories[key] = check.directory.path
+        deliveryProgress[key] = .checking
+        deliveryFailures[key] = nil
+        stages[key] = .submitting(check)
         // Do not cancel after a write has started: the server may have done it.
-        jobs[id] = Task { [weak self] in
+        jobs[key] = Task { [weak self] in
             do {
                 let made = try await MergeRequestPublisher.publish(draft, check: check, pending: pending) { [weak self] progress in
-                    await self?.showProgress(progress, for: id)
+                    await self?.showProgress(progress, for: key)
                 }
                 Self.rememberReviewers(draft.reviewers, for: check.project)
-                self?.confirmed(made, for: id)
+                self?.confirmed(made, for: key)
             } catch let failure as MergeRequestPublisher.DeliveryFailure {
-                self?.deliveryFailures[id] = failure
-                self?.pendingChecks[id] = failure.pending == nil ? nil : check
-                self?.stages[id] = .ready(check)
+                self?.deliveryFailures[key] = failure
+                self?.pendingChecks[key] = failure.pending == nil ? nil : check
+                self?.stages[key] = .ready(check)
             } catch {
-                self?.deliveryFailures[id] = MergeRequestPublisher.DeliveryFailure(
+                self?.deliveryFailures[key] = MergeRequestPublisher.DeliveryFailure(
                     message: error.localizedDescription, pushConfirmed: previous?.pushConfirmed == true, pending: pending
                 )
-                self?.pendingChecks[id] = pending == nil ? nil : check
-                self?.stages[id] = .ready(check)
+                self?.pendingChecks[key] = pending == nil ? nil : check
+                self?.stages[key] = .ready(check)
             }
-            self?.deliveryProgress[id] = nil
-            self?.jobs[id] = nil
+            self?.deliveryProgress[key] = nil
+            self?.jobs[key] = nil
         }
     }
 
-    func verify(_ id: UUID) {
-        guard case .ready(let check) = stages[id], let pending = deliveryFailures[id]?.pending else { return }
-        deliveryProgress[id] = .confirming
-        stages[id] = .submitting(check)
-        jobs[id] = Task { [weak self] in
+    func verify(_ key: DeliveryKey) {
+        guard case .ready(let check) = stages[key], let pending = deliveryFailures[key]?.pending else { return }
+        deliveryProgress[key] = .confirming
+        stages[key] = .submitting(check)
+        jobs[key] = Task { [weak self] in
             do {
                 if let made = try await MergeRequestPublisher.verify(pending) {
                     Self.rememberReviewers(pending.draft.reviewers, for: check.project)
-                    self?.confirmed(made, for: id)
+                    self?.confirmed(made, for: key)
                 } else {
-                    self?.waiting("GitLab 暂未显示本次 MR。可以稍后再核对；只有重新提交时才会尝试创建。", pending: pending, check: check, id: id)
+                    self?.waiting("GitLab 暂未显示本次 MR。可以稍后再核对；只有重新提交时才会尝试创建。", pending: pending, check: check, key: key)
                 }
             } catch {
-                self?.waiting(error.localizedDescription, pending: pending, check: check, id: id)
+                self?.waiting(error.localizedDescription, pending: pending, check: check, key: key)
             }
-            self?.deliveryProgress[id] = nil
-            self?.jobs[id] = nil
+            self?.deliveryProgress[key] = nil
+            self?.jobs[key] = nil
         }
     }
 
     private func waiting(_ message: String, pending: MergeRequestPublisher.PendingDelivery,
-                         check: MergeRequestPublisher.Check, id: UUID) {
-        deliveryFailures[id] = .init(message: message, pushConfirmed: true, pending: pending)
-        stages[id] = .ready(check)
+                         check: MergeRequestPublisher.Check, key: DeliveryKey) {
+        deliveryFailures[key] = .init(message: message, pushConfirmed: true, pending: pending)
+        stages[key] = .ready(check)
     }
 
-    private func confirmed(_ request: TaskMergeRequest, for id: UUID) {
-        tasks.update(id) { current in
-            var next = current
-            next.mergeRequest = request
-            return next
+    /// Kept on the repository's delivery, with the other repositories' MRs its
+    /// description links to (`DevTask.mergeRequestDescription`).
+    private func confirmed(_ request: TaskMergeRequest, for key: DeliveryKey) {
+        tasks.update(key.task) { current in
+            var made = request
+            made.companions = current.companionMergeRequests(of: key.repository).map(\.request.url)
+            return current.updatingDelivery(key.repository) { delivery in
+                var next = delivery
+                next.mergeRequest = made
+                return next
+            }
         }
-        savedDrafts[id] = nil
-        draftDirectories[id] = nil
-        pendingChecks[id] = nil
-        deliveryDirectories[id] = nil
-        deliveryFailures[id] = nil
-        refreshFailures[id] = nil
-        lastAttempts[id] = nil
-        stages[id] = nil
+        savedDrafts[key] = nil
+        draftDirectories[key] = nil
+        pendingChecks[key] = nil
+        deliveryDirectories[key] = nil
+        deliveryFailures[key] = nil
+        refreshFailures[key] = nil
+        lastAttempts[key] = nil
+        stages[key] = nil
     }
 
-    private func showProgress(_ progress: MergeRequestPublisher.DeliveryProgress, for id: UUID) {
-        deliveryProgress[id] = progress
+    private func showProgress(_ progress: MergeRequestPublisher.DeliveryProgress, for key: DeliveryKey) {
+        deliveryProgress[key] = progress
     }
 
     // MARK: - State
@@ -192,45 +215,51 @@ final class TaskMergeRequests {
     private func refreshBatch(now: Date) {
         let capacity = max(0, Self.refreshBatchSize - refreshing.count)
         guard capacity > 0 else { return }
-        let pending = tasks.tasks.compactMap { task -> (UUID, Date)? in
-            guard task.status != .done, let request = task.mergeRequest,
-                  request.state != .merged, !refreshing.contains(task.id) else { return nil }
-            let checked = max(request.checkedAt ?? request.at, lastAttempts[task.id] ?? .distantPast)
-            let interval = request.state == .closed ? Self.closedRefreshInterval : Self.refreshInterval
-            guard now.timeIntervalSince(checked) >= interval else { return nil }
-            return (task.id, checked)
+        let pending = tasks.tasks.filter { $0.status != .done }.flatMap { task in
+            task.deliveries.compactMap { delivery -> (DeliveryKey, Date)? in
+                let key = DeliveryKey(task: task.id, repository: delivery.repository)
+                guard let request = delivery.mergeRequest, request.state != .merged,
+                      !refreshing.contains(key) else { return nil }
+                let checked = max(request.checkedAt ?? request.at, lastAttempts[key] ?? .distantPast)
+                let interval = request.state == .closed ? Self.closedRefreshInterval : Self.refreshInterval
+                guard now.timeIntervalSince(checked) >= interval else { return nil }
+                return (key, checked)
+            }
         }
-        for (id, _) in pending.sorted(by: { $0.1 < $1.1 }).prefix(capacity) { refresh(id) }
+        for (key, _) in pending.sorted(by: { $0.1 < $1.1 }).prefix(capacity) { refresh(key) }
     }
 
-    func refresh(_ id: UUID) {
-        guard !refreshing.contains(id), let mergeRequest = tasks.task(id)?.mergeRequest else { return }
-        refreshing.insert(id)
-        lastAttempts[id] = .now
-        refreshFailures[id] = nil
+    func refresh(_ key: DeliveryKey) {
+        guard !refreshing.contains(key),
+              let mergeRequest = tasks.task(key.task)?.delivery(key.repository).mergeRequest else { return }
+        refreshing.insert(key)
+        lastAttempts[key] = .now
+        refreshFailures[key] = nil
         Task { [weak self] in
             do {
                 let next = try await MergeRequestPublisher.refreshed(mergeRequest)
-                self?.tasks.recordMergeRequestState(next, of: id)
+                self?.tasks.recordMergeRequestState(next, of: key)
             } catch {
-                if self?.tasks.task(id)?.mergeRequest?.url == mergeRequest.url {
-                    self?.refreshFailures[id] = error.localizedDescription
+                if self?.tasks.task(key.task)?.delivery(key.repository).mergeRequest?.url == mergeRequest.url {
+                    self?.refreshFailures[key] = error.localizedDescription
                 }
             }
-            self?.refreshing.remove(id)
+            self?.refreshing.remove(key)
         }
     }
 
     /// Forgets the task's MR, to deliver it again from the start. GitLab is not touched:
     /// an MR still open there stays open. A state being asked for meanwhile is dropped.
-    func unlink(_ id: UUID) {
-        tasks.update(id) { current in
-            var next = current
-            next.mergeRequest = nil
-            return next
+    func unlink(_ key: DeliveryKey) {
+        tasks.update(key.task) { current in
+            current.updatingDelivery(key.repository) { delivery in
+                var next = delivery
+                next.mergeRequest = nil
+                return next
+            }
         }
-        refreshFailures[id] = nil
-        lastAttempts[id] = nil
+        refreshFailures[key] = nil
+        lastAttempts[key] = nil
     }
 
     // MARK: - Reviewers

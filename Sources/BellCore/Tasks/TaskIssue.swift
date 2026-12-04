@@ -24,6 +24,8 @@ public struct TaskIssue: Sendable, Equatable, Identifiable {
     public var title: String
     public var detail: String
     public var source: Source
+    /// The repository it is about, when the task spans several; nil for the whole task.
+    public var repository: String?
     public private(set) var status: Status
     /// Why it is not dealt with; only for `dropped`.
     public var reason: String
@@ -44,22 +46,24 @@ public struct TaskIssue: Sendable, Equatable, Identifiable {
         title: String,
         detail: String = "",
         source: Source = .bug,
+        repository: String? = nil,
         links: [String] = [],
         attachments: [String] = [],
         createdAt: Date
     ) {
         self.init(number: 0, title: title, detail: detail, source: source, status: .open, reason: "",
                   links: links, attachments: attachments, resolution: "", sessionIDs: [],
-                  createdAt: createdAt, closedAt: nil, extraProperties: [])
+                  createdAt: createdAt, closedAt: nil, extraProperties: [], repository: repository)
     }
 
     init(number: Int, title: String, detail: String, source: Source, status: Status, reason: String,
          links: [String], attachments: [String], resolution: String, sessionIDs: [String],
-         createdAt: Date, closedAt: Date?, extraProperties: [String]) {
+         createdAt: Date, closedAt: Date?, extraProperties: [String], repository: String? = nil) {
         self.number = number
         self.title = title
         self.detail = detail
         self.source = source
+        self.repository = repository
         self.status = status
         self.reason = reason
         self.links = links

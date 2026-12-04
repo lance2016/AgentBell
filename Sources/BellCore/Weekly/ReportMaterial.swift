@@ -69,7 +69,7 @@ public struct ReportMaterial: Sendable {
         task.sessions.contains { $0.sessionID.map(sessionIDs.contains) ?? false }
             || task.issues.contains { $0.closedAt.map(interval.contains) ?? false }
             || task.reviews.contains { interval.contains($0.createdAt) || ($0.handledAt.map(interval.contains) ?? false) }
-            || (task.summaryRun.map { interval.contains($0.at) } ?? false)
+            || task.deliveries.contains { $0.summaryRun.map { interval.contains($0.at) } ?? false }
     }
 
     /// The sources with something in them, for the form to offer.
@@ -130,8 +130,10 @@ public struct ReportMaterial: Sendable {
             lines.append("时间节点：" + task.milestones.map { "\($0.name) \(formatter.string(from: $0.day))" }
                 .joined(separator: "，"))
         }
-        if !task.summary.isEmpty {
-            lines.append("小结：" + WeeklyMaterial.clip(task.summary, 1200))
+        let summary = task.combinedSummary
+        if !summary.isEmpty {
+            let written = max(1, task.deliveries.count { !$0.summary.isEmpty })
+            lines.append("小结：" + WeeklyMaterial.clip(summary, 1200 * written))
         }
         let closed = task.issues.filter { $0.closedAt.map(interval.contains) ?? false }
         if !closed.isEmpty {

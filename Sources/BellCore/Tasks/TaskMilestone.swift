@@ -73,6 +73,17 @@ extension DevTask {
         let sorted = milestones.sorted { $0.day < $1.day }
         return sorted.first { $0.daysLeft(from: now, calendar: calendar) >= 0 } ?? sorted.last
     }
+
+    /// Whole days from `now`'s day to the deadline, as `TaskMilestone.daysLeft` counts
+    /// them. Nil without a deadline.
+    public func daysToDeadline(from now: Date, calendar: Calendar = .current) -> Int? {
+        deadline.map { TaskMilestone(name: "", day: $0).daysLeft(from: now, calendar: calendar) }
+    }
+
+    /// "还有 3 天", "明天", "今天", "已过 2 天". Nil without a deadline.
+    public func deadlineCountdown(from now: Date, calendar: Calendar = .current) -> String? {
+        deadline.map { TaskMilestone(name: "", day: $0).countdown(from: now, calendar: calendar) }
+    }
 }
 
 /// Which milestone reminders are due: one the day before and one on the day, from 9 in

@@ -105,6 +105,7 @@ struct TaskReviewsView: View {
 
     private func caption(_ review: TaskReview) -> String {
         var parts = ["第 \(review.number) 轮", review.createdAt.formatted(.dateTime.month().day())]
+        if task.spansRepositories, let repository = task.repository(of: review) { parts.insert(repository, at: 0) }
         if let head = review.head { parts.append(String(head.prefix(8))) }
         if review.isHandled {
             parts.append("已处理")

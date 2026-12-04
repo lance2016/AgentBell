@@ -8,6 +8,9 @@ struct IssueDraft {
     var text = ""
     var source = TaskIssue.Source.bug
     var attachments: [IssueAttachment] = []
+    /// The repository picked by hand; until then the composer's default holds.
+    var repository: String?
+    var repositoryPicked = false
 }
 
 /// The box for a new issue: paste the text, drop in screenshots or files, say where it
@@ -18,6 +21,11 @@ struct IssueComposer: View {
     var saveTitle = "保存问题"
     /// Something else still missing, such as the folder to start a session in.
     var blocked = false
+    /// The task's repositories when it spans several, to say which the issue is about.
+    var repositories: [String] = []
+    /// The one picked to start with, such as the repository of the session it is
+    /// recorded from; nil for the whole task.
+    var defaultRepository: String?
     let onSave: (TaskIssue, [IssueAttachment]) -> Void
     let onCancel: () -> Void
 
@@ -35,6 +43,9 @@ struct IssueComposer: View {
                 Text(context).font(.rowDetail).foregroundStyle(.secondary)
             }
             IssueSourceControl(source: $draft.source)
+            if !repositories.isEmpty {
+                RepositoryPicker(repositories: repositories, selection: repository)
+            }
             editor
             if !draft.attachments.isEmpty {
                 AttachmentChips(names: draft.attachments.map(\.name)) { index in
@@ -56,6 +67,16 @@ struct IssueComposer: View {
             return true
         }
         .onAppear { focused = true }
+    }
+
+    private var repository: Binding<String?> {
+        Binding(get: {
+            let picked = draft.repositoryPicked ? draft.repository : defaultRepository
+            return picked.flatMap { repositories.contains($0) ? $0 : nil }
+        }, set: {
+            draft.repository = $0
+            draft.repositoryPicked = true
+        })
     }
 
     private var buttons: some View {
@@ -102,6 +123,7 @@ struct IssueComposer: View {
         guard canSave, !blocked else { return }
         var issue = TaskIssue(text: draft.text, source: draft.source, createdAt: Date())
         if issue.title.isEmpty { issue.title = draft.attachments.first?.name ?? "未命名问题" }
+        issue.repository = repositories.isEmpty ? nil : repository.wrappedValue
         onSave(issue, draft.attachments)
     }
 }

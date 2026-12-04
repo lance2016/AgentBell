@@ -2,13 +2,24 @@ import AppKit
 import BellCore
 import SwiftUI
 
-/// What to do with the task now, for the stage it is in (`TaskStage`): the stage, one
-/// line on where it stands, and the action for that stage.
+/// What to do with the work in one repository now, for the stage it is in (`TaskStage`):
+/// the stage, one line on where it stands, and the action for that stage. A task over
+/// several repositories has a card for each, named after its repository.
 struct TaskFocusCard: View {
     let task: DevTask
+    /// The repository the card is about; the task's only one for most tasks.
+    let repository: String
+    /// Whether the card's action is the page's one prominent button: on the card of the
+    /// repository furthest behind.
+    var prominent = true
     let store: SessionStore
     let state: PanelState
     let actions: TaskActions
+
+    private var key: DeliveryKey { DeliveryKey(task: task.id, repository: repository) }
+    private var delivery: TaskDelivery { task.delivery(repository) }
+    /// A done task has one card for all its repositories.
+    private var stage: TaskStage { task.status == .done ? .done : task.stage(of: repository) }
 
     private enum GitSheet: String, Identifiable {
         case commit, push
@@ -22,13 +33,13 @@ struct TaskFocusCard: View {
     @ViewState private var confirmingUnlink = false
 
     var body: some View {
-        let stage = task.stage
+        let stage = stage
         let quiet = stage == .done
         let shape = RoundedRectangle(cornerRadius: BellLayout.groupRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 8) {
             // Only the stages inside 进行中 say more than the status tag above the card.
             if stage != .notStarted && !quiet {
-                Text(stage.title)
+                Text(task.spansRepositories ? "\(repository) · \(stage.title)" : stage.title)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Color.bellAccent)
                     .accessibilityAddTraits(.isHeader)
@@ -58,7 +69,7 @@ struct TaskFocusCard: View {
             }
         }
         .confirmationDialog("解除 MR 关联？", isPresented: $confirmingUnlink) {
-            Button("解除关联", role: .destructive) { store.mergeRequests.unlink(task.id) }
+            Button("解除关联", role: .destructive) { store.mergeRequests.unlink(key) }
             Button("取消", role: .cancel) {}
         } message: {
             Text("任务不再记录这个 MR，之后可以重新生成小结、提交新的 MR。GitLab 上的 MR 不受影响，还开着的话需要自己去关。")
@@ -97,7 +108,7 @@ struct TaskFocusCard: View {
     // MARK: - Stages
 
     @ViewBuilder private var developing: some View {
-        let running = task.workspaces.compactMap(live).sorted { $0.stateSince > $1.stateSince }
+        let running = task.workspaces(in: repository).compactMap(live).sorted { $0.stateSince > $1.stateSince }
         if let latest = running.first {
             TimelineView(.everyMinute) { context in
                 headline(running.count > 1
@@ -107,8 +118,8 @@ struct TaskFocusCard: View {
         } else if let workspace = latestWorkspace {
             headline(workspace.sessionID == nil ? "已关联目录，还没有会话" : "会话都已关闭，可以在原目录恢复")
         }
-        if !task.openIssues.isEmpty {
-            meta(Text("还有 \(task.openIssues.count) 条问题待处理"))
+        if !openIssues.isEmpty {
+            meta(Text("还有 \(openIssues.count) 条问题待处理"))
         }
         buttons {
             if let latest = running.first {
@@ -117,9 +128,11 @@ struct TaskFocusCard: View {
                 primary(workspace.sessionID == nil ? "新建会话" : "在终端恢复",
                         symbol: workspace.sessionID == nil ? "plus" : "arrow.uturn.forward") { actions.resume(workspace) }
             }
-            secondary("生成小结", symbol: "doc.text") { store.summaries.start(task.id) }
-                .disabled(store.summaries.stages[task.id]?.running == true)
-                .help("读这个任务所有会话的提问和回答，写出改了什么、为什么、哪些没做")
+            secondary("生成小结", symbol: "doc.text") { store.summaries.start(key) }
+                .disabled(store.summaries.stages[key]?.running == true)
+                .help(task.spansRepositories
+                      ? "读这个任务在 \(repository) 的会话，写出这边改了什么、为什么、哪些没做"
+                      : "读这个任务所有会话的提问和回答，写出改了什么、为什么、哪些没做")
         }
     }
 
@@ -160,12 +173,13 @@ struct TaskFocusCard: View {
             }
         }
         if let step { steps(current: step) }
-        if let closed = task.mergeRequest, closed.state == .closed {
+        if let closed = delivery.mergeRequest, closed.state == .closed {
             meta(Text("\(closed.number.map { "!\($0)" } ?? "MR")（\(closed.sourceBranch)）已关闭，"
                       + "按当前分支重新提交，任务会改为关联新的 MR"))
         }
-        if task.sessionsAfterSummary > 0 {
-            meta(Text("小结生成后又有 \(task.sessionsAfterSummary) 个会话，提交 MR 前可以重新生成").foregroundStyle(Color.amberText))
+        let after = task.sessionsAfterSummary(in: repository)
+        if after > 0 {
+            meta(Text("小结生成后又有 \(after) 个会话，提交 MR 前可以重新生成").foregroundStyle(Color.amberText))
         }
         if step != nil || gitChecked {
             buttons {
@@ -182,7 +196,7 @@ struct TaskFocusCard: View {
             primary("推送…", symbol: "arrow.up") { gitSheet = .push }
         case .mergeRequest, nil:
             primary("提交 MR…", symbol: "arrow.triangle.pull") {
-                if let deliveryDirectory { store.mergeRequests.open(task.id, directory: deliveryDirectory) }
+                if let deliveryDirectory { store.mergeRequests.open(key, directory: deliveryDirectory) }
             }
             .disabled(deliveryDirectory == nil)
         }
@@ -217,11 +231,22 @@ struct TaskFocusCard: View {
     @ViewBuilder private var awaitingMerge: some View {
         headline("MR 已提交，等待评审和合并")
         mergeRequestLine
+        let unlinked = task.unlinkedCompanions(of: repository).count
+        if unlinked > 0 {
+            meta(Text("之后又提了 \(unlinked) 个配套 MR，这个 MR 的描述里还没有，可以更新描述加上")
+                .foregroundStyle(Color.amberText))
+        }
         buttons {
             openMergeRequestButton(prominent: true)
+            if unlinked > 0 {
+                secondary("更新描述…", symbol: "arrow.triangle.pull") {
+                    if let deliveryDirectory { store.mergeRequests.open(key, directory: deliveryDirectory) }
+                }
+                .disabled(deliveryDirectory == nil)
+            }
             Menu {
                 Button("更新或换分支提交 MR…", systemImage: "arrow.triangle.pull") {
-                    if let deliveryDirectory { store.mergeRequests.open(task.id, directory: deliveryDirectory) }
+                    if let deliveryDirectory { store.mergeRequests.open(key, directory: deliveryDirectory) }
                 }
                 .disabled(deliveryDirectory == nil)
                 Divider()
@@ -238,38 +263,52 @@ struct TaskFocusCard: View {
     }
 
     @ViewBuilder private var handlingReview: some View {
-        if let review = task.reviews.last(where: { !$0.isHandled }) {
+        if let review = task.reviews(in: repository).last(where: { !$0.isHandled }) {
             headline("第 \(review.number) 轮评审还没处理" + (review.sessionIDs.isEmpty ? "" : "，已交给会话"))
-            if task.mergeRequest != nil { mergeRequestLine }
+            if delivery.mergeRequest != nil { mergeRequestLine }
             buttons {
                 primary("开会话处理", symbol: "play") { actions.startReview(task.id, review.number) }
                 secondary("查看报告", symbol: "text.bubble") {
                     state.show(.delivery, of: task)
-                    state.setSummaryOpen(false, of: task)
+                    state.setSummaryOpen(false, of: task, in: repository)
                     state.reviewToOpen = TaskReviewSelection(taskID: task.id, number: review.number)
                 }
             }
         }
     }
 
+    /// 标记完成 waits for every repository's MR: until then the card only says this one
+    /// is merged.
     @ViewBuilder private var merged: some View {
-        if let mergeRequest = task.mergeRequest {
+        if let mergeRequest = delivery.mergeRequest {
             headline(mergedLine(mergeRequest))
-            if !task.openIssues.isEmpty {
-                meta(Text("还有 \(task.openIssues.count) 条问题待处理").foregroundStyle(Color.amberText))
+            if !openIssues.isEmpty {
+                meta(Text("还有 \(openIssues.count) 条问题待处理").foregroundStyle(Color.amberText))
+            }
+            // As `DevTask.stage` counts them: a repository with nothing left holds nothing up.
+            let behind = task.repositories.filter { ![.merged, .notStarted].contains(task.stage(of: $0)) }
+            if !behind.isEmpty {
+                meta(Text("还要等 \(behind.joined(separator: "、")) 合并后才能标记完成"))
             }
             buttons {
-                primary("标记完成", symbol: "checkmark") { setStatus(.done) }
-                openMergeRequestButton(prominent: false)
+                if behind.isEmpty {
+                    primary("标记完成", symbol: "checkmark") { setStatus(.done) }
+                }
+                openMergeRequestButton(prominent: !behind.isEmpty)
             }
         }
     }
 
     @ViewBuilder private var done: some View {
-        if let mergeRequest = task.mergeRequest, mergeRequest.state == .merged {
-            headline(mergedLine(mergeRequest))
-        } else {
+        let merged = task.deliveries.filter { $0.mergeRequest?.state == .merged }
+        if merged.isEmpty {
             headline("任务已完成")
+        } else {
+            ForEach(merged, id: \.repository) { delivery in
+                if let mergeRequest = delivery.mergeRequest {
+                    headline((task.spansRepositories ? "\(delivery.repository) " : "") + mergedLine(mergeRequest))
+                }
+            }
         }
         buttons {
             secondary("重新打开", symbol: "arrow.uturn.backward") { setStatus(.inProgress) }
@@ -286,9 +325,9 @@ struct TaskFocusCard: View {
 
     /// The MR, its branches, and what GitLab said and when, with a way to ask again.
     @ViewBuilder private var mergeRequestLine: some View {
-        if let mergeRequest = task.mergeRequest {
-            let refreshing = store.mergeRequests.refreshing.contains(task.id)
-            let failure = store.mergeRequests.refreshFailures[task.id]
+        if let mergeRequest = delivery.mergeRequest {
+            let refreshing = store.mergeRequests.refreshing.contains(key)
+            let failure = store.mergeRequests.refreshFailures[key]
             HStack(spacing: 6) {
                 Text(mergeRequest.number.map { "!\($0)" } ?? "MR").monospacedDigit()
                 Text("\(mergeRequest.sourceBranch) → \(mergeRequest.targetBranch)")
@@ -306,7 +345,7 @@ struct TaskFocusCard: View {
                     }
                 }
                 if failure != nil && !refreshing {
-                    Button { store.mergeRequests.refresh(task.id) } label: {
+                    Button { store.mergeRequests.refresh(key) } label: {
                         Image(systemName: "arrow.clockwise")
                             .frame(width: BellLayout.inlineControlSize, height: BellLayout.inlineControlSize)
                     }
@@ -331,7 +370,7 @@ struct TaskFocusCard: View {
     }
 
     private func openMergeRequestButton(prominent: Bool) -> some View {
-        let open = { if let url = task.mergeRequest.flatMap({ URL(string: $0.url) }) { NSWorkspace.shared.open(url) } }
+        let open = { if let url = delivery.mergeRequest.flatMap({ URL(string: $0.url) }) { NSWorkspace.shared.open(url) } }
         return Group {
             if prominent {
                 primary("打开 MR", symbol: "safari", action: open)
@@ -339,7 +378,7 @@ struct TaskFocusCard: View {
                 secondary("打开 MR", symbol: "safari", action: open)
             }
         }
-        .help(task.mergeRequest?.url ?? "")
+        .help(delivery.mergeRequest?.url ?? "")
     }
 
     // MARK: - Pieces
@@ -359,11 +398,16 @@ struct TaskFocusCard: View {
         HStack(spacing: 8) { content() }
     }
 
-    /// The one prominent button on the page.
-    private func primary(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Label(title, systemImage: symbol) }
-            .buttonStyle(.borderedProminent)
-            .fixedSize()
+    /// The one prominent button on the page; a plain one on the card of a repository
+    /// further along than another.
+    @ViewBuilder private func primary(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        if prominent {
+            Button(action: action) { Label(title, systemImage: symbol) }
+                .buttonStyle(.borderedProminent)
+                .fixedSize()
+        } else {
+            secondary(title, symbol: symbol, action: action)
+        }
     }
 
     /// A plain push button beside the prominent one: the same size and shape, so the pair
@@ -384,15 +428,22 @@ struct TaskFocusCard: View {
         task.workspaces.first { $0.cwd == directory }.flatMap(live)
     }
 
-    /// The directory the task was last linked in.
-    private var latestWorkspace: TaskWorkspace? {
-        guard let cwd = task.sessions.last?.cwd else { return task.workspaces.first }
-        return task.workspaces.first { $0.cwd == cwd }
+    /// The issues about the repository or the whole task, still to deal with.
+    private var openIssues: [TaskIssue] {
+        task.issues(for: repository).filter { $0.status == .open }
     }
 
-    /// The latest linked directory still on disk: where the branch is read and the MR made.
+    /// The repository's directory the task was last linked in.
+    private var latestWorkspace: TaskWorkspace? {
+        let workspaces = task.workspaces(in: repository)
+        guard let cwd = task.sessions.last(where: { $0.projectName == repository })?.cwd else { return workspaces.first }
+        return workspaces.first { $0.cwd == cwd }
+    }
+
+    /// The repository's latest linked directory still on disk: where the branch is read
+    /// and the MR made.
     private var deliveryDirectory: String? {
-        task.recentDirectories.first { FileManager.default.fileExists(atPath: $0) }
+        task.recentDirectories(in: repository).first { FileManager.default.fileExists(atPath: $0) }
     }
 
     private func refreshGit() {

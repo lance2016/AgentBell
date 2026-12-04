@@ -20,8 +20,8 @@ struct TaskActions {
     let summarize: (Session) -> Void
     /// The session that wrote a summary, resumed in a terminal.
     let continueSummary: (SummaryRun) -> Void
-    /// The task's summary in a window of its own, to read and edit beside a terminal.
-    let openSummary: (UUID) -> Void
+    /// A repository's summary in a window of its own, to read and edit beside a terminal.
+    let openSummary: (DeliveryKey) -> Void
     let reveal: (String) -> Void
 }
 
@@ -202,7 +202,7 @@ struct TasksPage: View {
                                     }
                                     TaskRow(task: task, query: state.taskQuery, picked: task.id == picked,
                                             now: context.date,
-                                            mrRefreshFailed: store.mergeRequests.refreshFailures[task.id] != nil) {
+                                            mrRefreshFailed: store.mergeRequests.refreshFailed(for: task.id)) {
                                         state.closeIssueCapture()
                                         state.selectTask(task.id)
                                     }
@@ -265,12 +265,21 @@ struct TasksPage: View {
         }
     }
 
-    /// The status changes the detail offers, and deleting.
+    /// The status changes the detail offers, the priority, and deleting.
     @ViewBuilder private func rowCommands(_ task: DevTask) -> some View {
         let next = task.status.nextStep
         Button(next.title, systemImage: next.symbol) { setStatus(next.status, of: task.id) }
         ForEach(DevTask.Status.allCases.filter { $0 != task.status && $0 != next.status }, id: \.self) { status in
             Button("改为\(status.title)") { setStatus(status, of: task.id) }
+        }
+        Picker("优先级", selection: Binding(get: { task.priority }, set: { priority in
+            tasks.update(task.id) { current in
+                var next = current
+                next.priority = priority
+                return next
+            }
+        })) {
+            ForEach(DevTask.Priority.allCases, id: \.self) { Text($0.title).tag($0) }
         }
         Divider()
         Button("删除任务…", systemImage: "trash", role: .destructive) { deleting = task }
@@ -464,6 +473,9 @@ struct TasksPage: View {
                 } else {
                     IssueComposer(context: context, saveTitle: capture.startsSession ? "开始处理" : "保存问题",
                                   blocked: capture.startsSession && folder == nil,
+                                  repositories: target?.repositoryChoices ?? [],
+                                  defaultRepository: target?.spansRepositories == true
+                                      ? folder.map { ProjectInfo.lookup(cwd: $0).name } : nil,
                                   onSave: { issue, attachments in
                         if let target {
                             guard tasks.addIssue(issue, attachments: attachments, to: target.id) != nil else { return }
@@ -514,7 +526,8 @@ struct TasksPage: View {
     /// Hung on the open task on the report's branch when there is exactly one, else on a
     /// new task; then a session starts on it.
     private func startReview(_ text: String, in folder: String?) {
-        let review = TaskReview(report: text, createdAt: Date())
+        let review = TaskReview(report: text, repository: folder.map { ProjectInfo.lookup(cwd: $0).name },
+                                createdAt: Date())
         let matches = ReviewHeader(text)?.matchingTasks(tasks.tasks, repository: folder) ?? []
         let id: UUID
         let number: Int?
@@ -643,9 +656,15 @@ private struct TaskRow: View {
         return text
     }
 
-    /// The MR and how it stands, such as "!732 待合并".
+    /// The MR and how it stands, such as "!732 待合并"; with MRs in several
+    /// repositories, how many are merged, such as "MR 1/2 已合并".
     private var mergeRequestText: String? {
-        guard let request = task.mergeRequest else { return nil }
+        let requests = task.mergeRequests
+        guard let request = requests.first else { return nil }
+        let failed = mrRefreshFailed ? " · 同步失败" : ""
+        if requests.count > 1 {
+            return "MR \(requests.count { $0.state == .merged })/\(requests.count) 已合并" + failed
+        }
         let title = request.number.map { "!\($0)" } ?? "MR"
         let status = switch request.state {
         case .merged: "已合并"
@@ -653,13 +672,37 @@ private struct TaskRow: View {
         case .opened: "待合并"
         case nil: "待同步"
         }
-        return "\(title) \(status)" + (mrRefreshFailed ? " · 同步失败" : "")
+        return "\(title) \(status)" + failed
+    }
+
+    private var mergeRequestHelp: String {
+        task.deliveries.compactMap { delivery in
+            delivery.mergeRequest.map { request in
+                let name = task.spansRepositories ? delivery.repository + " " : ""
+                return name + (request.checkedAt.map { "上次同步：\($0.formatted())" } ?? "尚未同步 MR 状态")
+            }
+        }
+        .joined(separator: "\n")
+    }
+
+    /// The deadline of a task not done yet, louder as it nears; nil without one.
+    private var deadlineText: Text? {
+        guard task.status != .done, let deadline = task.deadline,
+              let days = task.daysToDeadline(from: now) else { return nil }
+        switch days {
+        case ..<0: return Text("已逾期 \(-days) 天").foregroundStyle(Color.bellRed)
+        case 0: return Text("今天截止").foregroundStyle(Color.bellRed)
+        case 1: return Text("明天截止").foregroundStyle(Color.amberText)
+        case 2...3: return Text("\(days) 天后截止").foregroundStyle(Color.amberText)
+        default: return Text(deadline.formatted(.dateTime.month().day()) + "截止")
+        }
     }
 
     var body: some View {
         Button(action: onPick) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    TaskPriorityTag(priority: task.priority, onSelection: picked)
                     Text(task.title.isEmpty ? "未命名任务" : task.title)
                         .font(.rowTitle)
                         .foregroundStyle(task.status == .done ? .secondary : .primary)
@@ -676,7 +719,7 @@ private struct TaskRow: View {
                         if let mergeRequestText {
                             Text(" · \(mergeRequestText)")
                                 .fixedSize()
-                                .help(task.mergeRequest?.checkedAt.map { "上次同步：\($0.formatted())" } ?? "尚未同步 MR 状态")
+                                .help(mergeRequestHelp)
                         }
                         let open = task.openIssues.count
                         if open > 0 {
@@ -686,10 +729,18 @@ private struct TaskRow: View {
                         }
                     }
                     Spacer(minLength: 0)
-                    Text(now.relativeLabel(since: task.updatedAt))
-                        .foregroundStyle(.tertiary)
-                        .fixedSize()
-                        .help("最近一次修改")
+                    // The deadline takes the place of the last change, which matters less.
+                    if let deadlineText, let deadline = task.deadline {
+                        deadlineText
+                            .fixedSize()
+                            .help("截止日期：\(deadline.formatted(.dateTime.year().month().day()))，"
+                                  + "\(now.relativeLabel(since: task.updatedAt))更新")
+                    } else {
+                        Text(now.relativeLabel(since: task.updatedAt))
+                            .foregroundStyle(.tertiary)
+                            .fixedSize()
+                            .help("最近一次修改")
+                    }
                 }
                 .font(.rowDetail)
                 .foregroundStyle(.secondary)
@@ -712,6 +763,35 @@ private struct TaskRow: View {
         .buttonStyle(BellButtonStyle(radius: BellLayout.rowRadius + 2))
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(picked ? .isSelected : [])
+    }
+}
+
+/// The priority as a small tinted word: red for P0, amber for P1, grey for the rest. The
+/// same in the list and the detail.
+struct TaskPriorityTag: View {
+    let priority: DevTask.Priority
+    /// On a selected row, whose tint would swallow the tag's: the tag sits on the card colour.
+    var onSelection = false
+
+    private var tint: Color {
+        switch priority {
+        case .p0: .bellRed
+        case .p1: .amberText
+        case .p2, .p3: .secondary
+        }
+    }
+
+    var body: some View {
+        Text(priority.title)
+            .font(.system(size: 11, weight: priority <= .p1 ? .semibold : .medium).monospacedDigit())
+            .foregroundStyle(tint)
+            .opacity(priority == .p3 ? 0.7 : 1)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .background(onSelection ? BellLayout.cardFill : tint.opacity(0.12),
+                        in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .fixedSize()
+            .accessibilityLabel("优先级 \(priority.title)")
     }
 }
 

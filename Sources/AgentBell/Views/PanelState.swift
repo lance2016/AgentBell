@@ -214,8 +214,8 @@ final class PanelState {
     func selectToolProject(_ project: String?) { toolProject = project }
     /// A tab chosen explicitly stays selected while background status changes arrive.
     private var detailTabs: [UUID: TaskDetailTab] = [:]
-    /// The summary folded or unfolded by hand, kept the same way.
-    private var summaryFolds: [UUID: (stage: TaskStage, open: Bool)] = [:]
+    /// Each repository's summary folded or unfolded by hand, kept the same way.
+    private var summaryFolds: [DeliveryKey: (stage: TaskStage, open: Bool)] = [:]
 
     var isFiltering: Bool { !searchTerm.isEmpty }
 
@@ -242,14 +242,16 @@ final class PanelState {
         return true
     }
 
-    func summaryOpen(of task: DevTask) -> Bool {
-        let stage = task.stage
-        if let fold = summaryFolds[task.id], fold.stage == stage { return fold.open }
+    func summaryOpen(of task: DevTask, in repository: String) -> Bool {
+        let stage = task.stage(of: repository)
+        if let fold = summaryFolds[DeliveryKey(task: task.id, repository: repository)], fold.stage == stage {
+            return fold.open
+        }
         return stage.opensSummary
     }
 
-    func setSummaryOpen(_ open: Bool, of task: DevTask) {
-        summaryFolds[task.id] = (task.stage, open)
+    func setSummaryOpen(_ open: Bool, of task: DevTask, in repository: String) {
+        summaryFolds[DeliveryKey(task: task.id, repository: repository)] = (task.stage(of: repository), open)
     }
 
     /// Results take the page's place while a search shows. Beside the sidebar only once

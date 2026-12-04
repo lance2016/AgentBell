@@ -102,14 +102,18 @@ final class TaskStore {
         markUnsaved(id)
     }
 
-    /// What GitLab said about the task's MR. Not an edit: the task keeps its update time
-    /// and last change. Dropped when the task has moved on to another MR meanwhile.
-    func recordMergeRequestState(_ mergeRequest: TaskMergeRequest, of id: UUID) {
-        guard let index = tasks.firstIndex(where: { $0.id == id }),
-              tasks[index].mergeRequest?.url == mergeRequest.url,
-              tasks[index].mergeRequest != mergeRequest else { return }
-        tasks[index].mergeRequest = mergeRequest
-        markUnsaved(id)
+    /// What GitLab said about a repository's MR. Not an edit: the task keeps its update
+    /// time and last change. Dropped when the repository has moved on to another MR meanwhile.
+    func recordMergeRequestState(_ mergeRequest: TaskMergeRequest, of key: DeliveryKey) {
+        guard let index = tasks.firstIndex(where: { $0.id == key.task }) else { return }
+        let current = tasks[index].delivery(key.repository).mergeRequest
+        guard current?.url == mergeRequest.url, current != mergeRequest else { return }
+        tasks[index] = tasks[index].updatingDelivery(key.repository) { delivery in
+            var next = delivery
+            next.mergeRequest = mergeRequest
+            return next
+        }
+        markUnsaved(key.task)
     }
 
     // MARK: - Issues

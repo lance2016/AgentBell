@@ -97,26 +97,71 @@ public struct TaskArchive: Sendable {
                                        encoding: .utf8)) ?? ""
         let memoFile = (try? String(contentsOf: folder.appendingPathComponent(TaskMemo.fileName),
                                     encoding: .utf8)) ?? ""
+        let deliveries = Self.deliveries(fields, summaryFile: summaryFile)
+        let names = Set(fields.sessions.map(\.projectName) + deliveries.map(\.repository))
         let task = DevTask(
             id: fields.id,
             title: parts.title ?? Self.titleFromFolderName(folder.lastPathComponent),
             note: parts.note,
             nextStep: parts.nextStep,
             status: fields.status,
+            priority: fields.priority ?? .p2,
+            deadline: fields.deadline.flatMap { TaskMilestone.dayFormatter.date(from: $0) },
             milestones: parts.milestones,
-            memos: TaskMemo.parse(memoFile),
+            memos: TaskMemo.parse(memoFile, repositories: names),
             sessions: fields.sessions,
             issues: issues,
             reviews: reviews,
-            summary: summaryFile.trimmingCharacters(in: .whitespacesAndNewlines),
-            summaryRun: fields.summary,
-            mergeRequest: fields.mergeRequest,
+            deliveries: deliveries,
             createdAt: fields.createdAt,
             updatedAt: fields.updatedAt ?? ([fields.createdAt] + fields.sessions.map(\.linkedAt)).max(),
             lastChange: fields.lastChange
         )
         return StoredTask(task: task, folder: folder, document: document, record: record, issueFiles: issueFiles,
                           summaryFile: summaryFile, memoFile: memoFile, reviewFiles: reviewFiles)
+    }
+
+    /// Each repository's summary and MR. A record from before tasks spanned repositories
+    /// has one of each (`legacyOwner`). A summary file written for one repository belongs
+    /// to the delivery it was recorded for.
+    private static func deliveries(_ fields: TaskRecord, summaryFile: String) -> [TaskDelivery] {
+        var records = fields.deliveries ?? []
+        let latest = TaskWorkspace.latestRepository(in: fields.sessions) ?? ""
+        if fields.deliveries == nil, fields.summary != nil || fields.mergeRequest != nil {
+            records = [DeliveryRecord(repository: legacyOwner(fields) ?? latest, summary: fields.summary,
+                                      mergeRequest: fields.mergeRequest)]
+        }
+        let names = Set(fields.sessions.map(\.projectName) + records.map(\.repository))
+        let (unlabeled, texts) = TaskSummary.parseFile(summaryFile, repositories: names)
+        var deliveries = records.map {
+            TaskDelivery(repository: $0.repository, summary: texts[$0.repository] ?? "",
+                         summaryRun: $0.summary, mergeRequest: $0.mergeRequest)
+        }
+        for name in texts.keys.sorted() where !records.contains(where: { $0.repository == name }) {
+            deliveries.append(TaskDelivery(repository: name, summary: texts[name] ?? ""))
+        }
+        if !unlabeled.isEmpty {
+            let owner = records.first { texts[$0.repository] == nil }?.repository ?? legacyOwner(fields) ?? latest
+            if let index = deliveries.firstIndex(where: { $0.repository == owner }) {
+                deliveries[index].summary = [unlabeled, deliveries[index].summary].filter { !$0.isEmpty }
+                    .joined(separator: "\n\n")
+            } else {
+                deliveries.append(TaskDelivery(repository: owner, summary: unlabeled))
+            }
+        }
+        return deliveries
+    }
+
+    /// The repository a record from before tasks spanned repositories delivered from:
+    /// the only one with a workspace on its MR's branch, else the one linked last before
+    /// its summary was written. The MR went out with that summary, so both go there.
+    private static func legacyOwner(_ fields: TaskRecord) -> String? {
+        if let branch = fields.mergeRequest?.sourceBranch {
+            let names = Set(fields.sessions.filter { $0.branch == branch }.map(\.projectName))
+            if names.count == 1 { return names.first }
+        }
+        guard let run = fields.summary else { return nil }
+        return TaskWorkspace.latestRepository(in: fields.sessions.filter { $0.linkedAt <= run.at })
     }
 
     // MARK: - Writing
@@ -137,15 +182,13 @@ public struct TaskArchive: Sendable {
         }
 
         let document = TaskDocument.render(task)
-        let fields = TaskRecord(id: task.id, status: task.status, createdAt: task.createdAt, updatedAt: task.updatedAt,
-                                lastChange: task.lastChange, sessions: task.sessions, summary: task.summaryRun,
-                                mergeRequest: task.mergeRequest)
+        let fields = TaskRecord(task)
         let record = try Self.encoder.encode(fields)
         try Data(document.utf8).write(to: folder.appendingPathComponent(Self.documentName), options: .atomic)
         try record.write(to: folder.appendingPathComponent(Self.recordName), options: .atomic)
         let issueFiles = try writeIssues(task.issues, in: folder, previous: previous)
-        let summaryFile = try writeSummary(task.summary, in: folder, previous: previous)
-        let memoFile = try writeMemos(task.memos, in: folder, previous: previous)
+        let summaryFile = try writeSummary(TaskSummary.renderFile(task), in: folder, previous: previous)
+        let memoFile = try writeMemos(task.memos, repositories: task.repositories, in: folder, previous: previous)
         let reviewFiles = try writeReviews(task.reviews, in: folder, previous: previous)
         return StoredTask(task: task, folder: folder, document: document, record: record, issueFiles: issueFiles,
                           summaryFile: summaryFile, memoFile: memoFile, reviewFiles: reviewFiles)
@@ -168,13 +211,14 @@ public struct TaskArchive: Sendable {
 
     /// Like the summary: written while there are some, and only when they changed; with
     /// the last one removed in the app, the file goes to the Trash.
-    private func writeMemos(_ memos: [TaskMemo], in folder: URL, previous: StoredTask?) throws -> String {
+    private func writeMemos(_ memos: [TaskMemo], repositories: [String], in folder: URL,
+                            previous: StoredTask?) throws -> String {
         let url = folder.appendingPathComponent(TaskMemo.fileName)
         if memos.isEmpty {
             if FileManager.default.fileExists(atPath: url.path) { try discard(url) }
             return ""
         }
-        let text = TaskMemo.render(memos)
+        let text = TaskMemo.render(memos, repositories: repositories)
         if text != previous?.memoFile {
             try Data(text.utf8).write(to: url, options: .atomic)
         }
@@ -327,24 +371,35 @@ public enum TaskArchiveError: Error, LocalizedError {
 private struct TaskRecord: Codable {
     let id: UUID
     let status: DevTask.Status
+    /// Missing from records saved before tasks had one: P2.
+    let priority: DevTask.Priority?
+    /// `yyyy-MM-dd`, a calendar day.
+    let deadline: String?
     let createdAt: Date
     /// Missing from records saved before it was kept.
     let updatedAt: Date?
     let lastChange: String?
     let sessions: [TaskWorkspace]
+    /// Each repository's summary session and MR. Missing from records saved before tasks
+    /// spanned repositories, which have `summary` and `mergeRequest` instead.
+    let deliveries: [DeliveryRecord]?
     let summary: SummaryRun?
     let mergeRequest: TaskMergeRequest?
 
-    init(id: UUID, status: DevTask.Status, createdAt: Date, updatedAt: Date, lastChange: String?,
-         sessions: [TaskWorkspace], summary: SummaryRun?, mergeRequest: TaskMergeRequest?) {
-        self.id = id
-        self.status = status
-        self.createdAt = createdAt
-        self.updatedAt = updatedAt
-        self.lastChange = lastChange
-        self.sessions = sessions
-        self.summary = summary
-        self.mergeRequest = mergeRequest
+    init(_ task: DevTask) {
+        id = task.id
+        status = task.status
+        priority = task.priority
+        deadline = task.deadline.map { TaskMilestone.dayFormatter.string(from: $0) }
+        createdAt = task.createdAt
+        updatedAt = task.updatedAt
+        lastChange = task.lastChange
+        sessions = task.sessions
+        deliveries = task.deliveries.map {
+            DeliveryRecord(repository: $0.repository, summary: $0.summaryRun, mergeRequest: $0.mergeRequest)
+        }
+        summary = nil
+        mergeRequest = nil
     }
 
     /// Where the summary came from only helps to go on in a terminal: a value that does
@@ -353,10 +408,44 @@ private struct TaskRecord: Codable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(UUID.self, forKey: .id)
         status = try container.decode(DevTask.Status.self, forKey: .status)
+        priority = try? container.decodeIfPresent(DevTask.Priority.self, forKey: .priority)
+        deadline = try? container.decodeIfPresent(String.self, forKey: .deadline)
         createdAt = try container.decode(Date.self, forKey: .createdAt)
         updatedAt = try? container.decodeIfPresent(Date.self, forKey: .updatedAt)
         lastChange = try? container.decodeIfPresent(String.self, forKey: .lastChange)
         sessions = try container.decode([TaskWorkspace].self, forKey: .sessions)
+        // One at a time: a record edited by hand into something unreadable loses only itself.
+        deliveries = (try? container.decodeIfPresent([Lenient<DeliveryRecord>].self, forKey: .deliveries))
+            .map { $0.compactMap(\.value) }
+        summary = try? container.decodeIfPresent(SummaryRun.self, forKey: .summary)
+        mergeRequest = try? container.decodeIfPresent(TaskMergeRequest.self, forKey: .mergeRequest)
+    }
+}
+
+/// A value that may not read, read as nil instead of failing what holds it.
+private struct Lenient<Value: Decodable>: Decodable {
+    let value: Value?
+
+    init(from decoder: Decoder) throws {
+        value = try? Value(from: decoder)
+    }
+}
+
+/// A repository's delivery in `task.json`; the summary's text is in `summary.md`.
+private struct DeliveryRecord: Codable {
+    let repository: String
+    let summary: SummaryRun?
+    let mergeRequest: TaskMergeRequest?
+
+    init(repository: String, summary: SummaryRun?, mergeRequest: TaskMergeRequest?) {
+        self.repository = repository
+        self.summary = summary
+        self.mergeRequest = mergeRequest
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        repository = try container.decode(String.self, forKey: .repository)
         summary = try? container.decodeIfPresent(SummaryRun.self, forKey: .summary)
         mergeRequest = try? container.decodeIfPresent(TaskMergeRequest.self, forKey: .mergeRequest)
     }

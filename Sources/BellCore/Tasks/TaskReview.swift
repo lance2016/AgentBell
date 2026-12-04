@@ -14,6 +14,9 @@ public struct TaskReview: Sendable, Equatable, Identifiable {
     public var branch: String?
     public var head: String?
     public var mergeRequest: String?
+    /// The repository reviewed, when known; `DevTask.repository(of:)` works it out for
+    /// a report hung on before it was kept.
+    public var repository: String?
     /// What was done about each comment; empty until filled in after a session.
     public var disposition: String
     /// The Claude sessions started to handle it, oldest first.
@@ -22,18 +25,19 @@ public struct TaskReview: Sendable, Equatable, Identifiable {
     public private(set) var handledAt: Date?
 
     /// A report as received. AgentBell's header gives the branch, commit and MR.
-    public init(report: String, createdAt: Date) {
+    public init(report: String, repository: String? = nil, createdAt: Date) {
         let header = ReviewHeader(report)
         let text = report.trimmingCharacters(in: .whitespacesAndNewlines)
         self.init(number: 0, title: header.map { "评审 \($0.range)" } ?? Self.firstLine(text),
                   report: text, branch: header?.sourceBranch, head: header?.head,
                   mergeRequest: header?.mergeRequest, disposition: "", sessionIDs: [],
-                  createdAt: createdAt, handledAt: nil)
+                  createdAt: createdAt, handledAt: nil, repository: repository)
     }
 
     init(number: Int, title: String, report: String, branch: String?, head: String?, mergeRequest: String?,
-         disposition: String, sessionIDs: [String], createdAt: Date, handledAt: Date?) {
+         disposition: String, sessionIDs: [String], createdAt: Date, handledAt: Date?, repository: String? = nil) {
         self.number = number
+        self.repository = repository
         self.title = title
         self.report = report
         self.branch = branch
@@ -134,6 +138,7 @@ extension TaskIssue {
 ///
 ///     ---
 ///     created: 2026-11-29T08:00:00Z
+///     repo: robot-web
 ///     branch: feat/share
 ///     head: 3f2a…
 ///     sessions: [6c1e…]
@@ -148,10 +153,11 @@ extension TaskIssue {
 ///     （每条意见怎么处理的）
 public enum ReviewDocument {
     static let dispositionHeading = "## 处置"
-    private static let knownKeys: Set<String> = ["created", "branch", "head", "mr", "sessions", "handled"]
+    private static let knownKeys: Set<String> = ["created", "repo", "branch", "head", "mr", "sessions", "handled"]
 
     public static func render(_ review: TaskReview) -> String {
         var properties = ["created: \(IssueDocument.dateString(review.createdAt))"]
+        if let repository = review.repository { properties.append("repo: \(IssueDocument.quoted(repository))") }
         if let branch = review.branch { properties.append("branch: \(branch)") }
         if let head = review.head { properties.append("head: \(head)") }
         if let mr = review.mergeRequest { properties.append("mr: \(mr)") }
@@ -194,7 +200,8 @@ public enum ReviewDocument {
             branch: properties["branch"], head: properties["head"], mergeRequest: properties["mr"],
             disposition: disposition, sessionIDs: properties["sessions"].map(IssueDocument.list) ?? [],
             createdAt: properties["created"].flatMap(IssueDocument.date) ?? Date(timeIntervalSince1970: 0),
-            handledAt: properties["handled"].flatMap(IssueDocument.date)
+            handledAt: properties["handled"].flatMap(IssueDocument.date),
+            repository: properties["repo"].flatMap { $0.isEmpty ? nil : $0 }
         )
     }
 }
@@ -310,10 +317,11 @@ public enum ReviewBrief {
         }
         if let mr = review.mergeRequest { lines.append("- MR：\(mr)") }
         if !task.nextStep.isEmpty { lines.append("- 下一步：\(task.nextStep)") }
+        let summary = task.repository(of: review).map { task.delivery($0).summary } ?? task.combinedSummary
         lines += ["", "## 之前的决策", ""]
-        lines.append(task.summary.isEmpty
+        lines.append(summary.isEmpty
                      ? "这个任务还没有小结。需要背景时读代码和提交记录。"
-                     : TaskIssue.demotingHeadings(task.summary))
+                     : TaskIssue.demotingHeadings(summary))
         let earlier = task.reviews.filter { $0.number < review.number && !$0.disposition.isEmpty }
         if !earlier.isEmpty {
             lines += ["", "## 之前几轮的处置", "", "重复提出的意见，之前说明过不改的，沿用当时的理由。", ""]

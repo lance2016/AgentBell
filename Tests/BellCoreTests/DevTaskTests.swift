@@ -159,12 +159,11 @@ struct DevTaskTests {
 
     @Test func mergeRequestSubmittedOrUnlinkedIsNamed() {
         var task = DevTask(title: "照片分享", createdAt: now)
-        var submitted = task
-        submitted.mergeRequest = TaskMergeRequest(url: "https://git.example.com/a/b/-/merge_requests/1",
-                                                  sourceBranch: "feat/x", targetBranch: "main", at: now)
+        var submitted = task.settingMergeRequest(TaskMergeRequest(url: "https://git.example.com/a/b/-/merge_requests/1",
+                                                                  sourceBranch: "feat/x", targetBranch: "main", at: now))
         #expect(DevTask.changeSummary(from: task, to: submitted) == "提交了 MR")
         task = submitted
-        submitted.mergeRequest = nil
+        submitted = submitted.settingMergeRequest(nil)
         #expect(DevTask.changeSummary(from: task, to: submitted) == "解除了 MR 关联")
     }
 

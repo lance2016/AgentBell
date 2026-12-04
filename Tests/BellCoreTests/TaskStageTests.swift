@@ -43,25 +43,32 @@ struct TaskStageTests {
     }
 
     @Test func summaryWithoutMergeRequestMeansDelivering() {
-        let task = DevTask(title: "重试", sessions: [workspace("s1")], summary: "## 改了什么", createdAt: now)
+        let task = DevTask(title: "重试", sessions: [workspace("s1")],
+                           deliveries: [TaskDelivery(repository: "robot", summary: "## 改了什么")], createdAt: now)
         #expect(task.stage == .delivering)
     }
 
     @Test func mergeRequestWaitsUntilGitLabSaysMerged() {
-        var task = DevTask(title: "重试", sessions: [workspace("s1")], summary: "x", mergeRequest: mergeRequest(nil),
+        var task = DevTask(title: "重试", sessions: [workspace("s1")],
+                           deliveries: [TaskDelivery(repository: "robot", summary: "x", mergeRequest: mergeRequest(nil))],
                            createdAt: now)
         #expect(task.stage == .awaitingMerge)
-        task.mergeRequest = mergeRequest(.opened)
+        task = task.settingMergeRequest(mergeRequest(.opened))
         #expect(task.stage == .awaitingMerge)
-        task.mergeRequest = mergeRequest(.merged)
+        task = task.settingMergeRequest(mergeRequest(.merged))
         #expect(task.stage == .merged)
     }
 
     @Test func closedMergeRequestGoesBackToDelivering() {
-        var task = DevTask(title: "重试", sessions: [workspace("s1")], summary: "x", mergeRequest: mergeRequest(.closed),
+        var task = DevTask(title: "重试", sessions: [workspace("s1")],
+                           deliveries: [TaskDelivery(repository: "robot", summary: "x", mergeRequest: mergeRequest(.closed))],
                            createdAt: now)
         #expect(task.stage == .delivering)
-        task.summary = ""
+        task = task.updatingDelivery("robot") { delivery in
+            var next = delivery
+            next.summary = ""
+            return next
+        }
         #expect(task.stage == .developing)
     }
 
@@ -78,13 +85,15 @@ struct TaskStageTests {
 
     @Test func openReviewComesBeforeTheMergeRequest() {
         let task = DevTask(title: "重试", sessions: [workspace("s1")], reviews: [review(1, handled: true), review(2, handled: false)],
-                           summary: "x", mergeRequest: mergeRequest(.merged), createdAt: now)
+                           deliveries: [TaskDelivery(repository: "robot", summary: "x", mergeRequest: mergeRequest(.merged))],
+                           createdAt: now)
         #expect(task.stage == .handlingReview)
     }
 
     @Test func handledReviewsLeaveTheMergeRequestStage() {
         let task = DevTask(title: "重试", sessions: [workspace("s1")], reviews: [review(1, handled: true)],
-                           summary: "x", mergeRequest: mergeRequest(.opened), createdAt: now)
+                           deliveries: [TaskDelivery(repository: "robot", summary: "x", mergeRequest: mergeRequest(.opened))],
+                           createdAt: now)
         #expect(task.stage == .awaitingMerge)
     }
 
@@ -114,8 +123,9 @@ struct TaskStageTests {
         let task = DevTask(title: "重试", sessions: [workspace("s1"), workspace("s2"), workspace("s3"), workspace("s4")],
                            issues: [issue(3, sessions: ["s1"]), issue(5, sessions: ["s1"])],
                            reviews: [review(2, handled: false, sessions: ["s2"])],
-                           summary: "x",
-                           summaryRun: SummaryRun(sessionID: "s3", workspace: "/work/robot", model: .opus, at: now),
+                           deliveries: [TaskDelivery(repository: "robot", summary: "x",
+                                                     summaryRun: SummaryRun(sessionID: "s3", workspace: "/work/robot",
+                                                                            model: .opus, at: now))],
                            createdAt: now)
         #expect(task.purpose(ofSession: "s1") == "处理问题 #3 #5")
         #expect(task.purpose(ofSession: "s2") == "处理第 2 轮评审")
@@ -130,9 +140,10 @@ struct TaskStageTests {
         let task = DevTask(title: "重试",
                            sessions: [workspace("s1", at: -60), workspace("s2", cwd: "/work/robot-b", at: 60),
                                       workspace(nil, cwd: "/work/robot-c", at: 120)],
-                           summary: "x", summaryRun: run, createdAt: now)
-        #expect(task.sessionsAfterSummary == 1)
-        #expect(DevTask(title: "空", sessions: [workspace("s1", at: 60)], createdAt: now).sessionsAfterSummary == 0)
+                           deliveries: [TaskDelivery(repository: "robot", summary: "x", summaryRun: run)], createdAt: now)
+        #expect(task.sessionsAfterSummary(in: "robot") == 1)
+        #expect(DevTask(title: "空", sessions: [workspace("s1", at: 60)], createdAt: now)
+            .sessionsAfterSummary(in: "robot") == 0)
     }
 
     // MARK: - Merge request state from GitLab
@@ -163,5 +174,16 @@ struct TaskStageTests {
         let old = #"{"url": "https://git.example.com/a/b/-/merge_requests/1", "sourceBranch": "x", "targetBranch": "main", "at": "2026-12-01T00:00:00Z"}"#
         let loaded = try decoder.decode(TaskMergeRequest.self, from: Data(old.utf8))
         #expect(loaded.state == nil && loaded.checkedAt == nil)
+    }
+}
+
+extension DevTask {
+    /// The MR of the task's only repository, `robot` in these tests.
+    func settingMergeRequest(_ request: TaskMergeRequest?, in repository: String = "robot") -> DevTask {
+        updatingDelivery(repository) { delivery in
+            var next = delivery
+            next.mergeRequest = request
+            return next
+        }
     }
 }

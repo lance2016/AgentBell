@@ -53,21 +53,48 @@ public enum TaskDetailTab: Sendable, Hashable, CaseIterable {
 extension DevTask {
     /// The first that holds, in this order: a review left to deal with comes before the
     /// MR, which waits on it. A closed MR is delivered again, from the branch at hand.
+    /// Over several repositories, the one furthest behind: the MRs are merged together.
     public var stage: TaskStage {
         if status == .done { return .done }
         if reviews.contains(where: { !$0.isHandled }) { return .handlingReview }
-        if let mergeRequest, mergeRequest.state != .closed {
+        // A repository left with nothing in it, its sessions taken off and its summary
+        // deleted, holds nothing up.
+        let stages = repositories.map(stage(of:)).filter { $0 != .notStarted }
+        return stages.min { Self.progress($0) < Self.progress($1) } ?? .notStarted
+    }
+
+    /// Where the work in one repository stands, as `stage` says for the whole task.
+    public func stage(of repository: String) -> TaskStage {
+        if status == .done { return .done }
+        if reviews(in: repository).contains(where: { !$0.isHandled }) { return .handlingReview }
+        let delivery = delivery(repository)
+        if let mergeRequest = delivery.mergeRequest, mergeRequest.state != .closed {
             return mergeRequest.state == .merged ? .merged : .awaitingMerge
         }
-        if !summary.isEmpty { return .delivering }
-        if !sessions.isEmpty { return .developing }
+        if !delivery.summary.isEmpty { return .delivering }
+        if sessions.contains(where: { $0.projectName == repository }) { return .developing }
         return .notStarted
+    }
+
+    /// How far along a stage is, to find the repository furthest behind.
+    private static func progress(_ stage: TaskStage) -> Int {
+        switch stage {
+        case .notStarted: 0
+        case .developing: 1
+        case .delivering: 2
+        case .handlingReview: 3
+        case .awaitingMerge: 4
+        case .merged: 5
+        case .done: 6
+        }
     }
 
     /// What a session was started for, as the task recorded it: the summary it wrote,
     /// the review round or the issues it was handed. Nil for an ordinary session.
     public func purpose(ofSession id: String) -> String? {
-        if summaryRun?.sessionID == id { return "写小结" }
+        if let delivery = deliveries.first(where: { $0.summaryRun?.sessionID == id }) {
+            return spansRepositories ? "写 \(delivery.repository) 的小结" : "写小结"
+        }
         let rounds = reviews.filter { $0.sessionIDs.contains(id) }.map(\.number)
         if !rounds.isEmpty { return "处理第 " + rounds.map(String.init).joined(separator: "、") + " 轮评审" }
         let numbers = issues.filter { $0.sessionIDs.contains(id) }.map(\.number)
@@ -75,9 +102,13 @@ extension DevTask {
         return nil
     }
 
-    /// Sessions linked after the summary was written, which it may not cover.
-    public var sessionsAfterSummary: Int {
-        guard let run = summaryRun, !summary.isEmpty else { return 0 }
-        return sessions.count { $0.sessionID != nil && $0.sessionID != run.sessionID && $0.linkedAt > run.at }
+    /// Sessions in the repository linked after its summary was written, which it may not
+    /// cover.
+    public func sessionsAfterSummary(in repository: String) -> Int {
+        let delivery = delivery(repository)
+        guard let run = delivery.summaryRun, !delivery.summary.isEmpty else { return 0 }
+        return sessions.count {
+            $0.projectName == repository && $0.sessionID != nil && $0.sessionID != run.sessionID && $0.linkedAt > run.at
+        }
     }
 }

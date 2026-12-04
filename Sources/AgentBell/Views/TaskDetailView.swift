@@ -15,9 +15,12 @@ struct TaskDetailView: View {
     let onDelete: () -> Void
 
     @ViewState private var confirmingDelete = false
+    @ViewState private var editingDeadline = false
 
     private var tasks: TaskStore { store.tasks }
-    private var mergeRequestStage: TaskMergeRequests.Stage? { store.mergeRequests.stages[task.id] }
+    private var mergeRequestForm: (key: DeliveryKey, stage: TaskMergeRequests.Stage)? {
+        store.mergeRequests.openForm(of: task.id)
+    }
 
     private var form: Binding<TaskFormDraft> {
         Binding(get: { state.taskForms[task.id] ?? TaskFormDraft() },
@@ -42,10 +45,11 @@ struct TaskDetailView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onChange(of: task.id, initial: true) { _, id in state.visibleTaskID = id }
         .onDisappear { if state.visibleTaskID == task.id { state.visibleTaskID = nil } }
-        .sheet(isPresented: Binding(get: { mergeRequestStage != nil },
-                                    set: { if !$0 { store.mergeRequests.close(task.id) } })) {
-            if let mergeRequestStage {
-                MergeRequestSheet(task: task, stage: mergeRequestStage, mergeRequests: store.mergeRequests)
+        .sheet(isPresented: Binding(get: { mergeRequestForm != nil },
+                                    set: { if !$0, let key = mergeRequestForm?.key { store.mergeRequests.close(key) } })) {
+            if let mergeRequestForm {
+                MergeRequestSheet(task: task, key: mergeRequestForm.key, stage: mergeRequestForm.stage,
+                                  mergeRequests: store.mergeRequests)
             }
         }
         .confirmationDialog("删除「\(task.title.isEmpty ? "未命名任务" : task.title)」？", isPresented: $confirmingDelete) {
@@ -64,10 +68,11 @@ struct TaskDetailView: View {
         .onChange(of: state.addingReviewTo) { _, id in if id == task.id { state.show(.delivery, of: task) } }
         .onChange(of: state.addingMemoTo) { _, id in if id == task.id { state.show(.reference, of: task) } }
         // A summary started from the focus is followed into 交付, where its progress shows.
-        .onChange(of: store.summaries.stages[task.id]) { old, next in
-            guard next == .reading || (old == nil && next != nil) else { return }
-            state.show(.delivery, of: task)
-            state.setSummaryOpen(true, of: task)
+        .onChange(of: store.summaries.stages(of: task.id)) { old, next in
+            for (key, stage) in next where stage == .reading || old[key] == nil {
+                state.show(.delivery, of: task)
+                state.setSummaryOpen(true, of: task, in: key.repository)
+            }
         }
     }
 
@@ -153,11 +158,14 @@ struct TaskDetailView: View {
         }
     }
 
-    /// Where it stands, which picks another status, then the last change and the coming
-    /// milestone. The status is here as well as in the list: a narrow page shows no list.
+    /// Where it stands, which picks another status, the priority and the deadline, then
+    /// the last change and the coming milestone. The status is here as well as in the
+    /// list: a narrow page shows no list.
     private var facts: some View {
         HStack(spacing: 12) {
             statusMenu
+            priorityMenu
+            deadlineButton
             TimelineView(.everyMinute) { context in
                 Text("\(context.date.relativeLabel(since: task.updatedAt))更新"
                      + (task.lastChange.map { "，\($0)" } ?? ""))
@@ -201,6 +209,100 @@ struct TaskDetailView: View {
         .help("修改状态")
         .accessibilityLabel("状态：\(task.status.title)")
         .accessibilityHint("修改状态")
+    }
+
+    /// A pop-up of the four priorities, the current one ticked, like the status.
+    private var priorityMenu: some View {
+        Menu {
+            Picker("优先级", selection: Binding(get: { task.priority }, set: { priority in
+                tasks.update(task.id) { current in
+                    var next = current
+                    next.priority = priority
+                    return next
+                }
+            })) {
+                ForEach(DevTask.Priority.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            HStack(spacing: 4) {
+                TaskPriorityTag(priority: task.priority)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+                    .accessibilityHidden(true)
+            }
+            .frame(minHeight: BellLayout.inlineControlSize)
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
+        .fixedSize()
+        .help("修改优先级，列表里同一状态的任务按它排序")
+        .accessibilityLabel("优先级：\(task.priority.title)")
+        .accessibilityHint("修改优先级")
+    }
+
+    /// The deadline and how far off it is, red once it is due; a quiet 截止日期 to set one.
+    /// Picked on a calendar in a popover, where it can also be cleared.
+    private var deadlineButton: some View {
+        Button { editingDeadline = true } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "calendar")
+                    .accessibilityHidden(true)
+                if let deadline = task.deadline {
+                    Text(deadline.formatted(.dateTime.month().day()) + "截止"
+                         + (task.status == .done ? "" : task.deadlineCountdown(from: Date()).map { " · \($0)" } ?? ""))
+                } else {
+                    Text("截止日期")
+                }
+            }
+            .foregroundStyle(deadlineTint)
+            .frame(minHeight: BellLayout.inlineControlSize)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .help(task.deadline == nil ? "设置截止日期，会显示在任务列表里" : "修改或清除截止日期")
+        .popover(isPresented: $editingDeadline, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 10) {
+                DatePicker("截止日期", selection: Binding(
+                    get: { task.deadline ?? Calendar.current.startOfDay(for: Date()) },
+                    set: { setDeadline(Calendar.current.startOfDay(for: $0)) }
+                ), displayedComponents: .date)
+                    .datePickerStyle(.graphical)
+                    .labelsHidden()
+                HStack {
+                    if task.deadline != nil {
+                        Button("清除") {
+                            setDeadline(nil)
+                            editingDeadline = false
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Button("完成") { editingDeadline = false }
+                        .keyboardShortcut(.defaultAction)
+                }
+                .controlSize(.small)
+            }
+            .padding(12)
+        }
+    }
+
+    private var deadlineTint: Color {
+        guard task.status != .done, let days = task.daysToDeadline(from: Date()) else {
+            return task.deadline == nil ? Color.secondary.opacity(0.7) : .secondary
+        }
+        return days <= 0 ? .bellRed : days == 1 ? .amberText : .secondary
+    }
+
+    private func setDeadline(_ day: Date?) {
+        tasks.update(task.id) { current in
+            var next = current
+            next.deadline = day
+            return next
+        }
     }
 
     private var projectNames: [String] {
@@ -248,9 +350,7 @@ struct TaskDetailView: View {
         switch tab {
         case .sessions:
             VStack(alignment: .leading, spacing: 12) {
-                if task.stage == .developing {
-                    focusCard
-                }
+                focusCards(in: .sessions)
                 if task.status != .done || !task.nextStep.isEmpty {
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         Text("下一步")
@@ -275,30 +375,54 @@ struct TaskDetailView: View {
         }
     }
 
-    private var focusCard: some View {
-        TaskFocusCard(task: task, store: store, state: state, actions: actions)
+    /// A card for each repository whose stage the tab is about: developing ones under
+    /// 会话, the rest under 交付. A done task has one card, under 交付. The page's one
+    /// prominent button is on the card of the repository furthest behind.
+    @ViewBuilder private func focusCards(in tab: TaskDetailTab) -> some View {
+        if task.status == .done {
+            if tab == .delivery {
+                TaskFocusCard(task: task, repository: task.latestRepository ?? "", store: store, state: state,
+                              actions: actions)
+            }
+        } else {
+            // A task with no repository yet still has a card, for a review hung on it.
+            let names = task.repositories.isEmpty ? [""] : task.repositories
+            let lead = names.first { task.stage(of: $0) == task.stage }
+            ForEach(names.filter { showsCard(for: $0, in: tab) }, id: \.self) { repository in
+                TaskFocusCard(task: task, repository: repository, prominent: repository == lead, store: store,
+                              state: state, actions: actions)
+            }
+        }
     }
 
-    /// The summary, folded outside the stages it matters in, then the review rounds.
+    private func showsCard(for repository: String, in tab: TaskDetailTab) -> Bool {
+        let stage = task.stage(of: repository)
+        return tab == .sessions ? stage == .developing : stage != .notStarted && stage.detailTab == .delivery
+    }
+
+    /// Each repository's summary, folded outside the stages it matters in, then the
+    /// review rounds.
     private var delivery: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if task.stage.detailTab == .delivery {
-                focusCard
+            focusCards(in: .delivery)
+            ForEach(task.repositories.isEmpty ? [""] : task.repositories, id: \.self) { repository in
+                TaskSummaryView(task: task, repository: repository, store: store, actions: actions,
+                                fold: showsSummary(of: repository)
+                                    ? RecordFold(isOpen: state.summaryOpen(of: task, in: repository)) {
+                                        state.setSummaryOpen($0, of: task, in: repository)
+                                    } : nil)
+                    .modifier(SessionGroupSurface())
             }
-            TaskSummaryView(task: task, store: store, actions: actions,
-                            fold: showsSummary ? RecordFold(isOpen: state.summaryOpen(of: task)) {
-                                state.setSummaryOpen($0, of: task)
-                            } : nil)
-                .modifier(SessionGroupSurface())
             TaskReviewsView(task: task, tasks: tasks, actions: actions, state: state, draft: form.review)
                 .modifier(SessionGroupSurface())
         }
     }
 
     /// Something to fold: a summary written, being written, or problems it left.
-    private var showsSummary: Bool {
-        !task.summary.isEmpty || store.summaries.stages[task.id] != nil
-            || !(store.summaries.problems[task.id]?.isEmpty ?? true)
+    private func showsSummary(of repository: String) -> Bool {
+        let key = DeliveryKey(task: task.id, repository: repository)
+        return !task.delivery(repository).summary.isEmpty || store.summaries.stages[key] != nil
+            || !(store.summaries.problems[key]?.isEmpty ?? true)
     }
 }
 

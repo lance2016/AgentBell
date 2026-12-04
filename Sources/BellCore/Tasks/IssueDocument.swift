@@ -5,6 +5,7 @@ import Foundation
 ///
 ///     ---
 ///     source: bug
+///     repo: robot-web
 ///     status: dropped
 ///     created: 2026-11-29T02:00:00Z
 ///     closed: 2026-11-30T08:00:00Z
@@ -31,6 +32,9 @@ public enum IssueDocument {
     public static func render(_ issue: TaskIssue) -> String {
         var properties = [
             "source: \(issue.source.rawValue)",
+        ]
+        if let repository = issue.repository { properties.append("repo: \(quoted(repository))") }
+        properties += [
             "status: \(issue.status.rawValue)",
             "created: \(dateString(issue.createdAt))",
         ]
@@ -100,7 +104,8 @@ public enum IssueDocument {
             sessionIDs: properties["sessions"].map(list) ?? [],
             createdAt: properties["created"].flatMap(date) ?? Date(timeIntervalSince1970: 0),
             closedAt: status == .open ? nil : properties["closed"].flatMap(date),
-            extraProperties: extra
+            extraProperties: extra,
+            repository: properties["repo"].flatMap { $0.isEmpty ? nil : $0 }
         )
     }
 
@@ -110,7 +115,7 @@ public enum IssueDocument {
 
     // MARK: - Pieces
 
-    private static let knownKeys: Set<String> = ["source", "status", "created", "closed", "reason", "sessions"]
+    private static let knownKeys: Set<String> = ["source", "repo", "status", "created", "closed", "reason", "sessions"]
 
     /// `[a, b]` as written here, or `a, b`.
     static func list(_ value: String) -> [String] {

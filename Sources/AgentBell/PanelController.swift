@@ -42,7 +42,7 @@ final class PanelController {
     /// Opens a weekly report in the weekly window.
     var openWeekly: ((String) -> Void)?
     /// Opens a task's summary in the summary window.
-    var openSummary: ((UUID) -> Void)?
+    var openSummary: ((DeliveryKey) -> Void)?
     /// Where the panel hangs from when it opens without a click on the status item.
     var defaultAnchor: (() -> NSRect?)?
 
@@ -397,7 +397,7 @@ final class PanelController {
                     let tasks = self.store.tasks
                     let id = tasks.tasks(containing: session.id).first?.id ?? tasks.add(from: session).id
                     self.state.openTask(id)
-                    self.store.summaries.start(id)
+                    self.store.summaries.start(DeliveryKey(task: id, repository: session.project.name))
                 },
                 continueSummary: { [weak self] in self?.continueSummary($0) },
                 openSummary: { [weak self] in self?.openSummary?($0) },
@@ -611,7 +611,11 @@ final class PanelController {
     private func startIssues(_ id: UUID, numbers: [Int]) {
         guard !numbers.isEmpty else { return }
         let tasks = store.tasks
-        startSession(on: id) { directory, branch in
+        // Issues all about one repository are handled there; any about the whole task
+        // leave the workspace to be picked.
+        let repositories = Set(tasks.task(id)?.issues.filter { numbers.contains($0.number) }.map(\.repository) ?? [])
+        let repository = repositories.count == 1 ? repositories.first ?? nil : nil
+        startSession(on: id, in: repository) { directory, branch in
             try tasks.writeBrief(for: id, issues: numbers, directory: directory, branch: branch)
         } record: { sessionID, directory in
             tasks.recordStart(of: sessionID, in: directory, for: numbers, of: id)
@@ -622,17 +626,22 @@ final class PanelController {
     /// was written against, the summary and the earlier rounds.
     private func startReview(_ id: UUID, number: Int) {
         let tasks = store.tasks
-        startSession(on: id) { directory, branch in
+        let repository = tasks.task(id).flatMap { task in
+            task.reviews.first { $0.number == number }.flatMap(task.repository(of:))
+        }
+        startSession(on: id, in: repository) { directory, branch in
             try tasks.writeReviewBrief(for: id, review: number, directory: directory, branch: branch)
         } record: { sessionID, directory in
             tasks.recordReviewStart(of: sessionID, in: directory, for: number, of: id)
         }
     }
 
-    /// A new session in the task's workspace, handed a brief written into the task's
-    /// folder. The session id is chosen here, so the task knows it at once.
+    /// A new session in the task's workspace, in `repository`'s when given, handed a brief
+    /// written into the task's folder. The session id is chosen here, so the task knows it
+    /// at once.
     private func startSession(
         on id: UUID,
+        in repository: String? = nil,
         brief: @escaping (_ directory: String, _ branch: String?) throws -> (brief: URL, folder: URL)?,
         record: @escaping (_ sessionID: String, _ directory: String) -> Void
     ) {
@@ -646,7 +655,7 @@ final class PanelController {
                 launchAlert("请在 \(AppBrand.displayName) 设置中选择可用的 Claude Code 可执行文件。")
                 return
             }
-            guard let workspace = chooseWorkspace(of: task) else { return }
+            guard let workspace = chooseWorkspace(of: task, in: repository) else { return }
             let current = ProjectInfo.lookup(cwd: workspace.directory).branch
             let changes = await GitSnapshot.load(cwd: workspace.directory)?.changes.count ?? 0
             let warnings = StartCheck.warnings(expectedBranch: workspace.branch, currentBranch: current,
@@ -671,9 +680,11 @@ final class PanelController {
     }
 
     /// The task's only workspace, one picked from several, or a folder when it has none.
-    /// The branch is the one recorded, to compare with what is checked out now.
-    private func chooseWorkspace(of task: DevTask) -> (directory: String, branch: String?)? {
-        let workspaces = task.workspaces
+    /// With a repository, only its workspaces count. The branch is the one recorded, to
+    /// compare with what is checked out now.
+    private func chooseWorkspace(of task: DevTask, in repository: String?) -> (directory: String, branch: String?)? {
+        let inRepository = repository.map(task.workspaces(in:)) ?? []
+        let workspaces = inRepository.isEmpty ? task.workspaces : inRepository
         if workspaces.count == 1 { return (workspaces[0].cwd, workspaces[0].branch) }
         if workspaces.isEmpty {
             return chooseLaunchFolder(prompt: "开始处理").map { ($0, nil) }

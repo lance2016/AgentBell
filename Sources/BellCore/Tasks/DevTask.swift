@@ -15,11 +15,26 @@ public struct DevTask: Sendable, Equatable, Identifiable {
         }
     }
 
+    /// How soon a task should be done: P0 first. New tasks are P2.
+    public enum Priority: String, Sendable, Codable, CaseIterable, Comparable {
+        case p0 = "P0", p1 = "P1", p2 = "P2", p3 = "P3"
+
+        public var title: String { rawValue }
+
+        public static func < (left: Priority, right: Priority) -> Bool {
+            allCases.firstIndex(of: left)! < allCases.firstIndex(of: right)!
+        }
+    }
+
     public let id: UUID
     public var title: String
     public var note: String
     public var nextStep: String
     public var status: Status
+    public var priority: Priority
+    /// The day the task has to be done by: midnight of that day in the current time zone.
+    /// Nil when none is set.
+    public var deadline: Date?
     /// Dates to meet, such as 提测, in the order written. Optional.
     public var milestones: [TaskMilestone]
     /// SQL, commands and the like kept for reference, in the order written. `memos.md`.
@@ -31,13 +46,9 @@ public struct DevTask: Sendable, Equatable, Identifiable {
     public private(set) var issues: [TaskIssue]
     /// Review reports hung on the task, a round each, in the order received.
     public internal(set) var reviews: [TaskReview]
-    /// What was changed, why, and what was left out, as written by Claude and edited
-    /// since; empty until one is made. `summary.md` in the task's folder.
-    public var summary: String
-    /// The session that wrote the summary.
-    public var summaryRun: SummaryRun?
-    /// The merge request submitted from the task. Nil until one is.
-    public var mergeRequest: TaskMergeRequest?
+    /// What each repository delivers: its summary and its MR, in the order first made.
+    /// None for a repository with nothing written yet.
+    public internal(set) var deliveries: [TaskDelivery]
     public let createdAt: Date
     /// The last change made in the app; the creation time until then.
     public var updatedAt: Date
@@ -50,14 +61,14 @@ public struct DevTask: Sendable, Equatable, Identifiable {
         note: String = "",
         nextStep: String = "",
         status: Status = .todo,
+        priority: Priority = .p2,
+        deadline: Date? = nil,
         milestones: [TaskMilestone] = [],
         memos: [TaskMemo] = [],
         sessions: [TaskWorkspace] = [],
         issues: [TaskIssue] = [],
         reviews: [TaskReview] = [],
-        summary: String = "",
-        summaryRun: SummaryRun? = nil,
-        mergeRequest: TaskMergeRequest? = nil,
+        deliveries: [TaskDelivery] = [],
         createdAt: Date,
         updatedAt: Date? = nil,
         lastChange: String? = nil
@@ -67,14 +78,14 @@ public struct DevTask: Sendable, Equatable, Identifiable {
         self.note = note
         self.nextStep = nextStep
         self.status = status
+        self.priority = priority
+        self.deadline = deadline
         self.milestones = milestones
         self.memos = memos
         self.sessions = sessions
         self.issues = issues
         self.reviews = reviews
-        self.summary = summary
-        self.summaryRun = summaryRun
-        self.mergeRequest = mergeRequest
+        self.deliveries = deliveries.filter { !$0.isEmpty }
         self.createdAt = createdAt
         self.updatedAt = updatedAt ?? createdAt
         self.lastChange = lastChange
@@ -84,6 +95,8 @@ public struct DevTask: Sendable, Equatable, Identifiable {
     /// order people look at a task. Nil when nothing did.
     public static func changeSummary(from old: DevTask, to new: DevTask) -> String? {
         if old.status != new.status { return "标为\(new.status.title)" }
+        if old.priority != new.priority { return "改为 \(new.priority.title)" }
+        if old.deadline != new.deadline { return new.deadline == nil ? "去掉了截止日期" : "修改了截止日期" }
         if old.title != new.title { return "修改了标题" }
         if old.nextStep != new.nextStep { return "修改了下一步" }
         if old.note != new.note { return "修改了说明" }
@@ -93,11 +106,25 @@ public struct DevTask: Sendable, Equatable, Identifiable {
         if new.issues.count > old.issues.count { return "记了问题" }
         if old.issues != new.issues { return "更新了问题" }
         if old.reviews != new.reviews { return "更新了评审" }
-        if old.summary != new.summary || old.summaryRun != new.summaryRun { return "更新了小结" }
-        if old.mergeRequest != new.mergeRequest { return new.mergeRequest == nil ? "解除了 MR 关联" : "提交了 MR" }
+        if old.summaries != new.summaries { return "更新了小结" }
+        if old.mergeRequests != new.mergeRequests {
+            return new.mergeRequests.count < old.mergeRequests.count ? "解除了 MR 关联" : "提交了 MR"
+        }
         if new.sessions.count > old.sessions.count { return "关联了会话" }
         if old.sessions != new.sessions { return "更新了工作区" }
         return nil
+    }
+
+    /// Each repository's delivery without its MR, to tell a summary change from an MR
+    /// change.
+    private var summaries: [String: TaskDelivery] {
+        var result: [String: TaskDelivery] = [:]
+        for delivery in deliveries {
+            var summary = delivery
+            summary.mergeRequest = nil
+            if !summary.isEmpty { result[delivery.repository] = summary }
+        }
+        return result
     }
 
     // MARK: - Issues
@@ -203,7 +230,7 @@ public struct DevTask: Sendable, Equatable, Identifiable {
         } else {
             copy.sessions.append(workspace)
         }
-        return copy
+        return copy.namingUnnamedDelivery(workspace.projectName)
     }
 
     /// Removes the directory with every session linked in it.
@@ -232,7 +259,7 @@ public struct DevTask: Sendable, Equatable, Identifiable {
     public func matches(_ query: String) -> Bool {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return true }
-        let fields = [title, nextStep, note, summary] + memos.flatMap { [$0.title, $0.body] } + reviews.flatMap { [$0.title, $0.disposition] } + sessions.flatMap { [$0.projectName, $0.branch].compactMap { $0 } }
+        let fields = [title, nextStep, note] + deliveries.map(\.summary) + memos.flatMap { [$0.title, $0.body] } + reviews.flatMap { [$0.title, $0.disposition] } + sessions.flatMap { [$0.projectName, $0.branch].compactMap { $0 } }
         return fields.contains { $0.localizedStandardContains(term) } || matchingIssue(query) != nil
     }
 
@@ -243,12 +270,16 @@ public struct DevTask: Sendable, Equatable, Identifiable {
         return issues.first { $0.matches(term) }
     }
 
-    /// Work in progress first, then to do, then done; newest first within each. Editing
-    /// never moves a task, so the list stays put while you type.
+    /// Work in progress first, then to do, then done. Within each, the higher priority
+    /// first, then the nearer deadline (none last), then the newest. Editing the text never
+    /// moves a task, so the list stays put while you type.
     public static func listOrder(_ tasks: [DevTask]) -> [DevTask] {
         tasks.sorted {
             let (left, right) = (rank($0.status), rank($1.status))
-            return left != right ? left < right : $0.createdAt > $1.createdAt
+            if left != right { return left < right }
+            if $0.priority != $1.priority { return $0.priority < $1.priority }
+            if $0.deadline != $1.deadline { return ($0.deadline ?? .distantFuture) < ($1.deadline ?? .distantFuture) }
+            return $0.createdAt > $1.createdAt
         }
     }
 

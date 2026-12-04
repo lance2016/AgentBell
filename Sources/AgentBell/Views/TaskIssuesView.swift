@@ -42,7 +42,7 @@ struct TaskIssuesView: View {
             }
             if adding {
                 CardDivider(leading: 12)
-                IssueComposer(onSave: { issue, attachments in
+                IssueComposer(repositories: task.repositoryChoices, onSave: { issue, attachments in
                     tasks.addIssue(issue, attachments: attachments, to: task.id)
                     state.addingIssueTo = nil
                     draft = IssueDraft()
@@ -160,7 +160,7 @@ struct TaskIssuesView: View {
 
     private func row(_ issue: TaskIssue) -> some View {
         Button { selection = Selection(id: issue.number) } label: {
-            IssueSummary(issue: issue)
+            IssueSummary(issue: issue, showsRepository: task.spansRepositories)
         }
         .buttonStyle(BellButtonStyle(radius: 0))
         .accessibilityHint("打开问题详情")
@@ -189,6 +189,8 @@ private struct IssueAttachmentFailure: View {
 /// One line per issue: where it stands, its title, where it came from.
 private struct IssueSummary: View {
     let issue: TaskIssue
+    /// For a task over several repositories: which one the issue is about leads the caption.
+    var showsRepository = false
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -240,7 +242,8 @@ private struct IssueSummary: View {
     }
 
     private var caption: String {
-        var parts = [issue.source.title]
+        var parts = showsRepository ? [issue.repository ?? "通用"] : []
+        parts.append(issue.source.title)
         switch issue.status {
         case .open: if !issue.sessionIDs.isEmpty { parts.append("已交给会话处理") }
         case .resolved: parts.append("已解决")
@@ -346,6 +349,15 @@ private struct IssueEditor: View {
                     .accessibilityLabel("描述")
             }
             sourceMenu
+            if let choices = tasks.task(taskID)?.repositoryChoices, !choices.isEmpty {
+                RepositoryPicker(repositories: choices, selection: Binding(get: { issue.repository }, set: { repository in
+                    tasks.updateIssue(issue.number, of: taskID) { current in
+                        var next = current
+                        next.repository = repository
+                        return next
+                    }
+                }))
+            }
             if issue.status == .open && !issue.sessionIDs.isEmpty {
                 backfill
             }

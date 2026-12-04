@@ -38,7 +38,8 @@ struct TaskSummaryTests {
         let workspace = TaskWorkspace(sessionID: "s1", directory: "/work/robot", project: ProjectInfo(root: "/work/robot",
                                                                                                     branch: "feat/share"), at: now)
         let turns = [ConversationTurn(prompt: "加上分片上传", reply: "已改成 2 MB 分片", at: now)]
-        let text = TaskSummary.material(for: task, conversations: [.init(workspace: workspace, turns: turns)])
+        let text = TaskSummary.material(for: task, repository: "robot",
+                                        conversations: [.init(workspace: workspace, turns: turns)])
         #expect(text.contains("# 任务：照片分享"))
         #expect(text.contains("说明：\n产品要求支持 HEIC"))
         #expect(text.contains("- 01 登录超时（待处理）"))
@@ -72,13 +73,14 @@ struct TaskSummaryTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let archive = TaskArchive(root: root) { try FileManager.default.removeItem(at: $0) }
         let run = SummaryRun(sessionID: "s", workspace: "/tmp/w", model: .opus, at: Date())
-        let stored = try archive.save(DevTask(title: "照片分享", summaryRun: run, createdAt: Date()), over: nil)
+        let stored = try archive.save(DevTask(title: "照片分享", deliveries: [TaskDelivery(repository: "", summaryRun: run)],
+                                              createdAt: Date()), over: nil)
         let file = stored.folder.appendingPathComponent("task.json")
         let text = try String(contentsOf: file, encoding: .utf8).replacingOccurrences(of: "\"opus\"", with: "\"haiku-9\"")
         try Data(text.utf8).write(to: file)
         let loaded = try #require(archive.load().tasks.first?.task)
         #expect(loaded.title == "照片分享")
-        #expect(loaded.summaryRun == nil)
+        #expect(loaded.deliveries.isEmpty)
     }
 
     @Test func archiveKeepsTheSummaryBesideTheTask() throws {
@@ -86,15 +88,20 @@ struct TaskSummaryTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let archive = TaskArchive(root: root) { try FileManager.default.removeItem(at: $0) }
         let run = SummaryRun(sessionID: "s", workspace: "/tmp/w", model: .opus, at: Date(timeIntervalSince1970: 1_800_000_000))
-        var task = DevTask(title: "照片分享", summary: "## 改了什么\n分片", summaryRun: run, createdAt: Date())
+        var task = DevTask(title: "照片分享", deliveries: [TaskDelivery(repository: "", summary: "## 改了什么\n分片", summaryRun: run)],
+                           createdAt: Date())
         let stored = try archive.save(task, over: nil)
         let summaryURL = stored.folder.appendingPathComponent("summary.md")
         #expect(try String(contentsOf: summaryURL, encoding: .utf8) == "## 改了什么\n分片\n")
         let loaded = try #require(archive.load().tasks.first?.task)
-        #expect(loaded.summary == task.summary)
-        #expect(loaded.summaryRun == run)
+        #expect(loaded.delivery("").summary == "## 改了什么\n分片")
+        #expect(loaded.delivery("").summaryRun == run)
 
-        task.summary = ""
+        task = task.updatingDelivery("") { delivery in
+            var next = delivery
+            next.summary = ""
+            return next
+        }
         _ = try archive.save(task, over: stored)
         #expect(!FileManager.default.fileExists(atPath: summaryURL.path))
     }

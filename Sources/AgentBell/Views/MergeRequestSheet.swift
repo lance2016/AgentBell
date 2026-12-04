@@ -7,6 +7,7 @@ import SwiftUI
 /// Nothing leaves the Mac until 创建 MR.
 struct MergeRequestSheet: View {
     let task: DevTask
+    let key: DeliveryKey
     let stage: TaskMergeRequests.Stage
     let mergeRequests: TaskMergeRequests
 
@@ -20,7 +21,7 @@ struct MergeRequestSheet: View {
                     ProgressView().controlSize(.small)
                     Text("正在检查分支和 GitLab…").foregroundStyle(.secondary)
                 } buttons: {
-                    Button("取消") { mergeRequests.close(task.id) }
+                    Button("取消") { mergeRequests.close(key) }
                         .keyboardShortcut(.cancelAction)
                 }
             case .failed(let directory, let text):
@@ -30,14 +31,15 @@ struct MergeRequestSheet: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                 } buttons: {
-                    Button("关闭") { mergeRequests.close(task.id) }
+                    Button("关闭") { mergeRequests.close(key) }
                         .keyboardShortcut(.cancelAction)
-                    Button("重试") { mergeRequests.open(task.id, directory: directory) }
+                    Button("重试") { mergeRequests.open(key, directory: directory) }
                         .keyboardShortcut(.defaultAction)
                 }
             // One case, so the fields keep what was typed while it is being sent.
             case .ready(let check), .submitting(let check):
-                MergeRequestForm(task: task, check: check, submitting: isSubmitting, mergeRequests: mergeRequests)
+                MergeRequestForm(task: task, key: key, check: check, submitting: isSubmitting,
+                                 mergeRequests: mergeRequests)
                     .id(check.directory.path + "\n" + check.branch)
             }
         }
@@ -68,6 +70,7 @@ struct MergeRequestSheet: View {
 
 private struct MergeRequestForm: View {
     let task: DevTask
+    let key: DeliveryKey
     let check: MergeRequestPublisher.Check
     let submitting: Bool
     let mergeRequests: TaskMergeRequests
@@ -83,14 +86,16 @@ private struct MergeRequestForm: View {
     /// The window the sheet hangs from: a large one lets the form grow.
     @ViewState private var parentHeight: CGFloat?
 
-    init(task: DevTask, check: MergeRequestPublisher.Check, submitting: Bool, mergeRequests: TaskMergeRequests) {
+    init(task: DevTask, key: DeliveryKey, check: MergeRequestPublisher.Check, submitting: Bool,
+         mergeRequests: TaskMergeRequests) {
         self.task = task
+        self.key = key
         self.check = check
         self.submitting = submitting
         self.mergeRequests = mergeRequests
-        let saved = mergeRequests.savedDrafts[task.id]
+        let saved = mergeRequests.savedDrafts[key]
         // Another workspace may be another repository, with branches of its own.
-        let savedTarget = mergeRequests.draftDirectories[task.id] == check.directory.path ? saved?.targetBranch : nil
+        let savedTarget = mergeRequests.draftDirectories[key] == check.directory.path ? saved?.targetBranch : nil
         _title = ViewState(initialValue: saved?.title ?? task.title)
         _target = ViewState(initialValue: savedTarget ?? check.existing?.targetBranch ?? check.defaultTarget)
         _assignees = ViewState(initialValue: saved?.assignees ?? [check.username])
@@ -99,17 +104,19 @@ private struct MergeRequestForm: View {
         _pushFirst = ViewState(initialValue: saved?.pushFirst ?? false)
     }
 
-    /// The task's directories still on disk; a task over several repositories picks one.
+    /// The repository's directories still on disk; with several, one is picked.
     private var directories: [String] {
-        task.workspaces.map(\.cwd).filter { FileManager.default.fileExists(atPath: $0) }
+        task.workspaces(in: key.repository).map(\.cwd).filter { FileManager.default.fileExists(atPath: $0) }
     }
 
-    private var failure: MergeRequestPublisher.DeliveryFailure? { mergeRequests.deliveryFailures[task.id] }
+    private var delivery: TaskDelivery { task.delivery(key.repository) }
+
+    private var failure: MergeRequestPublisher.DeliveryFailure? { mergeRequests.deliveryFailures[key] }
     private var awaitingConfirmation: Bool { failure?.pending != nil }
     private var needsPush: Bool { check.push != .pushed && failure?.pushConfirmed != true }
 
     private var progressLabel: String {
-        switch mergeRequests.deliveryProgress[task.id] {
+        switch mergeRequests.deliveryProgress[key] {
         case .checking, nil: "检查分支和 GitLab…"
         case .pushing: "正在推送分支…"
         case .pushed: "分支已推送"
@@ -124,7 +131,10 @@ private struct MergeRequestForm: View {
     private var blockedReason: String? {
         if check.hasUncommittedChanges { return "工作区有未提交的改动，先提交再创建 MR" }
         if needsPush && !pushFirst { return "\(pushDetail)，勾选「先推送到 origin」后才能提交" }
-        if task.summary.isEmpty { return "任务还没有小结，先生成小结作为 MR 描述" }
+        if delivery.summary.isEmpty {
+            return task.spansRepositories ? "\(key.repository) 还没有小结，先生成小结作为 MR 描述"
+                : "任务还没有小结，先生成小结作为 MR 描述"
+        }
         if title.trimmingCharacters(in: .whitespaces).isEmpty { return "填写 MR 标题" }
         if target.trimmingCharacters(in: .whitespaces).isEmpty { return "填写要合并到的分支" }
         if !checksPassed { return "提交前检查都通过后才能提交" }
@@ -134,14 +144,14 @@ private struct MergeRequestForm: View {
     /// The task's MR from another branch, still open: submitting makes a second MR and the
     /// task follows the new one.
     private var otherOpenRequest: TaskMergeRequest? {
-        guard check.existing == nil, let request = task.mergeRequest,
+        guard check.existing == nil, let request = delivery.mergeRequest,
               request.state != .closed, request.state != .merged, request.sourceBranch != check.branch else { return nil }
         return request
     }
 
     /// Commits made after the summary was written may be missing from it.
     private var summaryIsOlder: Bool {
-        task.summaryRun.map { check.lastCommitAt > $0.at } ?? false
+        delivery.summaryRun.map { check.lastCommitAt > $0.at } ?? false
     }
 
     var body: some View {
@@ -160,7 +170,7 @@ private struct MergeRequestForm: View {
                             .textSelection(.enabled)
                         if awaitingConfirmation {
                             HStack {
-                                Button("只核对结果") { mergeRequests.verify(task.id) }
+                                Button("只核对结果") { mergeRequests.verify(key) }
                                 if let url = URL(string: "https://\(check.project.host)/\(check.project.path)/-/merge_requests") {
                                     Link("在 GitLab 查看 MR", destination: url)
                                 }
@@ -226,7 +236,7 @@ private struct MergeRequestForm: View {
                 Section {
                     DisclosureGroup {
                         ScrollView {
-                            MarkdownReport(task.summary)
+                            MarkdownReport(task.mergeRequestDescription(for: key.repository))
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         .frame(maxHeight: 200)
@@ -270,7 +280,7 @@ private struct MergeRequestForm: View {
                             .disabled(awaitingConfirmation)
                     }
                     Spacer(minLength: 0)
-                    Button("取消") { mergeRequests.close(task.id) }
+                    Button("取消") { mergeRequests.close(key) }
                         .keyboardShortcut(.cancelAction)
                         .disabled(submitting)
                     Button(submitLabel, action: submit)
@@ -299,8 +309,11 @@ private struct MergeRequestForm: View {
     }
 
     private var summaryLabel: String {
-        guard let run = task.summaryRun else { return "任务小结" }
-        return "任务小结 · " + run.at.formatted(.dateTime.month().day().hour().minute()) + " 生成"
+        let name = task.spansRepositories ? "\(key.repository) 的小结" : "任务小结"
+        let companions = task.companionMergeRequests(of: key.repository).count
+        let links = companions > 0 ? "，附 \(companions) 个配套 MR" : ""
+        guard let run = delivery.summaryRun else { return name + links }
+        return name + " · " + run.at.formatted(.dateTime.month().day().hour().minute()) + " 生成" + links
     }
 
     private var uncommittedChanges: some View {
@@ -320,14 +333,14 @@ private struct MergeRequestForm: View {
 
     /// Checks the branch again, keeping what was typed: the check rebuilds the form.
     private func recheck(in directory: String) {
-        mergeRequests.keepDraft(task.id, draft, directory: check.directory.path)
-        mergeRequests.open(task.id, directory: directory)
+        mergeRequests.keepDraft(key, draft, directory: check.directory.path)
+        mergeRequests.open(key, directory: directory)
     }
 
     private var draft: MergeRequestPublisher.Draft {
         MergeRequestPublisher.Draft(
             title: title.trimmingCharacters(in: .whitespaces),
-            description: task.summary,
+            description: task.mergeRequestDescription(for: key.repository),
             targetBranch: target.trimmingCharacters(in: .whitespaces),
             assignees: assignees,
             reviewers: reviewers,
@@ -344,6 +357,6 @@ private struct MergeRequestForm: View {
 
     private func submit() {
         guard canSubmit else { return }
-        mergeRequests.submit(task.id, draft: draft)
+        mergeRequests.submit(key, draft: draft)
     }
 }

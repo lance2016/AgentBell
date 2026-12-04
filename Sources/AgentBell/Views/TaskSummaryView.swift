@@ -2,12 +2,14 @@ import AppKit
 import BellCore
 import SwiftUI
 
-/// 小结: what changed, why, and what was left out, written by Claude from the task's
-/// sessions on request. Folded to its line outside the stages it matters in; 打开 reads
+/// 小结: what changed in a repository, why, and what was left out, written by Claude
+/// from the task's sessions there on request; one per repository, named after it when the
+/// task spans several. Folded to its line outside the stages it matters in; 打开 reads
 /// and edits it in a window of its own, 编辑 in place. The problems it found wait under
 /// it until they are kept as issues or dismissed.
 struct TaskSummaryView: View {
     let task: DevTask
+    let repository: String
     let store: SessionStore
     let actions: TaskActions
     /// Nil while there is nothing to fold: no summary, none being written.
@@ -22,14 +24,17 @@ struct TaskSummaryView: View {
     @ViewState private var unpicked: Set<String> = []
 
     private var summaries: TaskSummaries { store.summaries }
-    private var stage: TaskSummaries.Stage? { summaries.stages[task.id] }
-    /// The latest linked directory still on disk: where the MR's branch is read.
+    private var key: DeliveryKey { DeliveryKey(task: task.id, repository: repository) }
+    private var delivery: TaskDelivery { task.delivery(repository) }
+    private var summary: String { delivery.summary }
+    private var stage: TaskSummaries.Stage? { summaries.stages[key] }
+    /// The repository's latest linked directory still on disk: where the MR's branch is read.
     private var mergeRequestDirectory: String? {
-        task.recentDirectories.first { FileManager.default.fileExists(atPath: $0) }
+        task.recentDirectories(in: repository).first { FileManager.default.fileExists(atPath: $0) }
     }
 
     var body: some View {
-        TaskRecordRow(title: "小结", fold: fold, note: warning) {
+        TaskRecordRow(title: task.spansRepositories ? "小结 · \(repository)" : "小结", fold: fold, note: warning) {
             detail
         } actions: {
             headingActions
@@ -38,13 +43,13 @@ struct TaskSummaryView: View {
                 CardDivider(leading: 12)
                 content
             }
-            if let problems = summaries.problems[task.id], !problems.isEmpty {
+            if let problems = summaries.problems[key], !problems.isEmpty {
                 CardDivider(leading: 12)
                 problemsList(problems)
             }
         }
         .confirmationDialog("重新生成小结？", isPresented: $confirmingRegenerate) {
-            Button("重新生成") { summaries.start(task.id) }
+            Button("重新生成") { summaries.start(key) }
             Button("取消", role: .cancel) {}
         } message: {
             Text("新的小结会替换现在这份，手改过的内容也会被替换。")
@@ -53,7 +58,8 @@ struct TaskSummaryView: View {
             Button("删除小结", role: .destructive) { setSummary("") }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("summary.md 会移到废纸篓。")
+            Text(task.spansRepositories ? "summary.md 里 \(repository) 这一节会删掉，其他仓库的小结不受影响。"
+                 : "summary.md 会移到废纸篓。")
         }
     }
 
@@ -61,28 +67,30 @@ struct TaskSummaryView: View {
 
     /// Nothing written and nothing running: the row is its hint alone.
     /// Emptied while typing, the field stays until editing ends.
-    private var idleAndEmpty: Bool { stage == nil && task.summary.isEmpty && !editing }
+    private var idleAndEmpty: Bool { stage == nil && summary.isEmpty && !editing }
 
     @ViewBuilder private var detail: some View {
         if idleAndEmpty {
-            Text("从会话里整理出改了什么、为什么这么做，可以直接当 MR 描述")
+            Text(task.spansRepositories ? "从 \(repository) 的会话里整理出改了什么、为什么这么做"
+                 : "从会话里整理出改了什么、为什么这么做，可以直接当 MR 描述")
         } else if stage?.running == true {
             Text("正在生成…")
         } else if case .failed = stage {
             Text("生成失败，展开看原因").foregroundStyle(Color.bellRed)
-        } else if !task.summary.isEmpty {
-            Text(task.summaryRun.map { $0.at.formatted(.dateTime.month().day().hour().minute()) + " 生成" } ?? "手写")
+        } else if !summary.isEmpty {
+            Text(delivery.summaryRun.map { $0.at.formatted(.dateTime.month().day().hour().minute()) + " 生成" } ?? "手写")
         }
     }
 
     /// What may make the summary out of date, on a line of its own under the heading so
     /// a narrow card wraps it instead of cutting it off.
     private var warning: Text? {
-        guard !idleAndEmpty, stage?.running != true, !task.summary.isEmpty else { return nil }
+        guard !idleAndEmpty, stage?.running != true, !summary.isEmpty else { return nil }
         if case .failed = stage { return nil }
         var parts: [String] = []
-        if task.sessionsAfterSummary > 0 { parts.append("生成之后又有 \(task.sessionsAfterSummary) 个会话") }
-        if let problems = summaries.problems[task.id], !problems.isEmpty {
+        let after = task.sessionsAfterSummary(in: repository)
+        if after > 0 { parts.append("生成之后又有 \(after) 个会话") }
+        if let problems = summaries.problems[key], !problems.isEmpty {
             parts.append("\(problems.count) 个问题待确认")
         }
         return parts.isEmpty ? nil : Text(parts.joined(separator: "，")).foregroundStyle(Color.amberText)
@@ -90,20 +98,22 @@ struct TaskSummaryView: View {
 
     @ViewBuilder private var headingActions: some View {
         if stage?.running == true {
-            inlineButton("停止", symbol: "stop") { summaries.cancel(task.id) }
+            inlineButton("停止", symbol: "stop") { summaries.cancel(key) }
                 .help("停止生成，不保存")
         } else if editing {
             inlineButton("完成", symbol: "checkmark") { editing = false }
                 .help("结束编辑（Esc）")
-        } else if task.summary.isEmpty {
-            inlineButton("生成小结", symbol: "doc.text") { summaries.start(task.id) }
-                .help("读这个任务所有会话的提问和回答，写出改了什么、为什么、哪些没做")
+        } else if summary.isEmpty {
+            inlineButton("生成小结", symbol: "doc.text") { summaries.start(key) }
+                .help(task.spansRepositories
+                      ? "读这个任务在 \(repository) 的会话，写出这边改了什么、为什么、哪些没做"
+                      : "读这个任务所有会话的提问和回答，写出改了什么、为什么、哪些没做")
         } else {
-            inlineButton("打开", symbol: "macwindow") { actions.openSummary(task.id) }
+            inlineButton("打开", symbol: "macwindow") { actions.openSummary(key) }
                 .help("在单独的窗口里看全文和编辑，可以和终端并排放")
             // Create or update is only known once the branch is read: the form says which.
             inlineButton("提交 MR", symbol: "arrow.triangle.pull") {
-                if let mergeRequestDirectory { store.mergeRequests.open(task.id, directory: mergeRequestDirectory) }
+                if let mergeRequestDirectory { store.mergeRequests.open(key, directory: mergeRequestDirectory) }
             }
             .disabled(mergeRequestDirectory == nil)
             .help(mergeRequestDirectory == nil
@@ -119,13 +129,13 @@ struct TaskSummaryView: View {
                 fold?.set(true)
                 editing = true
             }
-            Button("复制为 MR 描述", systemImage: "doc.on.doc") { copy(task.summary) }
-            if let mergeRequest = task.mergeRequest, let url = URL(string: mergeRequest.url) {
+            Button("复制为 MR 描述", systemImage: "doc.on.doc") { copy(task.mergeRequestDescription(for: repository)) }
+            if let mergeRequest = delivery.mergeRequest, let url = URL(string: mergeRequest.url) {
                 Button("打开 MR", systemImage: "safari") { NSWorkspace.shared.open(url) }
             }
             Divider()
             Button("重新生成…", systemImage: "arrow.clockwise") { confirmingRegenerate = true }
-            if let run = task.summaryRun, run.sessionID != nil {
+            if let run = delivery.summaryRun, run.sessionID != nil {
                 Button("在终端继续", systemImage: "terminal") { actions.continueSummary(run) }
             }
             Divider()
@@ -162,14 +172,14 @@ struct TaskSummaryView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
                 HStack(spacing: 8) {
-                    Button("重试") { summaries.start(task.id) }
-                    Button("关闭") { summaries.dismissFailure(task.id) }
+                    Button("重试") { summaries.start(key) }
+                    Button("关闭") { summaries.dismissFailure(key) }
                 }
                 .controlSize(.small)
             }
             .padding(12)
         case nil where editing:
-            TextField("小结", text: Binding(get: { task.summary }, set: { setSummary($0) }), axis: .vertical)
+            TextField("小结", text: Binding(get: { summary }, set: { setSummary($0) }), axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13, design: .monospaced))
                 .lineLimit(1...40)
@@ -183,7 +193,7 @@ struct TaskSummaryView: View {
                 .padding(12)
                 .accessibilityLabel("小结")
         case nil:
-            MarkdownReport(task.summary)
+            MarkdownReport(summary)
                 .padding(12)
         }
     }
@@ -213,12 +223,12 @@ struct TaskSummaryView: View {
             HStack(spacing: 8) {
                 let picked = problems.filter { !unpicked.contains($0.title) }
                 Button("记下 \(picked.count) 条") {
-                    summaries.keep(picked, for: task.id)
+                    summaries.keep(picked, for: key)
                     unpicked = []
                 }
                 .disabled(picked.isEmpty)
                 Button("不用了") {
-                    summaries.dismissProblems(task.id)
+                    summaries.dismissProblems(key)
                     unpicked = []
                 }
             }
@@ -241,9 +251,11 @@ struct TaskSummaryView: View {
 
     private func setSummary(_ text: String) {
         store.tasks.update(task.id) { current in
-            var next = current
-            next.summary = text
-            return next
+            current.updatingDelivery(repository) { delivery in
+                var next = delivery
+                next.summary = text
+                return next
+            }
         }
     }
 

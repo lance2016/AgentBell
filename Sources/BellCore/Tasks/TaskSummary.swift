@@ -1,9 +1,9 @@
 import Foundation
 
-/// A task's summary: what changed, why, and what was left out on purpose, written by
-/// Claude from the rounds of every session linked to the task. Kept as `summary.md` in
-/// the task's folder; the problems met on the way come back apart, to be confirmed into
-/// issues.
+/// A summary of a task's work in one repository: what changed, why, and what was left
+/// out on purpose, written by Claude from the rounds of the task's sessions there. Kept
+/// in the task's `summary.md`, under a `# 仓库名` heading each when the task spans several
+/// repositories; the problems met on the way come back apart, to be confirmed into issues.
 public enum TaskSummary {
     public static let fileName = "summary.md"
     static let problemsHeading = "## 开发中遇到的问题"
@@ -78,9 +78,10 @@ public enum TaskSummary {
         }
     }
 
-    /// The task's sessions whose transcripts are still there, in the order linked.
-    public static func conversations(of task: DevTask) -> [Conversation] {
-        task.sessions.compactMap { workspace in
+    /// The task's sessions in the repository whose transcripts are still there, in the
+    /// order linked.
+    public static func conversations(of task: DevTask, in repository: String) -> [Conversation] {
+        task.sessions.filter { $0.projectName == repository }.compactMap { workspace in
             guard let id = workspace.sessionID, let url = Transcript.locate(sessionID: id, cwd: workspace.cwd) else {
                 return nil
             }
@@ -89,24 +90,31 @@ public enum TaskSummary {
         }
     }
 
-    /// The task as written, its issues, then each session's rounds. Past `budget`
-    /// characters the rounds are cut shorter, then the rest dropped.
-    public static func material(for task: DevTask, conversations: [Conversation], budget: Int = 120_000) -> String {
+    /// The task as written, its issues about the repository, then each session's rounds.
+    /// Past `budget` characters the rounds are cut shorter, then the rest dropped.
+    public static func material(for task: DevTask, repository: String, conversations: [Conversation],
+                                budget: Int = 120_000) -> String {
         for limits in [(prompt: 600, reply: 500), (prompt: 240, reply: 160)] {
-            let text = render(task, conversations, promptLimit: limits.prompt, replyLimit: limits.reply)
+            let text = render(task, repository, conversations, promptLimit: limits.prompt, replyLimit: limits.reply)
             if text.count <= budget { return text }
         }
-        let text = render(task, conversations, promptLimit: 240, replyLimit: 160)
+        let text = render(task, repository, conversations, promptLimit: 240, replyLimit: 160)
         return String(text.prefix(budget)) + "\n\n（素材太多，后面的已省略）"
     }
 
-    private static func render(_ task: DevTask, _ conversations: [Conversation],
+    private static func render(_ task: DevTask, _ repository: String, _ conversations: [Conversation],
                                promptLimit: Int, replyLimit: Int) -> String {
         var blocks = ["# 任务：\(task.title)"]
+        let others = task.repositories.filter { $0 != repository }
+        if !others.isEmpty {
+            blocks.append("这份小结只写 \(repository) 仓库的改动。任务还涉及 \(others.joined(separator: "、"))，"
+                          + "那边的改动另有小结和 MR，需要时提一句配套改动即可。")
+        }
         if !task.nextStep.isEmpty { blocks.append("下一步：\(task.nextStep)") }
         if !task.note.isEmpty { blocks.append("说明：\n\(task.note)") }
-        if !task.issues.isEmpty {
-            let issues = task.issues.map { issue in
+        let relevant = task.issues(for: repository)
+        if !relevant.isEmpty {
+            let issues = relevant.map { issue in
                 var line = "- \(TaskArchive.paddedNumber(issue.number)) \(issue.title)（\(issue.status.title)）"
                 if !issue.resolution.isEmpty { line += "：\(WeeklyMaterial.clip(issue.resolution, 200))" }
                 return line
@@ -129,6 +137,35 @@ public enum TaskSummary {
             blocks.append(([heading] + rounds).joined(separator: "\n"))
         }
         return blocks.joined(separator: "\n\n")
+    }
+
+    // MARK: - The file
+
+    /// `summary.md`: the summary as written when the task has one repository, else each
+    /// under `# 仓库名`, in the order the repositories were linked. Empty when none is written.
+    static func renderFile(_ task: DevTask) -> String {
+        let written = task.deliveries.filter { !$0.summary.isEmpty }
+        if written.count == 1 && !task.spansRepositories { return written[0].summary }
+        let order = task.repositories
+        let sorted = written.sorted {
+            (order.firstIndex(of: $0.repository) ?? .max) < (order.firstIndex(of: $1.repository) ?? .max)
+        }
+        return RepositorySections.join(common: "", sections: sorted.map {
+            RepositorySections.Section(repository: $0.repository, text: $0.summary)
+        })
+    }
+
+    /// Each repository's summary from `summary.md`. Text under no repository's heading is
+    /// the summary of `unlabeled`: the file of a task that had one repository when written.
+    static func parseFile(_ text: String, repositories: Set<String>) -> (unlabeled: String, byRepository: [String: String]) {
+        let (common, sections) = RepositorySections.split(text, repositories: repositories)
+        var byRepository: [String: String] = [:]
+        for section in sections {
+            byRepository[section.repository] = [byRepository[section.repository], section.text]
+                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                .joined(separator: "\n\n")
+        }
+        return (common.trimmingCharacters(in: .whitespacesAndNewlines), byRepository)
     }
 
     // MARK: - Running

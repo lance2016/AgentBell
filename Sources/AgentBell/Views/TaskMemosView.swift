@@ -18,19 +18,30 @@ struct TaskMemosView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if adding {
-                MemoComposer(onSave: { memo in
+                MemoComposer(repositories: task.repositoryChoices, onSave: { memo in
                     tasks.update(task.id) { $0.adding(memo) }
                     state.addingMemoTo = nil
                     draft = ""
                 }, onCancel: { _ = state.cancelTaskForm(in: task) }, text: $draft)
                 .padding(12)
             }
-            ForEach(task.memos.indices, id: \.self) { index in
-                if index > 0 || adding { CardDivider(leading: 12) }
+            let order = displayOrder
+            ForEach(order, id: \.self) { index in
+                if index != order.first || adding { CardDivider(leading: 12) }
                 row(index)
             }
         }
         .dismissedByEscape(expanded != nil, in: state) { expanded = nil }
+    }
+
+    /// Grouped as `memos.md` keeps them: the whole task's first, then each repository's,
+    /// so a memo does not jump when the file is read back.
+    private var displayOrder: [Int] {
+        let order = task.repositories
+        return task.memos.indices.sorted { left, right in
+            let rank = { (index: Int) in task.memos[index].repository.map { (order.firstIndex(of: $0) ?? order.count) + 1 } ?? 0 }
+            return (rank(left), left) < (rank(right), right)
+        }
     }
 
     @ViewBuilder private func row(_ index: Int) -> some View {
@@ -39,7 +50,7 @@ struct TaskMemosView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Button { expanded = isExpanded ? nil : index } label: {
-                    MemoSummary(memo: memo, expanded: isExpanded)
+                    MemoSummary(memo: memo, expanded: isExpanded, showsRepository: task.spansRepositories)
                 }
                 .buttonStyle(BellButtonStyle(radius: 0))
                 .accessibilityHint(isExpanded ? "收起" : "展开编辑")
@@ -58,7 +69,7 @@ struct TaskMemosView: View {
                 }
             }
             if isExpanded {
-                MemoEditor(memo: memo, update: { change in
+                MemoEditor(memo: memo, repositories: task.repositoryChoices, update: { change in
                     tasks.update(task.id) { $0.updatingMemo(at: index, change) }
                 }, remove: {
                     expanded = nil
@@ -80,13 +91,23 @@ struct TaskMemosView: View {
 private struct MemoSummary: View {
     let memo: TaskMemo
     let expanded: Bool
+    /// For a task over several repositories: which one the memo is about, before its title.
+    var showsRepository = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(memo.title.isEmpty ? "未命名备忘" : memo.title)
-                .font(.rowTitle)
-                .lineLimit(expanded ? 3 : 1)
-                .multilineTextAlignment(.leading)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                if showsRepository {
+                    Text(memo.repository ?? "通用")
+                        .font(.rowMeta)
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                }
+                Text(memo.title.isEmpty ? "未命名备忘" : memo.title)
+                    .font(.rowTitle)
+                    .lineLimit(expanded ? 3 : 1)
+                    .multilineTextAlignment(.leading)
+            }
             if !expanded, let first = memo.body.split(whereSeparator: \.isNewline).first {
                 Text(String(first))
                     .font(.system(size: 11, design: .monospaced))
@@ -104,6 +125,7 @@ private struct MemoSummary: View {
 /// A memo's title and text, edited in place.
 private struct MemoEditor: View {
     let memo: TaskMemo
+    let repositories: [String]
     let update: ((TaskMemo) -> TaskMemo) -> Void
     let remove: () -> Void
 
@@ -121,6 +143,15 @@ private struct MemoEditor: View {
                 .lineLimit(3...24)
                 .accessibilityLabel("内容")
             HStack {
+                if !repositories.isEmpty {
+                    RepositoryPicker(repositories: repositories, selection: Binding(get: { memo.repository }, set: { repository in
+                        update { current in
+                            var next = current
+                            next.repository = repository
+                            return next
+                        }
+                    }))
+                }
                 Spacer(minLength: 0)
                 Button("删除…", role: .destructive) { confirmingDelete = true }
                     .help("删除这条备忘")
@@ -149,10 +180,13 @@ private struct MemoEditor: View {
 
 /// The box for a new memo: paste the text, the first line becomes the title.
 private struct MemoComposer: View {
+    /// The task's repositories when it spans several, to say which the memo is about.
+    let repositories: [String]
     let onSave: (TaskMemo) -> Void
     let onCancel: () -> Void
 
     @Binding var text: String
+    @ViewState private var repository: String?
     @FocusState private var focused: Bool
 
     private var canSave: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -161,10 +195,13 @@ private struct MemoComposer: View {
         VStack(alignment: .leading, spacing: 8) {
             editor
             HStack(spacing: 8) {
+                if !repositories.isEmpty {
+                    RepositoryPicker(repositories: repositories, selection: $repository)
+                }
                 Spacer(minLength: 0)
                 Button("收起", action: onCancel)
                     .help("Esc")
-                Button("保存备忘") { if canSave { onSave(TaskMemo(text: text)) } }
+                Button("保存备忘") { if canSave { onSave(TaskMemo(text: text, repository: repository)) } }
                     .keyboardShortcut(.return, modifiers: .command)
                     .buttonStyle(.borderedProminent)
                     .disabled(!canSave)

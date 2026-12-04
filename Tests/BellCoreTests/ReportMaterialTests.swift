@@ -23,7 +23,8 @@ struct ReportMaterialTests {
     private var task: DevTask {
         let workspace = TaskWorkspace(sessionID: "s1", directory: "/work/robot",
                                       project: ProjectInfo(root: "/work/robot", branch: "feat/share"), at: friday)
-        return DevTask(title: "照片分享", status: .inProgress, summary: "## 改了什么\n分片上传", createdAt: friday)
+        return DevTask(title: "照片分享", status: .inProgress,
+                       deliveries: [TaskDelivery(repository: "robot", summary: "## 改了什么\n分片上传")], createdAt: friday)
             .linking(workspace)
             .addingIssue(TaskIssue(title: "大图超时", detail: "", source: .bug, createdAt: friday))
             .updatingIssue(1) { $0.resolved(with: "改成 2 MB 分片", at: self.friday) }

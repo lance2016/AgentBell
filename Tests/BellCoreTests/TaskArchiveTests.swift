@@ -101,13 +101,13 @@ struct TaskArchiveTests {
         let root = makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         let archive = TaskArchive(root: root)
-        var task = sampleTask()
-        task.mergeRequest = TaskMergeRequest(url: "https://gitlab.example.org/team/web/-/merge_requests/42",
-                                             sourceBranch: "feat/share", targetBranch: "main", at: now)
+        let task = sampleTask().settingMergeRequest(TaskMergeRequest(
+            url: "https://gitlab.example.org/team/web/-/merge_requests/42",
+            sourceBranch: "feat/share", targetBranch: "main", at: now))
         _ = try archive.save(task, over: nil)
 
-        let loaded = try #require(archive.load().tasks.first?.task.mergeRequest)
-        #expect(loaded == task.mergeRequest)
+        let loaded = try #require(archive.load().tasks.first?.task.mergeRequests.first)
+        #expect(loaded == task.mergeRequests.first)
         #expect(loaded.number == 42)
     }
 

@@ -87,7 +87,8 @@ struct TaskReviewTests {
     }
 
     @Test func briefCarriesTheCommitSummaryAndEarlierRounds() {
-        let task = DevTask(title: "照片分享", summary: "## 改了什么\n分片上传", createdAt: now)
+        let task = DevTask(title: "照片分享", deliveries: [TaskDelivery(repository: "robot", summary: "## 改了什么\n分片上传")],
+                           createdAt: now)
             .addingReview(TaskReview(report: "# 第一轮\n- 命名", createdAt: now))
             .updatingReview(1) { $0.disposed("- 命名：不改，沿用接口文档", at: now) }
             .addingReview(TaskReview(report: report, createdAt: now))

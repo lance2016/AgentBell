@@ -17,6 +17,9 @@ public struct TaskMergeRequest: Sendable, Equatable, Codable {
     public var mergedAt: Date?
     /// When GitLab was last asked.
     public var checkedAt: Date?
+    /// The links to the task's MRs in other repositories its description carries, as
+    /// last sent. Nil for one sent before there were any.
+    public var companions: [String]?
 
     public init(url: String, sourceBranch: String, targetBranch: String, at: Date) {
         self.url = url
