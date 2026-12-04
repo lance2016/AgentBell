@@ -90,6 +90,9 @@ struct PanelView: View {
                             contentHeader(detail: detailSession, width: geometry.size.width - sidebarWidth)
                             contentPane
                         }
+                        // The traffic lights are over the sidebar, so the header sits at the
+                        // window's top edge instead of under an empty title bar.
+                        .ignoresSafeArea(.container, edges: inWindow && !foldedInWindow ? .top : [])
                         .background(BellLayout.contentFill)
                     }
                     .background(foldedInWindow ? BellLayout.contentFill : .clear)
