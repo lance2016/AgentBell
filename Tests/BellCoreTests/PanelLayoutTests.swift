@@ -206,7 +206,7 @@ struct CopyTests {
     @Test func endedOverridesState() {
         var ended = session(.working)
         ended.endedAt = t0
-        #expect(Copy.statusWord(ended) == "已结束")
+        #expect(Copy.statusWord(ended) == "已关闭")
         #expect(Copy.statusWord(session(.failed)) == "出错了")
     }
 }

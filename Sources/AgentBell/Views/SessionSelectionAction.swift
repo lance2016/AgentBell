@@ -25,4 +25,12 @@ extension PanelState {
         activate(session)
         return true
     }
+
+    /// ⌘I: the selected row's detail, only while the row shows as selected, so the key
+    /// never opens a session nobody can see picked.
+    func openSelectedDetail(in visible: [Session]) -> Bool {
+        guard selectionShown, let id = selectedID, visible.contains(where: { $0.id == id }) else { return false }
+        detailID = id
+        return true
+    }
 }

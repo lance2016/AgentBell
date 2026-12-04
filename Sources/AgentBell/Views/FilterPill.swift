@@ -2,7 +2,8 @@ import SwiftUI
 
 /// One choice in a row of filters, such as 全部 4 or 出错 1: a quiet word and its count,
 /// on a grey step once picked, as Finder's search scope buttons, so the accent stays for
-/// the selected row. The same on every page that filters a list.
+/// the selected row. The same on every page that filters a list. One weight picked or
+/// not, so picking one never shifts its neighbours.
 struct FilterPill: View {
     let title: String
     let count: Int
@@ -15,7 +16,7 @@ struct FilterPill: View {
                 Text(title)
                 Text("\(count)").monospacedDigit()
             }
-            .font(.system(size: 12, weight: picked ? .medium : .regular))
+            .font(.system(size: 12))
             .foregroundStyle(picked ? .primary : .secondary)
             .padding(.horizontal, 8)
             .frame(height: 24)

@@ -29,6 +29,10 @@ struct SessionDetailView: View {
     var host: SessionHost? = nil
     /// The branch the session last worked on (`SessionStore.workBranch`).
     var workBranch: String? = nil
+    /// The feedback says something failed.
+    var feedbackFailed = false
+    /// `PanelState.sessionTabCycle`: each change moves the tab by as much, for ⌃Tab.
+    var tabCycle = 0
 
     /// "终端", "VS Code" or "应用", for the lines that name where it runs.
     private var hostName: String {
@@ -70,21 +74,33 @@ struct SessionDetailView: View {
     private static let maxFiles = 200
 
     var body: some View {
-        // The heading and its buttons read as one block, the tabs start the next.
-        VStack(alignment: .leading, spacing: 0) {
+        // The heading and its buttons read as one block, the tabs start the next. The tabs
+        // stay at the top while a long conversation scrolls under them.
+        LazyVStack(alignment: .leading, spacing: 0, pinnedViews: .sectionHeaders) {
             heading
-            actionBar.padding(.top, 12)
-            tabRow.padding(.top, 20)
-            Group {
-                switch tab {
-                case .overview: overview
-                case .conversation: conversation
-                case .changes: workspaceChanges
+            actionBar.padding(.top, 12).padding(.bottom, 12)
+            Section {
+                Group {
+                    switch tab {
+                    case .overview: overview
+                    case .conversation: conversation
+                    case .changes: workspaceChanges
+                    }
                 }
+                .padding(.top, 4)
+            } header: {
+                tabRow
+                    .padding(.vertical, 8)
+                    .background(BellLayout.contentFill)
             }
-            .padding(.top, 12)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onChange(of: tabCycle) { previous, current in
+            let tabs = Tab.allCases
+            let step = (current &- previous) % tabs.count
+            let index = tabs.firstIndex(of: tab) ?? 0
+            tab = tabs[(index + step + tabs.count) % tabs.count]
+        }
         .task(id: conversationKey) {
             guard tab == .conversation else { return }
             await loadConversation()
@@ -212,10 +228,10 @@ struct SessionDetailView: View {
     /// bordered, so it is prominent with a neutral tint instead.
     private var primaryButton: some View {
         Button(session.isEnded ? "在终端恢复" : (host ?? .terminal).backTitle,
-               systemImage: session.isEnded ? "arrow.uturn.forward" : "terminal",
+               systemImage: session.isEnded ? "arrow.uturn.forward" : (host ?? .terminal).symbol,
                action: onActivate)
             .buttonStyle(.borderedProminent)
-            .tint(.mainButton(colorScheme))
+            .tint(.mainButtonTint(colorScheme))
             // While the title is being edited, Return keeps the name instead.
             .keyboardShortcut(renaming ? nil : .defaultAction)
     }
@@ -312,7 +328,7 @@ struct SessionDetailView: View {
             tabPicker
             Spacer(minLength: 8)
             if let note = feedback ?? copied {
-                Label(note, systemImage: "checkmark")
+                Label(note, systemImage: feedback != nil && feedbackFailed ? "exclamationmark.circle" : "checkmark")
                     .font(.rowDetail)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -333,7 +349,7 @@ struct SessionDetailView: View {
     // MARK: - Overview
 
     @ViewBuilder private var overview: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: BellLayout.cardGap) {
             latestRound
             tasksCard
             workspaceCard
@@ -409,7 +425,7 @@ struct SessionDetailView: View {
             }
             .font(.system(size: 13))
             .padding(.horizontal, 12)
-            .frame(minHeight: 34)
+            .frame(minHeight: 36)
             .contentShape(Rectangle())
         }
         .buttonStyle(BellButtonStyle(radius: 0))
@@ -470,7 +486,7 @@ struct SessionDetailView: View {
             }
             .font(.system(size: 13))
             .padding(.horizontal, 12)
-            .frame(minHeight: 34)
+            .frame(minHeight: 36)
             .contentShape(Rectangle())
         }
         .buttonStyle(BellButtonStyle(radius: 0))
@@ -528,7 +544,7 @@ struct SessionDetailView: View {
     private var conversation: some View {
         let rounds = rounds
         let shown = Array(rounds.prefix(visibleRounds))
-        return LazyVStack(alignment: .leading, spacing: 8) {
+        return LazyVStack(alignment: .leading, spacing: BellLayout.cardGap) {
             if rounds.isEmpty {
                 Group {
                     if loadingConversation {
@@ -584,12 +600,12 @@ struct SessionDetailView: View {
                     .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                     .help(session.cwd)
                 Spacer()
+                // No fixed cap: on a wide card the whole branch shows; narrow, it and the
+                // path share the room.
                 if let range = session.project.review?.range {
                     BranchTag(branch: range)
-                        .frame(maxWidth: 200, alignment: .trailing)
                 } else if case .loaded(let snapshot) = git {
                     BranchTag(branch: snapshot.branch ?? "游离 HEAD")
-                        .frame(maxWidth: 130, alignment: .trailing)
                 }
                 quietButton("刷新") { workspaceRequest += 1 }
             }
@@ -651,7 +667,7 @@ struct SessionDetailView: View {
         .font(.system(size: 13))
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .frame(minHeight: 34)
+        .frame(minHeight: 36)
         .help(file.path)
         .accessibilityElement(children: .combine)
     }
@@ -699,7 +715,7 @@ struct SessionDetailView: View {
         CardDivider(leading: 12)
         // The checkout's own branch is a detached commit; what it compares is the point.
         if let range = session.project.review?.range {
-            infoRow("审查") { Text(range).truncationMode(.middle) }
+            infoRow("审查") { Text(range).truncationMode(.middle).help(range) }
             CardDivider(leading: 12)
         }
         if let workBranch, session.project.review == nil {
@@ -722,7 +738,7 @@ struct SessionDetailView: View {
                 if let sync = Self.syncLabel(snapshot) {
                     Text(sync).foregroundStyle(.secondary).monospacedDigit()
                 }
-                Text(snapshot.branch ?? "游离 HEAD").truncationMode(.middle)
+                Text(snapshot.branch ?? "游离 HEAD").truncationMode(.middle).help(snapshot.branch ?? "游离 HEAD")
             }
             CardDivider(leading: 12)
             changesRow(snapshot.changes.count)
@@ -761,7 +777,7 @@ struct SessionDetailView: View {
         }
         .font(.system(size: 13))
         .padding(.horizontal, 12)
-        .frame(minHeight: 34)
+        .frame(minHeight: 36)
         .accessibilityElement(children: .combine)
     }
 

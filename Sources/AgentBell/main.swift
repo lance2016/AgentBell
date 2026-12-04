@@ -323,15 +323,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         edit.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         main.addItem(submenu: edit, title: "编辑")
 
+        // The workspace's pages in the sidebar's order, the detail's tabs and the sidebar.
+        let view = NSMenu(title: "显示")
+        let pages = ["待处理", "开发任务", ReportPage.reviews.title, ReportPage.weekly.title]
+            + ToolPage.allCases.map(\.title)
+        for (index, title) in pages.enumerated() {
+            let item = view.addItem(withTitle: title, action: #selector(showWorkspacePage(_:)), keyEquivalent: "\(index + 1)")
+            item.tag = index + 1
+            item.target = self
+        }
+        view.addItem(.separator())
+        view.addItem(withTitle: "显示下一个标签", action: #selector(showNextDetailTab), keyEquivalent: "\t")
+            .keyEquivalentModifierMask = [.control]
+        view.items.last?.target = self
+        // ⇧Tab arrives as the back-tab character, U+0019.
+        view.addItem(withTitle: "显示上一个标签", action: #selector(showPreviousDetailTab), keyEquivalent: "\u{19}")
+            .keyEquivalentModifierMask = [.control, .shift]
+        view.items.last?.target = self
+        view.addItem(.separator())
+        // Retitled 展开侧栏 while it is folded (`validateMenuItem`).
+        view.addItem(withTitle: "收起侧栏", action: #selector(toggleWorkspaceSidebar), keyEquivalent: "s")
+            .keyEquivalentModifierMask = [.control, .command]
+        view.items.last?.target = self
+        main.addItem(submenu: view, title: "显示")
+
         let workspace = NSMenu(title: "工作台")
+        // Retitled for the page: 新建会话, 新建任务, 新建代码审查 or 生成周报.
+        workspace.addItem(withTitle: "新建会话", action: #selector(newInWorkspace), keyEquivalent: "n").target = self
+        workspace.addItem(.separator())
         workspace.addItem(withTitle: "搜索当前页", action: #selector(searchWorkspace), keyEquivalent: "f").target = self
-        workspace.addItem(withTitle: "全局搜索会话或项目", action: #selector(searchAllWorkspaces), keyEquivalent: "f")
+        workspace.addItem(withTitle: "全局搜索", action: #selector(searchAllWorkspaces), keyEquivalent: "f")
             .keyEquivalentModifierMask = [.command, .shift]
         workspace.items.last?.target = self
         workspace.addItem(.separator())
         workspace.addItem(withTitle: "聚焦会话列表", action: #selector(focusWorkspaceSessionList), keyEquivalent: "l")
             .keyEquivalentModifierMask = [.command, .control]
         workspace.items.last?.target = self
+        workspace.addItem(withTitle: "查看详情", action: #selector(showWorkspaceDetail), keyEquivalent: "i").target = self
         main.addItem(submenu: workspace, title: "工作台")
 
         let windows = NSMenu(title: "窗口")
@@ -355,6 +383,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func searchWorkspace() { activeWorkspace?.searchCurrentPage() }
     @objc private func searchAllWorkspaces() { activeWorkspace?.searchGlobally() }
     @objc private func focusWorkspaceSessionList() { activeWorkspace?.focusSessionList() }
+    @objc private func newInWorkspace() { activeWorkspace?.newOnCurrentPage() }
+    @objc private func showWorkspaceDetail() { activeWorkspace?.showSelectedDetail() }
+    @objc private func showWorkspacePage(_ sender: NSMenuItem) { activeWorkspace?.showPage(sender.tag) }
+    @objc private func showNextDetailTab() { activeWorkspace?.cycleDetailTab(by: 1) }
+    @objc private func showPreviousDetailTab() { activeWorkspace?.cycleDetailTab(by: -1) }
+    @objc private func toggleWorkspaceSidebar() { activeWorkspace?.toggleSidebar() }
 
     @objc private func showSettings() {
         settings?.show()
@@ -376,6 +410,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings?.showAbout()
         guard let release = store.updates.available, release.archive != nil else { return }
         Task { await store.updates.install(release) }
+    }
+}
+
+/// The workspace's commands act on the panel or window in front: with Settings in front,
+/// or where the page has nothing for them, they are greyed rather than doing nothing.
+extension AppDelegate: NSMenuItemValidation {
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        let workspace = activeWorkspace
+        switch menuItem.action {
+        case #selector(searchWorkspace): return workspace?.canSearchCurrentPage == true
+        case #selector(searchAllWorkspaces): return workspace?.canSearchGlobally == true
+        case #selector(focusWorkspaceSessionList): return workspace?.canFocusSessionList == true
+        case #selector(showWorkspaceDetail): return workspace?.canShowSelectedDetail == true
+        case #selector(newInWorkspace):
+            menuItem.title = workspace?.newItemTitle ?? "新建会话"
+            return workspace?.canCreateOnCurrentPage == true
+        case #selector(showWorkspacePage(_:)): return workspace != nil
+        case #selector(showNextDetailTab), #selector(showPreviousDetailTab):
+            return workspace?.canCycleDetailTab == true
+        case #selector(toggleWorkspaceSidebar):
+            menuItem.title = UserDefaults.standard.bool(forKey: PanelView.sidebarCollapsedKey) ? "展开侧栏" : "收起侧栏"
+            return workspace?.canToggleSidebar == true
+        default: return true
+        }
     }
 }
 

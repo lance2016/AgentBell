@@ -29,10 +29,16 @@ extension PanelView {
                     if store.history.isLoading(unread) {
                         ProgressView().controlSize(.small).frame(height: 36)
                     } else if items.count > page.count {
-                        Button("显示更多（还有 \(items.count - page.count) 个）") { state.showMoreClosed(project.id) }
-                            .buttonStyle(.link)
-                            .font(.rowDetail)
-                            .frame(height: 36)
+                        // Quiet, like the detail's 加载更早的对话: the link style would paint it in the accent.
+                        Button { state.showMoreClosed(project.id) } label: {
+                            Text("显示更多（还有 \(items.count - page.count) 个）")
+                                .font(.rowDetail)
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 6)
+                                .frame(height: 24)
+                        }
+                        .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
+                        .frame(height: 36)
                     }
                 }
             }
@@ -54,7 +60,7 @@ extension PanelView {
         .padding(.horizontal, 12)
         .frame(height: 40)
         .contentShape(Rectangle())
-        .help("关闭的会话一直留到 Claude Code 清理它的记录，默认 30 天。点一行查看详情，也可单独在终端恢复")
+        .help("关闭的会话一直留到 Claude Code 清理它的记录，默认 30 天。点一行在终端恢复，ⓘ 看详情")
         if foldable {
             Button { state.toggleHistory(for: project.id) } label: { heading }
                 .buttonStyle(BellButtonStyle())

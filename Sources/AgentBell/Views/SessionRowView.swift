@@ -35,6 +35,10 @@ struct SessionRowView: View {
     var host: SessionHost? = nil
     /// The branch the session last worked on (`SessionStore.workBranch`).
     var workBranch: String? = nil
+    /// The feedback says something failed.
+    var feedbackFailed = false
+    /// The branch the page's header already shows, which the row then leaves out.
+    var headerBranch: String? = nil
 
     @ViewState private var hovered = false
 
@@ -43,9 +47,10 @@ struct SessionRowView: View {
 
     private var kind: LampKind { LampKind(session) }
 
-    private var primaryTitle: String { session.isEnded ? "在终端恢复" : host?.backTitle ?? "回到会话" }
+    /// As the detail's main button says it: where it runs, a terminal until known.
+    private var primaryTitle: String { session.isEnded ? "在终端恢复" : (host ?? .terminal).backTitle }
 
-    private var primarySymbol: String { session.isEnded ? "arrow.uturn.forward" : host?.symbol ?? "arrow.up.forward.app" }
+    private var primarySymbol: String { session.isEnded ? "arrow.uturn.forward" : (host ?? .terminal).symbol }
 
     /// The unfinished task this session was added to, if any: the row's one real tag.
     private var task: DevTask? {
@@ -100,6 +105,7 @@ struct SessionRowView: View {
         let parts: [String?] = [
             statusPending ? "会话状态待确认" : nil,
             kindDescription,
+            movedTo.map { "目录现在检出的是 \($0)" },
             worktreeName.map { "Worktree \($0)" },
             task.map { "任务 \($0.title)" }
         ]
@@ -136,9 +142,9 @@ struct SessionRowView: View {
                     }
                 }
                 .buttonStyle(.plain)
-                // The full title, cut short in the row, and both ways out of it: a click
-                // goes back to the session, as ↩ does; ⌘I and ··· show the detail.
-                .help("\(session.title)\n点按\(primaryTitle)，⌘I 查看详情")
+                // The full title, cut short in the row, and what a click does, as ↩ does.
+                // ⌘I is left out: it acts only on a row shown as selected.
+                .help("\(session.title)\n点按\(primaryTitle)")
                 .accessibilityLabel(Copy.accessibilityLabel(session, now: now))
                 .accessibilityAddTraits(selected ? .isSelected : [])
                 .accessibilityHint(Text(primaryTitle))
@@ -152,15 +158,16 @@ struct SessionRowView: View {
                 }
 
                 HStack(spacing: 2) {
+                    // Bare, as the ··· beside it is: two icon buttons side by side look alike.
                     Button(action: onDetail) {
                         Image(systemName: "info.circle")
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(.secondary)
                             .frame(width: BellLayout.inlineControlSize, height: BellLayout.inlineControlSize)
                     }
-                    .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius, filled: true))
+                    .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
                     .accessibilityLabel("查看详情：\(session.title)")
-                    .help("查看详情（⌘I）")
+                    .help("查看详情")
                     moreMenu
                 }
                 .padding(.leading, 6)
@@ -251,7 +258,7 @@ struct SessionRowView: View {
     /// that says more. A closed session keeps to its name; its last round is old news.
     @ViewBuilder private var summary: some View {
         if let feedback {
-            Label(feedback, systemImage: "checkmark")
+            Label(feedback, systemImage: feedbackFailed ? "exclamationmark.circle" : "checkmark")
                 .labelStyle(TightLabelStyle())
                 .font(.rowDetail)
                 .foregroundStyle(.secondary)
@@ -273,7 +280,9 @@ struct SessionRowView: View {
     /// Closed rows retain their checkout when it identifies a linked worktree.
     @ViewBuilder private var meta: some View {
         let project = showProject ? session.project.name : nil
-        // A closed row keeps its branch: it says where resuming goes.
+        // A closed row keeps its branch: it says where resuming goes. Not when the header
+        // above already says it, unless the checkout has moved off it.
+        let branch = self.branch.flatMap { $0 == headerBranch && movedTo == nil ? nil : $0 }
         let showsMeta = !compact || worktreeName != nil || branch != nil
         let worktree = session.project.worktree
         let tag = kindTag
@@ -287,12 +296,14 @@ struct SessionRowView: View {
                 }
                 if let worktree {
                     MetaChip(text: "Worktree", symbol: "rectangle.stack", helpText: worktree)
-                        .padding(.horizontal, 5)
-                        .background(.secondary.opacity(0.09), in: RoundedRectangle(cornerRadius: 4))
+                        .padding(.horizontal, 6)
+                        .background(.secondary.opacity(0.09), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                         .fixedSize()
                 }
                 if let branch {
-                    MetaChip(text: branch, symbol: "arrow.triangle.branch", monospaced: true,
+                    // Moved off: a warning sign besides the colour, for those who cannot tell amber.
+                    MetaChip(text: branch, symbol: movedTo == nil ? "arrow.triangle.branch" : "exclamationmark.triangle",
+                             monospaced: true,
                              color: movedTo == nil ? .branchText : .amberText, highlight: highlight,
                              helpText: movedTo.map { "目录现在检出的是 \($0)，回到会话时会提示切回 \(branch)" })
                         .layoutPriority(1)
@@ -328,7 +339,8 @@ private struct MetaChip: View {
     }
 }
 
-/// A single tag for associated work, using the accent to distinguish it from Git metadata.
+/// A single tag for associated work, on an accent wash to set it apart from Git metadata;
+/// the text stays primary, as small accent text is too faint.
 private struct KindTag: View {
     let text: String
     let symbol: String
@@ -341,7 +353,7 @@ private struct KindTag: View {
         }
         .labelStyle(TightLabelStyle())
         .font(.rowMeta)
-        .foregroundStyle(Color.bellAccent)
+        .foregroundStyle(.primary)
         .padding(.horizontal, 6)
         .frame(height: 18)
         .background(Color.bellAccent.opacity(0.1), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
