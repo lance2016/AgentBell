@@ -135,6 +135,48 @@ struct WorkspaceGitTests {
         #expect(try await repo.git(["rev-parse", "main"], in: repo.remote) == before)
     }
 
+    @Test func checksOnlyACleanWorkingTree() async throws {
+        let repo = try await Repository()
+        defer { repo.remove() }
+        let marker = repo.root.appendingPathComponent("ran")
+        try repo.write("not committed\n", to: "app.txt")
+        let status = try #require(await WorkspaceGit.status(cwd: repo.clone.path))
+
+        let result = try await WorkspaceGit.runCheck("touch '\(marker.path)'", status: status)
+        #expect(!result.passed)
+        #expect(result.output.contains("app.txt"))
+        #expect(!FileManager.default.fileExists(atPath: marker.path))
+    }
+
+    @Test func failsACheckThatFixesFilesItLeavesUncommitted() async throws {
+        let repo = try await Repository()
+        defer { repo.remove() }
+        let status = try #require(await WorkspaceGit.status(cwd: repo.clone.path))
+
+        let passing = try await WorkspaceGit.runCheck("true", status: status)
+        #expect(passing.passed)
+        // Exits 0 like a formatter that rewrites in place, but what is pushed is unchanged.
+        #expect(!passing.leftChanges)
+        let fixing = try await WorkspaceGit.runCheck("echo fixed > app.txt", status: status)
+        #expect(!fixing.passed)
+        #expect(fixing.leftChanges)
+        #expect(fixing.output.contains("app.txt"))
+    }
+
+    @Test func foldsTrackedFixesIntoTheLastCommit() async throws {
+        let repo = try await Repository()
+        defer { repo.remove() }
+        let before = try await repo.git(["rev-list", "--count", "HEAD"])
+        try repo.write("fixed\n", to: "app.txt")
+        try repo.write("scratch\n", to: "notes.txt")
+
+        try await WorkspaceGit.amendTrackedChanges(cwd: repo.clone.path)
+        #expect(try await repo.git(["rev-list", "--count", "HEAD"]) == before)
+        #expect(try await repo.git(["log", "-1", "--format=%s"]) == "base")
+        #expect(try await repo.git(["show", "HEAD:app.txt"]) == "fixed")
+        #expect(try await repo.git(["status", "--porcelain"]) == "?? notes.txt")
+    }
+
     @Test func seesAMissingPreCommitHook() async throws {
         let repo = try await Repository()
         defer { repo.remove() }

@@ -124,11 +124,15 @@ struct PushSheet: View {
         case ready(WorkspaceGit.PushPlan)
         case checking(WorkspaceGit.PushPlan)
         case pushing(WorkspaceGit.PushPlan)
+        case amending(WorkspaceGit.PushPlan)
         case failed(WorkspaceGit.PushPlan?, WorkspaceGit.Failure)
     }
 
     @ViewState private var phase: Phase = .loading
     @ViewState private var check: String?
+    @ViewState private var settingCheck = false
+    /// The last check failed only because it fixed files in place, left uncommitted.
+    @ViewState private var checkFixedFiles = false
 
     var body: some View {
         GitSheetFrame {
@@ -141,7 +145,7 @@ struct PushSheet: View {
                 }
             case .ready(let plan):
                 planView(plan, failure: nil)
-            case .checking(let plan), .pushing(let plan):
+            case .checking(let plan), .pushing(let plan), .amending(let plan):
                 planView(plan, failure: nil)
             case .failed(let plan, let failure):
                 if let plan {
@@ -155,7 +159,7 @@ struct PushSheet: View {
             switch phase {
             case .loading:
                 GitSheetButtons(running: false, runningText: "", close: close) { EmptyView() }
-            case .ready(let plan), .checking(let plan), .pushing(let plan):
+            case .ready(let plan), .checking(let plan), .pushing(let plan), .amending(let plan):
                 planButtons(plan, failure: nil)
             case .failed(let plan, let failure):
                 if let plan {
@@ -169,30 +173,41 @@ struct PushSheet: View {
         }
         .interactiveDismissDisabled(isRunning)
         .task { await load() }
+        .sheet(isPresented: $settingCheck, onDismiss: { Task { await loadCheck() } }) {
+            ProjectCheckSheet(cwd: cwd) { settingCheck = false }
+        }
     }
 
     private var isRunning: Bool {
         switch phase {
-        case .checking, .pushing: true
+        case .checking, .pushing, .amending: true
         default: false
         }
     }
 
     private var runningText: String {
-        if case .checking = phase { return "正在运行推送前检查…" }
-        return "正在推送…"
+        switch phase {
+        case .checking: return "正在运行推送前检查…"
+        case .amending: return "正在并入上一次提交…"
+        default: return "正在推送…"
+        }
     }
 
     private func load() async {
         phase = .loading
+        checkFixedFiles = false
         do {
             let plan = try await WorkspaceGit.preparePush(cwd: cwd)
-            if let status = await WorkspaceGit.status(cwd: cwd) {
-                check = ProjectChecks.command(for: status.repositoryKey)
-            }
+            await loadCheck()
             phase = .ready(plan)
         } catch {
             phase = .failed(nil, error as? WorkspaceGit.Failure ?? WorkspaceGit.Failure(error.localizedDescription))
+        }
+    }
+
+    private func loadCheck() async {
+        if let status = await WorkspaceGit.status(cwd: cwd) {
+            check = ProjectChecks.command(for: status.repositoryKey)
         }
     }
 
@@ -217,12 +232,14 @@ struct PushSheet: View {
         if let refusal = plan.refusal { Note(refusal, color: .bellRed) }
         if plan.refusal == nil {
             VStack(alignment: .leading, spacing: 4) {
-                if let check {
-                    Text("推送前先运行检查").font(.rowDetail).foregroundStyle(.secondary)
-                    CommandText(check)
-                } else {
-                    Text("没有设置推送前检查，可以在工作区的 ··· 菜单里设置。").font(.rowDetail).foregroundStyle(.secondary)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(check == nil ? "没有设置推送前检查" : "推送前先运行检查").font(.rowDetail).foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    Button(check == nil ? "设置…" : "修改…") { settingCheck = true }
+                        .controlSize(.small)
+                        .disabled(isRunning)
                 }
+                if let check { CommandText(check) }
                 Text("然后执行").font(.rowDetail).foregroundStyle(.secondary)
                 CommandText(plan.commandLine)
             }
@@ -237,6 +254,11 @@ struct PushSheet: View {
         GitSheetButtons(running: isRunning, runningText: runningText, close: close) {
             if failure != nil {
                 Button("重新读取") { Task { await load() } }
+                if checkFixedFiles && !plan.isProtected {
+                    Button("并入上一次提交") { amend(plan) }
+                        .buttonStyle(.borderedProminent)
+                        .help("把检查改好的文件并入上一次提交（git commit --amend --no-edit），再重新读取推送。不会自动推送。")
+                }
             } else if plan.refusal == nil {
                 Button(plan.force ? "强制推送" : "推送") { push(plan) }
                     .keyboardShortcut(.return, modifiers: .command)
@@ -257,6 +279,7 @@ struct PushSheet: View {
                         throw WorkspaceGit.Failure("读取分支状态失败。")
                     }
                     let result = try await WorkspaceGit.runCheck(command, status: status)
+                    checkFixedFiles = result.leftChanges
                     guard result.passed else {
                         throw WorkspaceGit.Failure("推送前检查没通过，没有推送。", output: result.output)
                     }
@@ -264,6 +287,21 @@ struct PushSheet: View {
                 phase = .pushing(plan)
                 try await WorkspaceGit.push(plan)
                 close()
+            } catch {
+                phase = .failed(plan, error as? WorkspaceGit.Failure ?? WorkspaceGit.Failure(error.localizedDescription))
+            }
+        }
+    }
+
+    /// Folds the check's fixes into the last commit, then reads the push again: an amended
+    /// commit already on origin turns it into a force push, which still waits for the button.
+    private func amend(_ plan: WorkspaceGit.PushPlan) {
+        checkFixedFiles = false
+        phase = .amending(plan)
+        Task {
+            do {
+                try await WorkspaceGit.amendTrackedChanges(cwd: cwd)
+                await load()
             } catch {
                 phase = .failed(plan, error as? WorkspaceGit.Failure ?? WorkspaceGit.Failure(error.localizedDescription))
             }
@@ -283,7 +321,7 @@ struct ProjectCheckSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             GitSheetHeading(title: "推送前检查", detail: status?.root ?? cwd)
-            Text("在 \(AppBrand.displayName) 里推送、强制推送或提交 MR 之前，先在仓库根目录用登录 shell 运行这条命令，失败就不推送、不提交。一般填流水线第一步的格式检查。留空表示不检查。"
+            Text("在 \(AppBrand.displayName) 里推送、强制推送或提交 MR 之前，先在仓库根目录用登录 shell 运行这条命令，失败就不推送、不提交。检查只对已提交的内容负责：工作区有未提交的改动，或者检查自动改了文件，都算失败。一般填流水线第一步的格式检查。留空表示不检查。"
                  + "$BASE_SHA 是当前分支和 origin 默认分支的分叉点，和 GitLab CI 脚本里常用的一样。同一个仓库的 worktree 共用这条设置。")
                 .font(.rowDetail)
                 .foregroundStyle(.secondary)

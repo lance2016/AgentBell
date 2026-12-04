@@ -204,6 +204,25 @@ public enum WorkspaceGit {
         return printed
     }
 
+    /// Folds what a check fixed in place into the last commit, message kept: tracked files
+    /// only (`git add -u`), so nothing new comes along. Commit hooks run as in a terminal.
+    public static func amendTrackedChanges(cwd: String) async throws {
+        let git = try ReviewRunner.gitExecutable()
+        let directory = URL(fileURLWithPath: cwd)
+        let environment = await LoginShell.environment()
+        let staged = await run(git, directory, ["add", "-u"], environment: environment, timeout: 30)
+        guard let staged, staged.exitCode == 0 else {
+            throw Failure("暂存改动失败。", output: staged.map(combined) ?? "")
+        }
+        guard let output = await run(git, directory, ["commit", "--amend", "--no-edit"],
+                                     environment: environment, timeout: 600) else {
+            throw Failure("提交超时或无法运行 git。")
+        }
+        guard output.exitCode == 0 else {
+            throw Failure("并入上一次提交没成功，提交钩子或 git 报了错。", output: combined(output))
+        }
+    }
+
     // MARK: - Push
 
     /// Fetches the branch from origin, then says what a push would send and, when the
@@ -303,13 +322,40 @@ public enum WorkspaceGit {
 
     /// Runs the repository's own check in its top folder with the login shell, with
     /// `BASE_SHA` set to where the branch left origin's default branch, as GitLab CI
-    /// scripts usually name it.
-    public static func runCheck(_ command: String, status: Status) async throws -> (passed: Bool, output: String) {
+    /// scripts usually name it. The check reads the working tree but what is pushed is the
+    /// commits, so it runs only on a tree with no uncommitted change to tracked files, and
+    /// fails when it leaves such changes behind, as formatters that fix in place do:
+    /// `leftChanges` then, the changes being the check's own.
+    public static func runCheck(_ command: String, status: Status) async throws
+        -> (passed: Bool, output: String, leftChanges: Bool) {
+        guard let before = await uncommittedChanges(root: status.root) else {
+            return (false, "读取工作区改动失败，没有运行检查。", false)
+        }
+        if !before.isEmpty {
+            return (false, "工作区有未提交的改动，没有运行检查。检查读的是工作区里的文件，推上去的是已提交的版本，"
+                + "两者不一致时结果不可信。先提交或撤销这些改动：\n" + before, false)
+        }
         var extra: [String: String] = [:]
         if let base = await baseCommit(status) { extra["BASE_SHA"] = base }
         let output = try await LoginShell.run(command, in: URL(fileURLWithPath: status.root),
                                               environment: extra, timeout: 600)
-        return (output.exitCode == 0, combined(output))
+        let printed = combined(output)
+        let after = await uncommittedChanges(root: status.root) ?? ""
+        guard after.isEmpty else {
+            return (false, printed + "\n\n检查自动修改了下面的文件，这些修改还没提交。推上去的仍是修改前的版本，CI 会失败。"
+                + "先提交这些修改再推送：\n" + after, true)
+        }
+        return (output.exitCode == 0, printed, false)
+    }
+
+    /// Staged and unstaged changes to tracked files, one `git status --porcelain` line each;
+    /// nil when git cannot be read.
+    static func uncommittedChanges(root: String) async -> String? {
+        guard let git = try? ReviewRunner.gitExecutable(),
+              let output = await run(git, URL(fileURLWithPath: root),
+                                     ["--no-optional-locks", "status", "--porcelain", "--untracked-files=no"], timeout: 5),
+              output.exitCode == 0 else { return nil }
+        return ReviewRunner.string(output.standardOutput)
     }
 
     static func baseCommit(_ status: Status) async -> String? {
