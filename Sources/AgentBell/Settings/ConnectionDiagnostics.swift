@@ -85,7 +85,6 @@ struct ConnectionDiagnostics: View {
                 }
                 networkSection
             }
-            .formStyle(.grouped)
             Divider()
             HStack {
                 Spacer()

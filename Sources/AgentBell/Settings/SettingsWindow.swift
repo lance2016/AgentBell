@@ -187,6 +187,7 @@ final class SettingsWindowController {
         split.addSplitViewItem(detailItem)
 
         let window = NSWindow(contentViewController: split)
+        window.backgroundColor = Palette.content
         window.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]
         // Comes to the Space the user is on instead of pulling them back to its own.
         // The panes stop at contentMaxSize, so the green button zooms, never goes full screen.
@@ -221,24 +222,67 @@ private final class SettingsNavigation {
 private struct SettingsSidebar: View {
     @Bindable var navigation: SettingsNavigation
     let peers: PeerExchange
+    @FocusState private var focusedPane: SettingsTab?
 
     var body: some View {
-        List(selection: $navigation.tab) {
-            Section {
-                ProfileCard(peers: peers)
-                    .tag(SettingsTab.profile)
-                    .padding(.vertical, 6)
-            }
-            ForEach(SettingsTab.groups, id: \.self) { group in
-                Section {
-                    ForEach(group) { pane in
-                        Label { Text(pane.title) } icon: { SettingsIcon(tab: pane) }
-                            .tag(pane)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 10) {
+                    row(.profile) {
+                        ProfileCard(peers: peers).padding(.vertical, 6)
+                    }
+                    ForEach(SettingsTab.groups, id: \.self) { group in
+                        VStack(spacing: 2) {
+                            ForEach(group) { pane in
+                                row(pane) {
+                                    HStack(spacing: 8) {
+                                        SettingsIcon(tab: pane)
+                                        Text(pane.title).font(.rowTitle)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
+                .padding(10)
+            }
+            .onChange(of: navigation.tab) { _, tab in
+                if let tab { proxy.scrollTo(tab) }
             }
         }
-        .listStyle(.sidebar)
+        .background { BellLayout.sidebarFill.ignoresSafeArea() }
+    }
+
+    private func row<Label: View>(_ pane: SettingsTab, @ViewBuilder label: () -> Label) -> some View {
+        let selected = (navigation.tab ?? .general) == pane
+        return Button {
+            navigation.tab = pane
+        } label: {
+            label()
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(selected ? BellLayout.selectionFill : .clear, in: RoundedRectangle(cornerRadius: 7))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focused($focusedPane, equals: pane)
+        .onKeyPress(.upArrow) { step(from: pane, by: -1) }
+        .onKeyPress(.downArrow) { step(from: pane, by: 1) }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .id(pane)
+    }
+
+    private func step(from pane: SettingsTab, by offset: Int) -> KeyPress.Result {
+        let panes = [.profile] + SettingsTab.groups.flatMap { $0 }
+        guard let index = panes.firstIndex(of: pane), panes.indices.contains(index + offset) else {
+            return .ignored
+        }
+        let next = panes[index + offset]
+        navigation.tab = next
+        focusedPane = next
+        return .handled
     }
 }
 
@@ -276,8 +320,21 @@ private struct SettingsPage: View {
     let openPermissions: () -> Void
 
     var body: some View {
-        Group {
-            switch tab {
+        styledPane
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .background { BellLayout.contentFill.ignoresSafeArea() }
+    }
+
+    @ViewBuilder private var styledPane: some View {
+        if #available(macOS 15, *) {
+            pane.formStyle(SettingsCardFormStyle())
+        } else {
+            pane.formStyle(.grouped).scrollContentBackground(.hidden)
+        }
+    }
+
+    @ViewBuilder private var pane: some View {
+        switch tab {
             case .profile: PeerSettings(peers: store.peers)
             case .general: GeneralSettings(model: model, store: store, openDiagnostics: openDiagnostics)
             case .notifications: NotificationSettings(store: store, openDiagnostics: openDiagnostics,
@@ -289,10 +346,99 @@ private struct SettingsPage: View {
             case .diagnostics: ConnectionDiagnostics(model: model, store: store, openNotifications: openNotifications,
                                                      openPermissions: openPermissions)
             case .about: AboutSettings(model: model, store: store)
+        }
+    }
+}
+
+/// On macOS 15 and later the Form's actual section/row subviews keep their
+/// native bindings and controls, while the window decides how cards are painted.
+@available(macOS 15, *)
+private struct SettingsCardFormStyle: FormStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 17) {
+                Group(sections: configuration.content) { sections in
+                    ForEach(sections) { section in
+                        if !section.content.isEmpty {
+                            VStack(alignment: .leading, spacing: 6) {
+                                if !section.header.isEmpty {
+                                    ForEach(section.header) { header in
+                                        header.font(.groupName).accessibilityAddTraits(.isHeader)
+                                    }
+                                    .padding(.horizontal, 10)
+                                }
+                                VStack(alignment: .leading, spacing: 0) {
+                                    ForEach(section.content) { row in
+                                        if row.id != section.content.first?.id {
+                                            Divider().padding(.horizontal, 12)
+                                        }
+                                        row
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 9)
+                                    }
+                                }
+                                .background(BellLayout.cardFill, in: RoundedRectangle(cornerRadius: 10))
+                                if !section.footer.isEmpty {
+                                    ForEach(section.footer) { footer in
+                                        footer.font(.callout).foregroundStyle(.secondary)
+                                    }
+                                    .padding(.horizontal, 10)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(16)
+        }
+        .labeledContentStyle(SettingsLabeledRowStyle())
+        .toggleStyle(SettingsSwitchRowStyle())
+    }
+}
+
+@available(macOS 15, *)
+private struct SettingsRowLabel<Content: View>: View {
+    let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Group(subviews: content) { views in
+                ForEach(views) { view in
+                    if view.id == views.first?.id {
+                        view
+                    } else {
+                        view.font(.callout).foregroundStyle(.secondary)
+                    }
+                }
             }
         }
-        .formStyle(.grouped)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+@available(macOS 15, *)
+private struct SettingsLabeledRowStyle: LabeledContentStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 12) {
+            SettingsRowLabel(content: configuration.label)
+            Spacer(minLength: 0)
+            configuration.content
+        }
+    }
+}
+
+@available(macOS 15, *)
+private struct SettingsSwitchRowStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 12) {
+            SettingsRowLabel(content: configuration.label)
+                .accessibilityHidden(true)
+            Spacer(minLength: 0)
+            Toggle(isOn: configuration.$isOn) { configuration.label }
+                .labelsHidden()
+                .toggleStyle(.switch)
+        }
     }
 }
 
@@ -329,29 +475,17 @@ enum SettingsTab: CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .profile: "person.crop.circle"
-        case .general: "gearshape.fill"
-        case .notifications: "bell.badge.fill"
-        case .reminders: "alarm.fill"
+        case .general: "gearshape"
+        case .notifications: "bell"
+        case .reminders: "alarm"
         case .appearance: "menubar.dock.rectangle"
-        case .permissions: "hand.raised.fill"
-        case .workflows: "flowchart.fill"
+        case .permissions: "hand.raised"
+        case .workflows: "flowchart"
         case .diagnostics: "stethoscope"
-        case .about: "info"
+        case .about: "info.circle"
         }
     }
 
-    /// Its tile's colour: one per pane, as System Settings tells its panes apart.
-    var tint: Color {
-        switch self {
-        case .profile, .general, .about: Color(nsColor: .systemGray)
-        case .notifications: Color(nsColor: .systemRed)
-        case .reminders: Color(nsColor: .systemOrange)
-        case .appearance: Color(nsColor: .systemTeal)
-        case .permissions: Color(nsColor: .systemBlue)
-        case .workflows: Color(nsColor: .systemPurple)
-        case .diagnostics: Color(nsColor: .systemGreen)
-        }
-    }
 
     /// What the pane holds, under its name in the header.
     var summary: String {
@@ -369,7 +503,7 @@ enum SettingsTab: CaseIterable, Identifiable {
     }
 }
 
-/// A pane's icon: a white symbol on a tile of its colour.
+/// Same neutral line icon treatment as the main sidebar.
 struct SettingsIcon: View {
     let tab: SettingsTab
     var size: CGFloat = 20
@@ -377,9 +511,8 @@ struct SettingsIcon: View {
     var body: some View {
         Image(systemName: tab.symbol)
             .font(.system(size: size * 0.55, weight: .medium))
-            .foregroundStyle(.white)
+            .foregroundStyle(.secondary)
             .frame(width: size, height: size)
-            .background(tab.tint.gradient, in: RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
             .accessibilityHidden(true)
     }
 }

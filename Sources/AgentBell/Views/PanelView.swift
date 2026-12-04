@@ -77,6 +77,7 @@ struct PanelView: View {
                     HStack(spacing: 0) {
                         sidebar(compact: compact, canToggle: !sidebarForcedCompact)
                             .frame(width: sidebarWidth)
+                            .background(inWindow ? BellLayout.sidebarFill : .clear)
                         VStack(spacing: 0) {
                             contentHeader(detail: detailSession, width: geometry.size.width - sidebarWidth)
                             contentPane

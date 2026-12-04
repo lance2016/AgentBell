@@ -1,7 +1,8 @@
 import BellCore
 import SwiftUI
 
-/// The row opens details; its separate terminal action returns to the actual session.
+/// A click on the row goes back to the session in its terminal; the button beside it
+/// opens the session's details, which the row itself no longer does.
 struct SessionRowView: View {
     let session: Session
     let now: Date
@@ -151,15 +152,15 @@ struct SessionRowView: View {
                 }
 
                 HStack(spacing: 2) {
-                    Button(action: onActivate) {
-                        Image(systemName: primarySymbol)
+                    Button(action: onDetail) {
+                        Image(systemName: "info.circle")
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(.secondary)
                             .frame(width: BellLayout.inlineControlSize, height: BellLayout.inlineControlSize)
                     }
                     .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius, filled: true))
-                    .accessibilityLabel(Text(primaryTitle))
-                    .help(primaryTitle)
+                    .accessibilityLabel("查看详情：\(session.title)")
+                    .help("查看详情（⌘I）")
                     moreMenu
                 }
                 .padding(.leading, 6)

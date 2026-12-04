@@ -20,6 +20,8 @@ enum Palette {
     /// The content pane, its header included: solid, so the translucent sidebar beside
     /// it reads as a separate layer.
     static let content = dynamic(light: (0xF3F4F6, 1), dark: (0x202124, 1))
+    /// Opaque so a desktop wallpaper cannot change either window's sidebar hue.
+    static let sidebar = dynamic(light: (0xE8E9EC, 1), dark: (0x28292D, 1))
 
     private static func dynamic(light: (Int, CGFloat), dark: (Int, CGFloat)) -> NSColor {
         NSColor(name: nil) { appearance in
@@ -150,6 +152,7 @@ enum BellLayout {
     static let controlFill = Color.primary.opacity(0.065)
     static let cardFill = Color(nsColor: Palette.card)
     static let contentFill = Color(nsColor: Palette.content)
+    static let sidebarFill = Color(nsColor: Palette.sidebar)
     static let hairline = Color(nsColor: .separatorColor)
     /// The picked project and the keyboard's row: a light wash of the accent.
     static let selectionFill = Color.bellAccent.opacity(0.14)
