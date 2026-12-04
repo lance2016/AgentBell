@@ -1,7 +1,7 @@
 import BellCore
 import SwiftUI
 
-/// 作息 in Settings › 提醒: working hours and lunch, which the every-so-often reminders
+/// 作息 in Settings › 定时提醒: working hours and lunch, which the every-so-often reminders
 /// keep to, and the holiday schedule behind 工作日.
 struct WorkScheduleSection: View {
     let holidays: HolidayUpdater
@@ -22,7 +22,6 @@ struct WorkScheduleSection: View {
                     Toggle("午休", isOn: field(\.lunchOn))
                         .labelsHidden()
                         .toggleStyle(.switch)
-                        .controlSize(.mini)
                 }
             }
             if let problem = schedule.problem {

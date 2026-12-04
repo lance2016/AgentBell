@@ -23,7 +23,11 @@ final class StatusItemController: NSObject {
         button.action = #selector(clicked)
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         button.imagePosition = .imageLeft
-        button.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        button.font = .monospacedDigitSystemFont(ofSize: NSFont.menuBarFont(ofSize: 0).pointSize, weight: .regular)
+        // VoiceOver's VO-Shift-M, which cannot right-click.
+        button.setAccessibilityCustomActions([
+            NSAccessibilityCustomAction(name: "显示菜单", target: self, selector: #selector(showMenuForAccessibility)),
+        ])
         // Looks pressed while the panel hangs from it, like a native menu bar item.
         // Set on the next turn: the button resets its highlight when click tracking ends.
         panel.onVisibilityChange = { [weak button] shown in
@@ -47,22 +51,32 @@ final class StatusItemController: NSObject {
     /// the stack ran out and the app crashed.
     private lazy var shown = item.isVisible
 
-    /// Re-renders whenever the sessions change.
+    /// Re-renders whenever the sessions change or 会议模式 starts or ends.
     private func observe() {
-        let status = withObservationTracking {
-            PanelLayout.overallStatus(store.liveSessions)
+        let (status, meeting) = withObservationTracking {
+            (PanelLayout.overallStatus(store.liveSessions), MeetingMode.shared.isOn)
         } onChange: { [weak self] in
             Task { @MainActor in self?.observe() }
         }
-        render(status)
+        render(status, meeting: meeting)
     }
 
-    private func render(_ status: OverallStatus) {
+    /// 会议模式 holds every notice back: forgetting it is on would hold them for good, so
+    /// the icon says so for as long as it lasts.
+    private func render(_ status: OverallStatus, meeting: Bool) {
         guard let button = item.button else { return }
-        button.image = MenuBarIcon.image(for: status)
+        button.image = MenuBarIcon.image(for: status, meeting: meeting)
         button.title = MenuBarIcon.title(for: status)
-        button.setAccessibilityLabel(Copy.statusItemLabel(status, appName: AppBrand.displayName))
+        let label = Copy.statusItemLabel(status, appName: AppBrand.displayName)
+        let ends = MeetingMode.shared.endText.map { "，\($0) 自动结束" } ?? ""
+        button.setAccessibilityLabel(meeting ? "会议模式中\(ends)。\(label)" : label)
+        button.toolTip = meeting ? "会议模式中\(ends)，通知先攒着" : nil
         button.setAccessibilityHelp("打开或收起工作台")
+    }
+
+    @objc private func showMenuForAccessibility() -> Bool {
+        showMenu()
+        return true
     }
 
     @objc private func clicked() {
@@ -106,11 +120,17 @@ enum MenuBarIcon {
         return ""
     }
 
-    static func image(for status: OverallStatus) -> NSImage {
+    /// In 会议模式 the cursor gives way to a pause sign: notices are on hold.
+    static func image(for status: OverallStatus, meeting: Bool = false) -> NSImage {
         let image = NSImage(size: size, flipped: false) { _ in
             NSColor.black.setFill()
             NSColor.black.setStroke()
             line([NSPoint(x: 3.3, y: 12.8), NSPoint(x: 7.65, y: 8.9), NSPoint(x: 3.3, y: 5.05)], width: 1.6)
+            if meeting {
+                line([NSPoint(x: 10.9, y: 12.4), NSPoint(x: 10.9, y: 5.4)], width: 1.6)
+                line([NSPoint(x: 14.3, y: 12.4), NSPoint(x: 14.3, y: 5.4)], width: 1.6)
+                return true
+            }
             switch status {
             case .working:
                 NSBezierPath(roundedRect: NSRect(x: 10.2, y: 4.7, width: 4.1, height: 7),

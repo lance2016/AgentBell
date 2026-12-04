@@ -816,22 +816,28 @@ struct PanelView: View {
             noticeRow(outdated.app.outdatedNote(outdated.version), actionTitle: "更新", symbol: "arrow.down.circle") {
                 NSWorkspace.shared.open(page)
             }
-        } else {
-            switch store.notifier.permission {
-            case .allowed, .unknown:
-                if let release = store.updates.available {
-                    noticeRow("\(AppBrand.displayName) \(release.version) 已发布", actionTitle: "安装", symbol: "arrow.down.circle",
-                              action: actions.installUpdate)
+        } else if !store.notifier.hasEnabledDeliveryChannel && store.notifier.permission != .unknown {
+            // Nothing would reach the user: say so, with the one step most likely to fix it.
+            if !Notifier.isOn(Notifier.Key.system) {
+                noticeRow("系统通知和气泡都关着，不会提醒", actionTitle: "打开系统通知", symbol: "bell.slash") {
+                    UserDefaults.standard.set(true, forKey: Notifier.Key.system)
                 }
-            case .notAsked:
-                noticeRow("允许通知后可接收待确认和完成提醒", actionTitle: "允许通知") {
+            } else if store.notifier.permission == .notAsked {
+                noticeRow("系统通知和气泡都关着，不会提醒", actionTitle: "允许通知", symbol: "bell.slash") {
                     Task { await store.notifier.requestPermission() }
                 }
-            case .denied:
-                noticeRow("通知已关闭", actionTitle: "打开系统设置") {
+            } else {
+                noticeRow("系统通知和气泡都关着，不会提醒", actionTitle: "打开系统设置", symbol: "bell.slash") {
                     if let url = Notifier.settingsURL { NSWorkspace.shared.open(url) }
                 }
             }
+        } else if store.notifier.permission == .notAsked {
+            noticeRow("允许通知后可接收待确认和完成通知", actionTitle: "允许通知") {
+                Task { await store.notifier.requestPermission() }
+            }
+        } else if let release = store.updates.available {
+            noticeRow("\(AppBrand.displayName) \(release.version) 已发布", actionTitle: "安装", symbol: "arrow.down.circle",
+                      action: actions.installUpdate)
         }
     }
 

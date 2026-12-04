@@ -94,6 +94,16 @@ public struct DailyReminder: Sendable, Equatable, Identifiable {
                       day: day, every: every, enabled: enabled)
     }
 
+    /// What to keep once its editor closes. A reminder left without words never goes off:
+    /// a new one is dropped (nil), one that had words gets them back.
+    public func finishedEditing(original: DailyReminder?) -> DailyReminder? {
+        guard title.trimmingCharacters(in: .whitespaces).isEmpty else { return self }
+        guard let original, !original.title.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        var restored = self
+        restored.title = original.title
+        return restored
+    }
+
     /// The bubble it becomes: one every so often is said in passing.
     public var kind: Notice.Kind { every == nil ? .reminder : .lightReminder }
 

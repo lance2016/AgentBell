@@ -21,17 +21,18 @@ enum EntryMenu {
     static func make(store: SessionStore, actions: Actions, mascot: [NSMenuItem] = [], hide: NSMenuItem? = nil) -> NSMenu {
         let menu = NSMenu()
         menu.addItem(ActionItem("打开工作台", run: actions.open))
-        menu.addItem(ActionItem("快捷链接…", run: actions.openQuickLinks))
+        // Opens the links at once, asking nothing more: no ellipsis.
+        menu.addItem(ActionItem("快捷链接", run: actions.openQuickLinks))
         if PanelLayout.nextAttention(store.liveSessions) != nil {
-            menu.addItem(ActionItem("回到需要处理的终端") { [weak store] in
+            menu.addItem(ActionItem("回到等你的会话") { [weak store] in
                 guard let store, let session = PanelLayout.nextAttention(store.liveSessions) else { return }
                 actions.openSession(session.id)
             })
         }
-        // The bubbles never take the keyboard, so Esc can't put them away: this can.
-        // 关闭, as on each bubble's ×; 收起 there means folding the stack.
+        // The bubbles never take the keyboard, so Esc can't put them away: this can, and
+        // so can the shortcut for the top one.
         if let dismiss = actions.dismissBubbles {
-            menu.addItem(ActionItem("关闭所有提醒", run: dismiss))
+            menu.addItem(ActionItem("收起所有气泡", run: dismiss))
         }
         menu.addItem(choices("排列方式", PanelStyle.allCases, selected: PanelStyle.current, title: \.title, key: PanelStyle.key))
         menu.addItem(.separator())
@@ -65,7 +66,7 @@ enum EntryMenu {
         }
         let item = NSMenuItem(title: "会议模式", action: nil, keyEquivalent: "")
         item.submenu = submenu
-        item.toolTip = "开会时用：提醒和通知先攒着，散会后再给你看"
+        item.toolTip = MeetingMode.explanation
         return item
     }
 

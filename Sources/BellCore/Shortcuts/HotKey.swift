@@ -48,8 +48,18 @@ public struct HotKey: Sendable, Equatable, Codable {
     /// Shift alone would take a capital letter away from every app.
     public var isUsable: Bool { modifiers & (Self.command | Self.option | Self.control) != 0 }
 
+    /// ⌘C, ⌘Q and the like, which every app relies on, and the system's ⌘Tab and ⌘Space.
+    public var isReserved: Bool {
+        guard modifiers & Self.command != 0 else { return false }
+        // Tab and Space.
+        if keyCode == 0x30 || keyCode == 0x31 { return true }
+        // C, V, X, Z, A, Q, W, H, M and the comma.
+        let commandOnly: Set<UInt32> = [0x08, 0x09, 0x07, 0x06, 0x00, 0x0C, 0x0D, 0x04, 0x2E, 0x2B]
+        return modifiers == Self.command && commandOnly.contains(keyCode)
+    }
+
     /// What Settings keeps: no value means the default, an empty one means switched off.
-    public static func stored(_ data: Data?, default fallback: HotKey) -> HotKey? {
+    public static func stored(_ data: Data?, default fallback: HotKey?) -> HotKey? {
         guard let data else { return fallback }
         guard !data.isEmpty else { return nil }
         return (try? JSONDecoder().decode(HotKey.self, from: data)) ?? fallback
@@ -62,10 +72,12 @@ public struct HotKey: Sendable, Equatable, Codable {
 }
 
 /// The shortcuts AgentBell offers. Three modifiers, so they stay clear of the shortcuts
-/// apps and window managers already use.
+/// apps and window managers already use; the bubble and meeting ones start unset.
 public enum Shortcut: String, CaseIterable, Sendable, Identifiable {
     case openPanel
     case jumpToWaiting
+    case dismissBubble
+    case toggleMeeting
 
     public var id: String { rawValue }
 
@@ -73,23 +85,28 @@ public enum Shortcut: String, CaseIterable, Sendable, Identifiable {
 
     public var title: String {
         switch self {
-        case .openPanel: "打开面板"
+        case .openPanel: "打开工作台"
         case .jumpToWaiting: "回到等你的会话"
+        case .dismissBubble: "收起最上面的气泡"
+        case .toggleMeeting: "开始或结束会议模式"
         }
     }
 
     public var caption: String {
         switch self {
         case .openPanel: "再按一次收起"
-        case .jumpToWaiting: "等你最久的先去；没有在等的就打开面板"
+        case .jumpToWaiting: "等你最久的先去；没有在等的就打开工作台"
+        case .dismissBubble: "气泡不接收键盘，用它代替点 ×"
+        case .toggleMeeting: "开始后直到再按一次才结束"
         }
     }
 
-    public var defaultKey: HotKey {
+    public var defaultKey: HotKey? {
         let all = HotKey.control | HotKey.option | HotKey.command
         switch self {
         case .openPanel: return HotKey(keyCode: 0x0B, modifiers: all, key: "B")
         case .jumpToWaiting: return HotKey(keyCode: 0x26, modifiers: all, key: "J")
+        case .dismissBubble, .toggleMeeting: return nil
         }
     }
 }

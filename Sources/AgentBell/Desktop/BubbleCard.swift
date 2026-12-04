@@ -28,12 +28,21 @@ struct BubbleCard: View {
     /// A report a colleague sent or an MR to review: news to read, not a question
     /// waiting on an answer.
     private var isIncoming: Bool {
-        [.incoming, .assigned].contains(BackgroundWork.parse(notice.session)?.work)
+        notice.kind == .message || [.incoming, .assigned].contains(BackgroundWork.parse(notice.session)?.work)
     }
 
-    /// A reminder has its own 知道了; the others show × under the pointer.
+    /// A reminder has its own 知道了; the others show ×.
     private var hasButtons: Bool { notice.kind.snoozes || notice.kind == .lightReminder }
     private var closes: Bool { !hasButtons }
+
+    /// The ×'s side: big enough to hit without landing on the card, which opens it.
+    private static let closeSize: CGFloat = 24
+
+    /// What VoiceOver reads: what the card says, each line once.
+    private var spokenText: String {
+        let taskTitle = notice.subtitle.flatMap { $0.isEmpty ? nil : $0 }
+        return [taskTitle, notice.title, shownBody ?? notice.clock].compactMap { $0 }.joined(separator: "，")
+    }
 
     private var shape: BubbleShape { BubbleShape(tail: tail, tailCenter: tailCenter) }
 
@@ -74,18 +83,22 @@ struct BubbleCard: View {
         )
         .overlay(shape.stroke(BellLayout.hairline, lineWidth: 0.5))
         .overlay(alignment: .topTrailing) {
-            if hovered && closes {
+            // Always there, quiet until the pointer is on the card, so it is found before
+            // a click lands on the card instead.
+            if closes {
                 Button(action: close) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .medium))
+                        .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary)
                         .frame(width: 20, height: 20)
-                        .background(Circle().fill(Color.primary.opacity(0.06)))
+                        .background(Circle().fill(Color.primary.opacity(hovered ? 0.06 : 0)))
+                        .frame(width: Self.closeSize, height: Self.closeSize)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .padding(.top, 8)
-                .padding(.trailing, 8 + (tail == .trailing ? BubbleShape.tailWidth : 0))
-                .accessibilityLabel("关闭提醒")
+                .opacity(hovered ? 1 : 0.6)
+                .padding(.top, 6)
+                .padding(.trailing, 6 + (tail == .trailing ? BubbleShape.tailWidth : 0))
             }
         }
         .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
@@ -98,36 +111,36 @@ struct BubbleCard: View {
         }
         .onChange(of: assistiveFocus) { _, focused in hover(hovered || focused) }
         .help(openTitle)
-        .accessibilityElement(children: .combine)
+        // One element read once; its buttons are its actions, not words in its label.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spokenText)
         .accessibilityAddTraits(.isButton)
         .accessibilityFocused($assistiveFocus)
         .accessibilityAction(named: openTitle, open)
-        // The close button shows only under the pointer, and only news fades: VoiceOver
-        // needs its own way to put the bubble away.
-        .accessibilityAction(named: "关闭提醒", close)
+        .accessibilityAction(named: hasButtons ? "知道了" : "收起气泡", close)
         .accessibilityActions {
             if notice.kind.snoozes { Button("10 分钟后再提醒", action: snooze) }
         }
     }
 
     private var words: some View {
-        HStack(alignment: .top, spacing: 9) {
+        HStack(alignment: .top, spacing: 8) {
             BubbleStatusMark(kind: notice.kind, clock: notice.clock, incoming: isIncoming)
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
                 let taskTitle = notice.subtitle.flatMap { $0.isEmpty ? nil : $0 }
                 Text(taskTitle ?? notice.title)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
-                    // Only the title shares its line with the × that shows under the
-                    // pointer; the lines below run the full width.
-                    .padding(.trailing, closes ? 16 : 0)
+                    // Only the title shares its line with the ×; the lines below run the
+                    // full width.
+                    .padding(.trailing, closes ? 20 : 0)
                     // A title alone sits level with the screen.
                     .frame(minHeight: lines == 1 ? BubbleStatusMark.height : nil)
                 if taskTitle != nil {
                     // Where and how long: meta, a step quieter than what was said.
                     Text(notice.title)
-                        .font(.system(size: 12))
+                        .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -136,7 +149,6 @@ struct BubbleCard: View {
                         .font(.system(size: 13))
                         .foregroundStyle(bodyColor)
                         .lineLimit(3)
-                        .padding(.top, taskTitle == nil ? 0 : 1)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -162,7 +174,7 @@ struct BubbleCard: View {
         case .waiting: .amberText
         case .failed: .bellRed
         case .done: .primary.opacity(0.86)
-        case .reminder, .lightReminder: .secondary
+        case .reminder, .lightReminder, .message: .secondary
         }
     }
 
@@ -172,9 +184,8 @@ struct BubbleCard: View {
         HStack(spacing: 8) {
             // One every so often comes round again by itself: nothing to put off.
             if notice.kind.snoozes {
-                Button("10 分钟后", action: snooze)
+                Button("10 分钟后再提醒", action: snooze)
                     .buttonStyle(BubbleButtonStyle(prominent: false))
-                    .help("10 分钟后再提醒")
             }
             Button("知道了", action: close)
                 .buttonStyle(BubbleButtonStyle(prominent: true))
@@ -184,7 +195,7 @@ struct BubbleCard: View {
 
 /// The desktop mascot already shows the task state, so the bubble uses a compact mark.
 private struct BubbleStatusMark: View {
-    static let height: CGFloat = 23
+    static let height: CGFloat = 24
 
     let kind: Notice.Kind
     let clock: String?
@@ -214,6 +225,7 @@ private struct BubbleStatusMark: View {
         case .failed: "exclamationmark"
         case .done: "checkmark"
         case .reminder, .lightReminder: "bell"
+        case .message: "tray.and.arrow.down"
         }
     }
 
@@ -224,6 +236,7 @@ private struct BubbleStatusMark: View {
         case .failed: .bellRed
         case .done: Color(nsColor: .systemGreen)
         case .reminder, .lightReminder: .secondary
+        case .message: .accentColor
         }
     }
 }

@@ -352,7 +352,7 @@ private struct SettingsPage: View {
             case .general: GeneralSettings(model: model, store: store, openDiagnostics: openDiagnostics)
             case .notifications: NotificationSettings(store: store, openDiagnostics: openDiagnostics,
                                                       openAppearance: openAppearance, openPermissions: openPermissions)
-            case .reminders: ReminderSettings(holidays: store.holidays)
+            case .reminders: ReminderSettings(holidays: store.holidays, notifier: store.notifier)
             case .appearance: DesktopSettings()
             case .permissions: PermissionSettings(model: model, store: store, openDiagnostics: openDiagnostics)
             case .workflows: WorkflowSettings(store: store, navigation: workflowNavigation)
@@ -793,6 +793,9 @@ struct NotificationSettings: View {
     @AppStorage(Notifier.Key.longRound) private var longRound = NoticePrefs.longRoundChoices[0]
     @AppStorage(Notifier.Key.system) private var systemNotices = true
     @AppStorage(Notifier.Key.bubble) private var bubbles = true
+    @AppStorage(Notifier.Key.sound) private var sound = true
+    @AppStorage(Notifier.Key.assigned) private var notifyAssigned = true
+    @AppStorage(Notifier.Key.peers) private var notifyPeers = true
     @AppStorage(Entry.desktopKey) private var desktopIcon = true
     @State private var testing = false
     @State private var testResult: String?
@@ -823,6 +826,10 @@ struct NotificationSettings: View {
                 if !desktopIcon {
                     Button(SettingsAction.showAppearance, action: openAppearance)
                 }
+                Toggle(isOn: $sound) {
+                    Text("提示音")
+                    Text("通知或气泡出现时响一声。专注模式只让系统通知静音，开会时请用会议模式")
+                }
                 if !store.notifier.hasEnabledDeliveryChannel && store.notifier.permission != .unknown {
                     Label("当前没有可用的通知方式。打开系统通知或桌面气泡后，下面的提醒才会发出来。", systemImage: "bell.slash")
                         .foregroundStyle(.secondary)
@@ -830,10 +837,13 @@ struct NotificationSettings: View {
             }
             Section("什么时候通知") {
                 Toggle("等你确认时", isOn: $notifyWaiting)
-                Toggle("出错时", isOn: $notifyFailed)
+                Toggle(isOn: $notifyFailed) {
+                    Text("出错时")
+                    Text("会话出错，或代码审查、周报、小结没做成")
+                }
                 Toggle(isOn: $notifyDone) {
                     Text("长回合做完时")
-                    Text("短回合做完不打扰你")
+                    Text("短回合做完不打扰你；代码审查、周报、小结做完也算")
                 }
                 Picker("超过多久算长回合", selection: $longRound) {
                     ForEach(NoticePrefs.longRoundChoices, id: \.self) { seconds in
@@ -845,6 +855,17 @@ struct NotificationSettings: View {
                     Text("时间节点快到时")
                     Text("开发任务的节点前一天和当天各提醒一次，已完成的任务不提醒")
                 }
+                Toggle(isOn: $notifyAssigned) {
+                    Text("有 MR 请你审查时")
+                    Text("新的 MR 把你列为审查人，或同事戳你催审")
+                }
+                Toggle(isOn: $notifyPeers) {
+                    Text("同事发来消息时")
+                    Text("同事发来的评审报告和消息")
+                }
+            }
+            Section("会议模式") {
+                MeetingModeRow()
             }
             Section {
                 Toggle(isOn: $showContent) {

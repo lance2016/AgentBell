@@ -74,25 +74,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         desktop.onClick = { [weak window] in window?.toggleFromIcon() }
         desktop.openWindow = { [weak window] in window?.show() }
         desktop.openQuickLinks = { [weak window] in window?.openQuickLinks() }
-        desktop.openSettings = { settings.showAppearance() }
+        // Both 设置… open the pane last shown, as the menu bar's does.
+        desktop.openSettings = { settings.show() }
         desktop.openSession = { [weak window] id in window?.open(sessionID: id) }
         desktop.checkForUpdates = { [weak self] in self?.checkForUpdates() }
-        desktop.bubbles.onOpen = { [weak window] id in
+        // A bubble or a notification for a session that has ended opens the panel instead;
+        // the window when the menu bar icon is off. Both land in the same place.
+        let openNoticeSession = { [weak panel, weak window] (id: String) -> Void in
+            (Entry.menuBar ? panel : window)?.open(sessionID: id)
+        }
+        desktop.bubbles.onOpen = { id in
             if let background = BackgroundWork.parse(id) {
                 openBackground(background.work, background.id)
             } else {
-                window?.open(sessionID: id)
+                openNoticeSession(id)
             }
         }
         store.notifier.onChanges = { [weak desktop] changes in desktop?.applyNotices(changes) }
         desktop.bubbles.onEvict = { [weak store] notices in store?.notifier.evicted(notices) }
         desktop.bubbles.onSnooze = { [weak store] notice in store?.notifier.snooze(notice) }
-        // The menu bar menu offers 关闭所有提醒 while bubbles are up.
+        desktop.bubbles.onPutAway = { [weak store] id in store?.notifier.clearDelivered(id) }
+        // The menu bar menu offers 收起所有气泡 while bubbles are up.
         statusItem.bubbles = desktop.bubbles
-        // A notification for a session that has ended opens the panel instead; the
-        // window when the menu bar icon is off.
-        store.notifier.onOpen = { [weak panel, weak window] id in
-            (Entry.menuBar ? panel : window)?.open(sessionID: id)
+        store.notifier.onOpen = openNoticeSession
+        store.notifier.onOpenWorkspace = { [weak panel, weak window] in
+            (Entry.menuBar ? panel : window)?.showUnprompted()
         }
         store.notifier.onOpenBackground = openBackground
         store.summaries.onFinish = { [weak store] id, title, body, failed in
@@ -130,22 +136,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 ? message.text ?? ""
                 : [message.repository, item.header?.range].compactMap { $0 }.joined(separator: " · ")
             store?.notifier.postBackground(.incoming, id: item.id, title: title,
-                                           body: body.isEmpty ? item.title : body, kind: .waiting)
+                                           body: body.isEmpty ? item.title : body, kind: .message)
         }
         store.peers.start()
         reviews.assigned.onNew = { [weak store] new in
             guard let store else { return }
             if new.count > 2 {
                 store.notifier.postBackground(.assigned, id: "", title: "有 \(new.count) 个 MR 等你审查",
-                                              body: new.map { "!\($0.iid)" }.joined(separator: "、"), kind: .waiting)
+                                              body: new.map { "!\($0.iid)" }.joined(separator: "、"), kind: .message)
                 return
             }
             for request in new {
                 let who = request.authorName.isEmpty ? request.authorUsername : request.authorName
                 store.notifier.postBackground(.assigned, id: request.url, title: "\(who) 请你审查 !\(request.iid)",
-                                              body: request.title, kind: .waiting)
+                                              body: request.title, kind: .message)
             }
         }
+        followAssigned(reviews.assigned)
         reviews.reload()
         store.peers.hasReviewed = { [weak reviews] mergeRequest, head in
             reviews?.records.contains { record in
@@ -157,7 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard rings, let store, let mergeRequest = message.mergeRequest else { return }
             let number = ReviewHeader.number(ofMergeRequest: mergeRequest).map { "!\($0) " } ?? ""
             store.notifier.postBackground(.assigned, id: mergeRequest, title: "\(message.from) 戳了戳你",
-                                          body: "请审查 \(number)\(message.title ?? "")", kind: .waiting)
+                                          body: "请审查 \(number)\(message.title ?? "")", kind: .message)
             desktop?.poke()
         }
         reviews.assigned.start()
@@ -195,6 +202,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 log.warning("app name migration deferred: \(String(describing: error))")
             }
         }
+    }
+
+    /// The MRs 待我审查 listed last time; one that leaves the list takes its notice with it.
+    private var assignedURLs: Set<String> = []
+
+    private func followAssigned(_ assigned: AssignedReviewStore) {
+        let urls = withObservationTracking {
+            Set(assigned.requests.map(\.url))
+        } onChange: { [weak self, weak assigned] in
+            Task { @MainActor in
+                if let assigned { self?.followAssigned(assigned) }
+            }
+        }
+        var gone = Array(assignedURLs.subtracting(urls))
+        // The one that stood for several, once none is left.
+        if urls.isEmpty && !assignedURLs.isEmpty { gone.append("") }
+        assignedURLs = urls
+        if !gone.isEmpty { store.notifier.withdrawBackground(.assigned, ids: gone, kind: .message) }
     }
 
     private var hasRunningJobs: Bool {
@@ -254,6 +279,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 target.open(sessionID: session.id)
             } else {
                 target.showUnprompted()
+            }
+        case .dismissBubble:
+            desktop?.bubbles.dismissTop()
+        case .toggleMeeting:
+            if MeetingMode.shared.isOn {
+                MeetingMode.shared.end()
+            } else {
+                MeetingMode.shared.start(.untilEnded)
             }
         }
     }

@@ -211,4 +211,22 @@ struct DesktopPlacementTests {
         #expect(layout.frame.minY == 0)
         #expect(abs(layout.frame.maxY - layout.tailLevel - (low.maxY - low.height * 0.59)) < 0.001)
     }
+
+    @Test func aFreeIconGoesBackToItsPlaceOnItsOwnDisplay() {
+        let external = CGRect(x: 1440, y: 0, width: 1920, height: 1055)
+        let icon = CGRect(x: 1440 + 600, y: 300, width: 96, height: 96)
+        let anchor = DesktopFreeAnchor(icon: icon, display: 3, stableDisplay: "display-b", visible: external)
+        // The display came back under another number, perhaps at another place.
+        #expect(anchor.matches(display: 7, stableDisplay: "display-b"))
+        #expect(!anchor.matches(display: 3, stableDisplay: "display-a"))
+        #expect(anchor.origin(size: icon.size, visible: external) == icon.origin)
+        let moved = external.offsetBy(dx: -3360, dy: 200)
+        #expect(anchor.origin(size: icon.size, visible: moved) == CGPoint(x: moved.minX + 600, y: moved.minY + 300))
+        // A larger icon keeps to the same corner.
+        let corner = DesktopFreeAnchor(icon: CGRect(x: external.maxX - 96, y: 0, width: 96, height: 96),
+                                       display: 3, stableDisplay: nil, visible: external)
+        #expect(corner.origin(size: CGSize(width: 160, height: 160), visible: external)
+            == CGPoint(x: external.maxX - 160, y: 0))
+        #expect(corner.matches(display: 3, stableDisplay: "anything"))
+    }
 }

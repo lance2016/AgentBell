@@ -1,20 +1,24 @@
 import BellCore
 import SwiftUI
 
-/// Settings › 提醒: a list of fixed height, so adding reminders never makes the page
-/// taller; past six rows it scrolls. Double-click a row to change it. Under it the
-/// working day the every-so-often ones keep to.
+/// Settings › 定时提醒: a list as tall as its rows, the page scrolling past them. Double-click
+/// a row, or select it and press Return or the pencil, to change it. Under it the working
+/// day the every-so-often ones keep to.
 struct ReminderSettings: View {
     let holidays: HolidayUpdater
+    let notifier: Notifier
     @AppStorage(DailyReminders.listKey) private var saved = Data()
     @State private var selection: UUID?
     /// The row whose editor is open.
     @State private var editing: UUID?
+    /// The reminder as it was when its editor opened; nil for one just added.
+    @State private var original: DailyReminder?
     /// The reminder asked about before it goes: there is no undo.
     @State private var removing: UUID?
     @AppStorage(DailyReminders.scheduleKey) private var savedSchedule = Data()
 
-    private static let visibleRows: CGFloat = 6
+    /// Room for the empty list's hint.
+    private static let minimumRows = 3
     private static let rowHeight: CGFloat = 38
 
     /// In the order they go off.
@@ -25,6 +29,12 @@ struct ReminderSettings: View {
     var body: some View {
         Form {
             Section { SettingsPaneHeader(.reminders) }
+            if !notifier.hasEnabledDeliveryChannel && notifier.permission != .unknown {
+                Section {
+                    Label("系统通知和气泡都关着，到点不会提醒。可以在「通知」里打开", systemImage: "bell.slash")
+                        .foregroundStyle(.secondary)
+                }
+            }
             Section {
                 VStack(alignment: .leading, spacing: 4) {
                     list
@@ -38,11 +48,19 @@ struct ReminderSettings: View {
                         .disabled(selection == nil)
                         .help("删除选中的提醒")
                         .accessibilityLabel("删除选中的提醒")
+                        Button {
+                            if let selection { edit(selection) }
+                        } label: {
+                            Image(systemName: "pencil").frame(width: 24, height: 20)
+                        }
+                        .disabled(selection == nil)
+                        .help("编辑选中的提醒")
+                        .accessibilityLabel("编辑选中的提醒")
                     }
                     .buttonStyle(.borderless)
                 }
             } footer: {
-                Text("到点在桌面图标旁冒个气泡，双击一条可以修改")
+                Text("到点在桌面角色旁冒个气泡；双击一条，或选中后按 ↩ 可以修改")
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -71,14 +89,18 @@ struct ReminderSettings: View {
                         .popover(isPresented: editorShown(reminder.id), arrowEdge: .trailing) {
                             DailyReminderEditor(reminder: binding(reminder.id), schedule: WorkSchedule.decode(savedSchedule),
                                                 done: { finishEditing(reminder.id) },
-                                                remove: { remove(reminder.id) })
+                                                remove: { askToRemove(reminder.id) })
                         }
                 }
             }
             .listStyle(.bordered(alternatesRowBackgrounds: true))
-            // The page itself does not scroll (SettingsPage); the list does.
-            .scrollDisabled(false)
-            .frame(height: Self.rowHeight * Self.visibleRows)
+            // As tall as its rows: the page scrolls, not a box inside it.
+            .frame(height: Self.rowHeight * CGFloat(max(reminders.count, Self.minimumRows)) + 4)
+            .onKeyPress(.return) {
+                guard let selection, editing == nil else { return .ignored }
+                edit(selection)
+                return .handled
+            }
             .contextMenu(forSelectionType: UUID.self) { ids in
                 if let id = ids.first {
                     Button("编辑…") { edit(id) }
@@ -133,21 +155,37 @@ struct ReminderSettings: View {
         let reminder = template.copy()
         update { $0.append(reminder) }
         selection = reminder.id
-        if template.title.isEmpty { editing = reminder.id }
+        if template.title.isEmpty {
+            original = nil
+            editing = reminder.id
+        }
     }
 
     private func edit(_ id: UUID) {
         selection = id
+        original = reminders.first { $0.id == id }
         editing = id
     }
 
-    /// A reminder left without words never goes off, so it is dropped rather than kept as
-    /// a blank row.
+    /// A reminder left without words never goes off: a new one is dropped rather than
+    /// kept as a blank row, one that had words gets them back.
     private func finishEditing(_ id: UUID) {
         editing = nil
-        if reminders.first(where: { $0.id == id })?.title.trimmingCharacters(in: .whitespaces).isEmpty == true {
+        guard let reminder = reminders.first(where: { $0.id == id }) else { return }
+        if let kept = reminder.finishedEditing(original: original) {
+            if kept != reminder { binding(id).wrappedValue = kept }
+        } else {
             remove(id)
         }
+    }
+
+    /// The editor's 删除 asks first, as the list's does, once the editor is closed; a new
+    /// one still blank has nothing to lose and is simply gone.
+    private func askToRemove(_ id: UUID) {
+        finishEditing(id)
+        guard reminders.contains(where: { $0.id == id }) else { return }
+        // After the popover has gone, so the two do not present at once.
+        Task { @MainActor in removing = id }
     }
 
     private func remove(_ id: UUID) {
@@ -211,7 +249,6 @@ private struct DailyReminderRow: View {
             Toggle("开启", isOn: $reminder.enabled)
                 .labelsHidden()
                 .toggleStyle(.switch)
-                .controlSize(.mini)
                 .accessibilityLabel("开启：\(reminder.title)")
         }
     }

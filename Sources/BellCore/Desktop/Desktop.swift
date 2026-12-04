@@ -10,6 +10,7 @@ extension Notice.Kind {
         switch self {
         case .done: 12
         case .lightReminder: 30
+        case .message: 60
         case .waiting, .failed, .reminder: nil
         }
     }
@@ -19,14 +20,15 @@ extension Notice.Kind {
     public var maxQueuedAge: TimeInterval? { self == .lightReminder ? 60 : nil }
 
     /// The higher stays when the stack is full, and leads it while folded. A reminder
-    /// never fades, yet a question a session is stuck on matters more; one said in
-    /// passing gives way to anything.
+    /// never fades, yet a question a session is stuck on matters more; news from someone
+    /// comes after both; one said in passing gives way to anything.
     public var bubbleRank: Int {
         switch self {
         case .lightReminder: 0
         case .done: 1
-        case .reminder: 2
-        case .waiting, .failed: 3
+        case .message: 2
+        case .reminder: 3
+        case .waiting, .failed: 4
         }
     }
 
@@ -114,6 +116,40 @@ public struct DesktopDockAnchor: Equatable, Sendable {
     public func y(fallback: CGFloat, side: CGFloat, visible: CGRect) -> CGFloat {
         guard let verticalFraction else { return fallback }
         return visible.minY + CGFloat(verticalFraction) * max(0, visible.height - side)
+    }
+}
+
+/// Where an icon left away from the edges sits, relative to its display, so it can go
+/// back there once a display that was unplugged comes back.
+public struct DesktopFreeAnchor: Equatable, Sendable {
+    public let display: UInt32
+    public let stableDisplay: String?
+    public let x: Double
+    public let y: Double
+
+    public init(display: UInt32, stableDisplay: String?, x: Double, y: Double) {
+        self.display = display
+        self.stableDisplay = stableDisplay
+        self.x = x.isFinite ? min(1, max(0, x)) : 1
+        self.y = y.isFinite ? min(1, max(0, y)) : 0
+    }
+
+    public init(icon: CGRect, display: UInt32, stableDisplay: String?, visible: CGRect) {
+        let travelX = max(0, visible.width - icon.width)
+        let travelY = max(0, visible.height - icon.height)
+        self.init(display: display, stableDisplay: stableDisplay,
+                  x: travelX > 0 ? Double((icon.minX - visible.minX) / travelX) : 0,
+                  y: travelY > 0 ? Double((icon.minY - visible.minY) / travelY) : 0)
+    }
+
+    public func matches(display: UInt32, stableDisplay: String?) -> Bool {
+        if let preferred = self.stableDisplay { return preferred == stableDisplay }
+        return self.display == display
+    }
+
+    public func origin(size: CGSize, visible: CGRect) -> CGPoint {
+        CGPoint(x: visible.minX + CGFloat(x) * max(0, visible.width - size.width),
+                y: visible.minY + CGFloat(y) * max(0, visible.height - size.height))
     }
 }
 

@@ -32,8 +32,11 @@ struct ShortcutRow: View {
         LabeledContent {
             HStack(spacing: 8) {
                 if key != shortcut.defaultKey && !recording {
-                    Button("恢复默认") { assign(shortcut.defaultKey, restoreDefault: true) }
-                        .buttonStyle(.link)
+                    // One that starts unset goes back to unset.
+                    Button(shortcut.defaultKey == nil ? "清除" : "恢复默认") {
+                        assign(shortcut.defaultKey, restoreDefault: true)
+                    }
+                    .buttonStyle(.link)
                 }
                 if hotKeys.taken.contains(shortcut) && !recording {
                     Button("重试") {
@@ -124,6 +127,12 @@ struct ShortcutRow: View {
         default:
             // Needs ⌘, ⌥ or ⌃; anything else keeps listening.
             guard key.isUsable else {
+                NSSound.beep()
+                return
+            }
+            // Taken globally, ⌘C or ⌘Q would stop working in every app.
+            guard !key.isReserved else {
+                attemptError = "\(key.label) 留给系统用，换一个组合"
                 NSSound.beep()
                 return
             }
