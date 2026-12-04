@@ -15,15 +15,15 @@ enum ReleaseNotes {
     }
 
     static let items = [
+        Item(symbol: "square.stack.3d.up",
+             title: "前后端一起改",
+             detail: "一个任务挂了几个仓库的会话时，每个仓库各写小结、各提 MR，MR 描述里互相附上配套 MR。"),
+        Item(symbol: "flag",
+             title: "优先级和截止日期",
+             detail: "任务可以设 P0 到 P3 和截止日期。列表按优先级排，每行右侧显示还剩几天。"),
         Item(symbol: "arrow.triangle.branch",
              title: "会话记得自己的分支",
              detail: "几个会话共用一个目录时，各自显示自己的分支。目录被切走后，回到会话前会问要不要切回。"),
-        Item(symbol: "checkmark.shield",
-             title: "推送前检查只认已提交的内容",
-             detail: "有未提交的改动时不推送；格式检查自动改了文件也算失败，可以一键并入上一次提交再推送。"),
-        Item(symbol: "minus.circle",
-             title: "移出任务",
-             detail: "会话误挂到任务上，可以从会话的右键菜单或任务页移出。终端里的会话不受影响。"),
         Item(symbol: "sparkles",
              title: "叫我\(AppBrand.displayName)",
              detail: "应用和面包终端都叫麦麦了。小橘子还在，原来的设置和记录也都保留。"),
