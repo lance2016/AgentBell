@@ -34,10 +34,10 @@ final class SettingsModel {
 
         var guidance: String {
             switch self {
-            case .off: "登录后不会自动打开。"
-            case .on: "下次登录时会自动打开。"
-            case .approvalRequired: "在 macOS「登录项」允许前不会自动打开。"
-            case .unavailable: "macOS 找不到登录项。请先把应用放到「应用程序」后再试。"
+            case .off: "登录后不会自动打开"
+            case .on: "下次登录时会自动打开"
+            case .approvalRequired: "在 macOS「登录项」允许前不会自动打开"
+            case .unavailable: "macOS 找不到登录项，请先把应用放到「应用程序」后再试"
             }
         }
     }
@@ -164,6 +164,25 @@ final class SettingsWindowController {
 
     /// AppKit's split view, not SwiftUI's: hosted by AppKit, SwiftUI's split view does
     /// not keep its sidebar to the width asked for.
+    ///
+    /// Both columns are plain items. A system sidebar floats over the window as an inset
+    /// glass panel on macOS 26; a plain item stays flush with the window's edge, a
+    /// hairline between it and the pane, on every system.
+    static func makeSplit(sidebar: NSViewController, detail: NSViewController) -> NSSplitViewController {
+        let split = NSSplitViewController()
+        let sidebarItem = NSSplitViewItem(viewController: sidebar)
+        sidebarItem.minimumThickness = sidebarWidth
+        sidebarItem.maximumThickness = 280
+        sidebarItem.canCollapse = false
+        // As a system sidebar holds its width: the window's extra width goes to the pane.
+        sidebarItem.holdingPriority = .init(NSLayoutConstraint.Priority.defaultLow.rawValue + 10)
+        split.addSplitViewItem(sidebarItem)
+        let detailItem = NSSplitViewItem(viewController: detail)
+        detailItem.minimumThickness = minContentWidth
+        split.addSplitViewItem(detailItem)
+        return split
+    }
+
     private func makeWindow() -> NSWindow {
         let sidebar = NSHostingController(rootView: SettingsSidebar(navigation: navigation, peers: store.peers))
         let detail = NSHostingController(rootView: SettingsDetail(
@@ -176,17 +195,7 @@ final class SettingsWindowController {
         ))
         sidebar.sizingOptions = []
         detail.sizingOptions = []
-        let split = NSSplitViewController()
-        let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
-        sidebarItem.minimumThickness = Self.sidebarWidth
-        sidebarItem.maximumThickness = 280
-        sidebarItem.canCollapse = false
-        split.addSplitViewItem(sidebarItem)
-        let detailItem = NSSplitViewItem(viewController: detail)
-        detailItem.minimumThickness = Self.minContentWidth
-        split.addSplitViewItem(detailItem)
-
-        let window = NSWindow(contentViewController: split)
+        let window = NSWindow(contentViewController: Self.makeSplit(sidebar: sidebar, detail: detail))
         window.backgroundColor = Palette.content
         window.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]
         // Comes to the Space the user is on instead of pulling them back to its own.
@@ -194,9 +203,9 @@ final class SettingsWindowController {
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenNone]
         window.contentMinSize = NSSize(width: Self.minContentWidth + Self.sidebarWidth, height: Self.minContentHeight)
         window.contentMaxSize = NSSize(width: 760 + 280, height: 940)
-        // A toolbar gives the title bar System Settings' height, the sidebar running under it.
-        window.toolbar = NSToolbar(identifier: "settings")
-        window.toolbarStyle = .unified
+        // Each column's fill runs to the top of the window, with no strip of the bar's own.
+        // No toolbar: the title bar keeps its plain height, as the workspace window's does.
+        window.titlebarAppearsTransparent = true
         // Each pane names itself in its header, as in System Settings.
         window.titleVisibility = .hidden
         window.title = (navigation.tab ?? .general).title
@@ -227,7 +236,7 @@ private struct SettingsSidebar: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(spacing: 10) {
+                VStack(spacing: 12) {
                     row(.profile) {
                         ProfileCard(peers: peers).padding(.vertical, 6)
                     }
@@ -244,7 +253,7 @@ private struct SettingsSidebar: View {
                         }
                     }
                 }
-                .padding(10)
+                .padding(8)
             }
             .onChange(of: navigation.tab) { _, tab in
                 if let tab { proxy.scrollTo(tab) }
@@ -261,9 +270,10 @@ private struct SettingsSidebar: View {
             label()
                 .foregroundStyle(.primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 9)
+                .padding(.horizontal, 12)
                 .padding(.vertical, 6)
-                .background(selected ? BellLayout.selectionFill : .clear, in: RoundedRectangle(cornerRadius: 7))
+                .background(selected ? BellLayout.selectionFill : .clear,
+                            in: RoundedRectangle(cornerRadius: BellLayout.rowRadius + 2, style: .continuous))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -322,6 +332,9 @@ private struct SettingsPage: View {
     var body: some View {
         styledPane
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            // The traffic lights are over the sidebar, so the pane starts at the window's
+            // top edge instead of under an empty title bar.
+            .ignoresSafeArea(.container, edges: .top)
             .background { BellLayout.contentFill.ignoresSafeArea() }
     }
 
@@ -356,7 +369,7 @@ private struct SettingsPage: View {
 private struct SettingsCardFormStyle: FormStyle {
     func makeBody(configuration: Configuration) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 17) {
+            VStack(alignment: .leading, spacing: 16) {
                 Group(sections: configuration.content) { sections in
                     ForEach(sections) { section in
                         if !section.content.isEmpty {
@@ -365,7 +378,7 @@ private struct SettingsCardFormStyle: FormStyle {
                                     ForEach(section.header) { header in
                                         header.font(.groupName).accessibilityAddTraits(.isHeader)
                                     }
-                                    .padding(.horizontal, 10)
+                                    .padding(.horizontal, 12)
                                 }
                                 VStack(alignment: .leading, spacing: 0) {
                                     ForEach(section.content) { row in
@@ -375,15 +388,16 @@ private struct SettingsCardFormStyle: FormStyle {
                                         row
                                             .frame(maxWidth: .infinity, alignment: .leading)
                                             .padding(.horizontal, 12)
-                                            .padding(.vertical, 9)
+                                            .padding(.vertical, 8)
                                     }
                                 }
-                                .background(BellLayout.cardFill, in: RoundedRectangle(cornerRadius: 10))
+                                .background(BellLayout.cardFill,
+                                            in: RoundedRectangle(cornerRadius: BellLayout.groupRadius, style: .continuous))
                                 if !section.footer.isEmpty {
                                     ForEach(section.footer) { footer in
                                         footer.font(.callout).foregroundStyle(.secondary)
                                     }
-                                    .padding(.horizontal, 10)
+                                    .padding(.horizontal, 12)
                                 }
                             }
                         }

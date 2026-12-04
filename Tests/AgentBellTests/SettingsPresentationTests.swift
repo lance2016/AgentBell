@@ -1,3 +1,4 @@
+import AppKit
 import BellCore
 import ServiceManagement
 import Testing
@@ -14,6 +15,25 @@ struct SettingsPresentationTests {
         #expect(SettingsModel.LoginItemState(.enabled) == .on)
         #expect(SettingsModel.LoginItemState(.notRegistered) == .off)
         #expect(SettingsModel.LoginItemState(.notFound) == .unavailable)
+    }
+
+    /// macOS 26 floats a system sidebar over the window; the settings sidebar is a plain
+    /// column flush with the window's edge on every system.
+    @Test func settingsSidebarIsAFlushColumn() {
+        let sidebar = NSViewController()
+        sidebar.view = NSView()
+        let detail = NSViewController()
+        detail.view = NSView()
+        let split = SettingsWindowController.makeSplit(sidebar: sidebar, detail: detail)
+        let items = split.splitViewItems
+        #expect(items.count == 2)
+        #expect(items[0].viewController === sidebar)
+        #expect(items[0].behavior == .default)
+        #expect(!items[0].canCollapse)
+        #expect(items[0].minimumThickness == SettingsWindowController.sidebarWidth)
+        // The window's extra width goes to the pane, not the sidebar.
+        #expect(items[0].holdingPriority > items[1].holdingPriority)
+        #expect(items[1].viewController === detail)
     }
 
     @Test func eachWorkflowDeepLinkSelectsItsOwnSettingsGroup() {
