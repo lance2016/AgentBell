@@ -57,13 +57,13 @@ struct TaskReviewsView: View {
 
     private func addButton(_ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label("添加评审报告", systemImage: "text.badge.checkmark")
+            Label("添加审查报告", systemImage: "text.badge.checkmark")
                 .font(.rowDetail)
                 .padding(.horizontal, 6)
                 .frame(height: BellLayout.inlineControlSize)
         }
         .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
-        .help("贴进或读入一份评审报告，之后开会话逐条处理")
+        .help("贴进或读入一份审查报告，之后开会话逐条处理")
     }
 
     @ViewBuilder private var detail: some View {
@@ -165,7 +165,7 @@ private struct ReviewEditor: View {
                 }
                 Spacer(minLength: 0)
                 Button("删除…", role: .destructive) { confirmingDelete = true }
-                    .help("删除这份评审报告")
+                    .help("删除这份审查报告")
             }
         }
         .confirmationDialog("删除「\(review.title)」？", isPresented: $confirmingDelete) {
@@ -276,7 +276,7 @@ private struct ReviewEditor: View {
 /// The box for a review report: paste it, or read it in from a file.
 struct ReviewComposer: View {
     var context: String?
-    var saveTitle = "保存评审报告"
+    var saveTitle = "保存审查报告"
     /// Something else still missing, such as the folder to start a session in.
     var blocked = false
     let onSave: (String) -> Void
@@ -328,9 +328,9 @@ struct ReviewComposer: View {
                 .font(.toolCode)
                 .scrollContentBackground(.hidden)
                 .focused($focused)
-                .accessibilityLabel("评审报告")
+                .accessibilityLabel("审查报告")
             if text.isEmpty {
-                Text("贴进评审报告。\(AppBrand.displayName) 审查生成的报告会带上分支和源提交。")
+                Text("贴进审查报告。\(AppBrand.displayName) 审查生成的报告会带上分支和源提交。")
                     .font(.toolCode)
                     .foregroundStyle(.tertiary)
                     .padding(.leading, 5)
@@ -346,7 +346,7 @@ struct ReviewComposer: View {
 
     private func readFile() {
         let panel = NSOpenPanel()
-        panel.title = "选择评审报告"
+        panel.title = "选择审查报告"
         panel.allowedContentTypes = [.plainText, UTType(filenameExtension: "md") ?? .plainText]
         panel.allowsMultipleSelection = false
         presentOpenPanel(panel) { urls in

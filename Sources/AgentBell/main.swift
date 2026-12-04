@@ -390,6 +390,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let workspace = NSMenu(title: "工作台")
         // Retitled for the page: 新建会话, 新建任务, 新建代码审查 or 生成周报.
         workspace.addItem(withTitle: "新建会话", action: #selector(newInWorkspace), keyEquivalent: "n").target = self
+        workspace.addItem(withTitle: "记问题", action: #selector(captureWorkspaceIssue), keyEquivalent: "n")
+            .keyEquivalentModifierMask = [.command, .shift]
+        workspace.items.last?.target = self
         workspace.addItem(.separator())
         workspace.addItem(withTitle: "搜索当前页", action: #selector(searchWorkspace), keyEquivalent: "f").target = self
         workspace.addItem(withTitle: "全局搜索", action: #selector(searchAllWorkspaces), keyEquivalent: "f")
@@ -424,6 +427,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func searchAllWorkspaces() { activeWorkspace?.searchGlobally() }
     @objc private func focusWorkspaceSessionList() { activeWorkspace?.focusSessionList() }
     @objc private func newInWorkspace() { activeWorkspace?.newOnCurrentPage() }
+    @objc private func captureWorkspaceIssue() { activeWorkspace?.captureIssue() }
     @objc private func showWorkspaceDetail() { activeWorkspace?.showSelectedDetail() }
     @objc private func showWorkspacePage(_ sender: NSMenuItem) { activeWorkspace?.showPage(sender.tag) }
     @objc private func showNextDetailTab() { activeWorkspace?.cycleDetailTab(by: 1) }
@@ -466,6 +470,7 @@ extension AppDelegate: NSMenuItemValidation {
         case #selector(newInWorkspace):
             menuItem.title = workspace?.newItemTitle ?? "新建会话"
             return workspace?.canCreateOnCurrentPage == true
+        case #selector(captureWorkspaceIssue): return workspace?.canCaptureIssue == true
         case #selector(showWorkspacePage(_:)): return workspace != nil
         case #selector(showNextDetailTab), #selector(showPreviousDetailTab):
             return workspace?.canCycleDetailTab == true

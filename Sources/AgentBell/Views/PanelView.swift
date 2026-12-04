@@ -341,7 +341,7 @@ struct PanelView: View {
         }
         .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
         .fixedSize()
-        .help("记一条不属于任何任务的问题，它会建成一个新任务")
+        .help("记一条不属于任何任务的问题，它会建成一个新任务（⇧⌘N）")
     }
 
     private var newTaskButton: some View {

@@ -102,7 +102,7 @@ final class PanelController {
     /// What `searchCurrentPage` acts on; the menu greys ⌘F elsewhere.
     var canSearchCurrentPage: Bool {
         if state.tasksVisible { return state.issueCapture == nil }
-        if state.toolPage == .links { return true }
+        if state.toolPage == .links || state.toolPage == .commands { return true }
         if state.reportPage != nil { return !state.showsReportDetail }
         return state.toolPage == nil && state.detailSession(store) == nil && state.canBrowse(store)
     }
@@ -182,12 +182,29 @@ final class PanelController {
         UserDefaults.standard.set(!UserDefaults.standard.bool(forKey: key), forKey: key)
     }
 
-    var canCycleDetailTab: Bool { state.detailSession(store) != nil }
+    /// The task whose detail is in front, when no session detail covers it.
+    private var visibleDetailTask: DevTask? {
+        guard state.tasksVisible, state.detailID == nil else { return nil }
+        return state.visibleTaskID.flatMap(store.tasks.task)
+    }
 
-    /// ⌃Tab and ⌃⇧Tab: the next or previous tab of the open session's detail.
+    var canCycleDetailTab: Bool { state.detailSession(store) != nil || visibleDetailTask != nil }
+
+    /// ⌃Tab and ⌃⇧Tab: the next or previous tab of the open session's or task's detail.
     func cycleDetailTab(by offset: Int) {
-        guard canCycleDetailTab else { return }
-        state.cycleSessionTab(by: offset)
+        if state.detailSession(store) != nil {
+            state.cycleSessionTab(by: offset)
+        } else if let task = visibleDetailTask {
+            state.cycleDetailTab(of: task, by: offset)
+        }
+    }
+
+    var canCaptureIssue: Bool { state.tasksVisible && state.detailID == nil }
+
+    /// ⇧⌘N on the tasks page: 记问题, as its button in the header does.
+    func captureIssue() {
+        guard canCaptureIssue else { return }
+        state.captureIssue(project: nil)
     }
 
     init(store: SessionStore, reviews: ReviewStore, weekly: WeeklyStore, presentation: Presentation) {
@@ -1240,15 +1257,13 @@ final class PanelController {
             return searchCurrentPage()
         case (_, true, _) where key.keyCode == 37 && key.modifiers == [.command, .control]:
             return focusSessionList()
-        // ⌃Tab and ⌃⇧Tab: the task detail's tabs, round the end.
-        case (48, _, _) where state.tasksVisible && state.detailID == nil
+        // ⌃Tab and ⌃⇧Tab: the detail's tabs, round the end. Caught here as well as in the
+        // 显示 menu, because a focused text view would take ⌃Tab before the menu sees it.
+        case (48, _, _) where canCycleDetailTab
             && (key.modifiers == .control || key.modifiers == [.control, .shift]):
-            guard let task = state.visibleTaskID.flatMap(store.tasks.task) else { return false }
-            state.cycleDetailTab(of: task, by: key.modifiers.contains(.shift) ? -1 : 1)
-        // ⇧⌘N on the tasks page: 记问题, as its button in the header does.
-        case (_, true, _) where key.keyCode == 45 && key.modifiers == [.command, .shift]
-            && state.tasksVisible && state.detailID == nil:
-            state.captureIssue(project: nil)
+            cycleDetailTab(by: key.modifiers.contains(.shift) ? -1 : 1)
+        case (_, true, _) where key.keyCode == 45 && key.modifiers == [.command, .shift] && canCaptureIssue:
+            captureIssue()
         // With text focused (the search field, or selected words of the conversation),
         // ⌘C copies that text, not the resume command. In the detail, any responder other
         // than the content itself may hold selected text, so the key is left to it.
