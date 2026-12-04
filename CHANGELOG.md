@@ -2,6 +2,10 @@
 
 每个版本改了什么。下载在 [GitHub Releases](https://github.com/lance2016/AgentBell/releases)。
 
+## 2.22.1 - 2026-12-04
+
+- **从 Agent 终端启动也正常**：在 Codex 或 Claude Code 的终端里启动麦麦时，会继承那个终端留下的 `NO_COLOR`、`TERM=dumb`、分页器、`CODEX_*` 和 `CLAUDECODE` 等变量，再传给麦麦启动的每个程序。后台跑的 Claude 可能以为自己在另一个 Claude 里面。现在麦麦启动时先清掉这些变量。从访达或程序坞启动不受影响。
+
 ## 2.22.0 - 2026-12-04
 
 一个任务同时改前端和后端时，每个仓库各自写小结、提 MR。任务多了优先级和截止日期。
