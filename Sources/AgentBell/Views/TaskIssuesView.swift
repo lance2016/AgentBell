@@ -9,6 +9,9 @@ struct TaskIssuesView: View {
     let state: PanelState
     let actions: TaskActions
     @Binding var draft: IssueDraft
+    /// Outcomes being confirmed, by issue number: kept in `PanelState`, so closing the
+    /// sheet or leaving the tab loses nothing.
+    @Binding var outcomes: [Int: String]
 
     private struct Selection: Identifiable {
         let id: Int
@@ -73,8 +76,10 @@ struct TaskIssuesView: View {
             }
         }
         .sheet(item: $selection) { selected in
-            IssueEditorSheet(number: selected.id, taskID: task.id, tasks: tasks, actions: actions) { selection = nil }
-                .frame(idealWidth: 540, maxWidth: 540)
+            IssueEditorSheet(number: selected.id, taskID: task.id, tasks: tasks, actions: actions,
+                             outcome: Binding(get: { outcomes[selected.id] }, set: { outcomes[selected.id] = $0 })) {
+                selection = nil
+            }
         }
         .dismissedByEscape(picked != nil, in: state) { picked = nil }
     }
@@ -258,11 +263,12 @@ private struct IssueEditorSheet: View {
     let taskID: UUID
     let tasks: TaskStore
     let actions: TaskActions
+    @Binding var outcome: String?
     let close: () -> Void
 
     var body: some View {
         if let issue = tasks.task(taskID)?.issues.first(where: { $0.number == number }) {
-            IssueEditor(issue: issue, taskID: taskID, tasks: tasks, actions: actions, close: close)
+            IssueEditor(issue: issue, taskID: taskID, tasks: tasks, actions: actions, outcome: $outcome, close: close)
         } else {
             VStack(spacing: 12) {
                 Text("这条问题已移除")
@@ -280,11 +286,13 @@ private struct IssueEditor: View {
     let taskID: UUID
     let tasks: TaskStore
     let actions: TaskActions
+    /// The outcome being confirmed before it is written; nil when not backfilling.
+    @Binding var outcome: String?
     let close: () -> Void
 
-    /// The outcome being confirmed before it is written; nil when not backfilling.
-    @ViewState private var outcome: String?
     @ViewState private var noReply = false
+    /// The window the sheet hangs from: the sheet stays inside the menu bar panel.
+    @ViewState private var parentSize: CGSize?
     @ViewState private var linksText = ""
     @ViewState private var confirmingDelete = false
     /// The issue as the sheet opened on it: changes save as they are made, so 还原 is
@@ -301,17 +309,20 @@ private struct IssueEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Text("问题详情").font(.panelHeader).accessibilityAddTraits(.isHeader)
+                Text("问题详情").font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
                 statusMenu
             }
             .padding(16)
             CardDivider()
+            // The heading and the buttons take about 120 pt of the height the sheet may have.
             ScrollView { fields.padding(16) }
-                .frame(idealHeight: 330, maxHeight: 400)
+                .frame(idealHeight: 330, maxHeight: SheetHeight.limit(parent: parentSize?.height) - 120)
             CardDivider()
             footer
         }
+        .frame(width: SheetHeight.width(540, parent: parentSize?.width))
+        .background(SheetParentSize { parentSize = $0 })
         .onAppear {
             linksText = issue.links.joined(separator: "\n")
             if snapshot == nil { snapshot = issue }
@@ -343,10 +354,7 @@ private struct IssueEditor: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text("描述").font(.rowMeta).foregroundStyle(.secondary)
-                TextField("补充现象或复现步骤", text: binding(\.detail), axis: .vertical)
-                    .modifier(IssueFieldStyle())
-                    .lineLimit(2...12)
-                    .accessibilityLabel("描述")
+                MultilineField(placeholder: "补充现象或复现步骤", label: "描述", text: binding(\.detail), minHeight: 44)
             }
             sourceMenu
             if let choices = tasks.task(taskID)?.repositoryChoices, !choices.isEmpty {
@@ -364,10 +372,7 @@ private struct IssueEditor: View {
             if issue.status == .resolved || !issue.resolution.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("怎么解决的").font(.rowMeta).foregroundStyle(.secondary)
-                    TextField("改了哪里、为什么", text: binding(\.resolution), axis: .vertical)
-                        .modifier(IssueFieldStyle())
-                        .lineLimit(1...12)
-                        .accessibilityLabel("怎么解决的")
+                    MultilineField(placeholder: "改了哪里、为什么", label: "怎么解决的", text: binding(\.resolution))
                 }
             }
             if issue.status == .dropped {
@@ -376,10 +381,7 @@ private struct IssueEditor: View {
                     .focused($reasonFocused)
                     .accessibilityLabel("不处理的理由")
             }
-            TextField("链接，一行一个", text: $linksText, axis: .vertical)
-                .modifier(IssueFieldStyle())
-                .lineLimit(1...6)
-                .accessibilityLabel("链接")
+            MultilineField(placeholder: "链接，一行一个", label: "链接", text: $linksText, maxHeight: 120)
                 .onChange(of: linksText) { _, text in
                     let links = text.components(separatedBy: .newlines)
                         .map { $0.trimmingCharacters(in: .whitespaces) }
@@ -424,8 +426,8 @@ private struct IssueEditor: View {
                 }
                     .help("在任务的工作区开一个新会话，带上任务说明和这条问题")
             }
+            // Changes save as they are made: 完成 only closes, so it is not the blue default.
             Button("完成", action: close)
-                .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.cancelAction)
         }
         .padding(12)
@@ -445,13 +447,12 @@ private struct IssueEditor: View {
                 Text("会话的处理结果，确认后写进记录，问题标为已解决")
                     .font(.rowMeta)
                     .foregroundStyle(.secondary)
-                TextField("怎么解决的", text: Binding(get: { current }, set: { outcome = $0 }), axis: .vertical)
-                    .modifier(IssueFieldStyle())
-                    .lineLimit(3...16)
-                    .accessibilityLabel("处理结果")
+                MultilineField(placeholder: "怎么解决的", label: "处理结果",
+                               text: Binding(get: { current }, set: { outcome = $0 }), minHeight: 60, maxHeight: 280)
                 HStack {
                     Spacer(minLength: 0)
-                    Button("取消") { outcome = nil }
+                    Button("放弃") { outcome = nil }
+                        .help("丢掉这段处理结果，不写进记录")
                     Button("保存解决办法") {
                         tasks.resolveIssue(issue.number, of: taskID, with: current)
                         outcome = nil
@@ -586,6 +587,57 @@ private struct IssueEditor: View {
 
     private func set(_ status: TaskIssue.Status, reason: String = "") {
         tasks.updateIssue(issue.number, of: taskID) { $0.setting(status, reason: reason, at: Date()) }
+    }
+}
+
+/// Text that runs over several lines, on the same fill as `IssueFieldStyle`: ↩ starts a
+/// new line, as in the composers. `TextField(axis: .vertical)` takes ↩ as done on macOS.
+/// It grows with its text up to `maxHeight`, then scrolls.
+struct MultilineField: View {
+    let placeholder: String
+    let label: String
+    @Binding var text: String
+    var font: Font = .system(size: 13)
+    var minHeight: CGFloat = 36
+    var maxHeight: CGFloat = 220
+    var focus: FocusState<Bool>.Binding?
+
+    var body: some View {
+        // The hidden text sizes the box: the editor itself does not report its text's height.
+        Text(text.isEmpty || text.hasSuffix("\n") ? text + " " : text)
+            .font(font)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(minHeight: minHeight, maxHeight: maxHeight, alignment: .top)
+            .hidden()
+            .overlay(alignment: .topLeading) {
+                editor
+                    .font(font)
+                    .scrollContentBackground(.hidden)
+                    .accessibilityLabel(label)
+                if text.isEmpty {
+                    Text(placeholder)
+                        .font(font)
+                        .foregroundStyle(.tertiary)
+                        .padding(.leading, 5)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, 3)
+            .padding(.vertical, 6)
+            .background(BellLayout.controlFill,
+                        in: RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous))
+    }
+
+    @ViewBuilder private var editor: some View {
+        if let focus {
+            TextEditor(text: $text).focused(focus)
+        } else {
+            TextEditor(text: $text)
+        }
     }
 }
 

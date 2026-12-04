@@ -3,25 +3,33 @@ import BellCore
 import SwiftUI
 
 /// 提交: every change in the workspace (`git add -A`) as one commit on the branch it is
-/// on, or folded into the last one. The repository's commit hooks run as in a terminal;
-/// when they fail, what they printed stays in the sheet.
+/// on, or folded into the last one. The list follows the workspace, and the commit is
+/// refused when the changes moved since it was read (`WorkspaceGit.commit(shown:)`). The
+/// repository's commit hooks run as in a terminal; when they fail, what they printed
+/// stays in the sheet. 取消 stops a commit still running.
 struct CommitSheet: View {
     let status: WorkspaceGit.Status
     let live: Session?
     let actions: TaskActions
     let close: () -> Void
 
-    @ViewState private var files: [GitSnapshot.FileChange] = []
+    /// Nil until read.
+    @ViewState private var files: [GitSnapshot.FileChange]?
     @ViewState private var message = ""
     @ViewState private var amend = false
-    @ViewState private var running = false
+    /// The last commit's message, put in by ticking amend, so unticking takes it out again.
+    @ViewState private var amendMessage: String?
+    @ViewState private var work: Task<Void, Never>?
+    @ViewState private var startedAt: Date?
     @ViewState private var failure: WorkspaceGit.Failure?
 
+    private var running: Bool { work != nil }
     private var branch: String { status.branch ?? "" }
     /// The last commit is on origin already: amending it means a force push later.
     private var lastCommitPushed: Bool { status.remoteHead != nil && status.ahead == 0 }
     private var canCommit: Bool {
-        !running && !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (status.changes > 0 || amend)
+        guard !running, let files else { return false }
+        return !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (!files.isEmpty || amend)
     }
 
     var body: some View {
@@ -32,32 +40,34 @@ struct CommitSheet: View {
                 Note("你在 \(branch) 上直接提交。团队走 MR 的话，应该先切到功能分支。", color: .amberText)
             }
             VStack(alignment: .leading, spacing: 4) {
-                Text("会提交全部 \(files.count) 个改动").font(.rowDetail).foregroundStyle(.secondary)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(files, id: \.path) { file in
-                            Text("\(Self.mark(file.kind))  \(file.path)")
-                                .font(.system(size: 11, design: .monospaced))
-                                .lineLimit(1)
-                                .truncationMode(.middle)
+                if let files {
+                    Text("会提交全部 \(files.count) 个改动").font(.rowDetail).foregroundStyle(.secondary)
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(files, id: \.path) { file in
+                                Text("\(Self.mark(file.kind))  \(file.path)")
+                                    .font(.toolCode)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxHeight: 110)
+                } else {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("正在读取改动…").font(.rowDetail).foregroundStyle(.secondary)
+                    }
                 }
-                .frame(maxHeight: 110)
             }
-            TextField("提交信息", text: $message, prompt: Text("提交信息，比如 fix: shorten long lines"), axis: .vertical)
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12, design: .monospaced))
-                .lineLimit(2...6)
+            MultilineField(placeholder: "提交信息，比如 fix: shorten long lines", label: "提交信息", text: $message,
+                           font: .toolCode, minHeight: 36, maxHeight: 110)
             if status.head != nil {
                 Toggle("修改上一次提交（amend）", isOn: $amend)
                     .toggleStyle(.checkbox)
                     .font(.rowDetail)
-                    .onChange(of: amend) { _, on in
-                        guard on, message.isEmpty else { return }
-                        Task { message = await WorkspaceGit.lastMessage(cwd: status.root) }
-                    }
+                    .onChange(of: amend) { _, on in amendChanged(on) }
                 if amend && lastCommitPushed {
                     Note("上一次提交已经推送到 origin，修改后需要强制推送。", color: .amberText)
                 }
@@ -71,31 +81,58 @@ struct CommitSheet: View {
                             hint: "钩子自动改了格式的话，再提交一次就行；行太长这类问题要手改，可以把输出贴给会话处理。")
             }
         } buttons: {
-            GitSheetButtons(running: running, runningText: "正在提交，会跑仓库的提交钩子…", close: close) {
-                Button(failure == nil ? "提交" : "再提交一次", action: commit)
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!canCommit)
+            GitSheetButtons(running: running, runningText: "正在提交，会跑仓库的提交钩子…", since: startedAt,
+                            close: close, cancel: { work?.cancel() }) {
+                Button(action: commit) {
+                    HStack(spacing: 6) {
+                        Text(failure == nil ? "提交" : "再提交一次")
+                        KeyCap(keys: "⌘↩")
+                    }
+                }
+                .keyboardShortcut(.return, modifiers: .command)
+                .buttonStyle(.borderedProminent)
+                .disabled(!canCommit)
             }
         }
         .interactiveDismissDisabled(running)
-        .task { files = await GitSnapshot.load(cwd: status.root)?.changes ?? [] }
+        // Read again whenever the workspace's status moves, so the list is what is committed.
+        .task(id: status) { files = await GitSnapshot.load(cwd: status.root)?.changes ?? [] }
+    }
+
+    private func amendChanged(_ on: Bool) {
+        guard on else {
+            if let amendMessage, message == amendMessage { message = "" }
+            amendMessage = nil
+            return
+        }
+        guard message.isEmpty else { return }
+        Task {
+            let last = await WorkspaceGit.lastMessage(cwd: status.root)
+            guard amend, message.isEmpty else { return }
+            message = last
+            amendMessage = last
+        }
     }
 
     private func commit() {
-        guard canCommit else { return }
-        running = true
+        guard canCommit, let shown = files else { return }
         failure = nil
+        startedAt = Date()
         let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        Task {
+        work = Task {
             do {
-                try await WorkspaceGit.commit(cwd: status.root, message: text, amend: amend)
+                try await WorkspaceGit.commit(cwd: status.root, message: text, amend: amend, shown: shown)
+                work = nil
                 close()
+                return
+            } catch where Task.isCancelled {
+                // Stopped with 取消: nothing to report. What was staged stays staged.
             } catch {
                 failure = error as? WorkspaceGit.Failure ?? WorkspaceGit.Failure(error.localizedDescription)
-                files = await GitSnapshot.load(cwd: status.root)?.changes ?? []
             }
-            running = false
+            work = nil
+            // A task of its own: this one may be cancelled, which would stop the read.
+            Task { files = await GitSnapshot.load(cwd: status.root)?.changes ?? [] }
         }
     }
 
@@ -112,7 +149,8 @@ struct CommitSheet: View {
 }
 
 /// 推送 and 强制推送: fetches the branch, shows where it goes and what it sends or drops,
-/// runs the repository's 推送前检查, then pushes. Nothing is sent before the button.
+/// runs the repository's 推送前检查, then pushes. Nothing is sent before the button. The
+/// check can be stopped with 取消; the push, once sent, cannot.
 struct PushSheet: View {
     let cwd: String
     let live: Session?
@@ -130,11 +168,29 @@ struct PushSheet: View {
 
     @ViewState private var phase: Phase = .loading
     @ViewState private var check: String?
+    /// The check is being set, in this sheet's place rather than in a sheet over it.
     @ViewState private var settingCheck = false
     /// The last check failed only because it fixed files in place, left uncommitted.
     @ViewState private var checkFixedFiles = false
+    @ViewState private var work: Task<Void, Never>?
+    @ViewState private var startedAt: Date?
 
     var body: some View {
+        Group {
+            if settingCheck {
+                ProjectCheckSheet(cwd: cwd) {
+                    settingCheck = false
+                    Task { await loadCheck() }
+                }
+            } else {
+                plan
+            }
+        }
+        .interactiveDismissDisabled(isRunning)
+        .task { await load() }
+    }
+
+    private var plan: some View {
         GitSheetFrame {
             switch phase {
             case .loading:
@@ -171,17 +227,30 @@ struct PushSheet: View {
                 }
             }
         }
-        .interactiveDismissDisabled(isRunning)
-        .task { await load() }
-        .sheet(isPresented: $settingCheck, onDismiss: { Task { await loadCheck() } }) {
-            ProjectCheckSheet(cwd: cwd) { settingCheck = false }
-        }
     }
 
     private var isRunning: Bool {
         switch phase {
         case .checking, .pushing, .amending: true
         default: false
+        }
+    }
+
+    /// The check and the amend can be stopped; a push already sent cannot.
+    private var canStop: Bool {
+        switch phase {
+        case .checking, .amending: true
+        default: false
+        }
+    }
+
+    /// 取消 while running: nil once the push is sent.
+    private var stopAction: (() -> Void)? {
+        guard canStop else { return nil }
+        return {
+            // Checked again at the click: the phase may have moved on to the push since.
+            guard canStop else { return }
+            work?.cancel()
         }
     }
 
@@ -251,7 +320,8 @@ struct PushSheet: View {
     }
 
     private func planButtons(_ plan: WorkspaceGit.PushPlan, failure: WorkspaceGit.Failure?) -> some View {
-        GitSheetButtons(running: isRunning, runningText: runningText, close: close) {
+        GitSheetButtons(running: isRunning, runningText: runningText, since: startedAt, close: close,
+                        cancel: stopAction) {
             if failure != nil {
                 Button("重新读取") { Task { await load() } }
                 if checkFixedFiles && !plan.isProtected {
@@ -260,18 +330,24 @@ struct PushSheet: View {
                         .help("把检查改好的文件并入上一次提交（git commit --amend --no-edit），再重新读取推送。不会自动推送。")
                 }
             } else if plan.refusal == nil {
-                Button(plan.force ? "强制推送" : "推送") { push(plan) }
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .buttonStyle(.borderedProminent)
-                    .tint(plan.force ? Color.bellRed : nil)
-                    .disabled(isRunning)
+                Button { push(plan) } label: {
+                    HStack(spacing: 6) {
+                        Text(plan.force ? "强制推送" : "推送")
+                        KeyCap(keys: "⌘↩")
+                    }
+                }
+                .keyboardShortcut(.return, modifiers: .command)
+                .buttonStyle(.borderedProminent)
+                .tint(plan.force ? Color.bellRed : nil)
+                .disabled(isRunning)
             }
         }
     }
 
     private func push(_ plan: WorkspaceGit.PushPlan) {
         let command = check
-        Task {
+        startedAt = Date()
+        work = Task {
             do {
                 if let command {
                     phase = .checking(plan)
@@ -284,12 +360,19 @@ struct PushSheet: View {
                         throw WorkspaceGit.Failure("推送前检查没通过，没有推送。", output: result.output)
                     }
                 }
+                // The last moment 取消 counts: from here on the push is sent and runs to its end.
+                try Task.checkCancellation()
                 phase = .pushing(plan)
                 try await WorkspaceGit.push(plan)
+                work = nil
                 close()
+                return
+            } catch where Task.isCancelled {
+                phase = .ready(plan)
             } catch {
                 phase = .failed(plan, error as? WorkspaceGit.Failure ?? WorkspaceGit.Failure(error.localizedDescription))
             }
+            work = nil
         }
     }
 
@@ -298,13 +381,20 @@ struct PushSheet: View {
     private func amend(_ plan: WorkspaceGit.PushPlan) {
         checkFixedFiles = false
         phase = .amending(plan)
-        Task {
+        startedAt = Date()
+        work = Task {
             do {
                 try await WorkspaceGit.amendTrackedChanges(cwd: cwd)
+                work = nil
                 await load()
+                return
+            } catch where Task.isCancelled {
+                // Stopped with 取消: read the branch again in a task that is not cancelled.
+                Task { await load() }
             } catch {
                 phase = .failed(plan, error as? WorkspaceGit.Failure ?? WorkspaceGit.Failure(error.localizedDescription))
             }
+            work = nil
         }
     }
 }
@@ -316,10 +406,12 @@ struct ProjectCheckSheet: View {
     let close: () -> Void
 
     @ViewState private var status: WorkspaceGit.Status?
+    /// The repository has been read, or failed to be.
+    @ViewState private var loaded = false
     @ViewState private var command = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        GitSheetFrame {
             GitSheetHeading(title: "推送前检查", detail: status?.root ?? cwd)
             Text("在 \(AppBrand.displayName) 里推送、强制推送或提交 MR 之前，先在仓库根目录用登录 shell 运行这条命令，失败就不推送、不提交。检查只对已提交的内容负责：工作区有未提交的改动，或者检查自动改了文件，都算失败。一般填流水线第一步的格式检查。留空表示不检查。"
                  + "$BASE_SHA 是当前分支和 origin 默认分支的分叉点，和 GitLab CI 脚本里常用的一样。同一个仓库的 worktree 共用这条设置。")
@@ -328,33 +420,42 @@ struct ProjectCheckSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
             TextField("命令", text: $command, prompt: Text("比如 make lint"), axis: .vertical)
                 .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12, design: .monospaced))
+                .font(.toolCode)
                 .lineLimit(1...4)
             if let root = status?.root, let suggestion = WorkspaceGit.suggestedCheck(root: root), suggestion != command {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("按仓库里的配置建议：").font(.rowDetail).foregroundStyle(.secondary)
-                    Text(suggestion).font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
+                    Text(suggestion).font(.toolCode).textSelection(.enabled)
                     Spacer(minLength: 8)
                     Button("用这条") { command = suggestion }.controlSize(.small)
                 }
             }
+            if loaded && status == nil {
+                InlineError("读不到这个目录的 Git 仓库，没法保存。")
+            }
+        } buttons: {
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
                 Button("取消", action: close).keyboardShortcut(.cancelAction)
-                Button("保存") {
+                Button {
                     if let key = status?.repositoryKey { ProjectChecks.set(command, for: key) }
                     close()
+                } label: {
+                    HStack(spacing: 6) {
+                        Text("保存")
+                        KeyCap(keys: "⌘↩")
+                    }
                 }
                 .keyboardShortcut(.return, modifiers: .command)
                 .buttonStyle(.borderedProminent)
                 .disabled(status == nil)
+                .help(status != nil ? "保存（⌘↩）" : loaded ? "读不到 Git 仓库，没法保存" : "正在读取仓库…")
             }
         }
-        .padding(20)
-        .frame(width: GitSheetHeading.width)
         .task {
             status = await WorkspaceGit.status(cwd: cwd)
             command = status.flatMap { ProjectChecks.command(for: $0.repositoryKey) } ?? ""
+            loaded = true
         }
     }
 }
@@ -374,20 +475,27 @@ enum SheetHeight {
         guard let parent else { return fallback }
         return min(ceiling, max(floor, parent - 40))
     }
+
+    /// The width a sheet may take: its own, narrowed to stay inside the 400-pt menu bar
+    /// panel it hangs from.
+    static func width(_ ideal: CGFloat, parent: CGFloat?) -> CGFloat {
+        guard let parent else { return ideal }
+        return min(ideal, max(floor, parent - 24))
+    }
 }
 
-/// Reports the height of the window the sheet it sits in hangs from; nil until the sheet
+/// Reports the size of the window the sheet it sits in hangs from; nil until the sheet
 /// is attached, or when it is not a sheet.
-struct SheetParentHeight: NSViewRepresentable {
-    let onChange: (CGFloat?) -> Void
+struct SheetParentSize: NSViewRepresentable {
+    let onChange: (CGSize?) -> Void
 
     func makeNSView(context: Context) -> Probe { Probe(onChange: onChange) }
     func updateNSView(_ view: Probe, context: Context) {}
 
     final class Probe: NSView {
-        let onChange: (CGFloat?) -> Void
+        let onChange: (CGSize?) -> Void
 
-        init(onChange: @escaping (CGFloat?) -> Void) {
+        init(onChange: @escaping (CGSize?) -> Void) {
             self.onChange = onChange
             super.init(frame: .zero)
         }
@@ -398,7 +506,7 @@ struct SheetParentHeight: NSViewRepresentable {
             super.viewDidMoveToWindow()
             // The sheet window is attached to its parent just after its views move in.
             DispatchQueue.main.async { [weak self] in
-                self?.onChange(self?.window?.sheetParent?.frame.height)
+                self?.onChange(self?.window?.sheetParent?.frame.size)
             }
         }
     }
@@ -411,7 +519,7 @@ private struct GitSheetFrame<Content: View, Buttons: View>: View {
     @ViewBuilder let buttons: Buttons
 
     @ViewState private var contentHeight: CGFloat = 0
-    @ViewState private var parentHeight: CGFloat?
+    @ViewState private var parentSize: CGSize?
 
     /// Room the buttons take under the body.
     private var buttonsHeight: CGFloat { 56 }
@@ -425,14 +533,14 @@ private struct GitSheetFrame<Content: View, Buttons: View>: View {
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
             }
             .scrollBounceBehavior(.basedOnSize)
-            .frame(height: min(contentHeight, SheetHeight.limit(parent: parentHeight) - buttonsHeight))
+            .frame(height: min(contentHeight, SheetHeight.limit(parent: parentSize?.height) - buttonsHeight))
             Divider()
             buttons
                 .padding(.horizontal, 20)
                 .padding(.vertical, 12)
         }
-        .frame(width: GitSheetHeading.width)
-        .background(SheetParentHeight { parentHeight = $0 })
+        .frame(width: SheetHeight.width(GitSheetHeading.width, parent: parentSize?.width))
+        .background(SheetParentSize { parentSize = $0 })
     }
 }
 
@@ -471,7 +579,7 @@ private struct DestinationBox: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+        .background(BellLayout.insetFill, in: RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous))
     }
 }
 
@@ -524,7 +632,7 @@ private struct CommandText: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 11, design: .monospaced))
+            .font(.toolCode)
             .foregroundStyle(.secondary)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
@@ -545,19 +653,17 @@ private struct FailureView: View {
             if !failure.output.isEmpty {
                 ScrollView {
                     Text(failure.output)
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(.toolCode)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxHeight: 160)
                 .padding(8)
-                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+                .background(BellLayout.insetFill,
+                            in: RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous))
                 if let hint { Note(hint, color: .secondary) }
                 HStack(spacing: 8) {
-                    Button("复制输出") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(failure.output, forType: .string)
-                    }
+                    CopyOutputButton(output: failure.output)
                     if let live {
                         Button("回到终端") { actions.activate(live) }
                     }
@@ -568,10 +674,36 @@ private struct FailureView: View {
     }
 }
 
+/// 复制输出, answering 已复制 with a tick for a moment after the click.
+struct CopyOutputButton: View {
+    let output: String
+
+    @ViewState private var copied = false
+
+    var body: some View {
+        Button(copied ? "已复制" : "复制输出", systemImage: copied ? "checkmark" : "doc.on.doc") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(output, forType: .string)
+            copied = true
+        }
+        .task(id: copied) {
+            guard copied else { return }
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            copied = false
+        }
+    }
+}
+
+/// 取消 and the sheet's action. While a step runs, how long it has taken, and 取消 stops
+/// it when it still can be stopped; otherwise 取消 closes the sheet.
 private struct GitSheetButtons<Primary: View>: View {
     let running: Bool
     let runningText: String
+    /// When the running step began.
+    var since: Date? = nil
     let close: () -> Void
+    /// Stops the running step; nil when it can no longer be stopped, such as a push sent.
+    var cancel: (() -> Void)? = nil
     @ViewBuilder let primary: Primary
 
     var body: some View {
@@ -579,11 +711,15 @@ private struct GitSheetButtons<Primary: View>: View {
             if running {
                 ProgressView().controlSize(.small)
                 Text(runningText).font(.rowDetail).foregroundStyle(.secondary)
+                if let since {
+                    Text(since, style: .timer).font(.rowTime).foregroundStyle(.secondary)
+                }
             }
             Spacer(minLength: 0)
-            Button("关闭", action: close)
+            Button("取消") { if running { cancel?() } else { close() } }
                 .keyboardShortcut(.cancelAction)
-                .disabled(running)
+                .disabled(running && cancel == nil)
+                .help(running ? (cancel == nil ? "推送已经发出，等它完成" : "停止，不再继续") : "")
             primary
         }
     }

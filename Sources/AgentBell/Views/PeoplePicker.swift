@@ -7,14 +7,17 @@ import SwiftUI
 /// the empty field takes off the last chip, as in a mail's address field.
 struct PeoplePicker: View {
     @Binding var selection: [String]
+    /// What is typed and not yet taken: held by the form, so it can say so before sending.
+    @Binding var query: String
     let members: [MergeRequestPublisher.Member]
+    /// What the field is for, read out by VoiceOver in place of the prompt.
+    let label: String
     let prompt: String
     /// Never offered, such as yourself as a reviewer.
     var excluded: Set<String> = []
     /// Offered with one click while nothing is typed, such as recent reviewers.
     var suggestions: [String] = []
 
-    @ViewState private var query = ""
     /// The match Return takes; the first until an arrow moves it.
     @ViewState private var highlighted = 0
     @FocusState private var focused: Bool
@@ -38,6 +41,7 @@ struct PeoplePicker: View {
             TextField(prompt, text: $query)
                 .labelsHidden()
                 .textFieldStyle(.roundedBorder)
+                .accessibilityLabel(label)
                 .focused($focused)
                 .onSubmit(addHighlighted)
                 .onChange(of: query) { highlighted = 0 }

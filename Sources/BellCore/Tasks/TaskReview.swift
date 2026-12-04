@@ -321,7 +321,7 @@ public enum ReviewBrief {
     public static func render(task: DevTask, review: TaskReview, taskFolder: URL,
                               directory: String, branch: String?) -> String {
         var lines = ["# 处理评审意见：\(task.title)", ""]
-        lines.append("这份说明由 AgentBell 生成。任务的记录在 `\(taskFolder.path)`，可以直接读。")
+        lines.append("这份说明是自动生成的。任务的记录在 `\(taskFolder.path)`，可以直接读。")
         lines += ["", "## 任务", ""]
         lines.append("- 工作目录：`\(directory)`" + (branch.map { "，分支 `\($0)`" } ?? ""))
         if let head = review.head {
@@ -347,7 +347,7 @@ public enum ReviewBrief {
             "",
             "1. 先逐条列出处置：改、不改（写理由）、待确认。等我确认后再动手。",
             "2. 改完后跑相关的测试。",
-            "3. 不要修改任务文件夹里的文件，处置结果由 AgentBell 回填。",
+            "3. 不要修改任务文件夹里的文件，处置结果会自动回填。",
             "4. 全部处理完后，最后一条回复以 `\(outcomeHeading)` 开头，逐条写：意见、处置（已改／不改／待确认）、改了哪里或不改的理由。",
             "",
         ]

@@ -52,7 +52,9 @@ struct TaskSummaryView: View {
             Button("重新生成") { summaries.start(key) }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("新的小结会替换现在这份，手改过的内容也会被替换。")
+            let waiting = summaries.problems[key]?.count ?? 0
+            Text("新的小结会替换现在这份，手改过的内容也会被替换。"
+                 + (waiting > 0 ? "下面还没确认的 \(waiting) 个问题也会清掉，要留的先点「记下」。" : ""))
         }
         .confirmationDialog("删除小结？", isPresented: $confirmingDelete) {
             Button("删除小结", role: .destructive) { setSummary("") }
@@ -112,7 +114,7 @@ struct TaskSummaryView: View {
             inlineButton("打开", symbol: "macwindow") { actions.openSummary(key) }
                 .help("在单独的窗口里看全文和编辑，可以和终端并排放")
             // Create or update is only known once the branch is read: the form says which.
-            inlineButton("提交 MR", symbol: "arrow.triangle.pull") {
+            inlineButton("提交 MR…", symbol: "arrow.triangle.pull") {
                 if let mergeRequestDirectory { store.mergeRequests.open(key, directory: mergeRequestDirectory) }
             }
             .disabled(mergeRequestDirectory == nil)
@@ -179,11 +181,9 @@ struct TaskSummaryView: View {
             }
             .padding(12)
         case nil where editing:
-            TextField("小结", text: Binding(get: { summary }, set: { setSummary($0) }), axis: .vertical)
-                .textFieldStyle(.plain)
-                .font(.system(size: 13, design: .monospaced))
-                .lineLimit(1...40)
-                .focused($focused)
+            MultilineField(placeholder: "小结", label: "小结",
+                           text: Binding(get: { summary }, set: { setSummary($0) }),
+                           font: .toolCode, minHeight: 80, maxHeight: 560, focus: $focused)
                 .onExitCommand { editing = false }
                 .onChange(of: focused) { _, isFocused in
                     if !isFocused { editing = false }
@@ -191,7 +191,6 @@ struct TaskSummaryView: View {
                 // After the field is on screen.
                 .onAppear { Task { @MainActor in focused = true } }
                 .padding(12)
-                .accessibilityLabel("小结")
         case nil:
             MarkdownReport(summary)
                 .padding(12)

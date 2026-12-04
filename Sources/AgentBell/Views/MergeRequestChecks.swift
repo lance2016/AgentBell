@@ -1,4 +1,3 @@
-import AppKit
 import BellCore
 import SwiftUI
 
@@ -89,7 +88,7 @@ struct MergeRequestChecks: View {
             }
             if case .done(.behind) = base {
                 Text(MergeRequestPublisher.rebaseCommand(target: trimmedTarget))
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.toolCode)
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
                 Text("在工作区终端里执行，解决冲突后强制推送（推送时会提示），再回来重新检查。")
@@ -159,7 +158,7 @@ struct MergeRequestChecks: View {
 
     private func commandLine(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 11, design: .monospaced))
+            .font(.toolCode)
             .foregroundStyle(.secondary)
             .lineLimit(2)
             .truncationMode(.middle)
@@ -170,18 +169,16 @@ struct MergeRequestChecks: View {
         VStack(alignment: .leading, spacing: 4) {
             ScrollView {
                 Text(output)
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.toolCode)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(maxHeight: 120)
             .padding(6)
-            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
-            Button("复制输出") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(output, forType: .string)
-            }
-            .controlSize(.small)
+            .background(BellLayout.insetFill,
+                        in: RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous))
+            CopyOutputButton(output: output)
+                .controlSize(.small)
         }
     }
 

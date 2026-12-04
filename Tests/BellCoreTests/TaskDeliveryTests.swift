@@ -310,7 +310,24 @@ struct TaskDeliveryTests {
         let today = calendar.startOfDay(for: now)
         let task = DevTask(title: "照片分享", deadline: today.addingTimeInterval(86_400 * 3), createdAt: now)
         #expect(task.daysToDeadline(from: now, calendar: calendar) == 3)
-        #expect(task.deadlineCountdown(from: now, calendar: calendar) == "还有 3 天")
         #expect(DevTask(title: "无", createdAt: now).daysToDeadline(from: now) == nil)
+    }
+
+    @Test func deadlineReadsTheSameInTheListAndTheDetail() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        let today = calendar.startOfDay(for: now)
+        func label(inDays days: Int, status: DevTask.Status = .inProgress) -> DeadlineLabel? {
+            DevTask(title: "照片分享", status: status, deadline: today.addingTimeInterval(86_400 * Double(days)),
+                    createdAt: now).deadlineLabel(from: now, calendar: calendar)
+        }
+        #expect(label(inDays: -2) == DeadlineLabel(text: "已逾期 2 天", urgency: .due))
+        #expect(label(inDays: 0) == DeadlineLabel(text: "今天截止", urgency: .due))
+        #expect(label(inDays: 1) == DeadlineLabel(text: "明天截止", urgency: .near))
+        #expect(label(inDays: 3) == DeadlineLabel(text: "3 天后截止", urgency: .near))
+        let far = calendar.dateComponents([.month, .day], from: today.addingTimeInterval(86_400 * 10))
+        #expect(label(inDays: 10) == DeadlineLabel(text: "\(far.month ?? 0)月\(far.day ?? 0)日截止", urgency: .calm))
+        #expect(label(inDays: -2, status: .done) == nil)
+        #expect(DevTask(title: "无", createdAt: now).deadlineLabel(from: now, calendar: calendar) == nil)
     }
 }

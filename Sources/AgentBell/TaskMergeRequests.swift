@@ -101,9 +101,11 @@ final class TaskMergeRequests {
         draftDirectories[key] = directory
     }
 
-    /// Closes the form. A submission already sent runs to its end.
-    func close(_ key: DeliveryKey) {
+    /// Closes the form, keeping what was typed in `directory`'s form when given, for the
+    /// next time it opens. A submission already sent runs to its end.
+    func close(_ key: DeliveryKey, keeping draft: MergeRequestPublisher.Draft? = nil, typedIn directory: String? = nil) {
         if case .submitting = stages[key] { return }
+        if let draft, let directory { keepDraft(key, draft, directory: directory) }
         jobs.removeValue(forKey: key)?.cancel()
         stages[key] = nil
         deliveryProgress[key] = nil

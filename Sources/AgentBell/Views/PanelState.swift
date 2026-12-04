@@ -7,6 +7,10 @@ struct TaskFormDraft {
     var issue = IssueDraft()
     var memo = ""
     var review = ""
+    /// A session's outcome being confirmed, by issue and by review round: kept until saved
+    /// or dropped, whatever is closed or folded meanwhile.
+    var issueOutcomes: [Int: String] = [:]
+    var reviewOutcomes: [Int: String] = [:]
 }
 
 /// View state of the panel that is not session data: selection, the open detail, the
@@ -256,6 +260,13 @@ final class PanelState {
 
     func show(_ tab: TaskDetailTab, of task: DevTask) {
         detailTabs[task.id] = tab
+    }
+
+    /// ⌃Tab and ⌃⇧Tab: the next or previous tab of the task's detail, round the end.
+    func cycleDetailTab(of task: DevTask, by offset: Int) {
+        let tabs = TaskDetailTab.allCases
+        guard let index = tabs.firstIndex(of: detailTab(of: task)) else { return }
+        show(tabs[(index + offset + tabs.count) % tabs.count], of: task)
     }
 
     /// Closing an editor is not deletion; reopening the same form restores its draft.

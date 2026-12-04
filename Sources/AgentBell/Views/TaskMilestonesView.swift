@@ -1,7 +1,7 @@
 import BellCore
 import SwiftUI
 
-/// 时间节点 under a task's title: one row per date to meet, the name and the day editable
+/// 节点 under a task's title: one row per date to meet, the name and the day editable
 /// in place, with how far off it is. Nothing shows until one is added.
 struct TaskMilestonesView: View {
     let task: DevTask
@@ -22,7 +22,7 @@ struct TaskMilestonesView: View {
                 }
             }
             .accessibilityElement(children: .contain)
-            .accessibilityLabel("时间节点")
+            .accessibilityLabel("节点")
             .confirmationDialog("删除节点「\(deleting?.name ?? "")」？",
                                 isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                                 presenting: deleting) { milestone in

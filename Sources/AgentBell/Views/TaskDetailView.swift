@@ -38,7 +38,7 @@ struct TaskDetailView: View {
             CardDivider()
             ScrollView {
                 tabContent(tab)
-                    .workspaceColumn(maxWidth: BellLayout.readingWidth, top: 14)
+                    .workspaceColumn(maxWidth: BellLayout.readingWidth, top: 12)
             }
             .id(tab)
         }
@@ -95,7 +95,7 @@ struct TaskDetailView: View {
     // MARK: - Heading
 
     private var heading: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 if let onBack {
                     Button(action: onBack) {
@@ -160,27 +160,42 @@ struct TaskDetailView: View {
 
     /// Where it stands, which picks another status, the priority and the deadline, then
     /// the last change and the coming milestone. The status is here as well as in the
-    /// list: a narrow page shows no list.
+    /// list: a narrow page shows no list. Short of room, the last change goes first, then
+    /// the milestone is cut, so the controls always show.
     private var facts: some View {
         HStack(spacing: 12) {
             statusMenu
             priorityMenu
             deadlineButton
-            TimelineView(.everyMinute) { context in
-                Text("\(context.date.relativeLabel(since: task.updatedAt))更新"
-                     + (task.lastChange.map { "，\($0)" } ?? ""))
-                    .lineLimit(1)
-            }
-            .help(task.updatedAt.formatted(.dateTime.year().month().day().hour().minute()))
-            if let milestone = task.headlineMilestone(now: Date()) {
-                let overdue = milestone.daysLeft(from: Date()) < 0
-                Text("\(milestone.name) \(milestone.countdown(from: Date()))")
-                    .foregroundStyle(overdue ? Color.bellRed : .secondary)
-                    .lineLimit(1)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    lastUpdate
+                    milestoneText
+                }
+                milestoneText
             }
         }
         .font(.system(size: 12))
         .foregroundStyle(.secondary)
+    }
+
+    private var lastUpdate: some View {
+        TimelineView(.everyMinute) { context in
+            Text("\(context.date.relativeLabel(since: task.updatedAt))更新"
+                 + (task.lastChange.map { "，\($0)" } ?? ""))
+                .lineLimit(1)
+        }
+        .help(task.updatedAt.formatted(.dateTime.year().month().day().hour().minute()))
+    }
+
+    @ViewBuilder private var milestoneText: some View {
+        if let milestone = task.headlineMilestone(now: Date()) {
+            let overdue = milestone.daysLeft(from: Date()) < 0
+            Text("\(milestone.name) \(milestone.countdown(from: Date()))")
+                .foregroundStyle(overdue ? Color.bellRed : .secondary)
+                .lineLimit(1)
+                .help("\(milestone.name)：\(milestone.day.formatted(.dateTime.year().month().day()))")
+        }
     }
 
     /// A pop-up of the three statuses, the current one ticked (HIG: a pop-up button for
@@ -244,27 +259,32 @@ struct TaskDetailView: View {
         .accessibilityHint("修改优先级")
     }
 
-    /// The deadline and how far off it is, red once it is due; a quiet 截止日期 to set one.
-    /// Picked on a calendar in a popover, where it can also be cleared.
+    /// The deadline in the words and colour the list uses (`DevTask.deadlineLabel`); a
+    /// quiet 截止日期 to set one. Picked on a calendar in a popover, where it can also be
+    /// cleared.
     private var deadlineButton: some View {
-        Button { editingDeadline = true } label: {
+        let label = task.deadlineLabel(from: Date())
+        return Button { editingDeadline = true } label: {
             HStack(spacing: 4) {
                 Image(systemName: "calendar")
                     .accessibilityHidden(true)
-                if let deadline = task.deadline {
-                    Text(deadline.formatted(.dateTime.month().day()) + "截止"
-                         + (task.status == .done ? "" : task.deadlineCountdown(from: Date()).map { " · \($0)" } ?? ""))
+                if let label {
+                    Text(label.text)
+                } else if let deadline = task.deadline {
+                    Text(deadline.formatted(.dateTime.month().day()) + "截止")
                 } else {
                     Text("截止日期")
                 }
             }
-            .foregroundStyle(deadlineTint)
+            .foregroundStyle(label.map { TaskDeadline.tint($0.urgency) }
+                             ?? (task.deadline == nil ? Color.secondary.opacity(0.7) : .secondary))
             .frame(minHeight: BellLayout.inlineControlSize)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .fixedSize()
-        .help(task.deadline == nil ? "设置截止日期，会显示在任务列表里" : "修改或清除截止日期")
+        .help(task.deadline.map { "截止日期：\($0.formatted(.dateTime.year().month().day()))，点击修改或清除" }
+              ?? "设置截止日期，会显示在任务列表里")
         .popover(isPresented: $editingDeadline, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 10) {
                 DatePicker("截止日期", selection: Binding(
@@ -281,20 +301,17 @@ struct TaskDetailView: View {
                         }
                     }
                     Spacer(minLength: 0)
-                    Button("完成") { editingDeadline = false }
-                        .keyboardShortcut(.defaultAction)
+                    // With none set, the day the calendar shows (today) is what 完成 sets.
+                    Button("完成") {
+                        if task.deadline == nil { setDeadline(Calendar.current.startOfDay(for: Date())) }
+                        editingDeadline = false
+                    }
+                    .keyboardShortcut(.defaultAction)
                 }
                 .controlSize(.small)
             }
             .padding(12)
         }
-    }
-
-    private var deadlineTint: Color {
-        guard task.status != .done, let days = task.daysToDeadline(from: Date()) else {
-            return task.deadline == nil ? Color.secondary.opacity(0.7) : .secondary
-        }
-        return days <= 0 ? .bellRed : days == 1 ? .amberText : .secondary
     }
 
     private func setDeadline(_ day: Date?) {
@@ -366,7 +383,8 @@ struct TaskDetailView: View {
                     .modifier(SessionGroupSurface())
             }
         case .issues:
-            TaskIssuesView(task: task, store: store, state: state, actions: actions, draft: form.issue)
+            TaskIssuesView(task: task, store: store, state: state, actions: actions, draft: form.issue,
+                           outcomes: form.issueOutcomes)
                 .modifier(SessionGroupSurface())
         case .delivery:
             delivery
@@ -413,7 +431,8 @@ struct TaskDetailView: View {
                                     } : nil)
                     .modifier(SessionGroupSurface())
             }
-            TaskReviewsView(task: task, tasks: tasks, actions: actions, state: state, draft: form.review)
+            TaskReviewsView(task: task, tasks: tasks, actions: actions, state: state, draft: form.review,
+                            outcomes: form.reviewOutcomes)
                 .modifier(SessionGroupSurface())
         }
     }
@@ -457,12 +476,12 @@ private struct TaskReferenceView: View {
             }
             .modifier(SessionGroupSurface())
 
-            TaskRecordRow(title: "时间节点") {
+            TaskRecordRow(title: "节点") {
                 if task.milestones.isEmpty && !addingMilestone {
                     Text("记录联调、提测或上线日期")
                 }
             } actions: {
-                RecordActionButton(title: addingMilestone ? "取消" : "添加日期",
+                RecordActionButton(title: addingMilestone ? "取消" : "添加节点",
                                    symbol: addingMilestone ? "xmark" : "plus") {
                     addingMilestone.toggle()
                 }

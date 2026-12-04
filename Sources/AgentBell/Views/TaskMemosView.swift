@@ -13,6 +13,8 @@ struct TaskMemosView: View {
     @Binding var draft: String
 
     @ViewState private var expanded: Int?
+    /// The memo just copied, ticked for a moment.
+    @ViewState private var copiedIndex: Int?
     private var adding: Bool { state.addingMemoTo == task.id }
 
     var body: some View {
@@ -32,6 +34,11 @@ struct TaskMemosView: View {
             }
         }
         .dismissedByEscape(expanded != nil, in: state) { expanded = nil }
+        .task(id: copiedIndex) {
+            guard copiedIndex != nil else { return }
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            copiedIndex = nil
+        }
     }
 
     /// Grouped as `memos.md` keeps them: the whole task's first, then each repository's,
@@ -55,16 +62,20 @@ struct TaskMemosView: View {
                 .buttonStyle(BellButtonStyle(radius: 0))
                 .accessibilityHint(isExpanded ? "收起" : "展开编辑")
                 if !memo.body.isEmpty {
+                    let copied = copiedIndex == index
                     // An inline control, sized as the other row buttons (UI_DESIGN.md §2.4).
-                    Button { copy(memo.body) } label: {
-                        Image(systemName: "doc.on.doc")
+                    Button {
+                        copy(memo.body)
+                        copiedIndex = index
+                    } label: {
+                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
                             .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(copied ? Color.greenLamp : .secondary)
                             .frame(width: BellLayout.inlineControlSize, height: BellLayout.inlineControlSize)
                     }
                     .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
-                    .help("复制内容")
-                    .accessibilityLabel("复制内容")
+                    .help(copied ? "已复制" : "复制内容")
+                    .accessibilityLabel(copied ? "已复制" : "复制内容")
                     .padding(.trailing, 8)
                 }
             }
@@ -136,12 +147,8 @@ private struct MemoEditor: View {
             TextField("标题", text: binding(\.title))
                 .modifier(IssueFieldStyle())
                 .accessibilityLabel("标题")
-            // Set inside the field style, so it wins over the style's own font.
-            TextField("内容", text: binding(\.body), axis: .vertical)
-                .font(.system(size: 12, design: .monospaced))
-                .modifier(IssueFieldStyle())
-                .lineLimit(3...24)
-                .accessibilityLabel("内容")
+            MultilineField(placeholder: "内容", label: "内容", text: binding(\.body), font: .toolCode,
+                           minHeight: 60, maxHeight: 360)
             HStack {
                 if !repositories.isEmpty {
                     RepositoryPicker(repositories: repositories, selection: Binding(get: { memo.repository }, set: { repository in
@@ -201,11 +208,16 @@ private struct MemoComposer: View {
                 Spacer(minLength: 0)
                 Button("收起", action: onCancel)
                     .help("Esc")
-                Button("保存备忘") { if canSave { onSave(TaskMemo(text: text, repository: repository)) } }
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!canSave)
-                    .help("⌘↩")
+                Button { if canSave { onSave(TaskMemo(text: text, repository: repository)) } } label: {
+                    HStack(spacing: 6) {
+                        Text("保存备忘")
+                        KeyCap(keys: "⌘↩")
+                    }
+                }
+                .keyboardShortcut(.return, modifiers: .command)
+                .buttonStyle(.borderedProminent)
+                .disabled(!canSave)
+                .help(canSave ? "⌘↩" : "先写下备忘内容")
             }
         }
         .onAppear { focused = true }
@@ -215,13 +227,14 @@ private struct MemoComposer: View {
         let shape = RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous)
         return ZStack(alignment: .topLeading) {
             TextEditor(text: $text)
-                .font(.system(size: 12, design: .monospaced))
+                .font(.toolCode)
                 .scrollContentBackground(.hidden)
                 .focused($focused)
                 .accessibilityLabel("备忘内容")
             if text.isEmpty {
+                // The editor's own font, so the text does not jump as typing starts.
                 Text("第一行写标题，下方填写备忘内容")
-                    .font(.system(size: 13))
+                    .font(.toolCode)
                     .foregroundStyle(.tertiary)
                     .padding(.leading, 5)
                     .allowsHitTesting(false)

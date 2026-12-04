@@ -68,7 +68,7 @@ private struct TaskSummaryWindowView: View {
                     if editing {
                         TextEditor(text: Binding(get: { task.delivery(repository).summary },
                                                  set: { setSummary($0, of: task.id) }))
-                            .font(.system(size: 13, design: .monospaced))
+                            .font(.toolCode)
                             .scrollContentBackground(.hidden)
                             .padding(.vertical, 12)
                             .centeredColumn(maxWidth: BellLayout.reportWidth)

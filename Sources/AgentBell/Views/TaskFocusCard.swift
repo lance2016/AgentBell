@@ -36,7 +36,6 @@ struct TaskFocusCard: View {
     var body: some View {
         let stage = stage
         let quiet = stage == .done
-        let shape = RoundedRectangle(cornerRadius: BellLayout.groupRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 8) {
             // Only the stages inside 进行中 say more than the status tag above the card.
             if stage != .notStarted && !quiet {
@@ -47,13 +46,10 @@ struct TaskFocusCard: View {
             }
             content(stage)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        // Inset and surface as the cards under it.
+        .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(BellLayout.cardFill, in: shape)
-        .overlay {
-            shape.strokeBorder(BellLayout.hairline).allowsHitTesting(false)
-        }
+        .modifier(SessionGroupSurface())
         .accessibilityElement(children: .contain)
         .task(id: stage == .delivering ? deliveryDirectory : nil) {
             git = nil
@@ -160,7 +156,7 @@ struct TaskFocusCard: View {
         case .commit:
             headline("分支 \(git?.branch ?? "") 还有 \(git?.changes ?? 0) 个改动没提交")
         case .push:
-            headline(git?.sync == .notOnRemote ? "分支还没推送到 origin" : "有 \(git?.ahead ?? 0) 个提交没推送")
+            headline(pushHeadline)
         case .mergeRequest:
             headline("小结已写好，可以用作 MR 描述")
         case nil:
@@ -189,10 +185,29 @@ struct TaskFocusCard: View {
         }
     }
 
+    /// The branches have split: the push replaces origin's commits.
+    private var forcePush: Bool {
+        if case .diverged = git?.sync { return true }
+        return false
+    }
+
+    private var pushHeadline: String {
+        if git?.sync == .notOnRemote { return "分支还没推送到 origin" }
+        if case .diverged(let ahead, let behind) = git?.sync {
+            return "和 origin 已分叉：本地多 \(ahead) 个，origin 多 \(behind) 个"
+        }
+        return "有 \(git?.ahead ?? 0) 个提交没推送"
+    }
+
     @ViewBuilder private func deliveryAction(_ step: DeliveryStep?) -> some View {
         switch step {
         case .commit:
             primary("提交…", symbol: "checkmark.circle") { gitSheet = .commit }
+        case .push where forcePush:
+            // Named as in the workspace's git bar: this push overwrites origin.
+            primary("强制推送…", symbol: "exclamationmark.triangle") { gitSheet = .push }
+                .tint(Color.bellRed)
+                .help("用本地的提交覆盖 origin/\(git?.branch ?? "")，推送前会列出被覆盖的提交")
         case .push:
             primary("推送…", symbol: "arrow.up") { gitSheet = .push }
         case .mergeRequest, nil:
@@ -200,8 +215,12 @@ struct TaskFocusCard: View {
                 if let deliveryDirectory { store.mergeRequests.open(key, directory: deliveryDirectory) }
             }
             .disabled(deliveryDirectory == nil)
+            .help(deliveryDirectory == nil ? Self.noDirectory : "检查分支后提交 GitLab MR")
         }
     }
+
+    /// Why the MR buttons are greyed out.
+    private static let noDirectory = "任务关联的目录都不在了，不知道从哪个分支提交"
 
     /// 小结, 提交, 推送 and 提交 MR, ticked up to the step at hand.
     private func steps(current: DeliveryStep) -> some View {
@@ -237,37 +256,64 @@ struct TaskFocusCard: View {
             meta(Text("之后又提了 \(unlinked) 个配套 MR，这个 MR 的描述里还没有，可以更新描述加上")
                 .foregroundStyle(Color.amberText))
         }
-        buttons {
-            openMergeRequestButton(prominent: true)
-            if let mergeRequest = delivery.mergeRequest {
-                secondary("戳一下审查人", symbol: "hand.point.right") { nudging = true }
-                    .help("提醒审查人来审这个 MR：对方桌面上的麦麦会跳一下并弹出提醒")
-                    .popover(isPresented: $nudging, arrowEdge: .bottom) {
-                        NudgePopover(mergeRequest: mergeRequest.url, peers: store.peers)
-                    }
+        // In the narrow panel the row would run out of room: 更新描述 goes into ··· first.
+        ViewThatFits(in: .horizontal) {
+            buttons {
+                openMergeRequestButton(prominent: true)
+                nudgeButton
+                if unlinked > 0 { updateDescriptionButton }
+                mergeRequestMenu(withUpdate: false)
             }
-            if unlinked > 0 {
-                secondary("更新描述…", symbol: "arrow.triangle.pull") {
-                    if let deliveryDirectory { store.mergeRequests.open(key, directory: deliveryDirectory) }
-                }
-                .disabled(deliveryDirectory == nil)
+            buttons {
+                openMergeRequestButton(prominent: true)
+                nudgeButton
+                mergeRequestMenu(withUpdate: unlinked > 0)
             }
-            Menu {
-                Button("更新或换分支提交 MR…", systemImage: "arrow.triangle.pull") {
-                    if let deliveryDirectory { store.mergeRequests.open(key, directory: deliveryDirectory) }
-                }
-                .disabled(deliveryDirectory == nil)
-                Divider()
-                Button("解除 MR 关联…", systemImage: "xmark.circle") { confirmingUnlink = true }
-            } label: {
-                Image(systemName: "ellipsis")
-            }
-            .menuStyle(.button)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("更新 MR、换分支提交，或解除关联后重新交付")
-            .accessibilityLabel("更多 MR 操作")
         }
+        .popover(isPresented: $nudging, arrowEdge: .bottom) {
+            if let mergeRequest = delivery.mergeRequest {
+                NudgePopover(mergeRequest: mergeRequest.url, peers: store.peers)
+            }
+        }
+    }
+
+    @ViewBuilder private var nudgeButton: some View {
+        if delivery.mergeRequest != nil {
+            secondary("戳一下审查人", symbol: "hand.point.right") { nudging = true }
+                .help("提醒审查人来审这个 MR：对方桌面上的麦麦会跳一下并弹出提醒")
+        }
+    }
+
+    private var updateDescriptionButton: some View {
+        secondary("更新描述…", symbol: "arrow.triangle.pull") {
+            if let deliveryDirectory { store.mergeRequests.open(key, directory: deliveryDirectory) }
+        }
+        .disabled(deliveryDirectory == nil)
+        .help(deliveryDirectory == nil ? Self.noDirectory : "把之后提的配套 MR 加进这个 MR 的描述")
+    }
+
+    private func mergeRequestMenu(withUpdate: Bool) -> some View {
+        Menu {
+            if withUpdate {
+                Button("更新描述…", systemImage: "arrow.triangle.pull") {
+                    if let deliveryDirectory { store.mergeRequests.open(key, directory: deliveryDirectory) }
+                }
+                .disabled(deliveryDirectory == nil)
+            }
+            Button("更新或换分支提交 MR…", systemImage: "arrow.triangle.pull") {
+                if let deliveryDirectory { store.mergeRequests.open(key, directory: deliveryDirectory) }
+            }
+            .disabled(deliveryDirectory == nil)
+            Divider()
+            Button("解除 MR 关联…", systemImage: "xmark.circle") { confirmingUnlink = true }
+        } label: {
+            Image(systemName: "ellipsis")
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("更新 MR、换分支提交，或解除关联后重新交付")
+        .accessibilityLabel("更多 MR 操作")
     }
 
     @ViewBuilder private var handlingReview: some View {
@@ -275,7 +321,8 @@ struct TaskFocusCard: View {
             headline("第 \(review.number) 轮评审还没处理" + (review.sessionIDs.isEmpty ? "" : "，已交给会话"))
             if delivery.mergeRequest != nil { mergeRequestLine }
             buttons {
-                primary("开会话处理", symbol: "play") { actions.startReview(task.id, review.number) }
+                primary("交给新会话", symbol: "play") { actions.startReview(task.id, review.number) }
+                    .help("在任务的工作区开一个新会话：先逐条给出处置，确认后再改")
                 secondary("查看报告", symbol: "text.bubble") {
                     state.show(.delivery, of: task)
                     state.setSummaryOpen(false, of: task, in: repository)

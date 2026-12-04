@@ -17,6 +17,9 @@ struct TaskReviewsView: View {
     /// Holds whether the box for a report is open, so Esc closes the box, not the page.
     let state: PanelState
     @Binding var draft: String
+    /// Outcomes being confirmed, by round: kept in `PanelState`, so folding the report or
+    /// leaving the tab loses nothing.
+    @Binding var outcomes: [Int: String]
 
     private var adding: Bool { state.addingReviewTo == task.id }
     @ViewState private var expanded: Int?
@@ -96,7 +99,9 @@ struct TaskReviewsView: View {
             .buttonStyle(BellButtonStyle(radius: 0))
             .accessibilityHint(isExpanded ? "收起" : "展开")
             if isExpanded {
-                ReviewEditor(review: review, task: task, tasks: tasks, actions: actions) { expanded = nil }
+                ReviewEditor(review: review, task: task, tasks: tasks, actions: actions,
+                             outcome: Binding(get: { outcomes[review.number] },
+                                              set: { outcomes[review.number] = $0 })) { expanded = nil }
                     .padding(.horizontal, 12)
                     .padding(.bottom, 12)
             }
@@ -122,9 +127,9 @@ private struct ReviewEditor: View {
     let task: DevTask
     let tasks: TaskStore
     let actions: TaskActions
+    @Binding var outcome: String?
     let collapse: () -> Void
 
-    @ViewState private var outcome: String?
     @ViewState private var noReply = false
     @ViewState private var showsReport = false
     @ViewState private var copied = false
@@ -145,14 +150,12 @@ private struct ReviewEditor: View {
             if review.isHandled || !review.disposition.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("处置").font(.rowMeta).foregroundStyle(.secondary)
-                    TextField("每条意见怎么处理的", text: dispositionBinding, axis: .vertical)
-                        .modifier(IssueFieldStyle())
-                        .lineLimit(1...16)
-                        .accessibilityLabel("处置")
+                    MultilineField(placeholder: "每条意见怎么处理的", label: "处置", text: dispositionBinding,
+                                   maxHeight: 280)
                 }
             }
             HStack(spacing: 8) {
-                Button("处理评审意见", systemImage: "play") { actions.startReview(task.id, review.number) }
+                Button("交给新会话", systemImage: "play") { actions.startReview(task.id, review.number) }
                     .help("在任务的工作区开一个新会话：先逐条给出处置，确认后再改")
                 if !review.disposition.isEmpty {
                     Button(copied ? "已复制" : "复制回复", systemImage: copied ? "checkmark" : "doc.on.doc") {
@@ -180,12 +183,12 @@ private struct ReviewEditor: View {
     private var reportBox: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(review.report)
-                .font(.system(size: 12, design: .monospaced))
+                .font(.toolCode)
                 .lineLimit(showsReport ? nil : 6)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(8)
-                .background(BellLayout.controlFill,
+                .background(BellLayout.insetFill,
                             in: RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous))
             // A text action in the secondary colour, as UI_DESIGN.md §2.1 asks, not a link.
             Button { showsReport.toggle() } label: {
@@ -224,13 +227,12 @@ private struct ReviewEditor: View {
             Text("会话的处置结果，确认后写进记录")
                 .font(.rowMeta)
                 .foregroundStyle(.secondary)
-            TextField("处置", text: Binding(get: { current }, set: { outcome = $0 }), axis: .vertical)
-                .modifier(IssueFieldStyle())
-                .lineLimit(3...16)
-                .accessibilityLabel("处置结果")
+            MultilineField(placeholder: "处置", label: "处置结果",
+                           text: Binding(get: { current }, set: { outcome = $0 }), minHeight: 60, maxHeight: 280)
             HStack {
                 Spacer(minLength: 0)
-                Button("取消") { outcome = nil }
+                Button("放弃") { outcome = nil }
+                    .help("丢掉这段处置结果，不写进记录")
                 Button("保存处理结果") {
                     tasks.dispose(review.number, of: task.id, with: current)
                     outcome = nil
@@ -303,11 +305,17 @@ struct ReviewComposer: View {
                     .help("读入一份 Markdown 或文本格式的报告")
                 Spacer(minLength: 0)
                 Button("收起", action: onCancel).help("Esc")
-                Button(saveTitle) { if canSave { onSave(text) } }
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!canSave)
-                    .help("⌘↩")
+                Button { if canSave { onSave(text) } } label: {
+                    HStack(spacing: 6) {
+                        Text(saveTitle)
+                        KeyCap(keys: "⌘↩")
+                    }
+                }
+                .keyboardShortcut(.return, modifiers: .command)
+                .buttonStyle(.borderedProminent)
+                .disabled(!canSave)
+                .help(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "先贴进或导入报告"
+                      : blocked ? "先选好开会话的目录" : "⌘↩")
             }
         }
         .onAppear { focused = true }
@@ -317,13 +325,13 @@ struct ReviewComposer: View {
         let shape = RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous)
         return ZStack(alignment: .topLeading) {
             TextEditor(text: $text)
-                .font(.system(size: 12, design: .monospaced))
+                .font(.toolCode)
                 .scrollContentBackground(.hidden)
                 .focused($focused)
                 .accessibilityLabel("评审报告")
             if text.isEmpty {
                 Text("贴进评审报告。\(AppBrand.displayName) 审查生成的报告会带上分支和源提交。")
-                    .font(.system(size: 12, design: .monospaced))
+                    .font(.toolCode)
                     .foregroundStyle(.tertiary)
                     .padding(.leading, 5)
                     .allowsHitTesting(false)

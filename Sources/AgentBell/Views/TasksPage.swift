@@ -6,8 +6,10 @@ struct TaskActions {
     /// A new task named after the session, with its workspace linked.
     let newTask: (Session) -> Void
     let link: (Session, UUID) -> Void
-    /// Takes a session that was added by mistake off the task.
+    /// Takes a session that was added by mistake off the task, once confirmed.
     let unlink: (Session, UUID) -> Void
+    /// A new session in a task with no workspace yet, in a folder picked for it.
+    let startSession: (UUID) -> Void
     let open: (UUID) -> Void
     /// Back to a workspace's session while it still runs.
     let activate: (Session) -> Void
@@ -40,6 +42,9 @@ struct TasksPage: View {
     @AppStorage("tasks.listWidth") private var listWidth: Double = TaskSplitLayout.defaultWidth
     /// The width when the drag began; nil while not dragging.
     @ViewState private var dragStartWidth: Double?
+    @ViewState private var hoveringDivider = false
+    /// Whether this page pushed the resize cursor and still owes its pop.
+    @ViewState private var dividerCursorPushed = false
     private var statusFilter: DevTask.Status? {
         get { state.taskStatusFilter }
         nonmutating set { state.taskStatusFilter = newValue }
@@ -72,6 +77,28 @@ struct TasksPage: View {
     }
 
     var body: some View {
+        VStack(spacing: 0) {
+            if let failure = tasks.saveFailure { saveFailureBar(failure) }
+            columns
+        }
+    }
+
+    /// A write to the task folders that failed, said where the tasks are, with the way to
+    /// try again: until then the edits are only in memory.
+    private func saveFailureBar(_ failure: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            InlineError(failure)
+            Spacer(minLength: 8)
+            Button("重试") { tasks.retrySave() }
+                .controlSize(.small)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.bellRed.opacity(0.08))
+    }
+
+    private var columns: some View {
         GeometryReader { geometry in
             let narrow = geometry.size.width < Self.twoColumnWidth
             Group {
@@ -119,7 +146,13 @@ struct TasksPage: View {
                     .frame(width: 9)
                     .contentShape(Rectangle())
                     .onHover { inside in
-                        if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+                        hoveringDivider = inside
+                        updateDividerCursor()
+                    }
+                    .onDisappear {
+                        hoveringDivider = false
+                        dragStartWidth = nil
+                        updateDividerCursor()
                     }
                     .gesture(
                         DragGesture(minimumDistance: 1, coordinateSpace: .global)
@@ -128,7 +161,10 @@ struct TasksPage: View {
                                 dragStartWidth = start
                                 listWidth = Double(clampedListWidth(start + drag.translation.width, total: total))
                             }
-                            .onEnded { _ in dragStartWidth = nil }
+                            .onEnded { _ in
+                                dragStartWidth = nil
+                                updateDividerCursor()
+                            }
                     )
                     .onTapGesture(count: 2) { listWidth = TaskSplitLayout.defaultWidth }
                     .help("拖动调整列表宽度，双击恢复")
@@ -150,6 +186,15 @@ struct TasksPage: View {
         listWidth = TaskSplitLayout.adjusted(listWidth, by: offset, total: Double(total))
     }
 
+    /// The resize cursor while over the grip or dragging it: pushed once and popped once,
+    /// however the hover and the drag interleave.
+    private func updateDividerCursor() {
+        let wanted = hoveringDivider || dragStartWidth != nil
+        guard wanted != dividerCursorPushed else { return }
+        if wanted { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+        dividerCursorPushed = wanted
+    }
+
     private func taskLayoutMenu(total: CGFloat) -> some View {
         Menu {
             Button("加宽任务列表") { resizeList(by: TaskSplitLayout.step, total: total) }
@@ -161,10 +206,14 @@ struct TasksPage: View {
             Divider()
             Button("恢复默认列宽") { listWidth = TaskSplitLayout.defaultWidth }
         } label: {
-            Image(systemName: "rectangle.split.2x1").frame(width: 16)
+            Image(systemName: "rectangle.split.2x1")
         }
+        // Drawn as the project filter beside it.
+        .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
+        .frame(width: BellLayout.controlHeight, height: BellLayout.controlHeight)
+        .foregroundStyle(.secondary)
         .accessibilityLabel("任务列表布局")
         .help("调整任务列表宽度")
     }
@@ -205,6 +254,8 @@ struct TasksPage: View {
                                             mrRefreshFailed: store.mergeRequests.refreshFailed(for: task.id)) {
                                         state.closeIssueCapture()
                                         state.selectTask(task.id)
+                                        // Beside the detail, ↑ ↓ then go on from the row clicked.
+                                        if !narrow { listFocused = true }
                                     }
                                     .modifier(ListRowFocus(focused: listFocused && task.id == picked, radius: BellLayout.rowRadius + 2))
                                     .padding(.horizontal, BellLayout.rowInset)
@@ -419,10 +470,17 @@ struct TasksPage: View {
                 .disabled(state.newTaskTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .accessibilityLabel("保存新任务")
                 .help("保存新任务（回车）")
-            Button("丢弃") { state.closeTaskCreator(discard: true) }
-                .buttonStyle(.link)
-                .accessibilityLabel("丢弃新任务草稿")
-                .help("丢弃草稿并关闭（Esc 只关闭，不丢弃）")
+            // A quiet text action, not an accent link: it throws the title away.
+            Button { state.closeTaskCreator(discard: true) } label: {
+                Text("丢弃")
+                    .font(.rowDetail)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .frame(height: BellLayout.inlineControlSize)
+            }
+            .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
+            .accessibilityLabel("丢弃新任务草稿")
+            .help("丢弃草稿并关闭（Esc 只关闭，不丢弃）")
         }
         .padding(.horizontal, 8)
         .frame(height: BellLayout.controlHeight)
@@ -518,7 +576,8 @@ struct TasksPage: View {
             }
             .labelsHidden()
             .pickerStyle(.menu)
-            .fixedSize()
+            // A long task name is cut in the narrow panel rather than pushing the picker out.
+            .frame(maxWidth: 260, alignment: .leading)
             .help("记成一个新任务，或记到一个还没完成的任务里")
         }
     }
@@ -573,9 +632,11 @@ struct TasksPage: View {
                 }
             } label: {
                 Text(folder.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? "选择目录")
+                    .lineLimit(1)
+                    .truncationMode(.head)
             }
-            .fixedSize()
-            .help("会话在这个目录里开始，新任务也记下它")
+            .frame(maxWidth: 280, alignment: .leading)
+            .help(folder.map { "会话在 \($0) 里开始，新任务也记下它" } ?? "会话在这个目录里开始，新任务也记下它")
         }
     }
 
@@ -685,22 +746,15 @@ private struct TaskRow: View {
         .joined(separator: "\n")
     }
 
-    /// The deadline of a task not done yet, louder as it nears; nil without one.
+    /// The deadline of a task not done yet, louder as it nears, worded as in the detail;
+    /// nil without one.
     private var deadlineText: Text? {
-        guard task.status != .done, let deadline = task.deadline,
-              let days = task.daysToDeadline(from: now) else { return nil }
-        switch days {
-        case ..<0: return Text("已逾期 \(-days) 天").foregroundStyle(Color.bellRed)
-        case 0: return Text("今天截止").foregroundStyle(Color.bellRed)
-        case 1: return Text("明天截止").foregroundStyle(Color.amberText)
-        case 2...3: return Text("\(days) 天后截止").foregroundStyle(Color.amberText)
-        default: return Text(deadline.formatted(.dateTime.month().day()) + "截止")
-        }
+        task.deadlineLabel(from: now).map { Text($0.text).foregroundStyle(TaskDeadline.tint($0.urgency)) }
     }
 
     var body: some View {
         Button(action: onPick) {
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     // Only the priorities that ask for attention: P2 is most tasks.
                     if task.priority <= .p1 { TaskPriorityTag(priority: task.priority) }
@@ -764,6 +818,17 @@ private struct TaskRow: View {
         .buttonStyle(BellButtonStyle(radius: BellLayout.rowRadius + 2))
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(picked ? .isSelected : [])
+    }
+}
+
+/// A deadline's colour, the same in the list and the detail: red once due, amber when near.
+enum TaskDeadline {
+    static func tint(_ urgency: DeadlineLabel.Urgency) -> Color {
+        switch urgency {
+        case .due: .bellRed
+        case .near: .amberText
+        case .calm: .secondary
+        }
     }
 }
 
@@ -854,10 +919,12 @@ struct TaskMenuItems: View {
                     Button(task.title.isEmpty ? "未命名任务" : task.title) { actions.open(task.id) }
                 }
             }
-            // Easy to undo while the session is in the list: join the task again.
+            // Asked first: the task's issues and reviews forget the session too, which
+            // joining it again does not bring back.
             Section("移出任务") {
                 ForEach(linked) { task in
-                    Button(task.title.isEmpty ? "未命名任务" : task.title, systemImage: "minus.circle", role: .destructive) {
+                    Button((task.title.isEmpty ? "未命名任务" : task.title) + "…", systemImage: "minus.circle",
+                           role: .destructive) {
                         actions.unlink(session, task.id)
                     }
                 }

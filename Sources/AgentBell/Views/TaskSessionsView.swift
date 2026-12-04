@@ -23,10 +23,14 @@ struct TaskSessionsView: View {
         TaskRecordRow(title: "工作区") {
             if !task.workspaces.isEmpty { Text(summary) }
         } actions: {
-            EmptyView()
+            // Somewhere to start a task that has no directory yet.
+            if task.workspaces.isEmpty {
+                RecordActionButton(title: "新建会话…", symbol: "plus") { actions.startSession(task.id) }
+                    .help("选一个文件夹，在那里开一个 Claude Code 会话，并加入这个任务")
+            }
         } content: {
             if task.workspaces.isEmpty {
-                Text("在会话详情或右键菜单中选择「加入任务」。")
+                Text("新建一个会话，或在会话详情、右键菜单里选择「加入任务」。")
                     .font(.rowDetail)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 12)
@@ -208,7 +212,7 @@ struct TaskSessionsView: View {
             }
             .accessibilityElement(children: .combine)
             Spacer(minLength: 8)
-            Button { actions.resume(session) } label: { controlLabel("恢复", symbol: "arrow.uturn.forward") }
+            Button { actions.resume(session) } label: { controlLabel("在终端恢复", symbol: "arrow.uturn.forward") }
                 .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
                 .fixedSize()
                 .help("在原目录恢复这个会话")

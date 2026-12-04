@@ -80,10 +80,31 @@ extension DevTask {
         deadline.map { TaskMilestone(name: "", day: $0).daysLeft(from: now, calendar: calendar) }
     }
 
-    /// "还有 3 天", "明天", "今天", "已过 2 天". Nil without a deadline.
-    public func deadlineCountdown(from now: Date, calendar: Calendar = .current) -> String? {
-        deadline.map { TaskMilestone(name: "", day: $0).countdown(from: now, calendar: calendar) }
+    /// The deadline as the list and the detail both say it: "已逾期 2 天", "今天截止",
+    /// "明天截止", "3 天后截止", else the day, such as "12月5日截止". Due from the day it
+    /// falls on, near up to three days before. Nil without a deadline or once done.
+    public func deadlineLabel(from now: Date, calendar: Calendar = .current) -> DeadlineLabel? {
+        guard status != .done, let deadline, let days = daysToDeadline(from: now, calendar: calendar) else { return nil }
+        switch days {
+        case ..<0: return DeadlineLabel(text: "已逾期 \(-days) 天", urgency: .due)
+        case 0: return DeadlineLabel(text: "今天截止", urgency: .due)
+        case 1: return DeadlineLabel(text: "明天截止", urgency: .near)
+        case 2...3: return DeadlineLabel(text: "\(days) 天后截止", urgency: .near)
+        default:
+            let parts = calendar.dateComponents([.month, .day], from: deadline)
+            return DeadlineLabel(text: "\(parts.month ?? 0)月\(parts.day ?? 0)日截止", urgency: .calm)
+        }
     }
+}
+
+/// A task's deadline in words, and how loud to say it.
+public struct DeadlineLabel: Sendable, Equatable {
+    public enum Urgency: Sendable, Equatable {
+        case calm, near, due
+    }
+
+    public let text: String
+    public let urgency: Urgency
 }
 
 /// Which milestone reminders are due: one the day before and one on the day, from 9 in

@@ -20,12 +20,17 @@ enum TaskPreference {
 final class TaskStore {
     private(set) var tasks: [DevTask] = []
     private(set) var attachmentFailures: [UUID: String] = [:]
+    /// Why the last write to the task folders failed, shown on the tasks page with 重试;
+    /// nil once everything is written.
+    private(set) var saveFailure: String?
 
-    @ObservationIgnored private var archive = TaskArchive(root: TaskPreference.root)
+    @ObservationIgnored private var archive: TaskArchive
     /// Each task as last read or written, by id.
     @ObservationIgnored private var stored: [UUID: StoredTask] = [:]
     /// Tasks changed in the app and not yet written.
     @ObservationIgnored private var unsaved: Set<UUID> = []
+    /// Folders of deleted tasks that could not be moved to the Trash, tried again on 重试.
+    @ObservationIgnored private var unremoved: [UUID: StoredTask] = [:]
     @ObservationIgnored private var reportedUnreadable: Set<URL> = []
     @ObservationIgnored private var pendingSave: Task<Void, Never>?
     @ObservationIgnored private var watcher: FolderWatcher?
@@ -33,6 +38,10 @@ final class TaskStore {
     private static let saveDelay: Duration = .milliseconds(500)
 
     var root: URL { archive.root }
+
+    init(root: URL = TaskPreference.root) {
+        archive = TaskArchive(root: root)
+    }
 
     /// Moves 1.x's `tasks.json` into folders first, once.
     func load() {
@@ -315,16 +324,20 @@ final class TaskStore {
         tasks.removeAll { $0.id == id }
         unsaved.remove(id)
         guard let previous = stored.removeValue(forKey: id) else { return }
-        do {
-            try archive.remove(previous)
-        } catch {
-            log.error("moving a task folder to the Trash failed: \(String(describing: error))")
-        }
+        unremoved[id] = previous
+        removeFolders()
+    }
+
+    /// Writes again what failed to be written, and trashes the folders not trashed.
+    func retrySave() {
+        removeFolders()
+        saveNow()
     }
 
     func saveNow() {
         pendingSave?.cancel()
         pendingSave = nil
+        var failure: String?
         for id in unsaved {
             guard let task = task(id) else {
                 unsaved.remove(id)
@@ -335,7 +348,32 @@ final class TaskStore {
                 unsaved.remove(id)
             } catch {
                 log.error("saving a task failed: \(String(describing: error))")
+                failure = "改动没能写进任务文件夹（\(error.localizedDescription)），现在只在内存里，退出会丢。"
             }
+        }
+        report(failure)
+    }
+
+    private func removeFolders() {
+        var failure: String?
+        for (id, previous) in unremoved {
+            do {
+                try archive.remove(previous)
+                unremoved[id] = nil
+            } catch {
+                log.error("moving a task folder to the Trash failed: \(String(describing: error))")
+                failure = "删除的任务文件夹没能移到废纸篓（\(error.localizedDescription)），下次打开可能又出现。"
+            }
+        }
+        report(failure)
+    }
+
+    /// The failure of the write just tried; cleared once nothing is left unwritten.
+    private func report(_ failure: String?) {
+        if let failure {
+            saveFailure = failure
+        } else if unsaved.isEmpty && unremoved.isEmpty {
+            saveFailure = nil
         }
     }
 

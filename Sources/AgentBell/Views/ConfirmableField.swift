@@ -3,6 +3,7 @@ import SwiftUI
 /// A task's next step or note: plain text until clicked, then a field with the same save
 /// and cancel squares as `RenameField`; ⌘↩ saves, as ↩ starts a new line. Nothing is saved until confirmed. Clicking elsewhere leaves the edit waiting, ring
 /// and buttons still showing, neither saved nor lost; the draft lives in `PanelState`.
+/// Left without a change, it goes back to plain text.
 struct ConfirmableField: View {
     let key: TaskDraftKey
     let text: String
@@ -10,12 +11,17 @@ struct ConfirmableField: View {
     let font: Font
     let state: PanelState
     let tasks: TaskStore
-    /// Lines shown while reading; the field shows all of it.
+    /// Lines shown while reading, with 展开 for the rest; the field shows all of it.
     var lines: Int? = nil
 
     @FocusState private var focused: Bool
     @ViewState private var hovered = false
     @ViewState private var flashing = false
+    /// The whole text shown while reading, past `lines`.
+    @ViewState private var expanded = false
+    /// The text runs past `lines`: the heights it takes cut and whole.
+    @ViewState private var cutHeight: CGFloat = 0
+    @ViewState private var wholeHeight: CGFloat = 0
 
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous)
@@ -30,9 +36,11 @@ struct ConfirmableField: View {
         .onChange(of: focused) { _, focused in
             if focused {
                 state.focusedDraft = key
-            } else if state.focusedDraft == key {
-                state.focusedDraft = nil
+                return
             }
+            if state.focusedDraft == key { state.focusedDraft = nil }
+            // Opened only to read or left as it was: nothing waits to be confirmed.
+            if state.taskDrafts[key] == text { state.taskDrafts[key] = nil }
         }
         .onChange(of: state.draftToFocus, initial: true) { _, wanted in
             guard wanted == key else { return }
@@ -51,36 +59,64 @@ struct ConfirmableField: View {
         }
     }
 
+    private var cut: Bool { lines != nil && wholeHeight > cutHeight + 1 }
+
     private var reading: some View {
-        Button { state.beginDraft(key, from: text) } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(text.isEmpty ? placeholder : text)
-                    .font(font)
-                    .foregroundStyle(text.isEmpty ? .tertiary : .primary)
-                    .multilineTextAlignment(.leading)
-                    .lineLimit(lines)
-                    .fixedSize(horizontal: false, vertical: true)
-                // Says the text can be edited, where the pointer is.
-                Image(systemName: "pencil")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .opacity(hovered ? 1 : 0)
-                    .accessibilityHidden(true)
-                Spacer(minLength: 0)
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Button { state.beginDraft(key, from: text) } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(text.isEmpty ? placeholder : text)
+                        .font(font)
+                        .foregroundStyle(text.isEmpty ? .tertiary : .primary)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(expanded ? nil : lines)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { cutHeight = $0 }
+                        // The whole text, unseen, to tell whether `lines` cut it.
+                        .background(alignment: .topLeading) {
+                            if lines != nil {
+                                Text(text)
+                                    .font(font)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .hidden()
+                                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { wholeHeight = $0 }
+                            }
+                        }
+                    // Says the text can be edited, where the pointer is.
+                    Image(systemName: "pencil")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .opacity(hovered ? 1 : 0)
+                        .accessibilityHidden(true)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .contentShape(shape)
             }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
-            .contentShape(shape)
+            .buttonStyle(.plain)
+            .background {
+                shape.fill(flashing ? Color.greenLamp.opacity(0.16)
+                           : Color.primary.opacity(hovered ? BellLayout.hoverOpacity : 0))
+            }
+            .onHover { hovered = $0 }
+            .help("点击编辑")
+            .accessibilityLabel(text.isEmpty ? placeholder : text)
+            .accessibilityHint("编辑")
+            // Reading the rest is not editing it.
+            if cut || expanded {
+                Button { expanded.toggle() } label: {
+                    Text(expanded ? "收起" : "展开")
+                        .font(.rowDetail)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .frame(height: BellLayout.inlineControlSize)
+                }
+                .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
+                .fixedSize()
+                .accessibilityLabel(expanded ? "收起说明" : "展开说明")
+            }
         }
-        .buttonStyle(.plain)
-        .background {
-            shape.fill(flashing ? Color.greenLamp.opacity(0.16)
-                       : Color.primary.opacity(hovered ? BellLayout.hoverOpacity : 0))
-        }
-        .onHover { hovered = $0 }
-        .help(lines == nil || text.isEmpty ? "点击编辑" : text)
-        .accessibilityLabel(text.isEmpty ? placeholder : text)
-        .accessibilityHint("编辑")
     }
 
     private var editor: some View {
