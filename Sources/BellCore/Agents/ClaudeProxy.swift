@@ -38,6 +38,13 @@ public enum ClaudeProxy {
         return candidate
     }
 
+    /// What settings keeps for `typed`: trimmed, empty for no proxy. Nil when it is not a
+    /// proxy, which is then not saved.
+    public static func storable(_ typed: String) -> String? {
+        let trimmed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty || normalized(trimmed) != nil ? trimmed : nil
+    }
+
     /// Reads the setting and the login shell now: `.zshrc` may set a proxy only while the
     /// proxy app runs.
     public static func resolve() async -> Resolved {
@@ -73,8 +80,11 @@ public enum ClaudeProxy {
 
     // MARK: - Blocked by region
 
-    static let blockedMessage = "请求没到 Anthropic 就被拦下了：出口网络所在地区不受支持，AgentBell 可能没走代理。"
-        + "到「设置 › 通用 › 连接诊断」查看代理并测试连接。"
+    static var blockedMessage: String {
+        let app = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "麦麦"
+        return "请求没到 Anthropic 就被拦下了：出口网络所在地区不受支持，\(app)可能没走代理。"
+            + "到「设置 › 工作流」查看后台任务的代理并测试连接。"
+    }
 
     static func isRegionBlocked(_ text: some StringProtocol) -> Bool {
         text.contains("Request blocked before it reached Anthropic")

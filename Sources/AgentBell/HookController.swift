@@ -12,6 +12,8 @@ final class HookController {
     private(set) var lastEventAt: Date?
     /// What went wrong with the last connect or disconnect, in the user's words.
     private(set) var problem: String?
+    /// Set with `problem` when settings.json is what could not be read or written.
+    private(set) var problemFile: URL?
 
     @ObservationIgnored private var server: HookServer?
     @ObservationIgnored private var onEvent: (@MainActor (HookEvent) -> Void)?
@@ -33,7 +35,7 @@ final class HookController {
         // Keep the installed copy in step with the current build.
         if connection != .notConnected {
             do { try installHook() }
-            catch { problem = Self.describe(error) }
+            catch { fail(error) }
         }
     }
 
@@ -48,10 +50,10 @@ final class HookController {
             isListening = true
             listenerProblem = nil
         } catch HookServer.StartError.inUse {
-            listenerProblem = "另一个 \(AppBrand.displayName) 正在运行，这一个收不到会话提醒。请退出其中一个。"
+            listenerProblem = "另一个 \(AppBrand.displayName) 正在运行，这一个收不到会话通知。请退出其中一个"
             log.warning("hook socket is in use by another copy")
         } catch {
-            listenerProblem = "无法启动事件监听，请重试。会话提醒暂不可用。"
+            listenerProblem = "无法启动事件监听，请重试。会话通知暂不可用"
             log.error("hook socket failed to start: \(String(describing: error))")
         }
     }
@@ -77,12 +79,13 @@ final class HookController {
 
     func connect() {
         problem = nil
+        problemFile = nil
         startListener()
         do {
             try installHook()
             try HookSettings.connect(at: BellPaths.claudeSettings, command: command)
         } catch {
-            problem = Self.describe(error)
+            fail(error)
             log.error("connect failed: \(String(describing: error))")
         }
         refresh()
@@ -90,14 +93,26 @@ final class HookController {
 
     func disconnect() {
         problem = nil
+        problemFile = nil
         do {
             try HookSettings.disconnect(at: BellPaths.claudeSettings)
             lastEventAt = nil
         } catch {
-            problem = Self.describe(error)
+            fail(error)
             log.error("disconnect failed: \(String(describing: error))")
         }
         refresh()
+    }
+
+    private func fail(_ error: Error) {
+        problem = Self.describe(error)
+        problemFile = error is HookSettingsError ? BellPaths.claudeSettings : nil
+    }
+
+    /// When the last event came, in the same words on every page.
+    static func lastEventText(_ last: Date, now: Date = Date()) -> String {
+        let elapsed = Copy.elapsed(now.timeIntervalSince(last))
+        return elapsed == "刚刚" ? "刚刚收到事件" : "上次收到事件 \(elapsed)前"
     }
 
     /// Copies the hook program to Application Support, where settings.json points.
@@ -129,8 +144,8 @@ final class HookController {
     }
 
     static let changesExplained = """
-    会在 ~/.claude/settings.json 的 hooks 里，给 9 种事件各加一条 AgentBell 的钩子。\
-    钩子在后台运行，只把事件种类和一行短字发给 AgentBell，不会改变 Claude 的行为。\
+    会在 ~/.claude/settings.json 的 hooks 里，给 9 种事件各加一条 \(AppBrand.displayName) 的钩子。\
+    钩子在后台运行，只把事件种类和一行短字发给 \(AppBrand.displayName)，不会改变 Claude 的行为。\
     第一次改动前，原文件会备份成 settings.json.agent-bell-backup。\
     断开时只删这几条，其余内容保持原样。
     """

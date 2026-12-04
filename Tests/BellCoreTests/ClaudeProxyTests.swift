@@ -30,6 +30,13 @@ struct ClaudeProxyTests {
         #expect(ClaudeProxy.resolve(typed: "not a proxy", shell: shell, app: [:]).source == .loginShell)
     }
 
+    @Test func savesOnlyAProxyOrNothing() {
+        #expect(ClaudeProxy.storable("  127.0.0.1:7890 ") == "127.0.0.1:7890")
+        #expect(ClaudeProxy.storable(" \n") == "")
+        #expect(ClaudeProxy.storable("127.0.0.1") == nil)
+        #expect(ClaudeProxy.storable("not a proxy") == nil)
+    }
+
     @Test func replacesTheAppsOwnProxyVariables() {
         let proxy = ClaudeProxy.resolve(typed: "127.0.0.1:1080", shell: [:], app: [:])
         let environment = ClaudeProxy.environment(for: URL(fileURLWithPath: "/usr/local/bin/claude"), proxy: proxy)
@@ -49,7 +56,8 @@ struct ClaudeProxyTests {
         let output = ProcessOutput(exitCode: 1, standardOutput: Data(json.utf8), standardError: "")
         var message = ""
         do { _ = try BackgroundClaude.answer(from: output) } catch { message = error.localizedDescription }
-        #expect(message.contains("连接诊断"))
+        #expect(message.contains("设置 › 工作流"))
+        #expect(!message.contains("AgentBell"))
         #expect(!message.contains("HTTP 403"))
         #expect(BackgroundClaude.failure(reporting: "Invalid API key").message.contains("Invalid API key"))
     }

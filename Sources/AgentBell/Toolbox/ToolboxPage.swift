@@ -1,5 +1,11 @@
 import SwiftUI
 
+extension BellLayout {
+    /// The narrowest a card on the tool pages gets: their grids add a column whenever
+    /// another one this wide fits, instead of each page keeping its own breakpoints.
+    static let toolCardMinWidth: CGFloat = 360
+}
+
 /// A small collection of standalone utilities.
 struct ToolboxPage: View {
     let importConfig: () -> Void
@@ -8,10 +14,9 @@ struct ToolboxPage: View {
     var body: some View {
         WorkspacePage(maxWidth: BellLayout.toolboxWidth) { width in
             ScrollView {
-                let layout = width >= 860
-                    ? AnyLayout(HStackLayout(alignment: .top, spacing: BellLayout.sectionGap))
-                    : AnyLayout(VStackLayout(alignment: .leading, spacing: BellLayout.sectionGap))
-                layout {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: BellLayout.toolCardMinWidth),
+                                             spacing: BellLayout.sectionGap, alignment: .top)],
+                          alignment: .leading, spacing: BellLayout.sectionGap) {
                     if config.environments.isEmpty {
                         WorkerLogSetupCard(importConfig: importConfig)
                     } else {

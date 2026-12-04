@@ -76,8 +76,8 @@ struct QuickLinkCatalogView: View {
                         .workspaceEmptyState()
                 } else {
                     ScrollView {
-                        if let embeddedWidth {
-                            catalogGroups(sections, width: embeddedWidth)
+                        if embeddedWidth != nil {
+                            catalogGroups(sections)
                         } else {
                             linkColumns(sections)
                         }
@@ -98,9 +98,9 @@ struct QuickLinkCatalogView: View {
         }
     }
 
-    private func catalogGroups(_ sections: [Section], width: CGFloat) -> some View {
-        let count = width >= 960 ? 3 : (width >= 570 ? 2 : 1)
-        let columns = Array(repeating: GridItem(.flexible(), spacing: BellLayout.sectionGap, alignment: .top), count: count)
+    private func catalogGroups(_ sections: [Section]) -> some View {
+        let columns = [GridItem(.adaptive(minimum: BellLayout.toolCardMinWidth), spacing: BellLayout.sectionGap,
+                                alignment: .top)]
         return LazyVGrid(columns: columns, alignment: .leading, spacing: BellLayout.sectionGap) {
             ForEach(sections, id: \.title) { section in
                 VStack(alignment: .leading, spacing: 6) {
@@ -153,35 +153,71 @@ struct QuickLinkCatalogView: View {
     private func linkRow(_ entry: QuickLinkCatalog.Entry, destination: QuickLinkCatalog.Destination) -> some View {
         let url = destination.url
         let badge = destination.environment?.title ?? "不分环境"
-        return Button { open(url) } label: {
-            HStack(spacing: 8) {
-                Image(systemName: entry.symbol)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 18)
-                    .accessibilityHidden(true)
-                Text(entry.name)
-                    .lineLimit(embeddedWidth != nil || stackedToolbar ? 2 : 1)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 4)
-                ToolEnvironmentBadge(label: badge, production: destination.environment == .prod)
-                Image(systemName: "arrow.up.right")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
+        return CopyLinkRow(url: url) {
+            Button { open(url) } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: entry.symbol)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 18)
+                        .accessibilityHidden(true)
+                    Text(entry.name)
+                        .lineLimit(embeddedWidth != nil || stackedToolbar ? 2 : 1)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    ToolEnvironmentBadge(label: badge, production: destination.environment == .prod)
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+                .padding(.horizontal, 8)
+                .frame(minHeight: 29)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 8)
-            .frame(minHeight: 29)
-            .contentShape(Rectangle())
+            .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
+            .accessibilityLabel("\(entry.name)，\(badge)")
+            .help("\(badge) · \(entry.description ?? entry.name)")
         }
-        .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
-        .accessibilityLabel("\(entry.name)，\(badge)")
-        .help("\(badge) · \(entry.description ?? entry.name)")
-        .contextMenu {
-            Button("复制链接", systemImage: "doc.on.doc") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(url.absoluteString, forType: .string)
+    }
+}
+
+/// A link row with a copy button that shows on hover, and a check for a moment after
+/// copying. The context menu and VoiceOver reach the same copy.
+private struct CopyLinkRow<Row: View>: View {
+    let url: URL
+    @ViewBuilder let row: () -> Row
+
+    @State private var hovering = false
+    @State private var copied = false
+
+    var body: some View {
+        HStack(spacing: 2) {
+            row()
+            if hovering || copied {
+                Button(action: copy) {
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 11))
+                        .frame(width: 22, height: 22)
+                }
+                .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
+                .foregroundStyle(.secondary)
+                .help(copied ? "已复制" : "复制链接")
+                .accessibilityLabel(copied ? "已复制" : "复制链接")
             }
         }
+        .onHover { hovering = $0 }
+        .contextMenu { Button("复制链接", systemImage: "doc.on.doc", action: copy) }
+        .accessibilityAction(named: "复制链接", copy)
+        .task(id: copied) {
+            guard copied else { return }
+            try? await Task.sleep(for: .seconds(2))
+            copied = false
+        }
+    }
+
+    private func copy() {
+        NSPasteboard.general.clearContents()
+        copied = NSPasteboard.general.setString(url.absoluteString, forType: .string)
     }
 }
 

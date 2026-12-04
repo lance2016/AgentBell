@@ -19,6 +19,12 @@ struct CommandTemplateEditor: View {
 
     private var isEditing: Bool { store.templates.contains { $0.id == draft.id } }
 
+    /// Tall enough for the variables' sections, up to 640, so the form rarely scrolls
+    /// inside the sheet; the base fits one variable.
+    private var height: CGFloat {
+        min(640, 460 + CGFloat(max(0, draft.variableNames.count - 1)) * 150)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             Form {
@@ -63,9 +69,9 @@ struct CommandTemplateEditor: View {
                     }
                 }
                 if !draft.source.isEmpty && !draft.name.isEmpty && draft.validated == nil {
-                    Text("检查变量的正则格式，以及默认值是否符合校验规则。")
+                    Text("检查变量的正则格式，以及默认值是否符合校验规则")
                         .font(.caption)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(Color.bellRed)
                 }
             }
             .formStyle(.grouped)
@@ -75,7 +81,7 @@ struct CommandTemplateEditor: View {
                     Button("删除…", role: .destructive) { confirmingDelete = true }
                 }
                 if let error = store.error {
-                    Text(error).font(.caption).foregroundStyle(.red)
+                    Text(error).font(.caption).foregroundStyle(Color.bellRed)
                 }
                 Spacer()
                 Button("取消", role: .cancel, action: close).keyboardShortcut(.cancelAction)
@@ -83,12 +89,15 @@ struct CommandTemplateEditor: View {
                 Button("保存") { if store.save(draft) { close() } }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.return, modifiers: .command)
-                    .help("保存（⌘↩）")
+                    // The button says what it waits for, as the link editor's does.
+                    .help(draft.validated != nil ? "保存（⌘↩）"
+                          : draft.name.isEmpty || draft.source.isEmpty ? "填好名称和模板正文后才能保存"
+                          : "变量的校验规则或默认值有误，改好后才能保存")
                     .disabled(draft.validated == nil)
             }
             .padding(12)
         }
-        .frame(width: 460, height: 460)
+        .frame(width: 460, height: height)
         .onAppear { nameFocused = true }
         .alert("删除「\(draft.name)」？", isPresented: $confirmingDelete) {
             Button("取消", role: .cancel) {}

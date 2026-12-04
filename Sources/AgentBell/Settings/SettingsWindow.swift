@@ -79,7 +79,7 @@ final class SettingsModel {
             }
         } catch {
             failedLoginRequest = enabled
-            loginItemError = enabled ? "没能添加登录项。" : "没能移除登录项。"
+            loginItemError = enabled ? "没能添加登录项" : "没能移除登录项"
             log.error("launch at login change failed: \(String(describing: error))")
         }
         refresh()
@@ -96,7 +96,7 @@ final class SettingsModel {
 final class SettingsWindowController {
     /// The pane at its narrowest; sheets on it are no wider.
     static let minContentWidth: CGFloat = 480
-    static let minContentHeight: CGFloat = 320
+    static let minContentHeight: CGFloat = 480
     static let sidebarWidth: CGFloat = 220
     private static let frameName = "CodeMarten.SettingsSidebar"
     private let model = SettingsModel()
@@ -191,7 +191,6 @@ final class SettingsWindowController {
         let sidebar = NSHostingController(rootView: SettingsSidebar(navigation: navigation, peers: store.peers))
         let detail = NSHostingController(rootView: SettingsDetail(
             navigation: navigation, model: model, store: store, workflowNavigation: workflowNavigation,
-            openDiagnostics: { [weak self] in self?.showDiagnostics() },
             openAppearance: { [weak self] in self?.showAppearance() },
             openNotifications: { [weak self] in self?.showNotificationSettings() },
             openPermissions: { [weak self] in self?.present(tab: .permissions) },
@@ -224,45 +223,69 @@ final class SettingsWindowController {
     }
 }
 
-/// The pane shown, so the controller can open one from elsewhere.
+/// The pane shown, so the controller can open one from elsewhere. The last one picked
+/// opens again after a relaunch.
 @MainActor
 @Observable
-private final class SettingsNavigation {
-    var tab: SettingsTab? = .general
+final class SettingsNavigation {
+    static let lastTabKey = "settings.lastTab"
+    @ObservationIgnored private let defaults: UserDefaults
+
+    var tab: SettingsTab? {
+        didSet { defaults.set(tab?.rawValue, forKey: Self.lastTabKey) }
+    }
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        tab = defaults.string(forKey: Self.lastTabKey).flatMap(SettingsTab.init(rawValue:)) ?? .general
+    }
 }
 
 /// The sidebar: the user's card first, then the panes in groups.
 private struct SettingsSidebar: View {
     @Bindable var navigation: SettingsNavigation
     let peers: PeerExchange
-    @FocusState private var focusedPane: SettingsTab?
+    /// The list takes focus itself, so ↑↓ work without macOS's keyboard navigation turned on.
+    @FocusState private var listFocused: Bool
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(spacing: 12) {
-                    row(.profile) {
-                        ProfileCard(peers: peers).padding(.vertical, 6)
-                    }
-                    ForEach(SettingsTab.groups, id: \.self) { group in
-                        VStack(spacing: 2) {
-                            ForEach(group) { pane in
-                                row(pane) {
-                                    HStack(spacing: 8) {
-                                        SettingsIcon(tab: pane)
-                                        Text(pane.title).font(.rowTitle)
+        // The rows stop under the title bar instead of scrolling beneath the traffic lights.
+        GeometryReader { geometry in
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(spacing: 12) {
+                        row(.profile) {
+                            ProfileCard(peers: peers).padding(.vertical, 6)
+                        }
+                        ForEach(SettingsTab.groups, id: \.self) { group in
+                            VStack(spacing: 2) {
+                                ForEach(group) { pane in
+                                    row(pane) {
+                                        HStack(spacing: 8) {
+                                            SettingsIcon(tab: pane)
+                                            Text(pane.title).font(.rowTitle)
+                                        }
                                     }
                                 }
                             }
                         }
                     }
+                    .padding(8)
                 }
-                .padding(8)
+                .clipped()
+                .onChange(of: navigation.tab) { _, tab in
+                    if let tab { proxy.scrollTo(tab) }
+                }
             }
-            .onChange(of: navigation.tab) { _, tab in
-                if let tab { proxy.scrollTo(tab) }
-            }
+            .padding(.top, geometry.safeAreaInsets.top)
         }
+        .ignoresSafeArea(.container, edges: .top)
+        .focusable()
+        .focused($listFocused)
+        .focusEffectDisabled()
+        .onKeyPress(.upArrow) { step(by: -1) }
+        .onKeyPress(.downArrow) { step(by: 1) }
+        .onAppear { listFocused = true }
         .background { BellLayout.sidebarFill.ignoresSafeArea() }
     }
 
@@ -270,6 +293,7 @@ private struct SettingsSidebar: View {
         let selected = (navigation.tab ?? .general) == pane
         return Button {
             navigation.tab = pane
+            listFocused = true
         } label: {
             label()
                 .foregroundStyle(.primary)
@@ -281,21 +305,17 @@ private struct SettingsSidebar: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .focused($focusedPane, equals: pane)
-        .onKeyPress(.upArrow) { step(from: pane, by: -1) }
-        .onKeyPress(.downArrow) { step(from: pane, by: 1) }
         .accessibilityAddTraits(selected ? .isSelected : [])
         .id(pane)
     }
 
-    private func step(from pane: SettingsTab, by offset: Int) -> KeyPress.Result {
+    private func step(by offset: Int) -> KeyPress.Result {
         let panes = [.profile] + SettingsTab.groups.flatMap { $0 }
-        guard let index = panes.firstIndex(of: pane), panes.indices.contains(index + offset) else {
+        guard let index = panes.firstIndex(of: navigation.tab ?? .general),
+              panes.indices.contains(index + offset) else {
             return .ignored
         }
-        let next = panes[index + offset]
-        navigation.tab = next
-        focusedPane = next
+        navigation.tab = panes[index + offset]
         return .handled
     }
 }
@@ -306,7 +326,6 @@ private struct SettingsDetail: View {
     let model: SettingsModel
     let store: SessionStore
     let workflowNavigation: WorkflowSettingsNavigation
-    let openDiagnostics: () -> Void
     let openAppearance: () -> Void
     let openNotifications: () -> Void
     let openPermissions: () -> Void
@@ -316,7 +335,7 @@ private struct SettingsDetail: View {
     var body: some View {
         let tab = navigation.tab ?? .general
         SettingsPage(tab: tab, model: model, store: store, workflowNavigation: workflowNavigation,
-                     openDiagnostics: openDiagnostics, openAppearance: openAppearance,
+                     openAppearance: openAppearance,
                      openNotifications: openNotifications, openPermissions: openPermissions)
             .onChange(of: tab) { _, tab in retitle(tab.title) }
     }
@@ -328,7 +347,6 @@ private struct SettingsPage: View {
     let model: SettingsModel
     let store: SessionStore
     let workflowNavigation: WorkflowSettingsNavigation
-    let openDiagnostics: () -> Void
     let openAppearance: () -> Void
     let openNotifications: () -> Void
     let openPermissions: () -> Void
@@ -353,12 +371,11 @@ private struct SettingsPage: View {
     @ViewBuilder private var pane: some View {
         switch tab {
             case .profile: PeerSettings(peers: store.peers)
-            case .general: GeneralSettings(model: model, store: store, openDiagnostics: openDiagnostics)
-            case .notifications: NotificationSettings(store: store, openDiagnostics: openDiagnostics,
-                                                      openAppearance: openAppearance, openPermissions: openPermissions)
+            case .general: GeneralSettings(model: model, store: store)
+            case .notifications: NotificationSettings(store: store, openAppearance: openAppearance)
             case .reminders: ReminderSettings(holidays: store.holidays, notifier: store.notifier)
             case .appearance: DesktopSettings()
-            case .permissions: PermissionSettings(model: model, store: store, openDiagnostics: openDiagnostics)
+            case .permissions: PermissionSettings(model: model, store: store)
             case .workflows: WorkflowSettings(store: store, navigation: workflowNavigation)
             case .diagnostics: ConnectionDiagnostics(model: model, store: store, openNotifications: openNotifications,
                                                      openPermissions: openPermissions)
@@ -395,8 +412,8 @@ private struct SettingsCardFormStyle: FormStyle {
                                             .padding(.vertical, 8)
                                     }
                                 }
-                                .background(BellLayout.cardFill,
-                                            in: RoundedRectangle(cornerRadius: BellLayout.groupRadius, style: .continuous))
+                                // Outlined when the user asked for more contrast, as other cards are.
+                                .modifier(SessionGroupSurface())
                                 if !section.footer.isEmpty {
                                     ForEach(section.footer) { footer in
                                         footer.font(.callout).foregroundStyle(.secondary)
@@ -460,7 +477,7 @@ private struct SettingsSwitchRowStyle: ToggleStyle {
     }
 }
 
-enum SettingsTab: CaseIterable, Identifiable {
+enum SettingsTab: String, CaseIterable, Identifiable {
     /// 同事互传: the user's card on top of the sidebar.
     case profile
     case general, notifications, reminders, appearance, permissions, workflows, diagnostics, about
@@ -481,7 +498,7 @@ enum SettingsTab: CaseIterable, Identifiable {
         case .profile: "同事互传"
         case .general: "通用"
         case .notifications: "通知"
-        case .reminders: "提醒"
+        case .reminders: "定时提醒"
         case .appearance: "外观"
         case .permissions: "权限"
         case .workflows: "工作流"
@@ -511,11 +528,11 @@ enum SettingsTab: CaseIterable, Identifiable {
         case .profile: "同事在局域网里看到的你"
         case .general: "开机启动、Claude Code 连接、终端和快捷键"
         case .notifications: "会话需要你时，用哪种方式、在什么时候通知你"
-        case .reminders: "定时提醒，以及按哪些工作日提醒"
-        case .appearance: "菜单栏图标、面板样式和桌面上的麦麦"
+        case .reminders: "到点提醒你的事，以及按哪些工作日提醒"
+        case .appearance: "菜单栏图标、面板样式和桌面角色"
         case .permissions: "\(AppBrand.displayName) 用到的 macOS 权限，以及没开时会少什么"
-        case .workflows: "开发任务、代码审查和周报的做法"
-        case .diagnostics: "检查 Claude Code、会话监听、终端定位、权限和后台网络。连接测试只在点按钮后运行"
+        case .workflows: "后台任务的代理，以及开发任务、代码审查和周报的做法"
+        case .diagnostics: "检查 Claude Code、会话事件、终端定位和权限。测试只在点按钮后运行"
         case .about: "版本、更新和数据"
         }
     }
@@ -535,7 +552,8 @@ struct SettingsIcon: View {
     }
 }
 
-/// The top of a pane, as System Settings opens one: its icon, its name and what it holds.
+/// The top of a pane: its icon, its name and what it holds, on one short row, laid out
+/// like the 关于 card so the pane's own settings start high in the window.
 struct SettingsPaneHeader: View {
     let tab: SettingsTab
 
@@ -544,17 +562,18 @@ struct SettingsPaneHeader: View {
     }
 
     var body: some View {
-        VStack(spacing: 8) {
-            SettingsIcon(tab: tab, size: 56)
-            Text(tab.title).font(.system(size: 20, weight: .semibold))
-            Text(tab.summary)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+        HStack(spacing: 12) {
+            SettingsIcon(tab: tab, size: 40)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(tab.title).font(.system(size: 17, weight: .semibold))
+                Text(tab.summary)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
     }
@@ -569,13 +588,11 @@ enum SettingsAction {
     static let showPermissions = "前往权限设置"
     static let showNotifications = "前往通知设置"
     static let showAppearance = "前往外观设置"
-    static let showDiagnostics = "前往连接诊断"
 }
 
 struct GeneralSettings: View {
     let model: SettingsModel
     let store: SessionStore
-    let openDiagnostics: () -> Void
 
     @AppStorage(TerminalApp.defaultsKey) private var storedTerminal = ""
     @AppStorage(TerminalJumper.zoomSplitKey) private var zoomSplit = false
@@ -586,14 +603,16 @@ struct GeneralSettings: View {
             Section { SettingsPaneHeader(.general) }
             Section {
                 if model.loginItemState == .approvalRequired {
+                    // Both ways out sit at the row's end, as every row's actions do.
                     LabeledContent {
-                        Button(SettingsAction.openSystemSettings) { SMAppService.openSystemSettingsLoginItems() }
+                        HStack(spacing: 8) {
+                            Button("撤回请求") { model.setLaunchAtLogin(false) }
+                            Button(SettingsAction.openSystemSettings) { SMAppService.openSystemSettingsLoginItems() }
+                        }
                     } label: {
                         Text("开机时启动：等待批准")
                         Text(model.loginItemState.guidance)
                     }
-                    Button("撤回开机启动请求") { model.setLaunchAtLogin(false) }
-                        .buttonStyle(.link)
                 } else {
                     Toggle(isOn: Binding(get: { model.loginItemState.requestsLaunch },
                                          set: { model.setLaunchAtLogin($0) })) {
@@ -619,13 +638,6 @@ struct GeneralSettings: View {
                             .truncationMode(.middle)
                         Button(store.claude == .notFound ? "选择…" : "更改…") { ClaudePicker.choose(store: store) }
                     }
-                }
-                // Last: the way in when something above is wrong.
-                LabeledContent {
-                    Button(SettingsAction.showDiagnostics, action: openDiagnostics)
-                } label: {
-                    Text("连接诊断")
-                    Text("统一检查 Claude、终端、权限和后台网络")
                 }
             }
             // Notifications are what the hooks are for: say so, then let the user ask.
@@ -721,12 +733,11 @@ struct GeneralSettings: View {
         return HStack(spacing: 8) {
             LampView(kind: connectionLamp(hooks))
             VStack(alignment: .leading, spacing: 2) {
-                Text(connectionText(hooks)).font(.rowTitle)
+                Text(connectionText(hooks))
                 if let problem = hooks.problem ?? hooks.listenerProblem {
                     Text(problem).font(.rowDetail).foregroundStyle(Color.bellRed).textSelection(.enabled)
                 } else if hooks.isReady, let last = hooks.lastEventAt {
-                    let elapsed = Copy.elapsed(Date().timeIntervalSince(last))
-                    Text(elapsed == "刚刚" ? "刚刚收到事件" : "上次收到事件 \(elapsed)前")
+                    Text(HookController.lastEventText(last))
                         .font(.rowDetail)
                         .foregroundStyle(.secondary)
                 } else if hooks.isReady {
@@ -734,8 +745,20 @@ struct GeneralSettings: View {
                         .font(.rowDetail)
                         .foregroundStyle(.secondary)
                 }
+                // Connecting edits the user's own Claude Code settings: say so where it happens.
+                HStack(spacing: 6) {
+                    Text("连接会在 ~/.claude/settings.json 里加几条钩子")
+                        .font(.rowDetail)
+                        .foregroundStyle(.secondary)
+                    HookChangesButton().font(.rowDetail)
+                }
             }
             Spacer(minLength: 8)
+            if let file = hooks.problemFile {
+                Button("在访达中显示") {
+                    NSWorkspace.shared.activateFileViewerSelecting([file])
+                }
+            }
             if !hooks.isReady {
                 Button(hooks.connection == .notConnected ? "连接" : "重新连接") { hooks.connect() }
             }
@@ -759,7 +782,7 @@ struct GeneralSettings: View {
         case .notConnected: "未连接"
         case .stale: "连接已失效"
         case .connected:
-            if !hooks.isReady { "提醒不可用" }
+            if !hooks.isReady { "通知不可用" }
             else if hooks.lastEventAt == nil { "已连接，还没收到事件" }
             else { "已连接" }
         }
@@ -785,9 +808,7 @@ struct GeneralSettings: View {
 
 struct NotificationSettings: View {
     let store: SessionStore
-    let openDiagnostics: () -> Void
     let openAppearance: () -> Void
-    let openPermissions: () -> Void
 
     @AppStorage(Notifier.Key.waiting) private var notifyWaiting = true
     @AppStorage(Notifier.Key.failed) private var notifyFailed = true
@@ -812,16 +833,16 @@ struct NotificationSettings: View {
                     Text("系统通知")
                     Text(systemChannelNote)
                 }
-                // Asking is one click anywhere; what a refusal means is explained on 权限.
+                // Asking is one click anywhere; a refusal is fixed in System Settings, opened from here.
                 if systemNotices && !store.notifier.systemChannelAvailable {
                     if store.notifier.permission == .notAsked {
                         Button(SettingsAction.allowNotifications) { Task { await store.notifier.requestPermission() } }
                     } else if store.notifier.permission != .unknown {
-                        Button(SettingsAction.showPermissions, action: openPermissions)
+                        Button(SettingsAction.openSystemSettings) { Notifier.settingsURL.map { _ = NSWorkspace.shared.open($0) } }
                     }
                 }
                 Toggle(isOn: $bubbles) {
-                    Text("桌面图标旁的气泡")
+                    Text("桌面角色旁的气泡")
                     Text(store.notifier.bubbleChannelEnabled
                          ? "点气泡回到终端；等你确认或出错时会保留"
                          : desktopIcon ? "应用内气泡已关闭" : "要先开启桌面角色")
@@ -835,7 +856,7 @@ struct NotificationSettings: View {
                     Text("通知或气泡出现时响一声。专注模式只让系统通知静音，开会时请用会议模式")
                 }
                 if !store.notifier.hasEnabledDeliveryChannel && store.notifier.permission != .unknown {
-                    Label("当前没有可用的通知方式。打开系统通知或桌面气泡后，下面的提醒才会发出来。", systemImage: "bell.slash")
+                    Label("当前没有可用的通知方式。打开系统通知或桌面气泡后，下面的通知才会发出来", systemImage: "bell.slash")
                         .foregroundStyle(.secondary)
                 }
             }
@@ -849,15 +870,19 @@ struct NotificationSettings: View {
                     Text("长回合做完时")
                     Text("短回合做完不打扰你；代码审查、周报、小结做完也算")
                 }
-                Picker("超过多久算长回合", selection: $longRound) {
-                    ForEach(NoticePrefs.longRoundChoices, id: \.self) { seconds in
-                        Text(Copy.roundLength(seconds)).tag(seconds)
+                LabeledContent("超过多久算长回合") {
+                    Picker("超过多久算长回合", selection: $longRound) {
+                        ForEach(NoticePrefs.longRoundChoices, id: \.self) { seconds in
+                            Text(Copy.roundLength(seconds)).tag(seconds)
+                        }
                     }
+                    .labelsHidden()
+                    .fixedSize()
                 }
                 .disabled(!notifyDone)
                 Toggle(isOn: $notifyMilestone) {
-                    Text("时间节点快到时")
-                    Text("开发任务的节点前一天和当天各提醒一次，已完成的任务不提醒")
+                    Text("节点快到时")
+                    Text("开发任务的节点前一天和当天各通知一次，已完成的任务不通知")
                 }
                 Toggle(isOn: $notifyAssigned) {
                     Text("有 MR 请你审查时")
@@ -865,7 +890,7 @@ struct NotificationSettings: View {
                 }
                 Toggle(isOn: $notifyPeers) {
                     Text("同事发来消息时")
-                    Text("同事发来的评审报告和消息")
+                    Text("同事发来的审查报告和消息")
                 }
             }
             Section("会议模式") {
@@ -896,7 +921,6 @@ struct NotificationSettings: View {
                         ? "测试一条系统通知，不测试桌面气泡"
                         : "系统通知开启并获得 macOS 允许后可测试"))
                 }
-                Button(SettingsAction.showDiagnostics, action: openDiagnostics)
             }
         }
         .onChange(of: store.notifier.systemChannelAvailable) { _, _ in testResult = nil }
@@ -919,7 +943,6 @@ struct NotificationSettings: View {
 struct PermissionSettings: View {
     let model: SettingsModel
     let store: SessionStore
-    let openDiagnostics: () -> Void
 
     var body: some View {
         Form {
@@ -944,14 +967,6 @@ struct PermissionSettings: View {
                 } label: {
                     Text("辅助功能")
                     Text("跳回终端后，用一圈边框标出是哪个分屏。只读分屏的位置")
-                }
-            }
-            Section {
-                LabeledContent {
-                    Button(SettingsAction.showDiagnostics, action: openDiagnostics)
-                } label: {
-                    Text("连接诊断")
-                    Text("连同 Claude、终端定位和后台网络一起检查")
                 }
             }
             // One row per installed terminal; what the permission is for is said once.
@@ -993,9 +1008,16 @@ struct PermissionSettings: View {
         if model.accessibilityAllowed {
             allowedStatus
         } else {
-            Button(SettingsAction.openSystemSettings) { TerminalHighlight.askPermission() }
+            Button(SettingsAction.openSystemSettings) {
+                // Asking adds the app to the list; the pane is where the switch is.
+                TerminalHighlight.askPermission()
+                NSWorkspace.shared.open(Self.accessibilitySettingsURL)
+            }
         }
     }
+
+    private static let accessibilitySettingsURL =
+        URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
 
     @ViewBuilder private var notificationStatus: some View {
         switch store.notifier.permission {
@@ -1078,12 +1100,14 @@ struct AboutSettings: View {
                         Text("软件更新")
                         if case .failed(let reason) = updates.state {
                             Text(reason)
+                        } else if case .installFailed(_, let message) = updates.state {
+                            Text(message)
                         }
                     }
                 }
             }
             Section("数据") {
-                Text("会话状态和钩子事件只在本机处理。发起代码审查时，所选代码差异会交给你配置的 Claude Code 模型。")
+                Text("会话状态和会话事件只在本机处理。发起代码审查时，所选代码差异会交给你配置的 Claude Code 模型。")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 LabeledContent("数据文件夹") {
@@ -1111,7 +1135,7 @@ struct AboutSettings: View {
                     }
                     Toggle(isOn: $verboseLog) {
                         Text("详细日志")
-                        Text("另外记下每个钩子事件和每条系统通知，排查状态不对时打开，查完记得关掉")
+                        Text("另外记下每个会话事件和每条系统通知，排查状态不对时打开，查完记得关掉")
                     }
                 }
             }
@@ -1134,6 +1158,8 @@ struct AboutSettings: View {
                 Text("检查失败").foregroundStyle(Color.bellRed)
             case .available(let release):
                 if release.archive != nil {
+                    Button("查看更新内容") { NSWorkspace.shared.open(release.page) }
+                        .buttonStyle(.link)
                     Button("下载并安装 \(release.version)") { Task { await updates.install(release) } }
                         .buttonStyle(.borderedProminent)
                 } else {
@@ -1148,12 +1174,13 @@ struct AboutSettings: View {
                     ProgressView().controlSize(.small)
                     Text("正在下载…").foregroundStyle(.secondary)
                 }
+                Button("取消") { updates.cancelInstall() }
             case .ready(let release):
                 Text("\(release.version) 已下载").foregroundStyle(.secondary)
                 Button("重启完成更新") { updates.restart() }
                     .buttonStyle(.borderedProminent)
-            case .installFailed(let release, let message):
-                Text(message).foregroundStyle(.secondary).lineLimit(2).help(message)
+            case .installFailed(let release, _):
+                Text("安装失败").foregroundStyle(Color.bellRed)
                 Button("重试") { Task { await updates.install(release) } }
                 Button("去下载页") { NSWorkspace.shared.open(release.page) }
                     .buttonStyle(.link)

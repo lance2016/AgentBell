@@ -18,8 +18,9 @@ final class CommandTemplateStore {
     static let shared = CommandTemplateStore()
     private(set) var templates: [CommandTemplate] = []
     private(set) var error: String?
-    @ObservationIgnored private let file: URL
-    @ObservationIgnored private var unreadable = false
+    @ObservationIgnored let file: URL
+    /// The saved file could not be read; nothing is written over it until it is reset.
+    private(set) var unreadable = false
 
     init(
         file: URL = .applicationSupportDirectory.appending(path: "AgentBell/Command Templates.json"),
@@ -56,6 +57,18 @@ final class CommandTemplateStore {
 
     func remove(_ id: CommandTemplate.ID) -> Bool {
         write(templates.filter { $0.id != id })
+    }
+
+    /// Keeps the unreadable file beside it under a new name, then starts empty.
+    func backUpAndReset() {
+        guard unreadable else { return }
+        guard StoreBackup.moveAside(file) else {
+            error = "没能备份读不了的文件，请在访达中手动移走它"
+            return
+        }
+        unreadable = false
+        templates = []
+        error = nil
     }
 
     func importArchive(_ archive: TemplateArchive<CommandTemplate>, project: String?) throws -> TemplateImportResult {

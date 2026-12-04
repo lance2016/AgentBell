@@ -20,6 +20,7 @@ enum ReviewPreference {
     @MainActor static func chooseReportsFolder() -> String? {
         let panel = NSOpenPanel()
         panel.title = "选择审查报告的保存位置"
+        panel.message = "已有报告留在原文件夹，审查列表只显示新位置里的报告。"
         panel.prompt = "选择"
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
@@ -76,6 +77,18 @@ enum ReviewPreference {
         UserDefaults.standard.set(previous + [path], forKey: additionalRepositories)
     }
 
+    /// `typed` as a branch name to compare against, trimmed; nil when empty or not a name
+    /// Git accepts for a branch.
+    static func validBranch(_ typed: String) -> String? {
+        let name = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        let forbidden = CharacterSet(charactersIn: " ~^:?*[\\").union(.whitespacesAndNewlines).union(.controlCharacters)
+        guard !name.isEmpty, !name.hasPrefix("-"), !name.hasPrefix("/"), !name.hasSuffix("/"),
+              !name.hasSuffix("."), !name.hasSuffix(".lock"), !name.contains(".."), !name.contains("//"),
+              !name.contains("@{"), name != "@",
+              name.rangeOfCharacter(from: forbidden) == nil else { return nil }
+        return name
+    }
+
     static func displayName(_ path: String) -> String { (path as NSString).lastPathComponent }
 
     /// A project's name in a menu, or its path when another project has the same name.
@@ -96,6 +109,8 @@ struct ReviewSettings: View {
     @AppStorage(ReviewPreference.requireCurrentTarget) private var requireCurrentTarget = true
     @AppStorage(ReviewPreference.model) private var model = ReviewModel.recommended
     @AppStorage(ReviewPreference.reportsFolder) private var reportsFolder = ""
+    /// Saved only once it is a branch name; until then the last good one stays in use.
+    @ViewState private var typedBranch = UserDefaults.standard.string(forKey: ReviewPreference.baseBranch) ?? "main"
 
     private var projects: [String] {
         let existing = ReviewPreference.projects(in: store)
@@ -104,14 +119,18 @@ struct ReviewSettings: View {
 
     var body: some View {
         Section("代码审查") {
-            Picker(selection: repositorySelection) {
-                Text("自动选择").tag("")
-                let all = projects
-                ForEach(all, id: \.self) { path in
-                    Text(ReviewPreference.menuTitle(path, among: all)).tag(path)
+            LabeledContent {
+                Picker("默认仓库", selection: repositorySelection) {
+                    Text("自动选择").tag("")
+                    let all = projects
+                    ForEach(all, id: \.self) { path in
+                        Text(ReviewPreference.menuTitle(path, among: all)).tag(path)
+                    }
+                    Divider()
+                    Text("选择文件夹…").tag(Self.chooseFolderTag)
                 }
-                Divider()
-                Text("选择文件夹…").tag(Self.chooseFolderTag)
+                .labelsHidden()
+                .fixedSize()
             } label: {
                 Text("默认仓库")
                 if repository.isEmpty {
@@ -122,18 +141,31 @@ struct ReviewSettings: View {
                         .truncationMode(.middle)
                 }
             }
+            .id(WorkflowSettingsDestination.review)
             LabeledContent {
-                TextField("目标分支", text: $baseBranch)
+                TextField("目标分支", text: $typedBranch)
                     .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 160)
+                    .onChange(of: typedBranch) { _, typed in
+                        if let branch = ReviewPreference.validBranch(typed) { baseBranch = branch }
+                    }
             } label: {
                 Text("目标分支")
                 Text("只填分支名时，和这个分支比较")
             }
+            if ReviewPreference.validBranch(typedBranch) == nil {
+                InlineError(typedBranch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            ? "目标分支不能留空，仍用 \(baseBranch) 比较"
+                            : "不是有效的分支名，仍用 \(baseBranch) 比较")
+            }
             Toggle("要求源分支基于最新目标分支", isOn: $requireCurrentTarget)
-            Picker("模型", selection: $model) {
-                ForEach(ReviewModel.allCases, id: \.self) { Text($0.title).tag($0) }
+            LabeledContent("模型") {
+                Picker("模型", selection: $model) {
+                    ForEach(ReviewModel.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .labelsHidden()
+                .fixedSize()
             }
             TemplateRow(
                 title: "审查模板", text: $template, defaultText: ReviewRunner.defaultTemplate,
@@ -152,6 +184,7 @@ struct ReviewSettings: View {
                 Text("保存位置")
                 FolderPath(folder: ReviewPreference.reportsRoot,
                            note: "每次审查保存为一个文件夹，内含 report.md。更改位置后，已有报告仍留在原文件夹。")
+                Text("更改后，已有报告留在原文件夹，审查列表里不再显示")
             }
         }
     }

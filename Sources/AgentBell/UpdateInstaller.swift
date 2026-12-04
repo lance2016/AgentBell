@@ -58,6 +58,32 @@ enum UpdateInstaller {
         }
     }
 
+    /// Removes staging folders beside `installed` that hold only a downloaded app: an update
+    /// downloaded and never installed. A folder with a previous copy, a set-aside copy or an
+    /// install log is kept, as it is the way back after an update went wrong; so is one made
+    /// in the last hour, which a swap may still be about to use.
+    static func removeAbandonedStages(beside installed: URL) {
+        let cutoff = Date().addingTimeInterval(-60 * 60)
+        for directory in abandonedStages(in: installed.deletingLastPathComponent(), before: cutoff) {
+            try? FileManager.default.removeItem(at: directory)
+        }
+    }
+
+    static func abandonedStages(in parent: URL, before cutoff: Date) -> [URL] {
+        let fm = FileManager.default
+        let entries = (try? fm.contentsOfDirectory(at: parent, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        return entries.filter { directory in
+            guard directory.lastPathComponent.hasPrefix(UpdateSwap.directoryPrefix),
+                  let modified = try? directory.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                  modified < cutoff,
+                  let contents = try? fm.contentsOfDirectory(atPath: directory.path) else { return false }
+            return !contents.contains { name in
+                ["previous.app", "failed.app", "install.log", UpdateSwap.readyFile].contains(name)
+                    || name.hasPrefix("duplicate-")
+            }
+        }
+    }
+
     private static func plan(replacing installed: URL, staged: URL) throws -> InstallPlan {
         do {
             return try InstallPlan.resolve(replacing: installed, in: installed.deletingLastPathComponent(), staged: staged)

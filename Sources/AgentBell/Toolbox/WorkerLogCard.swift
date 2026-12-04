@@ -79,7 +79,8 @@ struct WorkerLogCard: View {
             }
         }
         .labelsHidden()
-        .frame(maxWidth: 160, alignment: .leading)
+        // As wide as the longest name: 「正式 · …」 must read in full, it is what tells them apart.
+        .fixedSize()
         .help(environment.name)
     }
 

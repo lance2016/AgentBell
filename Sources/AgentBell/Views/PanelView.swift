@@ -627,7 +627,8 @@ struct PanelView: View {
                         QuickLinksPage(project: state.toolProject, searchFocusRequest: state.linksSearchFocusRequest) {
                             linksShowCatalog = $0
                         }
-                    case .commands: CommandTemplatesPage(project: state.toolProject)
+                    case .commands: CommandTemplatesPage(project: state.toolProject,
+                                                         searchFocusRequest: state.linksSearchFocusRequest)
                     case .toolbox: ToolboxPage { toolboxImportRequest &+= 1 }
                     }
                 }

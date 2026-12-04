@@ -164,7 +164,7 @@ struct QuickLinksPage: View {
             QuickLinkEditor(store: links.store, existing: request.link, project: project) {
                 editing = nil
             }
-            .frame(width: 460, height: 455)
+            .frame(width: 460, height: 460)
         }
     }
 }
@@ -199,7 +199,6 @@ struct QuickLinksView: View {
     /// What leads the bar, such as the switch between the catalog and these links.
     var leading: AnyView?
     var searchFocusRequest = 0
-    @State private var managing = false
     @State private var query = ""
     @FocusState private var searchFocused: Bool
 
@@ -224,15 +223,10 @@ struct QuickLinksView: View {
                 leading
                 if showTitle { Text("快捷链接").font(.headline) }
             } trailing: {
-                if !sections.isEmpty {
-                    Button(managing ? "完成" : "管理") { managing.toggle() }
-                        .buttonStyle(.borderless)
-                        .help(managing ? "结束编辑" : "点一条链接来编辑它")
-                }
                 // On the page the way to add sits with the other actions, as on 常用命令.
                 if embedded {
                     Button { edit(nil) } label: {
-                        Label("添加链接…", systemImage: "plus")
+                        Label("新建链接…", systemImage: "plus")
                     }
                     .buttonStyle(.borderedProminent)
                 }
@@ -260,7 +254,8 @@ struct QuickLinksView: View {
             }
 
             if let error = store.error {
-                InlineError(error)
+                StoreProblemRow(message: error, file: store.file, unreadable: store.unreadable,
+                                reset: store.backUpAndReset)
                     .padding(.horizontal, embedded ? 0 : 12)
                     .padding(.top, 8)
             }
@@ -294,7 +289,7 @@ struct QuickLinksView: View {
             if !embedded {
                 Divider()
                 Button { edit(nil) } label: {
-                    Label("添加链接…", systemImage: "plus")
+                    Label("新建链接…", systemImage: "plus")
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(8)
                 }
@@ -306,9 +301,7 @@ struct QuickLinksView: View {
     }
 
     private var personalGroups: some View {
-        let width = embeddedWidth ?? 0
-        let columnCount = width >= 760 ? 2 : 1
-        let columns = Array(repeating: GridItem(.flexible(), spacing: BellLayout.sectionGap), count: columnCount)
+        let columns = [GridItem(.adaptive(minimum: BellLayout.toolCardMinWidth), spacing: BellLayout.sectionGap)]
         return VStack(alignment: .leading, spacing: BellLayout.sectionGap) {
             ForEach(sections.indices, id: \.self) { index in
                 let section = sections[index]
@@ -347,32 +340,31 @@ struct QuickLinksView: View {
 
     @ViewBuilder
     private func row(_ link: QuickLink) -> some View {
-        if managing {
-            rowButton(link, symbol: "pencil") { edit(link) }
-                .accessibilityLabel("编辑\(link.name)")
-        } else if link.usesEnvironmentButtons {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    personalLinkLabel(link)
-                        .fixedSize()
-                    Spacer(minLength: 0)
-                    HStack(spacing: 4) { environmentButtons(link) }.fixedSize()
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    personalLinkLabel(link)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 62, maximum: 94), spacing: 4)],
-                              alignment: .leading, spacing: 4) {
-                        environmentButtons(link)
+        if link.usesEnvironmentButtons {
+            EditableLinkRow(link: link, edit: { edit(link) }) { _ in
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        personalLinkLabel(link)
+                            .fixedSize()
+                        Spacer(minLength: 0)
+                        HStack(spacing: 4) { environmentButtons(link) }.fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        personalLinkLabel(link)
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 62, maximum: 94), spacing: 4)],
+                                  alignment: .leading, spacing: 4) {
+                            environmentButtons(link)
+                        }
                     }
                 }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .contextMenu { Button("编辑…") { edit(link) } }
         } else if let url = link.destinations.first?.url {
-            rowButton(link, symbol: "arrow.up.right") { open(url) }
-                .help(url.absoluteString)
-                .contextMenu { Button("编辑…") { edit(link) } }
+            EditableLinkRow(link: link, edit: { edit(link) }) { hovering in
+                rowButton(link, showsArrow: !hovering) { open(url) }
+                    .help(url.absoluteString)
+            }
         }
     }
 
@@ -385,16 +377,18 @@ struct QuickLinksView: View {
         }
     }
 
-    private func rowButton(_ link: QuickLink, symbol: String, action: @escaping () -> Void) -> some View {
+    private func rowButton(_ link: QuickLink, showsArrow: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 8) {
                 QuickLinkIcon(link: link)
                 Text(link.name).lineLimit(2)
                 Spacer(minLength: 4)
-                if symbol != "pencil" { ToolEnvironmentBadge(label: "不分环境") }
-                Image(systemName: symbol)
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.secondary)
+                ToolEnvironmentBadge(label: "不分环境")
+                if showsArrow {
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
             }
             .padding(.horizontal, 8)
             .frame(minHeight: 30)
@@ -423,5 +417,52 @@ struct QuickLinksView: View {
                 .help("\(destination.label) · \(url.absoluteString)")
             }
         }
+    }
+}
+
+/// One of the user's links: a pencil shows on hover to edit it, with no mode to enter
+/// first. The context menu edits and copies its address; VoiceOver gets both as actions.
+private struct EditableLinkRow<Content: View>: View {
+    let link: QuickLink
+    let edit: () -> Void
+    @ViewBuilder let content: (_ hovering: Bool) -> Content
+
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 2) {
+            content(hovering)
+            if hovering {
+                Button(action: edit) {
+                    Image(systemName: "pencil")
+                        .font(.system(size: 11))
+                        .frame(width: 22, height: 22)
+                }
+                .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
+                .foregroundStyle(.secondary)
+                .help("编辑")
+                .accessibilityLabel("编辑\(link.name)")
+            }
+        }
+        .onHover { hovering = $0 }
+        .contextMenu {
+            Button("编辑…", action: edit)
+            let urls = link.destinations.compactMap { destination in destination.url.map { (destination.label, $0) } }
+            if urls.count == 1, let url = urls.first?.1 {
+                Button("复制链接") { copy(url) }
+            } else if urls.count > 1 {
+                Menu("复制链接") {
+                    ForEach(urls, id: \.1) { label, url in
+                        Button(label) { copy(url) }
+                    }
+                }
+            }
+        }
+        .accessibilityAction(named: "编辑", edit)
+    }
+
+    private func copy(_ url: URL) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(url.absoluteString, forType: .string)
     }
 }
