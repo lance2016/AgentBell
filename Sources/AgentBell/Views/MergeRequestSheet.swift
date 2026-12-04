@@ -13,6 +13,9 @@ struct MergeRequestSheet: View {
 
     static let width: CGFloat = 400
 
+    /// The window the sheet hangs from: the sheet stays inside the menu bar panel.
+    @ViewState private var parentWidth: CGFloat?
+
     var body: some View {
         Group {
             switch stage {
@@ -31,7 +34,7 @@ struct MergeRequestSheet: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                 } buttons: {
-                    Button("关闭") { mergeRequests.close(key) }
+                    Button("取消") { mergeRequests.close(key) }
                         .keyboardShortcut(.cancelAction)
                     Button("重试") { mergeRequests.open(key, directory: directory) }
                         .keyboardShortcut(.defaultAction)
@@ -43,7 +46,8 @@ struct MergeRequestSheet: View {
                     .id(check.directory.path + "\n" + check.branch)
             }
         }
-        .frame(width: Self.width)
+        .frame(width: SheetHeight.width(Self.width, parent: parentWidth))
+        .background(SheetParentSize { parentWidth = $0?.width })
         .interactiveDismissDisabled(isSubmitting)
     }
 
@@ -79,6 +83,9 @@ private struct MergeRequestForm: View {
     @ViewState private var target: String
     @ViewState private var assignees: [String]
     @ViewState private var reviewers: [String]
+    /// Typed in the people fields and not yet taken with Return.
+    @ViewState private var assigneeQuery = ""
+    @ViewState private var reviewerQuery = ""
     /// Pushing is sent to origin: ticked by hand, never by default.
     @ViewState private var pushFirst = false
     /// 提交前检查 all through, for this commit and target.
@@ -137,6 +144,11 @@ private struct MergeRequestForm: View {
         }
         if title.trimmingCharacters(in: .whitespaces).isEmpty { return "填写 MR 标题" }
         if target.trimmingCharacters(in: .whitespaces).isEmpty { return "填写要合并到的分支" }
+        // Sent as is it would be dropped: said instead, so nobody is left off unseen.
+        for (field, query) in [("指派给", assigneeQuery), ("评审人", reviewerQuery)] {
+            let typed = query.trimmingCharacters(in: .whitespaces)
+            if !typed.isEmpty { return "「\(field)」里的「\(typed)」还没添加，按回车添加或清空" }
+        }
         if !checksPassed { return "提交前检查都通过后才能提交" }
         return nil
     }
@@ -156,6 +168,17 @@ private struct MergeRequestForm: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(heading).font(.headline).accessibilityAddTraits(.isHeader)
+                Text(check.project.path)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20)
+            .padding(.top, 16)
             Form {
                 if let failure {
                     Section {
@@ -195,7 +218,8 @@ private struct MergeRequestForm: View {
                     LabeledContent("分支") {
                         Text(check.branch).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                     }
-                    TextField("合并到", text: $target, prompt: Text(check.defaultTarget))
+                    TextField("合并到", text: $target, prompt: Text("目标分支"))
+                        .help("默认分支是 \(check.defaultTarget)")
                     TextField("标题", text: $title, prompt: Text("MR 标题"))
                     if let other = otherOpenRequest {
                         Text("任务关联的 \(other.number.map { "!\($0)" } ?? "MR")（\(other.sourceBranch)）还开着。"
@@ -205,25 +229,17 @@ private struct MergeRequestForm: View {
                             .foregroundStyle(Color.amberText)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                } header: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(heading)
-                        Text(check.project.path)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.head)
-                    }
                 }
                 .disabled(awaitingConfirmation)
                 Section {
                     peopleRow("指派给") {
-                        PeoplePicker(selection: $assignees, members: check.members, prompt: "搜索成员")
+                        PeoplePicker(selection: $assignees, query: $assigneeQuery, members: check.members,
+                                     label: "指派给", prompt: "搜索成员")
                     }
                     peopleRow("评审人") {
                         PeoplePicker(
-                            selection: $reviewers, members: check.members, prompt: "搜索成员，姓名或用户名",
-                            excluded: [check.username],
+                            selection: $reviewers, query: $reviewerQuery, members: check.members, label: "评审人",
+                            prompt: "搜索成员，姓名或用户名", excluded: [check.username],
                             suggestions: TaskMergeRequests.recentReviewers(for: check.project)
                         )
                     }
@@ -234,12 +250,10 @@ private struct MergeRequestForm: View {
                 }
                 .disabled(awaitingConfirmation)
                 Section {
+                    // In the form's own scroll, not a box of its own scrolling inside it.
                     DisclosureGroup {
-                        ScrollView {
-                            MarkdownReport(task.mergeRequestDescription(for: key.repository))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .frame(maxHeight: 200)
+                        MarkdownReport(task.mergeRequestDescription(for: key.repository))
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     } label: {
                         Text(summaryLabel)
                     }
@@ -247,7 +261,7 @@ private struct MergeRequestForm: View {
                     Text("描述")
                 } footer: {
                     if summaryIsOlder {
-                        Text("小结生成之后又有新的提交，描述可能没写到。需要的话先关掉这里，重新生成小结。")
+                        Text("小结生成之后又有新的提交，描述可能没写到。需要的话关掉这里重新生成小结，已填的内容会留着。")
                             .foregroundStyle(Color.amberText)
                     }
                 }
@@ -280,20 +294,26 @@ private struct MergeRequestForm: View {
                             .disabled(awaitingConfirmation)
                     }
                     Spacer(minLength: 0)
-                    Button("取消") { mergeRequests.close(key) }
+                    // What was typed is kept for the next time the form opens.
+                    Button("取消") { mergeRequests.close(key, keeping: draft, typedIn: check.directory.path) }
                         .keyboardShortcut(.cancelAction)
                         .disabled(submitting)
-                    Button(submitLabel, action: submit)
-                        .keyboardShortcut(.return, modifiers: .command)
-                        .buttonStyle(.borderedProminent)
-                        .disabled(!canSubmit)
-                        .help(blockedReason ?? "⌘↩")
+                    Button(action: submit) {
+                        HStack(spacing: 6) {
+                            Text(submitLabel)
+                            KeyCap(keys: "⌘↩")
+                        }
+                    }
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!canSubmit)
+                    .help(blockedReason ?? "⌘↩")
                 }
             }
             .padding(16)
         }
         .frame(maxHeight: SheetHeight.limit(parent: parentHeight))
-        .background(SheetParentHeight { parentHeight = $0 })
+        .background(SheetParentSize { parentHeight = $0?.height })
     }
 
     private var submitLabel: String {

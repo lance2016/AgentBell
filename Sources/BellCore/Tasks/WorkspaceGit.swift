@@ -182,16 +182,29 @@ public enum WorkspaceGit {
     }
 
     /// Stages everything (`git add -A`) and commits it, running the repository's commit
-    /// hooks with the login shell's PATH. Returns what the hooks printed.
+    /// hooks with the login shell's PATH. Returns what the hooks printed. With `shown`, the
+    /// changes the user was shown: when the workspace's changes are no longer those,
+    /// nothing is staged or committed, so what is committed is what was listed.
     @discardableResult
-    public static func commit(cwd: String, message: String, amend: Bool) async throws -> String {
+    public static func commit(cwd: String, message: String, amend: Bool,
+                              shown: [GitSnapshot.FileChange]? = nil) async throws -> String {
         let git = try ReviewRunner.gitExecutable()
         let directory = URL(fileURLWithPath: cwd)
+        if let shown {
+            guard let now = await GitSnapshot.load(cwd: cwd)?.changes else {
+                throw Failure("读取工作区改动失败，没有提交。")
+            }
+            guard sameChanges(now, shown) else {
+                throw Failure("改动在这期间有了变化，没有提交。清单已经更新，看一眼再提交。")
+            }
+        }
         let environment = await LoginShell.environment()
         let staged = await run(git, directory, ["add", "-A"], environment: environment, timeout: 30)
         guard let staged, staged.exitCode == 0 else {
             throw Failure("暂存改动失败。", output: staged.map(combined) ?? "")
         }
+        // Cancelled while staging: the commit is not started.
+        try Task.checkCancellation()
         let arguments = ["commit"] + (amend ? ["--amend"] : []) + ["-m", message]
         // Commit hooks such as pre-commit may set up their tools the first time: minutes.
         guard let output = await run(git, directory, arguments, environment: environment, timeout: 600) else {
@@ -204,6 +217,14 @@ public enum WorkspaceGit {
         return printed
     }
 
+    /// The same files with the same kind of change, in any order.
+    static func sameChanges(_ left: [GitSnapshot.FileChange], _ right: [GitSnapshot.FileChange]) -> Bool {
+        func listed(_ changes: [GitSnapshot.FileChange]) -> [String] {
+            changes.map { "\($0.kind) \($0.path)" }.sorted()
+        }
+        return listed(left) == listed(right)
+    }
+
     /// Folds what a check fixed in place into the last commit, message kept: tracked files
     /// only (`git add -u`), so nothing new comes along. Commit hooks run as in a terminal.
     public static func amendTrackedChanges(cwd: String) async throws {
@@ -214,6 +235,7 @@ public enum WorkspaceGit {
         guard let staged, staged.exitCode == 0 else {
             throw Failure("暂存改动失败。", output: staged.map(combined) ?? "")
         }
+        try Task.checkCancellation()
         guard let output = await run(git, directory, ["commit", "--amend", "--no-edit"],
                                      environment: environment, timeout: 600) else {
             throw Failure("提交超时或无法运行 git。")
@@ -298,7 +320,7 @@ public enum WorkspaceGit {
             return "origin/\(branch) 比本地多 \(count) 个提交，本地没有新提交要推送。需要的话在终端运行 git pull --ff-only。"
         case .diverged:
             if status.isProtected {
-                return "\(branch) 是默认分支或长期分支，AgentBell 不会强制推送它。请在终端处理。"
+                return "\(branch) 是默认分支或长期分支，这里不会强制推送它。请在终端处理。"
             }
             let others = overwritten.filter { email == nil || $0.email.caseInsensitiveCompare(email ?? "") != .orderedSame }
             if !others.isEmpty {
@@ -320,7 +342,7 @@ public enum WorkspaceGit {
         }
         // Checked again here, so no plan can force a long-lived branch.
         if plan.force && isProtected(plan.branch, defaultBranch: now.defaultBranch) {
-            throw Failure("\(plan.branch) 是默认分支或长期分支，AgentBell 不会强制推送它。")
+            throw Failure("\(plan.branch) 是默认分支或长期分支，这里不会强制推送它。")
         }
         let git = try ReviewRunner.gitExecutable()
         let environment = await LoginShell.environment().merging(["GIT_TERMINAL_PROMPT": "0"]) { $1 }

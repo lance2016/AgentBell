@@ -177,6 +177,26 @@ struct WorkspaceGitTests {
         #expect(try await repo.git(["status", "--porcelain"]) == "?? notes.txt")
     }
 
+    @Test func commitsOnlyTheChangesThatWereShown() async throws {
+        let repo = try await Repository()
+        defer { repo.remove() }
+        let before = try await repo.git(["rev-parse", "HEAD"])
+        try repo.write("changed\n", to: "app.txt")
+        let shown = try #require(await GitSnapshot.load(cwd: repo.clone.path)?.changes)
+        // A file appears after the list was read: nothing is staged or committed.
+        try repo.write("scratch\n", to: "notes.txt")
+        await #expect(throws: WorkspaceGit.Failure.self) {
+            try await WorkspaceGit.commit(cwd: repo.clone.path, message: "fix", amend: false, shown: shown)
+        }
+        #expect(try await repo.git(["rev-parse", "HEAD"]) == before)
+        #expect(try await repo.git(["diff", "--cached", "--name-only"]).isEmpty)
+
+        let fresh = try #require(await GitSnapshot.load(cwd: repo.clone.path)?.changes)
+        try await WorkspaceGit.commit(cwd: repo.clone.path, message: "fix", amend: false, shown: fresh)
+        #expect(try await repo.git(["rev-parse", "HEAD"]) != before)
+        #expect(try await repo.git(["status", "--porcelain"]).isEmpty)
+    }
+
     @Test func seesAMissingPreCommitHook() async throws {
         let repo = try await Repository()
         defer { repo.remove() }
