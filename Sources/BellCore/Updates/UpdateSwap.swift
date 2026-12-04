@@ -47,10 +47,12 @@ public enum UpdateSwap {
 
     /// Discarding a directory here is safe only when the new bundle has proved it started
     /// (or launch was explicitly suppressed). Every other path leaves a recovery log and
-    /// never deletes the previous copy if restoration fails.
+    /// never deletes the previous copy if restoration fails. `duplicates` are other copies
+    /// of this app beside it: set aside with the previous copy and removed with it.
     @discardableResult
     public static func apply(
         staged: URL, installed: URL, destination: URL, directory: URL,
+        duplicates: [URL] = [],
         allowMissingInstalled: Bool = false,
         move: (URL, URL) throws -> Void = moveExclusively,
         launch: (URL, URL) throws -> Startup,
@@ -63,6 +65,10 @@ public enum UpdateSwap {
               destination.deletingLastPathComponent().standardizedFileURL.path == parent,
               staged.deletingLastPathComponent().standardizedFileURL.path == directory.standardizedFileURL.path,
               [staged, installed, destination].allSatisfy({ $0.pathExtension == "app" }),
+              duplicates.allSatisfy({
+                  $0.pathExtension == "app" && $0.standardizedFileURL.path != installed.standardizedFileURL.path
+                      && $0.deletingLastPathComponent().standardizedFileURL.path == parent
+              }),
               fm.fileExists(atPath: staged.path)
         else { return .preserved }
 
@@ -71,26 +77,52 @@ public enum UpdateSwap {
         let ready = directory.appendingPathComponent(readyFile)
         let log = directory.appendingPathComponent("install.log")
         let hadInstalled = fm.fileExists(atPath: installed.path)
+        let parking = duplicates.enumerated().map { (original: $0.element,
+                                                    spot: directory.appendingPathComponent("duplicate-\($0.offset).app")) }
+        var parked = 0
 
         func record(_ message: String) {
+            let copies = parking.prefix(parked).map { "Set aside: \($0.original.path) -> \($0.spot.path)\n" }.joined()
             let text = """
             \(message)
             Previous: \(backup.path)
             Original: \(installed.path)
             Destination: \(destination.path)
-
+            \(copies)
             """
             try? Data(text.utf8).write(to: log, options: .atomic)
         }
 
-        if destinationConflicts(destination, replacing: installed) {
-            record("The destination already exists. No app was moved.")
+        /// Puts the set-aside copies back; says which one could not be.
+        func unpark() -> String? {
+            var failure: String?
+            while parked > 0 {
+                let copy = parking[parked - 1]
+                do { try move(copy.spot, copy.original) }
+                catch { failure = "Could not restore \(copy.original.lastPathComponent): \(error)"; break }
+                parked -= 1
+            }
+            return failure
+        }
+
+        func keepPrevious(_ reason: String) -> Outcome {
+            let failure = unpark()
+            record([reason, failure].compactMap { $0 }.joined(separator: "\n"))
             if hadInstalled { reopen(installed) }
             return .preserved
         }
+
         guard hadInstalled || allowMissingInstalled else {
             record("The previous app disappeared before installation. Nothing was moved.")
             return .preserved
+        }
+        for copy in parking {
+            do { try move(copy.original, copy.spot) }
+            catch { return keepPrevious("Could not set aside \(copy.original.lastPathComponent). No app was replaced: \(error)") }
+            parked += 1
+        }
+        if destinationConflicts(destination, replacing: installed) {
+            return keepPrevious("The destination already exists. No app was moved.")
         }
 
         func rollback(_ reason: String, parkedNew: Bool) -> Outcome {
@@ -107,19 +139,20 @@ public enum UpdateSwap {
                     record("\(reason)\nCould not restore the previous app: \(error)")
                     return .preserved
                 }
-                reopen(installed)
             }
+            if let failure = unpark() {
+                record("\(reason)\n\(failure)")
+                if hadInstalled { reopen(installed) }
+                return .preserved
+            }
+            if hadInstalled { reopen(installed) }
             record("\(reason)\nRolled back; the previous app was restored if present.")
             return .rolledBack
         }
 
         if hadInstalled {
             do { try move(installed, backup) }
-            catch {
-                record("Could not create a backup. The previous app was not replaced: \(error)")
-                reopen(installed)
-                return .preserved
-            }
+            catch { return keepPrevious("Could not create a backup. The previous app was not replaced: \(error)") }
         }
 
         do { try move(staged, destination) }

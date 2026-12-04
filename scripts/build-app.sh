@@ -165,62 +165,28 @@ quit_running_copy() {
 
 if [ "$INSTALL" = 1 ]; then
   echo "==> installing into /Applications"
-  DEST="/Applications/$APP_BASENAME"
-  OLD="$DEST"
-  FOUND=0
-  # Extra copies under other known names, parked until the new app starts.
-  LEGACY_DUPLICATES=()
-  if [ -e "$DEST" ] || [ -L "$DEST" ]; then FOUND=1; fi
-  for previous in "${PREVIOUS_APP_BASENAMES[@]}"; do
-    path="/Applications/$previous"
-    [ "$path" != "$DEST" ] || continue
-    [ -e "$path" ] || [ -L "$path" ] || continue
-    if [ "$FOUND" = 1 ]; then
-      if [ ! -L "$OLD" ] && [ ! -L "$path" ] && [[ "$OLD" -ef "$path" ]]; then
-        # The alternate spelling can be the original on a case-insensitive volume.
-        if [ "$OLD" = "$DEST" ]; then OLD="$path"; fi
-        continue
-      fi
-      if [ -L "$OLD" ] || [ -L "$path" ] \
-        || [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$OLD/Contents/Info.plist" 2>/dev/null || true)" != "$BUNDLE_ID" ] \
-        || [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$path/Contents/Info.plist" 2>/dev/null || true)" != "$BUNDLE_ID" ]; then
-        echo "    several known app names exist and one is not a recognized $DISPLAY_NAME bundle; refusing to replace any" >&2
-        exit 1
-      fi
-      echo "    $previous also exists; preserving it until the new app starts"
-      LEGACY_DUPLICATES+=("$path")
-      continue
-    fi
-    OLD="$path"
-    FOUND=1
-  done
-  if [ -e "$OLD" ] || [ -L "$OLD" ]; then
-    if [ -L "$OLD" ] || [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$OLD/Contents/Info.plist" 2>/dev/null || true)" != "$BUNDLE_ID" ]; then
-      echo "    refusing to replace an unrelated app or symlink at $OLD" >&2
-      exit 1
-    fi
-  fi
+  # The prefix is UpdateSwap.directoryPrefix, a protocol name, not the brand.
   STAGING="$(mktemp -d "/Applications/.CodeMarten-update-XXXXXX")"
   STAGED_APP="$STAGING/$APP_BASENAME"
+  HELPER="$STAGED_APP/Contents/MacOS/AgentBell"
 
   # Until the helper starts, this directory cannot contain a previous app.
   trap 'rm -rf "$STAGING"' EXIT
   ditto "$APP" "$STAGED_APP"
   codesign --verify --strict "$STAGED_APP/Contents/MacOS/agent-bell-hook"
   codesign --verify --strict "$STAGED_APP"
+
+  # The app decides where it lands, as the in-app update does: the copy under the
+  # current or an older name is replaced and renamed, other copies of this app are
+  # removed once the new one starts, and anything else is never touched.
+  if ! DEST="$("$HELPER" --codemarten-update-swap 0 "$STAGED_APP" /Applications "$STAGING" plan)"; then
+    echo "    not replacing it; move it away and run again" >&2
+    exit 1
+  fi
   quit_running_copy
   if pgrep -x AgentBell >/dev/null; then
     echo "    the existing app did not quit; not replacing it" >&2
     exit 1
-  fi
-
-  # A prior manual install can leave several basenames behind. Park the recognized
-  # legacy bundles inside the staging directory so the swap helper can remove them
-  # only after the canonical bundle has launched successfully.
-  if [ "${#LEGACY_DUPLICATES[@]}" -gt 0 ]; then
-    for duplicate in "${LEGACY_DUPLICATES[@]}"; do
-      mv "$duplicate" "$STAGING/legacy-$(basename "$duplicate")"
-    done
   fi
 
   # The helper owns the stage from here. Never delete it on failure: it can contain
@@ -228,14 +194,8 @@ if [ "$INSTALL" = 1 ]; then
   trap - EXIT
   MODE=install
   if [ "$LAUNCH" = 0 ]; then MODE=install-no-launch; fi
-  if ! "$STAGED_APP/Contents/MacOS/AgentBell" --codemarten-update-swap \
-        0 "$STAGED_APP" "$OLD" "$DEST" "$STAGING" "$MODE"; then
+  if ! "$HELPER" --codemarten-update-swap 0 "$STAGED_APP" /Applications "$STAGING" "$MODE"; then
     echo "    installation did not complete; see $STAGING/install.log (if present) for recovery" >&2
-    if [ "${#LEGACY_DUPLICATES[@]}" -gt 0 ]; then
-      for duplicate in "${LEGACY_DUPLICATES[@]}"; do
-        echo "    the previous $(basename "$duplicate") is preserved at $STAGING/legacy-$(basename "$duplicate")" >&2
-      done
-    fi
     exit 1
   fi
   echo "==> done: $DEST"

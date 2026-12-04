@@ -40,6 +40,18 @@ EMBEDDED="$(sed -n 's/.*publicKey = "\(.*\)"$/\1/p' Sources/BellCore/Updates/Upd
   || fail "$KEY does not match UpdateSignature.publicKey; installed apps would reject this release"
 grep -q "^## $VERSION " CHANGELOG.md || fail "CHANGELOG.md has no section for $VERSION"
 
+# Copies still under a name a build has shipped with are renamed on update only while
+# that name is in PREVIOUS_APP_BASENAMES. Forgetting one strands those copies.
+while IFS= read -r shipped; do
+  [ -n "$shipped" ] && [ "$shipped.app" != "$APP_BASENAME" ] || continue
+  listed=0
+  for previous in "${PREVIOUS_APP_BASENAMES[@]}"; do
+    [ "$previous" = "$shipped.app" ] && listed=1
+  done
+  [ "$listed" = 1 ] || fail "$shipped.app shipped before; add it to PREVIOUS_APP_BASENAMES in scripts/app-brand.sh"
+done < <(git log --format= -p -- scripts/app-brand.sh scripts/build-app.sh \
+  | sed -n 's/^[-+]DISPLAY_NAME="\(.*\)"$/\1/p' | sort -u)
+
 if [ "$DRY_RUN" = 0 ]; then
   [ -z "$(git status --porcelain)" ] || fail "working tree is not clean"
   git fetch --quiet origin
@@ -51,7 +63,7 @@ scripts/build-app.sh --no-launch
 APP="$ROOT/build/$APP_BASENAME"
 /bin/bash scripts/verify-release-package.sh "$APP"
 /bin/bash scripts/verify-update-archives.sh "$APP"
-swift test --filter 'UpdateBrandTests|UpdateSwapTests|ReleaseCheckTests|WorkspaceNavigationTests|MergeRequestPublisherTests'
+swift test --filter 'UpdateBrandTests|UpdateSwapTests|InstallPlanTests|ReleaseCheckTests|WorkspaceNavigationTests|MergeRequestPublisherTests'
 # An ad-hoc signature differs on every build, so users would have to grant terminal
 # control and accessibility again after each update.
 SIGNATURE_INFO="$(codesign -dv "$APP" 2>&1)"
@@ -87,7 +99,7 @@ done
 
 ## 安装
 
-- 已经装了 AgentBell：在「设置 › 关于」里更新。旧版升级后，新版启动时会尝试把旧文件名迁移为 $APP_BASENAME；如果旁边已有同名文件，保留两份，不会覆盖。
+- 已经装了 AgentBell：在「设置 › 关于」里更新。旧版升级后，新版启动时会把旧文件名迁移为 $APP_BASENAME。「应用程序」里本应用的其他副本，会在新版启动成功后清掉；同名的别的应用不会被覆盖。
 - 新装：打开 dmg，把 $DISPLAY_NAME 拖进「应用程序」。手动从旧版升级时，先退出旧应用并把旧应用移出「应用程序」，再拖入新版；不用迁移设置。这个版本没有经过 Apple 公证，第一次打开如果被拦，到「系统设置 › 隐私与安全性」里点「仍要打开」。
 NOTES
 } > "$OUT/notes.md"

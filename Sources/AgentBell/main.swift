@@ -131,6 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         store.updates.start()
         UpdateInstaller.confirmStartup(arguments: CommandLine.arguments)
+        AppRegistration.refreshIfChanged()
         Task { [weak self] in
             do {
                 guard let staged = try await UpdateInstaller.prepareBrandMigration() else { return }

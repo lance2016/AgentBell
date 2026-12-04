@@ -196,4 +196,63 @@ struct UpdateSwapTests {
             #expect(f.contents(of: f.destination) == (allowMissingInstalled ? "new" : nil))
         }
     }
+
+    // MARK: Other copies beside the app
+
+    @Test func otherCopiesAreRemovedOnlyAfterTheNewAppStarts() throws {
+        let brand = try #require(UpdateBrand(info: [
+            UpdateBrand.basenameKey: "New Workbench.app",
+            UpdateBrand.previousNamesKey: ["AgentBell.app", "CodeMarten.app"]
+        ]))
+        let f = try Fixture(oldName: "CodeMarten.app", brand: brand)
+        defer { f.cleanUp() }
+        // A copy already under the new name, and one under the oldest name.
+        let agentBell = f.parent.appendingPathComponent("AgentBell.app")
+        try f.writeApp(f.destination, "manual")
+        try f.writeApp(agentBell, "older")
+        let result = UpdateSwap.apply(staged: f.staged, installed: f.installed, destination: f.destination,
+                                      directory: f.directory, duplicates: [f.destination, agentBell],
+                                      launch: { _, _ in
+            #expect(f.contents(of: f.destination) == "new")
+            #expect(f.contents(of: agentBell) == nil)
+            return .ready
+        }, reopen: { _ in Issue.record("should not reopen") })
+        #expect(result == .installed)
+        #expect(try f.fm.contentsOfDirectory(atPath: f.parent.path) == ["New Workbench.app"])
+        #expect(f.contents(of: f.destination) == "new")
+    }
+
+    @Test func otherCopiesComeBackWhenTheNewAppFails() throws {
+        let brand = try #require(UpdateBrand(info: [
+            UpdateBrand.basenameKey: "New Workbench.app", UpdateBrand.previousNamesKey: ["CodeMarten.app"]
+        ]))
+        let f = try Fixture(oldName: "CodeMarten.app", brand: brand)
+        defer { f.cleanUp() }
+        try f.writeApp(f.destination, "manual")
+        let result = UpdateSwap.apply(staged: f.staged, installed: f.installed, destination: f.destination,
+                                      directory: f.directory, duplicates: [f.destination],
+                                      launch: { _, _ in .exited(1) }, reopen: { app in
+            #expect(app == f.installed)
+        })
+        #expect(result == .rolledBack)
+        #expect(f.contents(of: f.installed) == "old")
+        #expect(f.contents(of: f.destination) == "manual")
+        #expect(f.contents(of: f.failed) == "new")
+    }
+
+    @Test func aCopyThatCannotBeSetAsideStopsBeforeAnythingMoves() throws {
+        let f = try Fixture(oldName: UpdateSwap.canonicalApp)
+        defer { f.cleanUp() }
+        let other = f.parent.appendingPathComponent(UpdateSwap.legacyApp)
+        try f.writeApp(other, "older")
+        let result = UpdateSwap.apply(staged: f.staged, installed: f.installed, destination: f.destination,
+                                      directory: f.directory, duplicates: [other], move: { from, to in
+            if from == other { throw CocoaError(.fileWriteNoPermission) }
+            try UpdateSwap.moveExclusively(from, to)
+        }, launch: { _, _ in Issue.record("should not launch"); return .ready }, reopen: { _ in })
+        #expect(result == .preserved)
+        #expect(f.contents(of: f.installed) == "old")
+        #expect(f.contents(of: other) == "older")
+        #expect(f.fm.fileExists(atPath: f.log.path))
+    }
 }

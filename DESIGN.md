@@ -303,22 +303,29 @@ Tasks/
 - zip 带一个 Ed25519 签名（`.sig`），公钥写在 `UpdateSignature.swift` 里。签名对不上就不装。
 - 新版本解压到已安装应用旁边的独立目录。退出后用同卷排他改名保留原应用并置入新版；新版完成初始化并确认启动后才清理原应用。启动失败时恢复原路径；无法确认进程已退出或回滚失败时，保留 `previous.app` 和 `install.log`，让用户安全恢复。
 - 2.14.0 的更新器只能识别旧文件名及旧 ZIP 后缀。首跳由包含 `AgentBell.app` 的兼容 ZIP 承接；新版更新器优先选择包含 `CodeMarten.app` 的 `-v2.zip`，仍接受旧 ZIP，并在下次更新时迁移旧文件名。应用标识和数据位置保持不变。
+- 装到哪里只由 `InstallPlan` 决定，应用内更新、启动时改名、`build-app.sh --install` 三条路都由同一个更新助手调用它，名字从新包的 `Info.plist` 读：
+  - 当前名字或旧名字（`PREVIOUS_APP_BASENAMES`）下的那份被替换，并改成当前名字；用户自己起的名字保留。
+  - 旁边其他名字下、同一个 bundle ID 的副本先挪进更新目录，新版确认启动后一起删掉；失败时放回原处。
+  - 目标位置是别的应用、快捷方式或文件时不替换，什么都不动。
+- 新版本、新位置或新图标的第一次启动，会让系统重新登记应用（`AppRegistration`），访达、通知中心和登录项随之换成新名字和新图标。
 
 ## 4. 构建和分发
 
 两种装法：
 
 - **下载发布版**：GitHub Releases 上每个版本有一个 dmg，只支持 Apple 芯片、macOS 14 及以上。没有经过 Apple 公证，第一次打开会被拦，要到「系统设置 › 隐私与安全性」点「仍要打开」。装好以后在应用里更新，见 3.13。
-- **从源码编译**：装好 Xcode 命令行工具后执行 `./scripts/build-app.sh --install`：编译 release，组装 `CodeMarten.app`（带 `Info.plist`、`LSUIElement`，不显示 Dock 图标），签名，复制到 `/Applications` 并启动。本机编译的 app 没有隔离标记，Gatekeeper 不会拦。
+- **从源码编译**：装好 Xcode 命令行工具后执行 `./scripts/build-app.sh --install`：编译 release，组装应用（名字见 `scripts/app-brand.sh`，带 `Info.plist`、`LSUIElement`，不显示 Dock 图标），签名，复制到 `/Applications` 并启动。本机编译的 app 没有隔离标记，Gatekeeper 不会拦。
 
 签名：`build-app.sh` 优先用钥匙串里的签名证书，没有才用临时签名。临时签名每次编译都会变，"控制终端"和辅助功能的授权在重新编译后要重新给；通知授权按 bundle ID 记，不受影响。
 
 发版：版本号写在 `scripts/build-app.sh` 的 `VERSION`，`CHANGELOG.md` 要有同一个版本的一节，应用内「新变化」页（`WhatsNewView.swift` 的 `ReleaseNotes.items`）同步更新。然后运行 `scripts/release.sh`：
 
-- 先检查：签名密钥和应用里的公钥对得上、更新记录有这一版、工作区干净、提交已经在 origin/main 上、这个版本还没发过、不是临时签名。
+- 先检查：签名密钥和应用里的公钥对得上、更新记录有这一版、发过的名字都在旧名列表里、工作区干净、提交已经在 origin/main 上、这个版本还没发过、不是临时签名。
 - 打出 CodeMarten DMG（手动安装用）和新旧两份 ZIP，分别签名为 `.sig`（应用内更新用），从 `CHANGELOG.md` 取这一版的说明，创建 GitHub Release。
 - 加 `--dry-run` 只打包不发布，产物在 `build/release/`。
 - 签名私钥在仓库外：`$AGENTBELL_UPDATE_KEY` 或 `~/.agentbell/updater.key`。
+
+改名和换图标：步骤写在 `scripts/app-brand.sh` 开头。名字只改这一个文件，旧名字加进旧名列表；图标改 `Resources` 下的两个文件。bundle ID、可执行文件名、数据目录和两个 ZIP 外壳名是兼容用的，不跟着改。
 
 开发时用 `build-app.sh`（不带 `--install`）编译后直接运行 `.app`：系统通知要求程序在 app 包里，裸跑 `swift run` 发不了通知。
 

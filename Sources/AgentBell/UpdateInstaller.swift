@@ -15,7 +15,6 @@ enum UpdateInstaller {
         /// Holds the unpacked app; removed after the swap.
         let directory: URL
         let app: URL
-        let destination: URL
     }
 
     static func stage(
@@ -49,19 +48,21 @@ enum UpdateInstaller {
             guard let app = names.map({ directory.appendingPathComponent($0) })
                 .first(where: { FileManager.default.fileExists(atPath: $0.path) })
             else { throw Failure(message: "没有找到更新包里的应用，已放弃安装") }
-            let brand = try await check(app, version: release.version)
-            let destination = brand?.destination(for: installed) ?? UpdateSwap.destination(for: installed)
-            try requireFreeDestination(destination, replacing: installed)
-            return Staged(directory: directory, app: app, destination: destination)
+            _ = try await check(app, version: release.version)
+            // Fail before quitting; the helper decides again once the app has quit.
+            _ = try plan(replacing: installed, staged: app)
+            return Staged(directory: directory, app: app)
         } catch {
             try? FileManager.default.removeItem(at: directory)
             throw error
         }
     }
 
-    private static func requireFreeDestination(_ destination: URL, replacing installed: URL) throws {
-        guard !UpdateSwap.destinationConflicts(destination, replacing: installed) else {
-            throw Failure(message: "旁边已有 \(destination.lastPathComponent)。请先确认要保留哪一份，再更新。")
+    private static func plan(replacing installed: URL, staged: URL) throws -> InstallPlan {
+        do {
+            return try InstallPlan.resolve(replacing: installed, in: installed.deletingLastPathComponent(), staged: staged)
+        } catch let conflict as InstallPlan.Conflict {
+            throw Failure(message: "旁边的 \(conflict.name) 不是\(AppBrand.displayName)，没有替换它。请先把它移走，再更新。")
         }
     }
 
@@ -92,7 +93,6 @@ enum UpdateInstaller {
             }
         }
 
-        try requireFreeDestination(destination, replacing: installed)
         let directory = parent.appendingPathComponent(UpdateSwap.directoryPrefix + UUID().uuidString)
         try fm.createDirectory(at: directory, withIntermediateDirectories: false,
                                attributes: [.posixPermissions: 0o700])
@@ -102,7 +102,8 @@ enum UpdateInstaller {
             guard let version = info["CFBundleShortVersionString"] as? String,
                   try await check(app, version: version) == brand
             else { throw Failure(message: "应用内容校验失败，未改名") }
-            return Staged(directory: directory, app: app, destination: destination)
+            _ = try plan(replacing: installed, staged: app)
+            return Staged(directory: directory, app: app)
         } catch {
             try? fm.removeItem(at: directory)
             throw error
@@ -119,7 +120,7 @@ enum UpdateInstaller {
         process.executableURL = executable
         process.arguments = [
             UpdateSwap.helperArgument, String(ProcessInfo.processInfo.processIdentifier),
-            staged.app.path, installed.path, staged.destination.path, staged.directory.path,
+            staged.app.path, installed.path, staged.directory.path,
             migratingBrand ? "brand-migration" : "update",
         ]
         process.standardInput = FileHandle.nullDevice
@@ -128,18 +129,21 @@ enum UpdateInstaller {
         try process.run()
     }
 
-    /// Called before NSApplication is created. Used by downloaded and developer installs.
+    /// Called before NSApplication is created. Used by downloaded and developer installs:
+    /// `<pid> <staged.app> <target> <directory> <mode>`. For an update the target is the
+    /// installed app; to install or plan, it is the folder (scripts/build-app.sh).
+    /// `plan` prints the destination, or why there is none, and changes nothing.
     static func runHelper(arguments: [String]) -> Never? {
         guard arguments.first == UpdateSwap.helperArgument else { return nil }
-        guard arguments.count == 7, let pid = Int32(arguments[1]), pid >= 0,
-              ["update", "brand-migration", "install", "install-no-launch"].contains(arguments[6]),
-              !["update", "brand-migration"].contains(arguments[6]) || pid > 0
+        let modes = ["update", "brand-migration", "install", "install-no-launch", "plan"]
+        guard arguments.count == 6, let pid = Int32(arguments[1]), pid >= 0, modes.contains(arguments[5]),
+              !["update", "brand-migration"].contains(arguments[5]) || pid > 0
         else { exit(64) }
         let staged = URL(fileURLWithPath: arguments[2])
-        let installed = URL(fileURLWithPath: arguments[3])
-        let destination = URL(fileURLWithPath: arguments[4])
-        let directory = URL(fileURLWithPath: arguments[5])
-        let mode = arguments[6]
+        let target = URL(fileURLWithPath: arguments[3])
+        let directory = URL(fileURLWithPath: arguments[4])
+        let mode = arguments[5]
+        let updating = mode == "update" || mode == "brand-migration"
 
         let deadline = ProcessInfo.processInfo.systemUptime + 45
         while pid > 0 && kill(pid, 0) == 0 {
@@ -147,21 +151,42 @@ enum UpdateInstaller {
             Thread.sleep(forTimeInterval: 0.15)
         }
 
-        let result = UpdateSwap.apply(
-            staged: staged, installed: installed, destination: destination, directory: directory,
-            allowMissingInstalled: mode == "install" || mode == "install-no-launch",
-            launch: { app, ready in mode == "install-no-launch" ? .ready : try launchAndWait(app, ready: ready) },
-            reopen: { app in
-                guard mode != "install-no-launch" else { return }
-                let open = Process()
-                open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-                open.arguments = ["-a", app.path] + (mode == "brand-migration"
-                    ? ["--args", skipMigrationArgument] : [])
-                open.standardInput = FileHandle.nullDevice
-                open.standardOutput = FileHandle.nullDevice
-                open.standardError = FileHandle.nullDevice
-                try? open.run()
+        func reopen(_ app: URL) {
+            guard mode != "install-no-launch" else { return }
+            let open = Process()
+            open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+            open.arguments = ["-a", app.path] + (mode == "brand-migration" ? ["--args", skipMigrationArgument] : [])
+            open.standardInput = FileHandle.nullDevice
+            open.standardOutput = FileHandle.nullDevice
+            open.standardError = FileHandle.nullDevice
+            try? open.run()
+        }
+
+        let plan: InstallPlan
+        do {
+            plan = try InstallPlan.resolve(replacing: updating ? target : nil,
+                                           in: updating ? target.deletingLastPathComponent() : target, staged: staged)
+        } catch {
+            let name = (error as? InstallPlan.Conflict)?.name ?? "the destination"
+            let reason = "\(name) is not this app; nothing was replaced.\n"
+            FileHandle.standardError.write(Data(reason.utf8))
+            if mode != "plan" {
+                try? Data(reason.utf8).write(to: directory.appendingPathComponent("install.log"), options: .atomic)
+                if updating { reopen(target) }
             }
+            exit(mode == "plan" ? 65 : UpdateSwap.Outcome.preserved.rawValue)
+        }
+        if mode == "plan" {
+            print(plan.destination.path)
+            exit(0)
+        }
+
+        let result = UpdateSwap.apply(
+            staged: staged, installed: plan.installed ?? plan.destination, destination: plan.destination,
+            directory: directory, duplicates: plan.duplicates,
+            allowMissingInstalled: !updating,
+            launch: { app, ready in mode == "install-no-launch" ? .ready : try launchAndWait(app, ready: ready) },
+            reopen: reopen
         )
         exit(result.rawValue)
     }
