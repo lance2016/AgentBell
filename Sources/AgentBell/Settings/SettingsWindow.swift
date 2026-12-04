@@ -98,7 +98,7 @@ final class SettingsWindowController {
     static let minContentWidth: CGFloat = 480
     static let minContentHeight: CGFloat = 320
     static let sidebarWidth: CGFloat = 220
-    private static let frameName = "CodeMarten.Settings"
+    private static let frameName = "CodeMarten.SettingsSidebar"
     private let model = SettingsModel()
     private let workflowNavigation = WorkflowSettingsNavigation()
     private let navigation = SettingsNavigation()
@@ -162,25 +162,43 @@ final class SettingsWindowController {
         Task { await store.notifier.refresh() }
     }
 
+    /// AppKit's split view, not SwiftUI's: hosted by AppKit, SwiftUI's split view does
+    /// not keep its sidebar to the width asked for.
     private func makeWindow() -> NSWindow {
-        let root = NSHostingController(rootView: SettingsRoot(
+        let sidebar = NSHostingController(rootView: SettingsSidebar(navigation: navigation, peers: store.peers))
+        let detail = NSHostingController(rootView: SettingsDetail(
             navigation: navigation, model: model, store: store, workflowNavigation: workflowNavigation,
             openDiagnostics: { [weak self] in self?.showDiagnostics() },
             openAppearance: { [weak self] in self?.showAppearance() },
             openNotifications: { [weak self] in self?.showNotificationSettings() },
-            openPermissions: { [weak self] in self?.present(tab: .permissions) }
+            openPermissions: { [weak self] in self?.present(tab: .permissions) },
+            retitle: { [weak self] title in self?.window.title = title }
         ))
-        root.sizingOptions = []
-        // SwiftUI keeps the window's title and toolbar, as in a SwiftUI settings scene.
-        root.sceneBridgingOptions = [.title, .toolbars]
-        let window = NSWindow(contentViewController: root)
+        sidebar.sizingOptions = []
+        detail.sizingOptions = []
+        let split = NSSplitViewController()
+        let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
+        sidebarItem.minimumThickness = Self.sidebarWidth
+        sidebarItem.maximumThickness = 280
+        sidebarItem.canCollapse = false
+        split.addSplitViewItem(sidebarItem)
+        let detailItem = NSSplitViewItem(viewController: detail)
+        detailItem.minimumThickness = Self.minContentWidth
+        split.addSplitViewItem(detailItem)
+
+        let window = NSWindow(contentViewController: split)
         window.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]
         // Comes to the Space the user is on instead of pulling them back to its own.
         // The panes stop at contentMaxSize, so the green button zooms, never goes full screen.
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenNone]
         window.contentMinSize = NSSize(width: Self.minContentWidth + Self.sidebarWidth, height: Self.minContentHeight)
-        window.contentMaxSize = NSSize(width: 760 + Self.sidebarWidth, height: 940)
+        window.contentMaxSize = NSSize(width: 760 + 280, height: 940)
+        // A toolbar gives the title bar System Settings' height, the sidebar running under it.
+        window.toolbar = NSToolbar(identifier: "settings")
         window.toolbarStyle = .unified
+        // Each pane names itself in its header, as in System Settings.
+        window.titleVisibility = .hidden
+        window.title = (navigation.tab ?? .general).title
         window.isReleasedWhenClosed = false
         window.setFrameAutosaveName(Self.frameName)
         NotificationCenter.default.addObserver(
@@ -199,9 +217,34 @@ private final class SettingsNavigation {
     var tab: SettingsTab? = .general
 }
 
-/// The sidebar, the user's card first, beside the pane picked in it.
-private struct SettingsRoot: View {
+/// The sidebar: the user's card first, then the panes in groups.
+private struct SettingsSidebar: View {
     @Bindable var navigation: SettingsNavigation
+    let peers: PeerExchange
+
+    var body: some View {
+        List(selection: $navigation.tab) {
+            Section {
+                ProfileCard(peers: peers)
+                    .tag(SettingsTab.profile)
+                    .padding(.vertical, 6)
+            }
+            ForEach(SettingsTab.groups, id: \.self) { group in
+                Section {
+                    ForEach(group) { pane in
+                        Label { Text(pane.title) } icon: { SettingsIcon(tab: pane) }
+                            .tag(pane)
+                    }
+                }
+            }
+        }
+        .listStyle(.sidebar)
+    }
+}
+
+/// The pane picked in the sidebar.
+private struct SettingsDetail: View {
+    let navigation: SettingsNavigation
     let model: SettingsModel
     let store: SessionStore
     let workflowNavigation: WorkflowSettingsNavigation
@@ -209,29 +252,15 @@ private struct SettingsRoot: View {
     let openAppearance: () -> Void
     let openNotifications: () -> Void
     let openPermissions: () -> Void
+    /// For the Window menu and VoiceOver; the title itself is hidden.
+    let retitle: (String) -> Void
 
     var body: some View {
         let tab = navigation.tab ?? .general
-        NavigationSplitView {
-            List(selection: $navigation.tab) {
-                ProfileCard(peers: store.peers)
-                    .tag(SettingsTab.profile)
-                    .padding(.vertical, 4)
-                Section {
-                    ForEach(SettingsTab.panes) { pane in
-                        Label(pane.title, systemImage: pane.symbol).tag(pane)
-                    }
-                }
-            }
-            .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(SettingsWindowController.sidebarWidth)
-            .toolbar(removing: .sidebarToggle)
-        } detail: {
-            SettingsPage(tab: tab, model: model, store: store, workflowNavigation: workflowNavigation,
-                         openDiagnostics: openDiagnostics, openAppearance: openAppearance,
-                         openNotifications: openNotifications, openPermissions: openPermissions)
-                .navigationTitle(tab.title)
-        }
+        SettingsPage(tab: tab, model: model, store: store, workflowNavigation: workflowNavigation,
+                     openDiagnostics: openDiagnostics, openAppearance: openAppearance,
+                     openNotifications: openNotifications, openPermissions: openPermissions)
+            .onChange(of: tab) { _, tab in retitle(tab.title) }
     }
 }
 
@@ -267,15 +296,21 @@ private struct SettingsPage: View {
     }
 }
 
-private enum SettingsTab: CaseIterable, Identifiable {
+enum SettingsTab: CaseIterable, Identifiable {
     /// 同事互传: the user's card on top of the sidebar.
     case profile
     case general, notifications, reminders, appearance, permissions, workflows, diagnostics, about
 
     var id: Self { self }
 
-    /// The panes listed under the card.
-    static var panes: [SettingsTab] { allCases.filter { $0 != .profile } }
+    /// The panes under the card, in groups set apart as System Settings sets its own.
+    static let groups: [[SettingsTab]] = [
+        [.general, .appearance],
+        [.notifications, .reminders],
+        [.workflows],
+        [.permissions, .diagnostics],
+        [.about],
+    ]
 
     var title: String {
         switch self {
@@ -294,15 +329,83 @@ private enum SettingsTab: CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .profile: "person.crop.circle"
-        case .general: "gearshape"
-        case .notifications: "bell"
-        case .reminders: "alarm"
+        case .general: "gearshape.fill"
+        case .notifications: "bell.badge.fill"
+        case .reminders: "alarm.fill"
         case .appearance: "menubar.dock.rectangle"
-        case .permissions: "hand.raised"
-        case .workflows: "flowchart"
+        case .permissions: "hand.raised.fill"
+        case .workflows: "flowchart.fill"
         case .diagnostics: "stethoscope"
-        case .about: "info.circle"
+        case .about: "info"
         }
+    }
+
+    /// Its tile's colour: one per pane, as System Settings tells its panes apart.
+    var tint: Color {
+        switch self {
+        case .profile, .general, .about: Color(nsColor: .systemGray)
+        case .notifications: Color(nsColor: .systemRed)
+        case .reminders: Color(nsColor: .systemOrange)
+        case .appearance: Color(nsColor: .systemTeal)
+        case .permissions: Color(nsColor: .systemBlue)
+        case .workflows: Color(nsColor: .systemPurple)
+        case .diagnostics: Color(nsColor: .systemGreen)
+        }
+    }
+
+    /// What the pane holds, under its name in the header.
+    var summary: String {
+        switch self {
+        case .profile: "同事在局域网里看到的你"
+        case .general: "开机启动、Claude Code 连接、终端和快捷键"
+        case .notifications: "会话需要你时，用哪种方式、在什么时候通知你"
+        case .reminders: "定时提醒，以及按哪些工作日提醒"
+        case .appearance: "菜单栏图标、面板样式和桌面上的麦麦"
+        case .permissions: "\(AppBrand.displayName) 用到的 macOS 权限，以及没开时会少什么"
+        case .workflows: "开发任务、代码审查和周报的做法"
+        case .diagnostics: "检查 Claude Code、会话监听、终端定位、权限和后台网络。连接测试只在点按钮后运行"
+        case .about: "版本、更新和数据"
+        }
+    }
+}
+
+/// A pane's icon: a white symbol on a tile of its colour.
+struct SettingsIcon: View {
+    let tab: SettingsTab
+    var size: CGFloat = 20
+
+    var body: some View {
+        Image(systemName: tab.symbol)
+            .font(.system(size: size * 0.55, weight: .medium))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(tab.tint.gradient, in: RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
+            .accessibilityHidden(true)
+    }
+}
+
+/// The top of a pane, as System Settings opens one: its icon, its name and what it holds.
+struct SettingsPaneHeader: View {
+    let tab: SettingsTab
+
+    init(_ tab: SettingsTab) {
+        self.tab = tab
+    }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            SettingsIcon(tab: tab, size: 56)
+            Text(tab.title).font(.system(size: 20, weight: .semibold))
+            Text(tab.summary)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 12)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -329,6 +432,7 @@ struct GeneralSettings: View {
 
     var body: some View {
         Form {
+            Section { SettingsPaneHeader(.general) }
             Section {
                 if model.loginItemState == .approvalRequired {
                     LabeledContent {
@@ -548,6 +652,7 @@ struct NotificationSettings: View {
 
     var body: some View {
         Form {
+            Section { SettingsPaneHeader(.notifications) }
             Section("通知方式") {
                 Toggle(isOn: $systemNotices) {
                     Text("系统通知")
@@ -646,6 +751,7 @@ struct PermissionSettings: View {
 
     var body: some View {
         Form {
+            Section { SettingsPaneHeader(.permissions) }
             Section {
                 LabeledContent {
                     notificationStatus

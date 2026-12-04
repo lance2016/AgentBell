@@ -16,6 +16,7 @@ struct DesktopSettings: View {
 
     var body: some View {
         Form {
+            Section { SettingsPaneHeader(.appearance) }
             // Side by side, since at least one must stay on: a greyed-out toggle has its
             // reason right next to it.
             Section("显示在") {

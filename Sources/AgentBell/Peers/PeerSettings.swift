@@ -12,19 +12,29 @@ struct ProfileCard: View {
     @AppStorage(PeerExchange.Key.avatar) private var avatar = ""
 
     var body: some View {
+        let status = Self.status(peers.status, found: peers.peers.count)
         HStack(spacing: 10) {
-            PeerAvatar(emoji: avatar, size: 36)
+            PeerAvatar(emoji: avatar, size: 40)
+                .overlay(alignment: .bottomTrailing) {
+                    if peers.status == .ready {
+                        Circle()
+                            .fill(Color.greenLamp)
+                            .frame(width: 10, height: 10)
+                            .overlay(Circle().strokeBorder(.background, lineWidth: 1.5))
+                    }
+                }
             VStack(alignment: .leading, spacing: 2) {
                 Text(savedName.isEmpty ? randomName : savedName)
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
-                Text(Self.status(peers.status, found: peers.peers.count))
+                Text("同事互传")
                     .font(.rowMeta)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
             }
         }
+        .help(status)
         .accessibilityElement(children: .combine)
+        .accessibilityValue(status)
     }
 
     static func status(_ status: PeerExchange.Status, found: Int) -> String {

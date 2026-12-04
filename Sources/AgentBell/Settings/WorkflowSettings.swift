@@ -30,26 +30,24 @@ struct WorkflowSettings: View {
     @Bindable var navigation: WorkflowSettingsNavigation
 
     var body: some View {
-        VStack(spacing: 0) {
-            Picker("工作流设置", selection: $navigation.destination) {
-                ForEach(WorkflowSettingsDestination.allCases) { destination in
-                    Text(destination.title).tag(destination)
+        Form {
+            Section {
+                SettingsPaneHeader(.workflows)
+                Picker("工作流设置", selection: $navigation.destination) {
+                    ForEach(WorkflowSettingsDestination.allCases) { destination in
+                        Text(destination.title).tag(destination)
+                    }
                 }
+                .pickerStyle(.segmented)
+                .labelsHidden()
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding(.horizontal, 18)
-            .padding(.vertical, 12)
-            Divider()
-            Form {
-                switch navigation.destination {
-                case .tasks: TaskSettings(store: store)
-                case .review: ReviewSettings(store: store)
-                case .weekly: WeeklySettings()
-                }
+            switch navigation.destination {
+            case .tasks: TaskSettings(store: store)
+            case .review: ReviewSettings(store: store)
+            case .weekly: WeeklySettings()
             }
-            .id(navigation.destination)
         }
+        .id(navigation.destination)
     }
 }
 

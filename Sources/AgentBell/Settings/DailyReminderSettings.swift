@@ -24,6 +24,7 @@ struct ReminderSettings: View {
 
     var body: some View {
         Form {
+            Section { SettingsPaneHeader(.reminders) }
             Section {
                 VStack(alignment: .leading, spacing: 4) {
                     list

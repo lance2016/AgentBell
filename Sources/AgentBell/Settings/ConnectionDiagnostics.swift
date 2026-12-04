@@ -39,10 +39,7 @@ struct ConnectionDiagnostics: View {
     var body: some View {
         VStack(spacing: 0) {
             Form {
-                Section {
-                    Text("在这里检查 Claude Code、会话监听、终端定位、macOS 权限和后台网络。连接测试只在点按钮后运行。")
-                        .foregroundStyle(.secondary)
-                }
+                Section { SettingsPaneHeader(.diagnostics) }
                 Section("Claude Code") {
                     LabeledContent(cli.title) {
                         if cli == .missing || cli == .failed {
