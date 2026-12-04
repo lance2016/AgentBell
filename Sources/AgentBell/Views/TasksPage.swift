@@ -702,14 +702,15 @@ private struct TaskRow: View {
         Button(action: onPick) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    TaskPriorityTag(priority: task.priority, onSelection: picked)
+                    // Only the priorities that ask for attention: P2 is most tasks.
+                    if task.priority <= .p1 { TaskPriorityTag(priority: task.priority) }
                     Text(task.title.isEmpty ? "未命名任务" : task.title)
                         .font(.rowTitle)
                         .foregroundStyle(task.status == .done ? .secondary : .primary)
                         .lineLimit(1)
                         .help(task.title)
                     Spacer(minLength: 0)
-                    TaskStatusTag(status: task.status, onSelection: picked)
+                    TaskStatusTag(status: task.status)
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     // The MR and the count are their own pieces, so the place and
@@ -770,8 +771,6 @@ private struct TaskRow: View {
 /// same in the list and the detail.
 struct TaskPriorityTag: View {
     let priority: DevTask.Priority
-    /// On a selected row, whose tint would swallow the tag's: the tag sits on the card colour.
-    var onSelection = false
 
     private var tint: Color {
         switch priority {
@@ -786,39 +785,33 @@ struct TaskPriorityTag: View {
             .font(.system(size: 11, weight: priority <= .p1 ? .semibold : .medium).monospacedDigit())
             .foregroundStyle(tint)
             .opacity(priority == .p3 ? 0.7 : 1)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 1)
-            .background(onSelection ? BellLayout.cardFill : tint.opacity(0.12),
-                        in: RoundedRectangle(cornerRadius: 4, style: .continuous))
             .fixedSize()
             .accessibilityLabel("优先级 \(priority.title)")
     }
 }
 
-/// The status as a small tinted word: blue while in progress, green once done. The same
-/// in the list and the detail, so a status always looks one way.
+/// The status as a lamp and a quiet word: blue while in progress, green once done, an
+/// empty ring before it starts. The same in the list and the detail, so a status always
+/// looks one way, and the lamp is the only colour.
 struct TaskStatusTag: View {
     let status: DevTask.Status
-    /// On a selected row, whose tint would swallow the tag's: the tag sits on the card colour.
-    var onSelection = false
-
-    private var tint: Color {
-        switch status {
-        case .inProgress: .blueLamp
-        case .todo: .secondary
-        case .done: .greenLamp
-        }
-    }
 
     var body: some View {
-        Text(status.title)
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(tint)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 1)
-            .background(onSelection ? BellLayout.cardFill : tint.opacity(0.12),
-                        in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-            .fixedSize()
+        HStack(spacing: 4) {
+            Group {
+                switch status {
+                case .inProgress: Circle().fill(Color.blueLamp)
+                case .done: Circle().fill(Color.greenLamp)
+                case .todo: Circle().strokeBorder(Color.secondary, lineWidth: 1)
+                }
+            }
+            .frame(width: 6, height: 6)
+            Text(status.title)
+        }
+        .font(.system(size: 11))
+        .foregroundStyle(.secondary)
+        .fixedSize()
+        .accessibilityElement(children: .combine)
     }
 }
 

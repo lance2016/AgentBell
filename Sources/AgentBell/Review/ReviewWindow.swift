@@ -289,15 +289,17 @@ struct RecordRow: View {
          record.mergeRequestNumber.map { "!\($0)" } ?? "", record.mergeRequestTitle ?? "", record.mergeRequestAuthor ?? ""]
     }
 
-    /// The MR's title when known, else the range.
-    private static func subtitle(_ record: ReviewRecord) -> String {
+    /// What the MR is about: its title, which reviews keep from 2.23 on, else the range.
+    private static func headline(_ record: ReviewRecord) -> String {
         record.mergeRequestTitle ?? record.range
     }
 
-    /// The range moves here when the title took its line.
-    private static func meta(_ record: ReviewRecord) -> String {
-        ([record.mergeRequestAuthor.map { "提交人 \($0)" }, record.mergeRequestTitle.map { _ in record.range },
-          finished(record), record.model.title] as [String?])
+    /// Where and when: the repository and MR, the range when the title took its line,
+    /// the author, and the day. The model is in the report and the search.
+    private static func meta(_ record: ReviewRecord, now: Date) -> String {
+        ([record.repositoryName + (record.mergeRequestNumber.map { " !\($0)" } ?? ""),
+          record.mergeRequestTitle.map { _ in record.range }, record.mergeRequestAuthor.map { "提交人 \($0)" },
+          day(record.finishedAt, now: now)] as [String?])
             .compactMap { $0 }.joined(separator: " · ")
     }
 
@@ -305,18 +307,23 @@ struct RecordRow: View {
         record.finishedAt.formatted(date: .abbreviated, time: .shortened)
     }
 
+    /// 今天 19:12, 昨天 14:28, else the date and weekday.
+    static func day(_ date: Date, now: Date) -> String {
+        SessionHistory.dayTitle(date, now: now) + " " + date.formatted(date: .omitted, time: .shortened)
+    }
+
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "doc.text").foregroundStyle(.secondary).frame(width: 16)
+        TimelineView(.everyMinute) { context in
             VStack(alignment: .leading, spacing: 2) {
-                Text(record.repositoryName + (record.mergeRequestNumber.map { " !\($0)" } ?? "")).fontWeight(.medium)
-                Text(Self.subtitle(record)).lineLimit(1).foregroundStyle(.secondary)
-                Text(Self.meta(record))
+                Text(Self.headline(record)).fontWeight(.medium).lineLimit(1)
+                Text(Self.meta(record, now: context.date))
                     .font(.rowMeta)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
+            .padding(.vertical, 2)
         }
-        .padding(.vertical, 2)
+        .help(Self.finished(record) + " · " + record.model.title)
         .accessibilityElement(children: .combine)
     }
 }

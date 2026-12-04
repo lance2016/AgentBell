@@ -41,8 +41,8 @@ struct TaskFocusCard: View {
             // Only the stages inside 进行中 say more than the status tag above the card.
             if stage != .notStarted && !quiet {
                 Text(task.spansRepositories ? "\(repository) · \(stage.title)" : stage.title)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color.bellAccent)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
                     .accessibilityAddTraits(.isHeader)
             }
             content(stage)

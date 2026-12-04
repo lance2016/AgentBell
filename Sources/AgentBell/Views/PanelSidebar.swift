@@ -490,6 +490,9 @@ struct ProjectPinRow<Content: View>: View {
                     .fixedSize()
                     .foregroundStyle(.secondary)
                     .padding(.trailing, 4)
+                    // Shown on hover, as a Mac sidebar shows a row's extras; the same
+                    // commands are in the context menu and VoiceOver's actions.
+                    .opacity(hovering ? 1 : 0)
                     .help(menuLabel)
                     .accessibilityLabel(menuLabel)
                 }

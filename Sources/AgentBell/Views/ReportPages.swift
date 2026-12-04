@@ -102,11 +102,14 @@ struct ReviewsPage: View {
         return Picker("审查来源", selection: Binding(get: { state.reviewsSource },
                                                  set: { state.reviewsSource = $0 })) {
             Text("我的审查").tag(ReviewsSource.own)
-            Text(assigned == 0 ? "待我审查" : "待我审查（\(assigned)）").tag(ReviewsSource.assigned)
-            Text(incoming == 0 ? "同事发来" : "同事发来（\(incoming)）").tag(ReviewsSource.incoming)
+            Text(assigned == 0 ? "待我审查" : "待我审查 \(assigned)").tag(ReviewsSource.assigned)
+            Text(incoming == 0 ? "同事发来" : "同事发来 \(incoming)").tag(ReviewsSource.incoming)
         }
         .pickerStyle(.segmented)
         .labelsHidden()
+        // As wide as its words, as a Mac segmented control is, not the page.
+        .fixedSize()
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, BellLayout.inset)
         .centeredColumn(maxWidth: BellLayout.readingWidth)
     }
@@ -412,7 +415,8 @@ struct ReportSearchField: View {
                 .buttonStyle(.borderless)
             }
         }
-        .padding(7)
+        .padding(.horizontal, 8)
+        .frame(height: BellLayout.controlHeight)
         .background(BellLayout.controlFill, in: RoundedRectangle(cornerRadius: BellLayout.controlRadius))
         .onChange(of: focusRequest) { _, _ in focused = true }
     }
