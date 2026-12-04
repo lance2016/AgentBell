@@ -821,6 +821,7 @@ struct NotificationSettings: View {
     @AppStorage(Notifier.Key.sound) private var sound = true
     @AppStorage(Notifier.Key.assigned) private var notifyAssigned = true
     @AppStorage(Notifier.Key.peers) private var notifyPeers = true
+    @AppStorage(ReviewBadge.key) private var reviewBadge = true
     @AppStorage(Entry.desktopKey) private var desktopIcon = true
     @State private var testing = false
     @State private var testResult: String?
@@ -891,6 +892,12 @@ struct NotificationSettings: View {
                 Toggle(isOn: $notifyPeers) {
                     Text("同事发来消息时")
                     Text("同事发来的审查报告和消息")
+                }
+            }
+            Section("待处理数量") {
+                Toggle(isOn: $reviewBadge) {
+                    Text("侧边栏「代码审查」显示红色数字")
+                    Text("数的是等你审查的 MR 和同事发来、还没处理的报告与消息。它不是未读数：打开看过不会减少，要审过 MR，或在「代码审查」页里标为已处理才会减少。关掉后只是不显示数字，页面里照样分组列出")
                 }
             }
             Section("会议模式") {

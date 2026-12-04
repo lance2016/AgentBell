@@ -48,6 +48,7 @@ struct PanelView: View {
     /// The sidebar folded to its icons, kept across launches; ⌃⌘S in the menu flips it too.
     static let sidebarCollapsedKey = "sidebarCollapsed"
     @AppStorage(PanelView.sidebarCollapsedKey) var sidebarCollapsed = false
+    @AppStorage(ReviewBadge.key) private var showsReviewBadge = true
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.presentTaskOpenPanel) private var presentProjectPicker
     @FocusState private var searchFocused: Bool
@@ -380,7 +381,8 @@ struct PanelView: View {
     /// What waits on the user on a report page: the MRs to review and what colleagues sent.
     func waitingCount(_ page: ReportPage) -> Int {
         switch page {
-        case .reviews: reviews.assigned.waitingCount + store.peers.waitingCount
+        case .reviews: ReviewBadge.count(assigned: reviews.assigned.waitingCount,
+                                         incoming: store.peers.waitingCount, shown: showsReviewBadge)
         case .weekly: 0
         }
     }
@@ -1347,5 +1349,16 @@ struct PanelView: View {
         .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
         .accessibilityLabel(title)
         .help(note ?? title)
+    }
+}
+
+/// The red count on 代码审查 in the sidebar and on its footer button: what waits on the
+/// user, until they review it or mark it handled; opening it does not clear it. A switch
+/// in Settings › 通知 turns it off; the page itself still shows what waits.
+enum ReviewBadge {
+    static let key = "review.badge"
+
+    static func count(assigned: Int, incoming: Int, shown: Bool) -> Int {
+        shown ? assigned + incoming : 0
     }
 }

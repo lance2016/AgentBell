@@ -44,7 +44,12 @@ struct AssignedList: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.horizontal, 12)
                         } else {
-                            card { rows(waiting) }
+                            card {
+                                WaitingHeader(title: "等你审查 \(waiting.count)",
+                                              note: "看过不会减少，审过或标为已处理后才不计数")
+                                CardDivider(leading: 12)
+                                rows(waiting)
+                            }
                         }
                         if !others.isEmpty {
                             card { othersSection(others) }

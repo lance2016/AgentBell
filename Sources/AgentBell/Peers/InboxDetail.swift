@@ -148,8 +148,7 @@ struct InboxList: View {
     var body: some View {
         let items = peers.inbox
         let shown = ReportSearch.filter(items, query: query, text: InboxRow.searchText)
-        let waiting = shown.filter { !$0.isHandled }
-        let handled = shown.filter(\.isHandled)
+        let groups = InboxGroups(shown)
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 if !items.isEmpty {
@@ -171,15 +170,27 @@ struct InboxList: View {
                     } else if shown.isEmpty {
                         ContentUnavailableView("没有匹配的报告或消息", systemImage: "magnifyingglass")
                     } else {
-                        if waiting.isEmpty {
+                        if groups.counted.isEmpty {
                             Text("都处理完了").foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.horizontal, 12)
                         } else {
-                            card { rows(waiting) }
+                            card {
+                                WaitingHeader(title: "待处理 \(groups.counted.count)",
+                                              note: "看过不会减少，点右边的 ✓ 标为已处理后才不计数")
+                                CardDivider(leading: 12)
+                                rows(groups.counted)
+                            }
                         }
-                        if !handled.isEmpty {
-                            card { handledSection(handled) }
+                        if !groups.tests.isEmpty {
+                            card {
+                                WaitingHeader(title: "测试消息 \(groups.tests.count)", note: "不计数")
+                                CardDivider(leading: 12)
+                                rows(groups.tests)
+                            }
+                        }
+                        if !groups.handled.isEmpty {
+                            card { handledSection(groups.handled) }
                         }
                     }
                 }
@@ -373,6 +384,37 @@ struct CopyReportButton: View {
             do { try await Task.sleep(for: .seconds(2)) } catch { return }
             copied = false
         }
+    }
+}
+
+/// 同事发来 in three groups: what counts toward the red badge, test messages that never
+/// count, and the handled ones.
+struct InboxGroups {
+    let counted: [InboxItem]
+    let tests: [InboxItem]
+    let handled: [InboxItem]
+
+    init(_ items: [InboxItem]) {
+        counted = items.filter(\.counts)
+        tests = items.filter { !$0.isHandled && !$0.counts }
+        handled = items.filter(\.isHandled)
+    }
+}
+
+/// The top of a group that counts toward the red badge: how many, and what clears them.
+struct WaitingHeader: View {
+    let title: String
+    let note: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(title).font(.groupName)
+            Text(note).font(.rowMeta).foregroundStyle(.secondary).lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 40)
+        .accessibilityElement(children: .combine)
     }
 }
 
