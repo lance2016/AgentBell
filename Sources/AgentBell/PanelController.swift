@@ -157,19 +157,24 @@ final class PanelController {
         return panel
     }
 
-    /// Keep the native title bar above the hosted workspace so AppKit owns its
-    /// controls and the workspace's menus never overlap the title-bar hit region.
+    /// The sidebar and the content pane's fill run up behind a transparent title bar, so
+    /// the window has no separate grey strip. Nothing interactive goes up there: SwiftUI
+    /// keeps the workspace inside the safe area below it, so the title bar's hit region
+    /// never overlaps the workspace's menus.
     private static func makeWindow() -> NSWindow {
         // Roomier than the popover: wide enough beside the sidebar for the detail's two
         // columns. The user's own size wins once saved.
         let width: CGFloat = PanelStyle.current == .sidebar ? 840 : 480
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: width, height: 600),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: true
         )
+        // Kept for the Window menu and the Dock, hidden in the bar.
         window.title = AppBrand.displayName
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.isMovableByWindowBackground = false
         window.isReleasedWhenClosed = false
@@ -1137,9 +1142,9 @@ private final class PanelShapeView: NSView {
         wantsLayer = true
         if arrow { layer?.mask = mask }
         material.material = .sidebar
-        // A popover is always in front; a window dims its sidebar when inactive, as
-        // system windows do.
-        material.state = arrow ? .active : .followsWindowActiveState
+        // A popover is always in front. A window keeps the inactive look, a steady grey,
+        // so the sidebar does not take on the wallpaper's colour while it is in front.
+        material.state = arrow ? .active : .inactive
         material.blendingMode = .behindWindow
         addSubview(material)
         // The popover's faint wash would cloud a window sidebar's translucency.
