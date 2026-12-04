@@ -91,15 +91,21 @@ struct GitLabCommentSheet: View {
                 if target.pendingDrafts > 0 {
                     InlineError("你在这个 MR 上还有 \(target.pendingDrafts) 条没发布的草稿评论。发布时会把它们一起发出去，所以请先在 GitLab 上发布或删除。")
                 }
-                Text("勾选要发的条目。没勾选的不会发出。")
-                    .foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(candidates.enumerated()), id: \.element.id) { index, candidate in
-                        if index > 0 { CardDivider(leading: 12) }
-                        row(candidate)
+                if candidates.isEmpty {
+                    ContentUnavailableView(
+                        "报告里没找到可以发的条目", systemImage: "doc.text.magnifyingglass",
+                        description: Text("只认带「结论」或「总结」的二级标题（如「## 结论」），和「### P1-1 标题」这样从 P0 到 P3 编号的问题标题。可以先编辑报告，改好标题再来。"))
+                } else {
+                    Text("勾选要发的条目。没勾选的不会发出。")
+                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(candidates.enumerated()), id: \.element.id) { index, candidate in
+                            if index > 0 { CardDivider(leading: 12) }
+                            row(candidate)
+                        }
                     }
+                    .modifier(SessionGroupSurface())
                 }
-                .modifier(SessionGroupSurface())
             }
             .padding(20)
         }
@@ -109,8 +115,16 @@ struct GitLabCommentSheet: View {
         let sentAt = posted[candidate.id]
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: 8) {
+                // Ticking one shows what will be posted, so nothing goes out unread.
                 Toggle(isOn: Binding(get: { chosen.contains(candidate.id) },
-                                     set: { if $0 { chosen.insert(candidate.id) } else { chosen.remove(candidate.id) } })) {
+                                     set: { picked in
+                                         if picked {
+                                             chosen.insert(candidate.id)
+                                             previewing.insert(candidate.id)
+                                         } else {
+                                             chosen.remove(candidate.id)
+                                         }
+                                     })) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(candidate.id == CommentCandidate.summaryID ? candidate.title : "\(candidate.id) \(candidate.title)")
                             .fontWeight(.medium).lineLimit(2)
@@ -133,7 +147,7 @@ struct GitLabCommentSheet: View {
                     .textSelection(.enabled)
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(BellLayout.cardFill, in: RoundedRectangle(cornerRadius: 8))
+                    .background(BellLayout.insetFill, in: RoundedRectangle(cornerRadius: 6))
             }
         }
         .padding(.horizontal, 12)
@@ -155,7 +169,7 @@ struct GitLabCommentSheet: View {
     private var footer: some View {
         HStack(spacing: 12) {
             if let publishError {
-                Text(publishError).foregroundStyle(Color.bellRed).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                InlineError(publishError).lineLimit(3)
             } else if target != nil {
                 Text("以你的 GitLab 账号发出，同事都能看到，发出后要到 GitLab 上才能删除。")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

@@ -59,9 +59,12 @@ final class WeeklyWindowController {
         window.makeKeyAndOrderFront(nil)
     }
 
+    /// Whether the panel or work window shows this report's progress to the user now.
+    var isWatchedInPanel: (String) -> Bool = { _ in false }
+
     /// Say when a report is done, unless the user is looking at it.
     private func finished(id: String, title: String, body: String, failed: Bool) {
-        guard !(NSApp.isActive && window.isKeyWindow && state.selection == [id]) else { return }
+        guard !(NSApp.isActive && window.isKeyWindow && state.selection == [id]), !isWatchedInPanel(id) else { return }
         store.notifier.postBackground(.weekly, id: id, title: title, body: body, kind: failed ? .failed : .done)
     }
 }
@@ -130,7 +133,8 @@ private struct WeeklyView: View {
                     .disabled(deletable(state.selection).isEmpty)
             }
         } else if let id = state.selection.first, let job = weekly.job(id) {
-            WeeklyJobDetail(job: job, weekly: weekly, stop: { pendingStop = job.id })
+            WeeklyJobDetail(job: job, weekly: weekly, stop: { pendingStop = job.id },
+                            remove: { weekly.delete([job.id]) })
         } else if let id = state.selection.first, let record = weekly.record(id) {
             WeeklyReportDetail(record: record, archive: weekly.archive, store: store,
                                delete: { pendingDeletion = [record.id] })
@@ -222,20 +226,17 @@ struct WeeklyJobRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            Group {
-                if job.running {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.bellRed)
-                }
+            // A failed one lines up with the saved reports it is listed among; 失败 says it.
+            if job.running {
+                ProgressView().controlSize(.small).frame(width: 16)
             }
-            .frame(width: 16)
             VStack(alignment: .leading, spacing: 2) {
-                Text(job.title).fontWeight(.medium)
+                Text(job.title).fontWeight(.medium).lineLimit(1)
                 status.font(.rowMeta).foregroundStyle(.secondary)
             }
         }
         .padding(.vertical, 2)
+        .help(job.title)
         .accessibilityElement(children: .combine)
     }
 
@@ -249,7 +250,8 @@ struct WeeklyJobRow: View {
                     .monospacedDigit()
             }
         case .failed:
-            Text("失败").foregroundStyle(Color.bellRed)
+            Label("失败", systemImage: "exclamationmark.triangle.fill").labelStyle(TightLabelStyle())
+                .foregroundStyle(Color.bellRed)
         }
     }
 }
@@ -267,18 +269,19 @@ struct WeeklyRecordRow: View {
         record.finishedAt.formatted(date: .abbreviated, time: .shortened)
     }
 
+    /// A title and one line of meta, as a saved review; the model is in the help and the search.
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "calendar").foregroundStyle(.secondary).frame(width: 16)
+        TimelineView(.everyMinute) { context in
             VStack(alignment: .leading, spacing: 2) {
-                Text(record.title).fontWeight(.medium)
-                Text("\(record.sessionCount) 个会话 · \(record.turnCount) 轮对话").lineLimit(1).foregroundStyle(.secondary)
-                Text("\(Self.finished(record)) · \(record.model.title)")
+                Text(record.title).fontWeight(.medium).lineLimit(1)
+                Text("\(record.sessionCount) 个会话 · \(record.turnCount) 轮对话 · \(RecordRow.day(record.finishedAt, now: context.date))")
                     .font(.rowMeta)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
+            .padding(.vertical, 2)
         }
-        .padding(.vertical, 2)
+        .help(record.title + "\n" + Self.finished(record) + " · " + record.model.title)
         .accessibilityElement(children: .combine)
     }
 }

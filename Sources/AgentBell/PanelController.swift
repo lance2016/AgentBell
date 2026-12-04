@@ -368,6 +368,12 @@ final class PanelController {
         state.openReportRecord(id, on: page)
     }
 
+    /// Whether the user is watching this report or its progress here, so its end needs
+    /// no notification.
+    func isWatchingReport(_ id: String, on page: ReportPage) -> Bool {
+        NSApp.isActive && panel.isKeyWindow && state.reportPage == page && state.reportRecordID == id
+    }
+
     func reviewAssigned(_ url: String?) {
         if !isShown { showUnprompted() }
         state.reviewAssigned(url)

@@ -206,13 +206,28 @@ final class PanelState {
         reportComposing = true
     }
 
-    /// 待我审查, with a new review of `url` ready to start when given.
-    func reviewAssigned(_ url: String?) {
+    /// An MR to ready a review of, held while the form has another one not started.
+    var pendingAssignedReview: String?
+
+    /// 待我审查, with a new review of `url` ready to start when given. What the form holds
+    /// for another review is replaced only with `replacing`; otherwise it is asked first.
+    func reviewAssigned(_ url: String?, replacing: Bool = false) {
         reviewsSource = .assigned
         guard let url else { return showReportPage(.reviews) }
-        reviewWorkspace.message = url
-        reviewWorkspace.repository = nil
-        reviewWorkspace.selection = []
+        let form = reviewWorkspace
+        let message = form.message.trimmingCharacters(in: .whitespacesAndNewlines)
+        if message != url {
+            let drafted = !message.isEmpty || !form.focus.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if drafted && !replacing {
+                showReportPage(.reviews)
+                pendingAssignedReview = url
+                return
+            }
+            form.message = url
+            form.focus = ""
+            form.repository = nil
+        }
+        form.selection = []
         composeReport(on: .reviews)
     }
 

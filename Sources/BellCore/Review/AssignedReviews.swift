@@ -42,10 +42,17 @@ public enum ReviewStanding: Equatable, Sendable {
     case updated(reportID: String)
     /// A report covers the MR's latest commit.
     case reviewed(reportID: String)
+    /// A review of it runs in this run of the app: the job's id.
+    case reviewing(jobID: String)
+    /// Its review failed in this run and waits to be retried or removed: the job's id.
+    case failed(jobID: String)
+    /// Marked handled, as after reviewing it on GitLab, at its latest commit: it comes
+    /// back once the author pushes.
+    case handled
 
     public var reportID: String? {
         switch self {
-        case .unreviewed: nil
+        case .unreviewed, .reviewing, .failed, .handled: nil
         case .updated(let id), .reviewed(let id): id
         }
     }
@@ -57,18 +64,29 @@ public enum AssignedReviews {
     /// commit and has changed this recently; the rest are folded away.
     public static let recentDays = 14
 
-    public static func standing(of request: AssignedMergeRequest, in records: [ReviewRecord]) -> ReviewStanding {
+    /// `jobs` are the reviews running or failed in this run, newest first; `handledHead` is
+    /// the commit the MR was marked handled at, if it was.
+    public static func standing(of request: AssignedMergeRequest, in records: [ReviewRecord],
+                                jobs: [(id: String, request: ReviewRequest, running: Bool)] = [],
+                                handledHead: String? = nil) -> ReviewStanding {
         let target = try? ReviewRequest.parse(request.url)
+        let ownJobs = jobs.filter { $0.request == target }
+        if let running = ownJobs.first(where: \.running) { return .reviewing(jobID: running.id) }
         let reports = records
             .filter { record in record.mergeRequest.flatMap { try? ReviewRequest.parse($0) } == target }
             .sorted { $0.finishedAt > $1.finishedAt }
         if let current = reports.first(where: { $0.head == request.head }) { return .reviewed(reportID: current.id) }
+        if handledHead == request.head { return .handled }
+        if let failed = ownJobs.first { return .failed(jobID: failed.id) }
         return reports.first.map { .updated(reportID: $0.id) } ?? .unreviewed
     }
 
     public static func waits(_ request: AssignedMergeRequest, standing: ReviewStanding, now: Date = Date()) -> Bool {
         if request.isDraft { return false }
-        if case .reviewed = standing { return false }
+        switch standing {
+        case .reviewed, .reviewing, .handled: return false
+        case .unreviewed, .updated, .failed: break
+        }
         return now.timeIntervalSince(request.updatedAt) < TimeInterval(recentDays) * 24 * 3600
     }
 

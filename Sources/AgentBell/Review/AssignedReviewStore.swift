@@ -20,14 +20,25 @@ final class AssignedReviewStore {
     @ObservationIgnored var onNew: (([AssignedMergeRequest]) -> Void)?
     /// The saved reports, which tell what the user has reviewed.
     @ObservationIgnored var records: () -> [ReviewRecord] = { [] }
+    /// The reviews running or failed in this run, newest first: a row says it is under way.
+    @ObservationIgnored var jobs: () -> [(id: String, request: ReviewRequest, running: Bool)] = { [] }
+    /// The MRs marked handled, by link, at the commit they were marked at.
+    private(set) var handled: [String: String]
 
     static let interval = Duration.seconds(3600)
     /// Opening the list asks again when the last answer is older than this.
     static let staleAfter: TimeInterval = 15 * 60
     /// The MRs listed last time, so only new ones are announced; none before the first check.
     private static let seenKey = "assigned.seen"
+    static let handledKey = "assigned.handled"
 
     @ObservationIgnored private var timer: Task<Void, Never>?
+    @ObservationIgnored private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        handled = defaults.dictionary(forKey: Self.handledKey) as? [String: String] ?? [:]
+    }
 
     func start() {
         refresh()
@@ -40,7 +51,20 @@ final class AssignedReviewStore {
     }
 
     func standing(of request: AssignedMergeRequest) -> ReviewStanding {
-        AssignedReviews.standing(of: request, in: records())
+        AssignedReviews.standing(of: request, in: records(), jobs: jobs(), handledHead: handled[request.url])
+    }
+
+    /// Folds the MR away until the author pushes again, as after reviewing it on GitLab.
+    func setHandled(_ request: AssignedMergeRequest, _ isHandled: Bool) {
+        var changed = handled
+        changed[request.url] = isHandled ? request.head : nil
+        saveHandled(changed)
+    }
+
+    private func saveHandled(_ changed: [String: String]) {
+        guard changed != handled else { return }
+        handled = changed
+        defaults.set(changed, forKey: Self.handledKey)
     }
 
     /// What the 待我审查 tab counts.
@@ -73,6 +97,8 @@ final class AssignedReviewStore {
         requests = found
         checkedAt = Date()
         phase = .idle
+        // An MR no longer listed has been merged or closed: its mark goes with it.
+        saveHandled(handled.filter { url, _ in found.contains { $0.url == url } })
         UserDefaults.standard.set(found.map(\.url), forKey: Self.seenKey)
         guard let seen else { return }
         let new = found.filter { !seen.contains($0.url) && AssignedReviews.waits($0, standing: standing(of: $0)) }

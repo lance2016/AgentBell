@@ -1,3 +1,4 @@
+import AppKit
 import BellCore
 import SwiftUI
 
@@ -16,7 +17,10 @@ struct ReviewsPage: View {
     @State private var pendingStop: String?
     /// Kept here, not on the list, so it survives opening a report and coming back.
     @State private var query = ""
+    @State private var assignedQuery = ""
     @State private var incomingQuery = ""
+    /// The first visit in a run lands on what waits for the user, once.
+    private static var landedOnWaiting = false
 
     var body: some View {
         Group {
@@ -34,14 +38,19 @@ struct ReviewsPage: View {
                     // A saved report has a bar of its own: back and detach join it rather than stack above it.
                     ReportDetail(record: record, reviews: reviews, store: store,
                                  openTask: openTask, delete: { pendingDeletion = id }, embedded: true,
-                                 back: state.closeReportDetail, detach: { detach(id) })
+                                 back: state.closeReportDetail, detach: { detachClosing(id) })
                         .id(id)
                 } else {
                     ReportWorkspaceBar(back: state.closeReportDetail,
-                                       detach: state.reportRecordID.map { id in { detach(id) } }) {
+                                       detach: state.reportRecordID.map { id in { detachClosing(id) } }) {
                         if let id = state.reportRecordID {
                             if let job = reviews.job(id) {
-                                JobDetail(job: job, reviews: reviews, stop: { pendingStop = id })
+                                JobDetail(job: job, reviews: reviews, stop: { pendingStop = id },
+                                          remove: {
+                                              reviews.delete([id])
+                                              state.closeReportDetail()
+                                          },
+                                          openSettings: openSettings)
                             } else {
                                 ContentUnavailableView("找不到审查记录", systemImage: "doc.questionmark")
                             }
@@ -52,26 +61,25 @@ struct ReviewsPage: View {
                     }
                 }
             } else {
-                VStack(spacing: 0) {
-                    sourcePicker
-                    switch state.reviewsSource {
-                    case .own:
-                        ownReviews
-                    case .assigned:
-                        AssignedList(assigned: reviews.assigned, peers: store.peers,
-                                     review: { state.reviewAssigned($0.url) },
-                                     openReport: { state.openReportRecord($0, on: .reviews) })
-                    case .incoming:
-                        InboxList(peers: store.peers, query: $incomingQuery,
-                                  open: { state.openReportRecord(PeerExchange.selectionPrefix + $0.id, on: .reviews) })
-                    }
-                }
+                lists
             }
         }
-        .onAppear { reviews.reload() }
+        .onAppear {
+            reviews.reload()
+            landOnWaiting()
+        }
         // Back from a colleague's report, the list shows theirs.
         .onChange(of: state.reportRecordID, initial: true) { _, id in
             if id?.hasPrefix(PeerExchange.selectionPrefix) == true { state.reviewsSource = .incoming }
+        }
+        .alert("换成这个 MR？", isPresented: pending(Bindable(state).pendingAssignedReview)) {
+            Button("取消", role: .cancel) { state.pendingAssignedReview = nil }
+            Button("换成这个 MR") {
+                if let url = state.pendingAssignedReview { state.reviewAssigned(url, replacing: true) }
+                state.pendingAssignedReview = nil
+            }
+        } message: {
+            Text("新建审查里填的内容还没开始审查，换成这个 MR 会清掉它们。")
         }
         .alert("删除这条审查记录？", isPresented: pending($pendingDeletion)) {
             Button("取消", role: .cancel) { pendingDeletion = nil }
@@ -86,11 +94,51 @@ struct ReviewsPage: View {
         .alert("停止这次审查？", isPresented: pending($pendingStop)) {
             Button("取消", role: .cancel) { pendingStop = nil }
             Button("停止审查", role: .destructive) {
-                if let id = pendingStop { reviews.cancel(id) }
+                if let id = pendingStop {
+                    reviews.cancel(id)
+                    if state.reportRecordID == id { state.closeReportDetail() }
+                }
                 pendingStop = nil
             }
         } message: {
             Text("已经花掉的用量不会退回，也不会保存报告。")
+        }
+    }
+
+    private var lists: some View {
+        VStack(spacing: 0) {
+            sourcePicker
+            switch state.reviewsSource {
+            case .own:
+                ownReviews
+            case .assigned:
+                AssignedList(assigned: reviews.assigned, peers: store.peers, query: $assignedQuery,
+                             searchFocusRequest: searchFocusRequest,
+                             repositories: ReviewPreference.projects(in: store),
+                             review: { state.reviewAssigned($0.url) },
+                             openReport: { state.openReportRecord($0, on: .reviews) })
+            case .incoming:
+                InboxList(peers: store.peers, query: $incomingQuery, searchFocusRequest: searchFocusRequest,
+                          open: { state.openReportRecord(PeerExchange.selectionPrefix + $0.id, on: .reviews) })
+            }
+        }
+    }
+
+    /// The window takes the report: two places editing one report would not agree.
+    private func detachClosing(_ id: String) {
+        state.closeReportDetail()
+        detach(id)
+    }
+
+    /// Once a run, the first visit to the list goes to what waits on the user.
+    private func landOnWaiting() {
+        guard !Self.landedOnWaiting, !state.showsReportDetail else { return }
+        Self.landedOnWaiting = true
+        guard state.reviewsSource == .own else { return }
+        if reviews.assigned.waitingCount > 0 {
+            state.reviewsSource = .assigned
+        } else if store.peers.waitingCount > 0 {
+            state.reviewsSource = .incoming
         }
     }
 
@@ -119,7 +167,8 @@ struct ReviewsPage: View {
         let finished = reviews.jobs.filter { !$0.running }.map(\.id) + reviews.records.map(\.id)
         return ReportCards(running: ("进行中", running), finished: finished, query: $query,
                            searchPrompt: "搜索仓库、分支、MR 或提交人", searchFocusRequest: searchFocusRequest,
-                           text: searchText, open: { state.openReportRecord($0, on: .reviews) }) { id in
+                           text: searchText, open: { state.openReportRecord($0, on: .reviews) },
+                           delete: deleteFromList) { id in
             if let job = reviews.job(id) {
                 JobRow(job: job)
             } else if let record = reviews.record(id) {
@@ -138,12 +187,25 @@ struct ReviewsPage: View {
         return reviews.record(id).map(RecordRow.searchText) ?? []
     }
 
+    /// ⌫ on a row: a report asks first, a running review asks to stop, a failed one goes.
+    private func deleteFromList(_ id: String) {
+        if reviews.record(id) != nil {
+            pendingDeletion = id
+        } else if let job = reviews.job(id) {
+            if job.running { pendingStop = id } else { reviews.delete([id]) }
+        }
+    }
+
     /// The detached window's list menu, for one row.
     @ViewBuilder private func menu(for id: String) -> some View {
         if let record = reviews.record(id) {
             Button("用默认应用打开") { ReviewActions.open(record) }
             Button("在访达中显示") { ReviewActions.reveal(record) }
-            Button("复制报告") { _ = ReviewActions.copy(record, from: reviews.archive) }
+            Button("复制报告") {
+                if ReviewActions.copy(record, from: reviews.archive) {
+                    AccessibilityNotification.Announcement("已复制").post()
+                }
+            }
             Button("在终端继续") { ReviewActions.resume(record, store: store) }
                 .disabled(!ReviewActions.canResume(record))
             Divider()
@@ -190,10 +252,17 @@ struct WeeklyPage: View {
                 } else {
                     let activeJobID = state.reportRecordID.flatMap { weekly.job($0)?.id }
                     ReportWorkspaceBar(back: state.closeReportDetail,
-                                       detach: activeJobID.map { id in { detach(id) } }) {
+                                       detach: activeJobID.map { id in {
+                                           state.closeReportDetail()
+                                           detach(id)
+                                       } }) {
                         if let id = state.reportRecordID {
                             if let job = weekly.job(id) {
-                                WeeklyJobDetail(job: job, weekly: weekly, stop: { pendingStop = id })
+                                WeeklyJobDetail(job: job, weekly: weekly, stop: { pendingStop = id },
+                                                remove: {
+                                                    weekly.delete([id])
+                                                    state.closeReportDetail()
+                                                })
                             } else {
                                 ContentUnavailableView("找不到周报", systemImage: "doc.questionmark")
                             }
@@ -208,7 +277,8 @@ struct WeeklyPage: View {
                 let finished = weekly.jobs.filter { !$0.running }.map(\.id) + weekly.records.map(\.id)
                 ReportCards(running: ("进行中", running), finished: finished, query: $query,
                             searchPrompt: "搜索周报", searchFocusRequest: searchFocusRequest,
-                            text: searchText, open: { state.openReportRecord($0, on: .weekly) }) { id in
+                            text: searchText, open: { state.openReportRecord($0, on: .weekly) },
+                            delete: deleteFromList) { id in
                     if let job = weekly.job(id) {
                         WeeklyJobRow(job: job)
                     } else if let record = weekly.record(id) {
@@ -236,7 +306,10 @@ struct WeeklyPage: View {
         .alert("停止生成这份周报？", isPresented: pending($pendingStop)) {
             Button("取消", role: .cancel) { pendingStop = nil }
             Button("停止生成", role: .destructive) {
-                if let id = pendingStop { weekly.cancel(id) }
+                if let id = pendingStop {
+                    weekly.cancel(id)
+                    if state.reportRecordID == id { state.closeReportDetail() }
+                }
                 pendingStop = nil
             }
         } message: {
@@ -247,6 +320,15 @@ struct WeeklyPage: View {
     private func searchText(_ id: String) -> [String] {
         if let job = weekly.job(id) { return WeeklyJobRow.searchText(job) }
         return weekly.record(id).map(WeeklyRecordRow.searchText) ?? []
+    }
+
+    /// ⌫ on a row: a report asks first, one being written asks to stop, a failed one goes.
+    private func deleteFromList(_ id: String) {
+        if weekly.record(id) != nil {
+            pendingDeletion = id
+        } else if let job = weekly.job(id) {
+            if job.running { pendingStop = id } else { weekly.delete([id]) }
+        }
     }
 
     /// The detached window's list menu, for one row.
@@ -333,35 +415,77 @@ private struct ReportCards<Row: View, Actions: View, Empty: View>: View {
     /// What a row shows, for the search to match.
     let text: (String) -> [String]
     let open: (String) -> Void
+    /// ⌫ on the row the keyboard is on.
+    let delete: (String) -> Void
     @ViewBuilder let row: (String) -> Row
     @ViewBuilder let menu: (String) -> Actions
     @ViewBuilder let empty: () -> Empty
+
+    /// The list has the keyboard: ↑↓ move, ↩ opens, ⌫ deletes, as in the session list.
+    @FocusState private var listFocused: Bool
+    @State private var keyboardID: String?
 
     var body: some View {
         let isEmpty = running.ids.isEmpty && finished.isEmpty
         let shownRunning = ReportSearch.filter(running.ids, query: query, text: text)
         let shownFinished = ReportSearch.filter(finished, query: query, text: text)
+        let ids = shownRunning + shownFinished
         VStack(spacing: 0) {
             if !isEmpty {
-                ReportSearchField(prompt: searchPrompt, text: $query, focusRequest: searchFocusRequest)
+                ReportSearchField(prompt: searchPrompt, text: $query, focusRequest: searchFocusRequest,
+                                  moveDown: ids.isEmpty ? nil : { listFocused = true })
                     .padding(.top, BellLayout.inset)
                     .centeredColumn(maxWidth: BellLayout.readingWidth)
             }
-            ScrollView {
-                VStack(spacing: BellLayout.sectionGap) {
-                    if isEmpty {
-                        empty()
-                    } else if shownRunning.isEmpty && shownFinished.isEmpty {
-                        ContentUnavailableView("没有匹配的记录", systemImage: "magnifyingglass")
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(spacing: BellLayout.sectionGap) {
+                        if isEmpty {
+                            empty()
+                        } else if shownRunning.isEmpty && shownFinished.isEmpty {
+                            ContentUnavailableView("没有匹配的记录", systemImage: "magnifyingglass")
+                        }
+                        if !shownRunning.isEmpty {
+                            card(running.title, ids: shownRunning)
+                        }
+                        if !shownFinished.isEmpty {
+                            card("已结束", ids: shownFinished)
+                        }
                     }
-                    if !shownRunning.isEmpty {
-                        card(running.title, ids: shownRunning)
-                    }
-                    if !shownFinished.isEmpty {
-                        card("已结束", ids: shownFinished)
-                    }
+                    .workspaceColumn(maxWidth: BellLayout.readingWidth, top: isEmpty ? BellLayout.inset : 10)
                 }
-                .workspaceColumn(maxWidth: BellLayout.readingWidth, top: isEmpty ? BellLayout.inset : 10)
+                .background(alignment: .topLeading) {
+                    ListKeyboardTarget(enabled: !ids.isEmpty)
+                        .focused($listFocused)
+                        .accessibilityLabel("报告列表")
+                        .accessibilityHint("用上下方向键选择，回车打开，删除键删除")
+                        .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
+                            guard listFocused, press.modifiers.isEmpty, !ids.isEmpty else { return .ignored }
+                            let step = press.key == .upArrow ? -1 : 1
+                            let next = ids.firstIndex { $0 == keyboardID }.map { $0 + step } ?? 0
+                            let id = ids[min(max(next, 0), ids.count - 1)]
+                            keyboardID = id
+                            proxy.scrollTo(id)
+                            return .handled
+                        }
+                        .onKeyPress(keys: [.return], phases: .down) { press in
+                            guard listFocused, press.modifiers.isEmpty, let id = keyboardID, ids.contains(id)
+                            else { return .ignored }
+                            open(id)
+                            return .handled
+                        }
+                        .onKeyPress(keys: [.delete], phases: .down) { press in
+                            guard listFocused, press.modifiers.isEmpty, let id = keyboardID, ids.contains(id)
+                            else { return .ignored }
+                            delete(id)
+                            return .handled
+                        }
+                }
+                .onChange(of: listFocused) { _, focused in
+                    guard focused, !ids.contains(where: { $0 == keyboardID }) else { return }
+                    keyboardID = ids.first
+                    if let id = ids.first { proxy.scrollTo(id) }
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -376,6 +500,7 @@ private struct ReportCards<Row: View, Actions: View, Empty: View>: View {
                 .accessibilityAddTraits(.isHeader)
             ForEach(ids, id: \.self) { id in
                 CardDivider(leading: 12)
+                // The row's own help gives its title in full, which the row may cut short.
                 Button { open(id) } label: {
                     row(id)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -384,8 +509,9 @@ private struct ReportCards<Row: View, Actions: View, Empty: View>: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(BellButtonStyle())
-                .help("在当前窗口打开")
+                .modifier(ListRowFocus(focused: listFocused && id == keyboardID, radius: BellLayout.rowRadius))
                 .contextMenu { menu(id) }
+                .id(id)
             }
         }
         .modifier(SessionGroupSurface())
@@ -398,6 +524,8 @@ struct ReportSearchField: View {
     @Binding var text: String
     /// Bumped to put the cursor in the field.
     var focusRequest = 0
+    /// ↓ or ↩ hands the keyboard to the list under the field, when it takes it.
+    var moveDown: (() -> Void)? = nil
 
     @FocusState private var focused: Bool
 
@@ -406,6 +534,14 @@ struct ReportSearchField: View {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 .accessibilityHidden(true)
             TextField(prompt, text: $text).textFieldStyle(.plain).focused($focused)
+                .onSubmit { moveDown?() }
+                .onKeyPress(.downArrow) {
+                    // While Chinese input is composing, ↓ picks a candidate.
+                    guard let moveDown, (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() != true
+                    else { return .ignored }
+                    moveDown()
+                    return .handled
+                }
             if !text.isEmpty {
                 Button("清除搜索", systemImage: "xmark.circle.fill") {
                     text = ""

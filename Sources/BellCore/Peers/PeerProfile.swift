@@ -25,6 +25,15 @@ public enum PeerProfile {
         return randomIdentity(using: &generator)
     }
 
+    /// Whether the user chose their own name or avatar rather than keeping the random
+    /// pair, so a new random one would throw their choice away. `name` is the one they
+    /// set, empty when none.
+    public static func isCustomized(name: String, randomName: String, avatar: String) -> Bool {
+        if !name.isEmpty && name != randomName { return true }
+        guard let animal = animals.first(where: { randomName.hasSuffix($0.0) }) else { return !avatar.isEmpty }
+        return avatar != animal.1
+    }
+
     /// The text when it is one emoji, else nil.
     public static func avatar(_ text: String) -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)

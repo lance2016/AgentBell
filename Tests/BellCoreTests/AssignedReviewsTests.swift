@@ -72,6 +72,32 @@ struct AssignedReviewsTests {
         #expect(AssignedReviews.standing(of: request(), in: [old, current]) == .reviewed(reportID: "b"))
     }
 
+    @Test func aReviewUnderWayOrFailedShowsOnTheMR() throws {
+        let mine = try ReviewRequest.parse(url)
+        let other = try ReviewRequest.parse("https://gitlab.example.com/group/robot/-/merge_requests/1")
+        let running = (id: "run", request: mine, running: true)
+        let failed = (id: "fail", request: mine, running: false)
+        #expect(AssignedReviews.standing(of: request(), in: [], jobs: [(id: "x", request: other, running: true)])
+            == .unreviewed)
+        #expect(AssignedReviews.standing(of: request(), in: [], jobs: [failed, running]) == .reviewing(jobID: "run"))
+        #expect(AssignedReviews.standing(of: request(), in: [], jobs: [failed]) == .failed(jobID: "fail"))
+        // A report of the latest commit outranks a failed attempt, not one under way.
+        let current = record("b", mergeRequest: url, head: "new", finished: 0)
+        #expect(AssignedReviews.standing(of: request(), in: [current], jobs: [failed]) == .reviewed(reportID: "b"))
+        #expect(AssignedReviews.standing(of: request(), in: [current], jobs: [running]) == .reviewing(jobID: "run"))
+        #expect(!AssignedReviews.waits(request(), standing: .reviewing(jobID: "run"), now: now))
+        #expect(AssignedReviews.waits(request(), standing: .failed(jobID: "fail"), now: now))
+    }
+
+    @Test func markedHandledStaysAwayUntilTheAuthorPushes() {
+        let old = record("a", mergeRequest: url, head: "old", finished: 0)
+        #expect(AssignedReviews.standing(of: request(head: "new"), in: [old], handledHead: "new") == .handled)
+        #expect(AssignedReviews.standing(of: request(head: "newer"), in: [old], handledHead: "new")
+            == .updated(reportID: "a"))
+        #expect(AssignedReviews.standing(of: request(head: "newer"), in: [], handledHead: "new") == .unreviewed)
+        #expect(!AssignedReviews.waits(request(), standing: .handled, now: now))
+    }
+
     @Test func onlyRecentUnreviewedMRsWait() {
         #expect(AssignedReviews.waits(request(), standing: .unreviewed, now: now))
         #expect(AssignedReviews.waits(request(), standing: .updated(reportID: "a"), now: now))

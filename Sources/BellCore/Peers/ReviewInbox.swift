@@ -25,11 +25,17 @@ public struct InboxItem: Sendable, Equatable, Codable, Identifiable {
         return copy
     }
 
+    /// As it stands once opened: a message is dealt with by reading it; a report waits
+    /// until the user says it is handled.
+    public func opened(at date: Date = Date()) -> InboxItem {
+        message.kind == .message && !isHandled ? handled(true, at: date) : self
+    }
+
     public var header: ReviewHeader? { ReviewHeader(message.report) }
     /// A message's first line, the range for an AgentBell report, else the report's first line.
     public var title: String {
         if message.kind == .message { return TaskReview.firstLine(message.text ?? "") }
-        return header.map { "评审 \($0.range)" } ?? TaskReview.firstLine(message.report)
+        return header.map { "审查 \($0.range)" } ?? TaskReview.firstLine(message.report)
     }
 }
 

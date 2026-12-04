@@ -33,12 +33,14 @@ struct MessageComposer: View {
     @State private var text = ""
     @State private var sending = false
     @State private var failure: String?
+    @State private var confirmingDiscard = false
     @FocusState private var focused: Bool
 
     init(peers: PeerExchange, to: String?, done: @escaping () -> Void) {
         self.peers = peers
         self.done = done
-        _to = State(initialValue: to ?? peers.peers.first?.deviceID)
+        // Among several, nobody is picked for the user: a message to the wrong one is not taken back.
+        _to = State(initialValue: to ?? (peers.peers.count == 1 ? peers.peers.first?.deviceID : nil))
     }
 
     private var recipient: PeerEndpoint? { peers.peers.first { $0.deviceID == to } }
@@ -49,10 +51,13 @@ struct MessageComposer: View {
         VStack(alignment: .leading, spacing: 16) {
             Text("写消息").font(.title3.weight(.semibold))
             if peers.peers.isEmpty {
-                Text(peers.status == .ready ? "局域网里还没有找到同事" : "同事互传没有开启")
+                Text(peers.status == .ready ? "局域网里还没有找到同事" : ProfileCard.status(peers.status, found: 0))
                     .foregroundStyle(.secondary)
             } else {
                 Picker("发给", selection: $to) {
+                    if recipient == nil {
+                        Text("选择同事").tag(String?.none)
+                    }
                     ForEach(peers.peers) { peer in
                         Text(peer.label(among: peers.peers)).tag(Optional(peer.deviceID))
                     }
@@ -72,24 +77,35 @@ struct MessageComposer: View {
                 .accessibilityLabel("消息内容")
             HStack(spacing: 12) {
                 if let failure {
-                    Text(failure).foregroundStyle(Color.bellRed).fixedSize(horizontal: false, vertical: true)
+                    InlineError(failure)
                 } else {
                     Text("\(text.count) / \(PeerMessage.maxText)")
                         .font(.rowMeta.monospacedDigit())
                         .foregroundStyle(tooLong ? Color.bellRed : .secondary)
                 }
                 Spacer(minLength: 0)
-                Button("取消", action: done).keyboardShortcut(.cancelAction)
+                // Once it is on its way, it goes either way: 取消 would only hide that.
+                Button("取消") {
+                    if trimmed.isEmpty { done() } else { confirmingDiscard = true }
+                }
+                .keyboardShortcut(.cancelAction)
+                .disabled(sending)
                 Button(sending ? "正在发送…" : "发送", action: send)
                     .keyboardShortcut(.return, modifiers: .command)
                     .buttonStyle(.borderedProminent)
                     .disabled(recipient == nil || trimmed.isEmpty || tooLong || sending)
-                    .help("⌘↩ 发送")
+                    .help(recipient == nil && !peers.peers.isEmpty ? "先选择发给谁" : "⌘↩ 发送")
             }
         }
         .padding(20)
         .frame(width: 440)
         .onAppear { focused = true }
+        .alert("放弃这条消息？", isPresented: $confirmingDiscard) {
+            Button("继续写", role: .cancel) {}
+            Button("放弃", role: .destructive, action: done)
+        } message: {
+            Text("写好的内容不会保留。")
+        }
     }
 
     private func send() {

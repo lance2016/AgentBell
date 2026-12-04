@@ -27,12 +27,12 @@ struct ReviewTaskMenu: View {
             Menu {
                 items(matching: matching)
             } label: {
-                Label("挂到「\(Self.name(first))」", systemImage: "checklist")
+                Label("挂到「\(Self.short(Self.name(first)))」", systemImage: "checklist")
             } primaryAction: {
                 attach(to: first.id)
             }
             .disabled(report == nil)
-            .help("挂到分支对得上的任务，之后在任务里开会话逐条处理。点箭头选其他任务")
+            .help("挂到「\(Self.name(first))」，分支对得上，之后在任务里开会话逐条处理。点箭头选其他任务")
         } else {
             Menu {
                 items(matching: matching)
@@ -86,6 +86,11 @@ struct ReviewTaskMenu: View {
 
     static func name(_ task: DevTask) -> String {
         task.title.isEmpty ? "未命名任务" : task.title
+    }
+
+    /// Short enough for a toolbar button; the help has it in full.
+    static func short(_ name: String) -> String {
+        name.count > 12 ? name.prefix(12) + "…" : name
     }
 
     private func attach(to id: UUID) {

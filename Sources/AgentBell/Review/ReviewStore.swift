@@ -43,6 +43,7 @@ final class ReviewStore {
     init(sessions: SessionStore) {
         self.sessions = sessions
         assigned.records = { [weak self] in self?.records ?? [] }
+        assigned.jobs = { [weak self] in self?.jobs.map { ($0.id, $0.request, $0.running) } ?? [] }
         NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in

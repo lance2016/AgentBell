@@ -1,3 +1,4 @@
+import AppKit
 import BellCore
 import SwiftUI
 
@@ -71,7 +72,7 @@ struct NewReviewForm: View {
                         .lineLimit(1...3)
                 }
                 if let problem {
-                    Text(problem).foregroundStyle(Color.bellRed).textSelection(.enabled)
+                    InlineError(problem).textSelection(.enabled)
                 }
             }
             .formStyle(.grouped)
@@ -81,9 +82,14 @@ struct NewReviewForm: View {
             HStack {
                 Button("审查设置…", action: openSettings)
                 Spacer()
+                // No checkout of the MR's project here: it can still be read on GitLab.
+                if let link = unmatchedMergeRequest {
+                    Button("在浏览器打开 MR") { NSWorkspace.shared.open(link) }
+                }
                 Button("开始审查") { start() }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.return, modifiers: .command)
+                    .help("开始审查（⌘↩）")
                     .disabled(!canStart)
             }
             .padding(.vertical, 16)
@@ -171,6 +177,13 @@ struct NewReviewForm: View {
         case .ambiguous: "自动 · 请选择"
         default: "自动"
         }
+    }
+
+    /// The MR's page, when 自动 found no repository on this Mac for its project.
+    private var unmatchedMergeRequest: URL? {
+        guard state.repository == nil, case .ambiguous(let urls) = match, urls.isEmpty,
+              case .mergeRequest(let project?, let iid) = try? ReviewRequest.parse(state.message) else { return nil }
+        return URL(string: "https://\(project.host)/\(project.path)/-/merge_requests/\(iid)")
     }
 
     /// Why 自动 needs a hand, under 仓库.

@@ -64,42 +64,63 @@ struct JobDetail: View {
     let reviews: ReviewStore
     /// Asks before stopping: the window holds the confirmation, shared with the list's menu.
     let stop: () -> Void
+    /// Takes a failed review off the list; the panel also leaves its page.
+    let remove: () -> Void
+    let openSettings: () -> Void
+
+    /// What a missing or logged-out glab needs, to copy into a terminal.
+    private static let glabCommands = "brew install glab\nglab auth login"
 
     var body: some View {
-        VStack(spacing: 16) {
-            Spacer()
-            switch job.stage {
-            case .preparing, .reviewing:
-                ProgressView().controlSize(.large)
-                TimelineView(.periodic(from: job.startedAt, by: 1)) { context in
-                    Text("\(job.stage == .preparing ? "正在拉取审查范围" : "Claude 正在审查")（\(ReviewActions.elapsed(since: job.startedAt, now: context.date))）")
+        // Left-aligned in the report's column, as a saved report reads.
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                switch job.stage {
+                case .preparing, .reviewing:
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        TimelineView(.periodic(from: job.startedAt, by: 1)) { context in
+                            Text("\(job.stage == .preparing ? "正在拉取审查范围" : "Claude 正在审查")（\(ReviewActions.elapsed(since: job.startedAt, now: context.date))）")
+                                .font(.title3)
+                                .monospacedDigit()
+                        }
+                    }
+                    Text("可以关闭窗口或开始其他审查，完成后会通知你。")
+                        .foregroundStyle(.secondary)
+                    Button("停止审查…", action: stop)
+                case .failed(let message):
+                    Label("审查失败", systemImage: "exclamationmark.triangle.fill")
                         .font(.title3)
-                        .monospacedDigit()
+                        .foregroundStyle(Color.bellRed)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(message)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if message.contains("glab") {
+                        HStack(alignment: .top, spacing: 8) {
+                            Text(Self.glabCommands)
+                                .font(.system(.callout, design: .monospaced))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            CopyReportButton(report: Self.glabCommands, compact: true, prefixed: false)
+                        }
+                        .padding(10)
+                        .background(BellLayout.insetFill, in: RoundedRectangle(cornerRadius: 6))
+                    }
+                    HStack {
+                        Button("审查设置…", action: openSettings)
+                        Spacer(minLength: 0)
+                        Button("移除", action: remove)
+                        Button("重试") { reviews.retry(job.id) }
+                            .buttonStyle(.borderedProminent)
+                    }
                 }
-                Text("可以关闭窗口或开始其他审查，完成后会通知你。")
-                    .foregroundStyle(.secondary)
-                Button("停止审查…", action: stop)
-            case .failed(let message):
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 36))
-                    .foregroundStyle(Color.bellRed)
-                    .accessibilityHidden(true)
-                Text("审查失败").font(.title3)
-                Text(message)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: 440)
-                HStack {
-                    Button("移除") { reviews.delete([job.id]) }
-                    Button("重试") { reviews.retry(job.id) }
-                        .buttonStyle(.borderedProminent)
-                }
+                Divider()
+                summary
             }
-            Spacer()
-            summary
+            .workspaceColumn(maxWidth: BellLayout.reportWidth)
         }
-        .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle(job.repositoryName)
         .navigationSubtitle(job.range ?? "")
@@ -235,6 +256,7 @@ struct ReportDetail: View {
                     if !editing {
                         editButton
                         sendMenu
+                        if record.mergeRequest != nil { gitLabButton }
                     }
                     reportActions
                 }
@@ -266,6 +288,8 @@ struct ReportDetail: View {
                     } else {
                         editButton
                         sendMenu
+                        // Out on the bar beside 发给同事 when there is an MR to post to.
+                        if record.mergeRequest != nil { gitLabButton }
                         Menu("更多操作", systemImage: "ellipsis.circle") { reportActions }
                             .fixedSize()
                     }
@@ -301,18 +325,18 @@ struct ReportDetail: View {
     }
 
     @ViewBuilder private var reportActions: some View {
-        Button {
-            copied = ReviewActions.copy(record, from: archive)
-        } label: {
-            Label(copied ? "已复制" : "复制报告", systemImage: copied ? "checkmark" : "doc.on.doc")
+        // While editing it would copy the file, not the words on screen.
+        if !editing {
+            Button {
+                copied = ReviewActions.copy(record, from: archive)
+                if copied { AccessibilityNotification.Announcement("已复制").post() }
+            } label: {
+                Label(copied ? "已复制" : "复制报告", systemImage: copied ? "checkmark" : "doc.on.doc")
+            }
+            .help("复制报告的 Markdown 内容")
         }
-        .help("复制报告的 Markdown 内容")
         taskMenu
-        Button { commenting = true } label: { Label("发到 GitLab…", systemImage: "text.bubble") }
-            .help(record.mergeRequest == nil
-                  ? "这份报告不是审查 MR 得来的，没有可以发的 MR"
-                  : "挑几条问题，作为评论发到 MR 上")
-            .disabled(record.mergeRequest == nil || report == nil || draft != nil)
+        if record.mergeRequest == nil { gitLabButton }
         Button { ReviewActions.reveal(record) } label: { Label("在访达中显示", systemImage: "folder") }
             .help("在访达中显示 report.md")
             .disabled(missing)
@@ -328,9 +352,21 @@ struct ReportDetail: View {
             .help("删除这条审查记录")
     }
 
+    /// Both ways out send the file, so neither goes while a draft differs from it.
+    private var draftBlocks: String? { draft == nil ? nil : "先保存或放弃草稿" }
+
+    private var gitLabButton: some View {
+        Button { commenting = true } label: { Label("发到 GitLab…", systemImage: "text.bubble") }
+            .help(record.mergeRequest == nil
+                  ? "这份报告不是审查 MR 得来的，没有可以发的 MR"
+                  : draftBlocks ?? "挑几条问题，作为评论发到 MR 上")
+            .disabled(record.mergeRequest == nil || report == nil || draft != nil)
+    }
+
     /// Out on the bar, not under 更多操作: sending to the MR's author is the usual next step.
     private var sendMenu: some View {
-        PeerSendMenu(store: store, report: report, repository: record.repositoryName, reviewID: record.id)
+        PeerSendMenu(store: store, report: report, repository: record.repositoryName, reviewID: record.id,
+                     unavailable: draftBlocks)
             .fixedSize()
     }
 
@@ -344,6 +380,7 @@ struct ReportDetail: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("\(record.repositoryName) · \(record.range)").font(.title2.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
             if let number = record.mergeRequestNumber {
                 Text("!\(number) " + (record.mergeRequestTitle ?? "")).font(.headline)
             }
@@ -381,12 +418,16 @@ struct ReportDetail: View {
     }
 }
 
-/// A read-only rendering of the report's Markdown: headings, paragraphs, lists, code
-/// blocks and tables, with inline styles. The file stays the source.
+/// A read-only rendering of the report's Markdown: headings, paragraphs, lists, quotes,
+/// rules, code blocks and tables, with inline styles. The file stays the source.
 struct MarkdownReport: View {
-    private enum Block {
+    enum Block: Equatable {
         case heading(Int, String)
         case text(String)
+        /// `indent` levels in, behind its marker: •, 1. or a.
+        case listItem(indent: Int, marker: String, text: String)
+        case quote(String)
+        case rule
         case code(String)
         case table(rows: [[String]], header: Bool)
     }
@@ -405,14 +446,35 @@ struct MarkdownReport: View {
                     Text(Self.inline(text))
                         .font(level <= 2 ? .title3.weight(.semibold) : .headline)
                         .padding(.top, 8)
+                        .accessibilityAddTraits(.isHeader)
                 case .text(let text):
                     Text(Self.inline(text))
+                case .listItem(let indent, let marker, let text):
+                    // A wrapped line starts under the text, not under the marker.
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(marker)
+                        Text(Self.inline(text)).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(.leading, CGFloat(indent) * 18)
+                case .quote(let text):
+                    Text(Self.inline(text))
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 12)
+                        .overlay(alignment: .leading) {
+                            Rectangle().fill(.quaternary).frame(width: 3)
+                        }
+                case .rule:
+                    Divider().padding(.vertical, 4)
                 case .code(let text):
-                    Text(text)
-                        .font(.system(.callout, design: .monospaced))
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+                    // Long lines scroll sideways rather than wrap, so code keeps its shape.
+                    ScrollView(.horizontal) {
+                        Text(text)
+                            .font(.system(.callout, design: .monospaced))
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(10)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
                 case .table(let rows, let header):
                     tableView(rows, header: header)
                 }
@@ -423,7 +485,8 @@ struct MarkdownReport: View {
     }
 
     /// Cells in proportional type, so Chinese columns line up; the header row bold and
-    /// ruled off. A row short of cells leaves the rest empty.
+    /// ruled off. A row short of cells leaves the rest empty. Columns are as wide as their
+    /// words; the last takes what is left.
     private func tableView(_ rows: [[String]], header: Bool) -> some View {
         let columns = rows.map(\.count).max() ?? 0
         return Grid(alignment: .topLeading, horizontalSpacing: 16, verticalSpacing: 8) {
@@ -433,7 +496,7 @@ struct MarkdownReport: View {
                         Text(Self.inline(column < rows[row].count ? rows[row][column] : ""))
                             .font(header && row == 0 ? .body.weight(.semibold) : .body)
                             .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .frame(maxWidth: column == columns - 1 ? .infinity : nil, alignment: .leading)
                     }
                 }
                 if header && row == 0 { Divider() }
@@ -464,11 +527,12 @@ struct MarkdownReport: View {
         return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
     }
 
-    private static func parse(_ source: String) -> [Block] {
+    nonisolated static func parse(_ source: String) -> [Block] {
         var blocks: [Block] = []
         var paragraph: [String] = []
         var code: [String]?
         var table: [String] = []
+        var quote: [String] = []
 
         func flush() {
             if !paragraph.isEmpty { blocks.append(.text(paragraph.joined(separator: "\n"))) }
@@ -476,8 +540,10 @@ struct MarkdownReport: View {
                 let parsed = Self.table(table)
                 blocks.append(.table(rows: parsed.rows, header: parsed.header))
             }
+            if !quote.isEmpty { blocks.append(.quote(quote.joined(separator: "\n"))) }
             paragraph = []
             table = []
+            quote = []
         }
 
         for line in source.components(separatedBy: "\n") {
@@ -495,8 +561,15 @@ struct MarkdownReport: View {
             } else if trimmed.isEmpty {
                 flush()
             } else if trimmed.hasPrefix("|") {
-                if !paragraph.isEmpty { flush() }
+                if !paragraph.isEmpty || !quote.isEmpty { flush() }
                 table.append(trimmed)
+            } else if isRule(trimmed) {
+                flush()
+                blocks.append(.rule)
+            } else if trimmed.hasPrefix(">") {
+                if !paragraph.isEmpty || !table.isEmpty { flush() }
+                let text = trimmed.dropFirst()
+                quote.append(String(text.hasPrefix(" ") ? text.dropFirst() : text))
             } else if let hashes = trimmed.firstIndex(where: { $0 != "#" }), hashes != trimmed.startIndex,
                       trimmed[hashes] == " " {
                 flush()
@@ -504,9 +577,9 @@ struct MarkdownReport: View {
                 blocks.append(.heading(level, String(trimmed[hashes...]).trimmingCharacters(in: .whitespaces)))
             } else if let item = listItem(line) {
                 flush()
-                blocks.append(.text(item))
+                blocks.append(item)
             } else {
-                if !table.isEmpty { flush() }
+                if !table.isEmpty || !quote.isEmpty { flush() }
                 paragraph.append(trimmed)
             }
         }
@@ -515,18 +588,27 @@ struct MarkdownReport: View {
         return blocks
     }
 
+    /// `---`, `***` or `___`, spaced or not: a rule across the page.
+    private nonisolated static func isRule(_ line: String) -> Bool {
+        let marks = line.filter { $0 != " " }
+        guard marks.count >= 3, let first = marks.first, "-*_".contains(first) else { return false }
+        return marks.allSatisfy { $0 == first }
+    }
+
     /// "- x" and "* x" become bullets; numbered items ("1.") and lettered ones ("a.")
-    /// keep their marker. Indented items keep their indent.
-    private static func listItem(_ line: String) -> String? {
-        let indent = String(repeating: "    ", count: line.prefix(while: { $0 == " " }).count / 2)
+    /// keep their marker. Two spaces of indent are a level.
+    private nonisolated static func listItem(_ line: String) -> Block? {
+        let indent = line.prefix(while: { $0 == " " }).count / 2
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
-            return indent + "• " + trimmed.dropFirst(2)
+            return .listItem(indent: indent, marker: "•", text: String(trimmed.dropFirst(2)))
         }
         if let dot = trimmed.firstIndex(of: "."), dot != trimmed.startIndex, trimmed[dot...].hasPrefix(". ") {
             let marker = trimmed[..<dot]
             let lettered = marker.count == 1 && marker.allSatisfy { $0.isASCII && $0.isLowercase }
-            if marker.allSatisfy(\.isNumber) || lettered { return indent + trimmed }
+            if marker.allSatisfy(\.isNumber) || lettered {
+                return .listItem(indent: indent, marker: marker + ".", text: String(trimmed[dot...].dropFirst(2)))
+            }
         }
         return nil
     }

@@ -39,8 +39,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let window = PanelController(store: store, reviews: reviews, weekly: weekly, presentation: .window)
         panel.openSettings = { settings.show() }
         window.openSettings = { settings.show() }
+        store.peers.openSettings = { settings.showProfile() }
         // Use the work window for normal report navigation. A detached window is optional.
         review.openTask = { [weak panel, weak window] id in (Entry.menuBar ? panel : window)?.openTask(id) }
+        review.isWatchedInPanel = { [weak panel, weak window] id in
+            [panel, window].contains { $0?.isWatchingReport(id, on: .reviews) == true }
+        }
+        reports.isWatchedInPanel = { [weak panel, weak window] id in
+            [panel, window].contains { $0?.isWatchingReport(id, on: .weekly) == true }
+        }
         for controller in [panel, window] {
             controller.openReview = { review.show(selecting: $0) }
             controller.openWeekly = { reports.show(selecting: $0) }
@@ -124,7 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let title = switch message.kind {
             case .test: "\(message.from) 发来一条测试消息"
             case .message: "\(message.from)"
-            case .review, .nudge: "\(message.from) 发来评审报告"
+            case .review, .nudge: "\(message.from) 发来审查报告"
             }
             let body = message.kind == .message
                 ? message.text ?? ""

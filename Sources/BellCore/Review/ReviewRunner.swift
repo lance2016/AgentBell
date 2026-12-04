@@ -107,6 +107,17 @@ public enum ReviewRunner {
         return matches.count == 1 ? .use(matches[0]) : .choose(matches)
     }
 
+    /// The GitLab projects the repositories' origins point at, such as `group/robot`, so
+    /// an MR with no repository on this Mac can be told before its review is set up.
+    public static func originPaths(of repositories: [URL]) async -> Set<String> {
+        guard let git = try? gitExecutable() else { return [] }
+        var paths: Set<String> = []
+        for repository in repositories {
+            if let project = try? await originProject(git, repository) { paths.insert(project.path) }
+        }
+        return paths
+    }
+
     public static func prepare(_ request: ReviewRequest, directory: URL, base: String) async throws -> ReviewPlan {
         // Fetches into the repository: one review of it at a time.
         try await RepositoryQueue.shared.run(directory) {
