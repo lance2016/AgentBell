@@ -90,17 +90,18 @@ final class SettingsModel {
     }
 }
 
-/// The macOS settings toolbar stays at a stable size. Forms scroll on smaller displays.
+/// Laid out like System Settings: the user's card on top of a sidebar of panes, the
+/// pane on the right. Forms scroll on smaller displays.
 @MainActor
 final class SettingsWindowController {
-    /// Narrow enough for small displays, wide enough that all eight toolbar tabs show
-    /// without the » overflow menu: they need 464 on macOS 15, rounded up for margin.
+    /// The pane at its narrowest; sheets on it are no wider.
     static let minContentWidth: CGFloat = 480
     static let minContentHeight: CGFloat = 320
+    static let sidebarWidth: CGFloat = 220
     private static let frameName = "CodeMarten.Settings"
     private let model = SettingsModel()
     private let workflowNavigation = WorkflowSettingsNavigation()
-    private let tabs = NSTabViewController()
+    private let navigation = SettingsNavigation()
     private lazy var window: NSWindow = makeWindow()
     private let store: SessionStore
 
@@ -136,9 +137,7 @@ final class SettingsWindowController {
     private func present(tab: SettingsTab? = nil) {
         refresh()
         let window = self.window
-        if let tab, let index = SettingsTab.allCases.firstIndex(of: tab) {
-            tabs.selectedTabViewItemIndex = index
-        }
+        if let tab { navigation.tab = tab }
         DockPresence.show(window)
         NSApp.activate()
         if !window.isVisible { fitWindowToScreen(window) }
@@ -149,8 +148,8 @@ final class SettingsWindowController {
         let available = (NSApp.keyWindow?.screen ?? window.screen ?? NSScreen.main)?.visibleFrame
             ?? NSRect(x: 0, y: 0, width: 900, height: 710)
         let restored = window.setFrameUsingName(Self.frameName)
-        let preferred = restored ? window.contentRect(forFrameRect: window.frame).size : NSSize(width: 580, height: 610)
-        let size = NSSize(width: max(Self.minContentWidth, min(preferred.width, available.width - 30)),
+        let preferred = restored ? window.contentRect(forFrameRect: window.frame).size : NSSize(width: 800, height: 610)
+        let size = NSSize(width: max(Self.minContentWidth + Self.sidebarWidth, min(preferred.width, available.width - 30)),
                           height: max(Self.minContentHeight, min(preferred.height, available.height - 85)))
         if !restored || size != preferred { window.setContentSize(size) }
         if !restored || !available.contains(window.frame) { window.center() }
@@ -164,31 +163,24 @@ final class SettingsWindowController {
     }
 
     private func makeWindow() -> NSWindow {
-        tabs.tabStyle = .toolbar
-        tabs.transitionOptions = [.allowUserInteraction]
-        for tab in SettingsTab.allCases {
-            let page = NSHostingController(rootView: SettingsPage(
-                tab: tab, model: model, store: store, workflowNavigation: workflowNavigation,
-                openDiagnostics: { [weak self] in self?.showDiagnostics() },
-                openAppearance: { [weak self] in self?.showAppearance() },
-                openNotifications: { [weak self] in self?.showNotificationSettings() },
-                openPermissions: { [weak self] in self?.present(tab: .permissions) }
-            ))
-            page.sizingOptions = []
-            page.title = tab.title
-            let item = NSTabViewItem(viewController: page)
-            item.label = tab.title
-            item.image = NSImage(systemSymbolName: tab.symbol, accessibilityDescription: tab.title)
-            tabs.addTabViewItem(item)
-        }
-        let window = NSWindow(contentViewController: tabs)
-        window.styleMask = [.titled, .closable, .resizable]
+        let root = NSHostingController(rootView: SettingsRoot(
+            navigation: navigation, model: model, store: store, workflowNavigation: workflowNavigation,
+            openDiagnostics: { [weak self] in self?.showDiagnostics() },
+            openAppearance: { [weak self] in self?.showAppearance() },
+            openNotifications: { [weak self] in self?.showNotificationSettings() },
+            openPermissions: { [weak self] in self?.present(tab: .permissions) }
+        ))
+        root.sizingOptions = []
+        // SwiftUI keeps the window's title and toolbar, as in a SwiftUI settings scene.
+        root.sceneBridgingOptions = [.title, .toolbars]
+        let window = NSWindow(contentViewController: root)
+        window.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]
         // Comes to the Space the user is on instead of pulling them back to its own.
-        // The pages stop at contentMaxSize, so the green button zooms, never goes full screen.
+        // The panes stop at contentMaxSize, so the green button zooms, never goes full screen.
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenNone]
-        window.contentMinSize = NSSize(width: Self.minContentWidth, height: Self.minContentHeight)
-        window.contentMaxSize = NSSize(width: 760, height: 940)
-        window.toolbarStyle = .preference
+        window.contentMinSize = NSSize(width: Self.minContentWidth + Self.sidebarWidth, height: Self.minContentHeight)
+        window.contentMaxSize = NSSize(width: 760 + Self.sidebarWidth, height: 940)
+        window.toolbarStyle = .unified
         window.isReleasedWhenClosed = false
         window.setFrameAutosaveName(Self.frameName)
         NotificationCenter.default.addObserver(
@@ -200,7 +192,50 @@ final class SettingsWindowController {
     }
 }
 
-/// One tab's page. Its form fits the window and supplies overflow scrolling.
+/// The pane shown, so the controller can open one from elsewhere.
+@MainActor
+@Observable
+private final class SettingsNavigation {
+    var tab: SettingsTab? = .general
+}
+
+/// The sidebar, the user's card first, beside the pane picked in it.
+private struct SettingsRoot: View {
+    @Bindable var navigation: SettingsNavigation
+    let model: SettingsModel
+    let store: SessionStore
+    let workflowNavigation: WorkflowSettingsNavigation
+    let openDiagnostics: () -> Void
+    let openAppearance: () -> Void
+    let openNotifications: () -> Void
+    let openPermissions: () -> Void
+
+    var body: some View {
+        let tab = navigation.tab ?? .general
+        NavigationSplitView {
+            List(selection: $navigation.tab) {
+                ProfileCard(peers: store.peers)
+                    .tag(SettingsTab.profile)
+                    .padding(.vertical, 4)
+                Section {
+                    ForEach(SettingsTab.panes) { pane in
+                        Label(pane.title, systemImage: pane.symbol).tag(pane)
+                    }
+                }
+            }
+            .listStyle(.sidebar)
+            .navigationSplitViewColumnWidth(SettingsWindowController.sidebarWidth)
+            .toolbar(removing: .sidebarToggle)
+        } detail: {
+            SettingsPage(tab: tab, model: model, store: store, workflowNavigation: workflowNavigation,
+                         openDiagnostics: openDiagnostics, openAppearance: openAppearance,
+                         openNotifications: openNotifications, openPermissions: openPermissions)
+                .navigationTitle(tab.title)
+        }
+    }
+}
+
+/// One pane. Its form fits the window and supplies overflow scrolling.
 private struct SettingsPage: View {
     let tab: SettingsTab
     let model: SettingsModel
@@ -214,6 +249,7 @@ private struct SettingsPage: View {
     var body: some View {
         Group {
             switch tab {
+            case .profile: PeerSettings(peers: store.peers)
             case .general: GeneralSettings(model: model, store: store, openDiagnostics: openDiagnostics)
             case .notifications: NotificationSettings(store: store, openDiagnostics: openDiagnostics,
                                                       openAppearance: openAppearance, openPermissions: openPermissions)
@@ -232,12 +268,18 @@ private struct SettingsPage: View {
 }
 
 private enum SettingsTab: CaseIterable, Identifiable {
+    /// 同事互传: the user's card on top of the sidebar.
+    case profile
     case general, notifications, reminders, appearance, permissions, workflows, diagnostics, about
 
     var id: Self { self }
 
+    /// The panes listed under the card.
+    static var panes: [SettingsTab] { allCases.filter { $0 != .profile } }
+
     var title: String {
         switch self {
+        case .profile: "同事互传"
         case .general: "通用"
         case .notifications: "通知"
         case .reminders: "提醒"
@@ -251,6 +293,7 @@ private enum SettingsTab: CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
+        case .profile: "person.crop.circle"
         case .general: "gearshape"
         case .notifications: "bell"
         case .reminders: "alarm"

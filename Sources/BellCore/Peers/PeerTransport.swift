@@ -128,10 +128,10 @@ public final class PeerListener: @unchecked Sendable {
             do {
                 try await handler(PeerMessage.decode(await PeerWire.readFrame(from: connection)))
                 reply = .ok
-            } catch PeerError.refused(let reason) {
-                reply = PeerReply(error: reason)
+            } catch let failure as PeerError {
+                reply = PeerReply(failure)
             } catch {
-                reply = PeerReply(error: error.localizedDescription)
+                reply = PeerReply(error: error.localizedDescription, code: nil)
             }
             if let data = try? reply.encoded() { try? await PeerWire.writeFrame(data, to: connection) }
             connection.cancel()
@@ -171,7 +171,7 @@ public enum PeerClient {
         } catch {
             throw trouble.value ?? error
         }
-        if let error = reply.error { throw PeerError.refused(error) }
+        if let error = reply.error { throw PeerError.refused(error, code: reply.refusal) }
     }
 
     /// The first thing that went wrong with the connection, which explains a later

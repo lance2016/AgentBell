@@ -200,6 +200,31 @@ final class PeerExchange {
         try await PeerClient.send(.test(sender: Self.displayName, avatar: Self.avatar), to: endpoint)
     }
 
+    // MARK: - Messages
+
+    func sendMessage(_ text: String, to peer: PeerEndpoint) async throws {
+        let message = PeerMessage.message(sender: Self.displayName, avatar: Self.avatar,
+                                          text: text.trimmingCharacters(in: .whitespacesAndNewlines))
+        try await send(message, to: peer, what: "消息")
+        log.info("sent a message to a colleague")
+    }
+
+    /// The colleague a message came from, while they are on the network: by name and
+    /// avatar, else by name alone.
+    func sender(of message: PeerMessage) -> PeerEndpoint? {
+        let named = peers.filter { $0.name == message.sender }
+        return named.first { $0.avatar == message.avatar } ?? named.first
+    }
+
+    /// Sends a kind an older copy may not know; `what` names it when it does not.
+    private func send(_ message: PeerMessage, to peer: PeerEndpoint, what: String) async throws {
+        do {
+            try await PeerClient.send(message, to: peer.endpoint)
+        } catch let failure as PeerError where failure.isFromOlderReceiver {
+            throw ReviewFailure("\(peer.name) 的 \(AppBrand.displayName) 版本太旧，还收不了\(what)，请对方更新到最新版")
+        }
+    }
+
     // MARK: - 戳一戳
 
     /// Nil when `peer` may be nudged about `mergeRequest` now, else from when.
@@ -224,11 +249,7 @@ final class PeerExchange {
         let message = PeerMessage.nudge(sender: Self.displayName, avatar: Self.avatar, mergeRequest: target.url,
                                         title: target.title,
                                         head: target.head)
-        do {
-            try await PeerClient.send(message, to: peer.endpoint)
-        } catch PeerError.refused(let reason) where reason == PeerError.invalid.localizedDescription {
-            throw ReviewFailure("\(peer.name) 的 \(AppBrand.displayName) 版本太旧，还收不了戳一戳，请对方更新到最新版")
-        }
+        try await send(message, to: peer, what: "戳一戳")
         log.info("nudged a colleague")
         do {
             nudges = try nudgeLog.add(sent: NudgeNote(mergeRequest: target.url, person: peer.deviceID, at: Date()))
@@ -240,11 +261,11 @@ final class PeerExchange {
     /// Turned down with a reason the sender sees; otherwise kept, and rung unless a
     /// nudge of the same MR rang a moment ago or the sender has rung enough today.
     private func receiveNudge(_ message: PeerMessage) throws {
-        guard Self.nudgesEnabled else { throw PeerError.refused("对方关闭了戳一戳") }
+        guard Self.nudgesEnabled else { throw PeerError.refused("对方关闭了戳一戳", code: .nudgesOff) }
         guard let mergeRequest = message.mergeRequest else { throw PeerError.invalid }
-        if isMuted(mergeRequest) { throw PeerError.refused("对方设置了这个 MR 不再提醒") }
+        if isMuted(mergeRequest) { throw PeerError.refused("对方设置了这个 MR 不再提醒", code: .muted) }
         if let head = message.head, !head.isEmpty, hasReviewed(mergeRequest, head) {
-            throw PeerError.refused("对方已经审过这个 MR 的最新提交")
+            throw PeerError.refused("对方已经审过这个 MR 的最新提交", code: .alreadyReviewed)
         }
         let rings = NudgePolicy.rings(nudges.received, mergeRequest: mergeRequest, from: message.sender)
         let note = NudgeNote(mergeRequest: mergeRequest, person: message.sender, at: Date(), rang: rings)
@@ -286,7 +307,9 @@ final class PeerExchange {
                                         handler: { [weak self] message in
                 if message.kind == .nudge {
                     try await MainActor.run {
-                        guard let self else { throw PeerError.refused("对方的 \(AppBrand.displayName) 正在退出") }
+                        guard let self else {
+                            throw PeerError.refused("对方的 \(AppBrand.displayName) 正在退出", code: .unavailable)
+                        }
                         try self.receiveNudge(message)
                     }
                     return
@@ -295,7 +318,8 @@ final class PeerExchange {
                 do {
                     try archive.save(item)
                 } catch {
-                    throw PeerError.refused("对方的电脑没能保存这份报告")
+                    throw PeerError.refused(message.kind == .message ? "对方的电脑没能保存这条消息" : "对方的电脑没能保存这份报告",
+                                            code: .notSaved)
                 }
                 Task { @MainActor in self?.received(item) }
             }, onFailure: { [weak self] reason in

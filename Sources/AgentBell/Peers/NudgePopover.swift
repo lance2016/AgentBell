@@ -24,7 +24,7 @@ struct NudgePopover: View {
                 } else {
                     ForEach(target.reviewers, id: \.username) { reviewer in row(reviewer, of: target) }
                 }
-                Text("对方的麦麦会跳一下并弹出提醒。同一个人 30 分钟内只能戳一次，同一个 MR 每天最多 3 次。")
+                Text("对方的麦麦会跳一下并弹出提醒。同一个 MR 每人半小时只能戳一次，一天最多 3 次")
                     .font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
@@ -49,7 +49,8 @@ struct NudgePopover: View {
         let peer = peers.peers.first { $0.isPerson(reviewer.text) }
         return VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 8) {
-                Text([peer?.avatar, reviewer.displayName].compactMap { $0 }.joined(separator: " ")).lineLimit(1)
+                PeerAvatar(emoji: peer?.avatar, size: 24)
+                Text(reviewer.displayName).lineLimit(1)
                 Spacer(minLength: 8)
                 if let peer, peers.status == .ready {
                     if let next = peers.nextNudge(of: target.url, to: peer) {
@@ -60,7 +61,7 @@ struct NudgePopover: View {
                     }
                 } else {
                     Text(peers.status == .ready ? "不在线" : "同事互传没有开启").foregroundStyle(.secondary)
-                        .help("对方要开着 \(AppBrand.displayName)，并和你在同一个局域网；显示名要和 GitLab 上的名字或用户名一致")
+                        .help("对方要开着 \(AppBrand.displayName)，和你在同一个局域网，并且用过「待我审查」，麦麦才认得出是谁")
                 }
             }
             if let outcome = outcomes[reviewer.username] {

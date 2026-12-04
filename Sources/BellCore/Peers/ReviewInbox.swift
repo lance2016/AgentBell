@@ -26,8 +26,11 @@ public struct InboxItem: Sendable, Equatable, Codable, Identifiable {
     }
 
     public var header: ReviewHeader? { ReviewHeader(message.report) }
-    /// The range for an AgentBell report, else the report's first line.
-    public var title: String { header.map { "评审 \($0.range)" } ?? TaskReview.firstLine(message.report) }
+    /// A message's first line, the range for an AgentBell report, else the report's first line.
+    public var title: String {
+        if message.kind == .message { return TaskReview.firstLine(message.text ?? "") }
+        return header.map { "评审 \($0.range)" } ?? TaskReview.firstLine(message.report)
+    }
 }
 
 /// The messages colleagues sent, one JSON file each, until they are hung on a task or

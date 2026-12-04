@@ -121,8 +121,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.start()
         store.peers.onReceive = { [weak store] item in
             let message = item.message
-            let title = message.kind == .test ? "\(message.from) 发来一条测试消息" : "\(message.from) 发来评审报告"
-            let body = [message.repository, item.header?.range].compactMap { $0 }.joined(separator: " · ")
+            let title = switch message.kind {
+            case .test: "\(message.from) 发来一条测试消息"
+            case .message: "\(message.from)"
+            case .review, .nudge: "\(message.from) 发来评审报告"
+            }
+            let body = message.kind == .message
+                ? message.text ?? ""
+                : [message.repository, item.header?.range].compactMap { $0 }.joined(separator: " · ")
             store?.notifier.postBackground(.incoming, id: item.id, title: title,
                                            body: body.isEmpty ? item.title : body, kind: .waiting)
         }
