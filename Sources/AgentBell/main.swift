@@ -343,6 +343,9 @@ private extension NSMenu {
     }
 }
 
+// First, so the update helper's `open` and every terminal the app starts get a clean environment.
+for key in InheritedEnvironment.strayKeys(in: ProcessInfo.processInfo.environment) { unsetenv(key) }
+
 _ = UpdateInstaller.runHelper(arguments: Array(CommandLine.arguments.dropFirst()))
 
 MainActor.assumeIsolated {
