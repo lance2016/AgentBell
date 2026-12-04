@@ -391,12 +391,8 @@ final class PanelController {
                     let title = self.store.tasks.task(id)?.title ?? ""
                     self.state.showFeedback("已加入任务「\(title)」", for: session.id)
                 },
-                unlink: { [weak self] session, id in
-                    guard let self else { return }
-                    self.store.tasks.unlink(session: session.id, from: id)
-                    let title = self.store.tasks.task(id)?.title ?? ""
-                    self.state.showFeedback("已移出任务「\(title)」", for: session.id)
-                },
+                unlink: { [weak self] in self?.confirmUnlink($0, from: $1) },
+                startSession: { [weak self] in self?.startFirstSession($0) },
                 open: { [weak self] in self?.state.openTask($0) },
                 activate: { [weak self] in self?.activate($0) },
                 resume: { [weak self] in self?.resume($0) },
@@ -686,6 +682,46 @@ final class PanelController {
             guard await launchClaude(executable: executable, directory: workspace.directory,
                                      extraArguments: arguments) else { return }
             record(sessionID, workspace.directory)
+        }
+    }
+
+    /// A first session for a task with no workspace yet, in a folder picked for it, linked
+    /// to the task as it starts.
+    private func startFirstSession(_ id: UUID) {
+        guard launchTask == nil, let task = store.tasks.task(id) else { return }
+        launchTask = Task {
+            defer { launchTask = nil }
+            guard case .ready(let executable) = store.claude,
+                  FileManager.default.isExecutableFile(atPath: executable.path) else {
+                launchAlert("请在 \(AppBrand.displayName) 设置中选择可用的 Claude Code 可执行文件。")
+                return
+            }
+            guard let workspace = chooseWorkspace(of: task, in: nil) else { return }
+            let sessionID = UUID().uuidString.lowercased()
+            guard await launchClaude(executable: executable, directory: workspace.directory,
+                                     extraArguments: ["--session-id", sessionID]) else { return }
+            store.tasks.recordStart(of: sessionID, in: workspace.directory, for: [], of: id)
+        }
+    }
+
+    /// Asked first, in the words the task's 会话 tab uses: the task's issues and reviews
+    /// forget the session too, which joining the task again does not bring back.
+    private func confirmUnlink(_ session: Session, from id: UUID) {
+        guard panel.attachedSheet == nil else { return }
+        let title = store.tasks.task(id).map { $0.title.isEmpty ? "未命名任务" : $0.title } ?? ""
+        let alert = NSAlert()
+        alert.messageText = "从「\(title)」中移除这个会话？"
+        alert.informativeText = "这个会话不再挂在任务下，问题和评审里也不再记它。同一目录的其他会话留着；终端里的会话不受影响。"
+        alert.addButton(withTitle: "移除会话")
+        alert.addButton(withTitle: "取消")
+        alert.buttons.first?.hasDestructiveAction = true
+        // A sheet on the panel, so the popover stays open behind it.
+        alert.beginSheetModal(for: panel) { [weak self] response in
+            MainActor.assumeIsolated {
+                guard response == .alertFirstButtonReturn, let self else { return }
+                self.store.tasks.unlink(session: session.id, from: id)
+                self.state.showFeedback("已移出任务「\(title)」", for: session.id)
+            }
         }
     }
 
@@ -1028,12 +1064,12 @@ final class PanelController {
         // A one-line field, or a multi-line box such as the one for a new issue.
         let editingText = editor?.isFieldEditor == true || editor?.isEditable == true
         if key.keyCode == 53 && (!key.modifiers.isEmpty || editor?.hasMarkedText() == true) { return false }
-        // A task's next step or note being edited: ⌘↩ confirms, ↩ starts a line, Esc cancels.
-        // Not while the input method is composing: ↩ then picks the candidate.
+        // A task's next step or note being edited: ⌘↩ confirms, ↩ starts a line, Esc leaves
+        // the field with the edit still waiting, as the page's other fields keep theirs;
+        // only ✗ drops it. Not while the input method is composing: ↩ then picks the candidate.
         if let draft = state.focusedDraft, editingText, editor?.hasMarkedText() != true {
             let returnKey = key.keyCode == 36 || key.keyCode == 76
             if key.keyCode == 53 && key.modifiers.isEmpty {
-                state.cancelDraft(draft)
                 panel.makeFirstResponder(nil)
                 return true
             }
@@ -1080,6 +1116,15 @@ final class PanelController {
             return searchCurrentPage()
         case (_, true, _) where key.keyCode == 37 && key.modifiers == [.command, .control]:
             return focusSessionList()
+        // ⌃Tab and ⌃⇧Tab: the task detail's tabs, round the end.
+        case (48, _, _) where state.tasksVisible && state.detailID == nil
+            && (key.modifiers == .control || key.modifiers == [.control, .shift]):
+            guard let task = state.visibleTaskID.flatMap(store.tasks.task) else { return false }
+            state.cycleDetailTab(of: task, by: key.modifiers.contains(.shift) ? -1 : 1)
+        // ⇧⌘N on the tasks page: 记问题, as its button in the header does.
+        case (_, true, _) where key.keyCode == 45 && key.modifiers == [.command, .shift]
+            && state.tasksVisible && state.detailID == nil:
+            state.captureIssue(project: nil)
         // With text focused (the search field, or selected words of the conversation),
         // ⌘C copies that text, not the resume command.
         // The row they act on lights up, so a key never acts on a row nobody can see.

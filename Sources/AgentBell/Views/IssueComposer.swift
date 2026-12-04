@@ -83,11 +83,16 @@ struct IssueComposer: View {
         HStack(spacing: 8) {
             Button("收起", action: onCancel)
                 .help("Esc")
-            Button(saveTitle, action: save)
-                .keyboardShortcut(.return, modifiers: .command)
-                .buttonStyle(.borderedProminent)
-                .disabled(!canSave || blocked)
-                .help("⌘↩")
+            Button(action: save) {
+                HStack(spacing: 6) {
+                    Text(saveTitle)
+                    KeyCap(keys: "⌘↩")
+                }
+            }
+            .keyboardShortcut(.return, modifiers: .command)
+            .buttonStyle(.borderedProminent)
+            .disabled(!canSave || blocked)
+            .help(!canSave ? "先写下问题，或加一个附件" : blocked ? "先选好开会话的目录" : "⌘↩")
         }
         .fixedSize()
     }
