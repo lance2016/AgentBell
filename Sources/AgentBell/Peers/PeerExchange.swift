@@ -21,6 +21,10 @@ final class PeerExchange {
         static let enabled = "peer.enabled"
         /// Empty for `defaultName`.
         static let displayName = "peer.displayName"
+        /// Made up once, such as 认真的水獭: the name until the user picks one.
+        static let randomName = "peer.randomName"
+        /// One emoji; made up with the random name.
+        static let avatar = "peer.avatar"
         static let deviceID = "peer.deviceID"
         /// Put before a report copied from the inbox; empty copies the report alone.
         static let copyPrefix = "peer.copyPrefix"
@@ -57,8 +61,8 @@ final class PeerExchange {
     @ObservationIgnored private var port: UInt16?
     /// This copy as Bonjour lists it, for a test sent to itself.
     @ObservationIgnored private var ownEndpoint: NWEndpoint?
-    /// The switch, name and GitLab usernames the network side was started with.
-    @ObservationIgnored private var applied: (enabled: Bool, name: String, gitlab: [String])?
+    /// The switch, name, avatar and GitLab usernames the network side was started with.
+    @ObservationIgnored private var applied: (enabled: Bool, name: String, avatar: String, gitlab: [String])?
     @ObservationIgnored private let archive = ReviewInbox()
     @ObservationIgnored private let sentLog = SentLog()
     @ObservationIgnored private let nudgeLog = NudgeLog()
@@ -75,10 +79,26 @@ final class PeerExchange {
         return saved.isEmpty ? defaultName : saved
     }
 
-    /// The account's full name, which colleagues know better than the Mac's.
+    /// Random until the user picks a name, so nothing on the network names them unasked.
     static var defaultName: String {
-        let full = NSFullUserName().trimmingCharacters(in: .whitespacesAndNewlines)
-        return full.isEmpty ? (Host.current().localizedName ?? "同事") : full
+        if let name = UserDefaults.standard.string(forKey: Key.randomName), !name.isEmpty { return name }
+        return rerollRandomName()
+    }
+
+    static var avatar: String {
+        if let saved = UserDefaults.standard.string(forKey: Key.avatar).flatMap(PeerProfile.avatar) { return saved }
+        let made = PeerProfile.randomIdentity().avatar
+        UserDefaults.standard.set(made, forKey: Key.avatar)
+        return made
+    }
+
+    /// A new random name, with the avatar that goes with it.
+    @discardableResult
+    static func rerollRandomName() -> String {
+        let identity = PeerProfile.randomIdentity()
+        UserDefaults.standard.set(identity.name, forKey: Key.randomName)
+        UserDefaults.standard.set(identity.avatar, forKey: Key.avatar)
+        return identity.name
     }
 
     /// Made once and kept: it tells this copy apart from the others in Bonjour's list.
@@ -152,7 +172,8 @@ final class PeerExchange {
 
     /// `reviewID` is the saved review the report came from, to note whom it went to.
     func send(report: String, repository: String?, to peer: PeerEndpoint, reviewID: String?) async throws {
-        let message = PeerMessage(kind: .review, sender: Self.displayName, repository: repository, report: report)
+        let message = PeerMessage(kind: .review, sender: Self.displayName, repository: repository, report: report,
+                                  avatar: Self.avatar)
         try await PeerClient.send(message, to: peer.endpoint)
         log.info("sent a review to a colleague")
         guard let reviewID else { return }
@@ -176,7 +197,7 @@ final class PeerExchange {
         } else {
             throw PeerError.unreachable("同事互传还没有启动")
         }
-        try await PeerClient.send(.test(sender: Self.displayName), to: endpoint)
+        try await PeerClient.send(.test(sender: Self.displayName, avatar: Self.avatar), to: endpoint)
     }
 
     // MARK: - 戳一戳
@@ -200,7 +221,8 @@ final class PeerExchange {
         if let next = nextNudge(of: target.url, to: peer) {
             throw ReviewFailure("\(next.formatted(date: .omitted, time: .shortened)) 之后才能再戳 \(peer.name)")
         }
-        let message = PeerMessage.nudge(sender: Self.displayName, mergeRequest: target.url, title: target.title,
+        let message = PeerMessage.nudge(sender: Self.displayName, avatar: Self.avatar, mergeRequest: target.url,
+                                        title: target.title,
                                         head: target.head)
         do {
             try await PeerClient.send(message, to: peer.endpoint)
@@ -240,25 +262,27 @@ final class PeerExchange {
     /// Starts, stops or re-advertises to match Settings.
     private func apply() {
         let gitlab = UserDefaults.standard.stringArray(forKey: Key.gitlabUsernames) ?? []
-        let wanted = (enabled: Self.isEnabled, name: Self.displayName, gitlab: gitlab)
-        guard applied?.enabled != wanted.enabled || applied?.name != wanted.name || applied?.gitlab != wanted.gitlab
-        else { return }
+        let wanted = (enabled: Self.isEnabled, name: Self.displayName, avatar: Self.avatar, gitlab: gitlab)
+        guard applied?.enabled != wanted.enabled || applied?.name != wanted.name || applied?.avatar != wanted.avatar
+                || applied?.gitlab != wanted.gitlab else { return }
         stopNetwork()
         applied = wanted
         if wanted.enabled {
-            startNetwork(name: wanted.name, gitlab: wanted.gitlab)
+            startNetwork(name: wanted.name, avatar: wanted.avatar, gitlab: wanted.gitlab)
         } else {
             status = .off
         }
     }
 
-    private func startNetwork(name: String, gitlab: [String]) {
+    /// `gitlab` holds usernames; only their digests are advertised.
+    private func startNetwork(name: String, avatar: String, gitlab: [String]) {
         status = .starting
         let deviceID = Self.deviceID
         let archive = archive
         let listener: PeerListener
         do {
-            listener = try PeerListener(service: (name, deviceID, Host.current().localizedName ?? "", gitlab),
+            listener = try PeerListener(service: (name: name, deviceID: deviceID, avatar: avatar,
+                                                  gitlab: gitlab.map { PeerProfile.digest(gitLabUsername: $0) }),
                                         handler: { [weak self] message in
                 if message.kind == .nudge {
                     try await MainActor.run {

@@ -121,7 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.start()
         store.peers.onReceive = { [weak store] item in
             let message = item.message
-            let title = message.kind == .test ? "\(message.sender) 发来一条测试消息" : "\(message.sender) 发来评审报告"
+            let title = message.kind == .test ? "\(message.from) 发来一条测试消息" : "\(message.from) 发来评审报告"
             let body = [message.repository, item.header?.range].compactMap { $0 }.joined(separator: " · ")
             store?.notifier.postBackground(.incoming, id: item.id, title: title,
                                            body: body.isEmpty ? item.title : body, kind: .waiting)
@@ -150,7 +150,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             reviews?.assigned.refresh()
             guard rings, let store, let mergeRequest = message.mergeRequest else { return }
             let number = ReviewHeader.number(ofMergeRequest: mergeRequest).map { "!\($0) " } ?? ""
-            store.notifier.postBackground(.assigned, id: mergeRequest, title: "\(message.sender) 戳了戳你",
+            store.notifier.postBackground(.assigned, id: mergeRequest, title: "\(message.from) 戳了戳你",
                                           body: "请审查 \(number)\(message.title ?? "")", kind: .waiting)
             desktop?.poke()
         }

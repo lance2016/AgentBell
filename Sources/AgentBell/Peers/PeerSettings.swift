@@ -19,6 +19,8 @@ struct PeerSettings: View {
     @AppStorage(PeerExchange.Key.displayName) private var savedName = ""
     @AppStorage(PeerExchange.Key.copyPrefix) private var copyPrefix = ""
     @AppStorage(PeerExchange.Key.nudgesEnabled) private var nudgesEnabled = true
+    @AppStorage(PeerExchange.Key.avatar) private var avatar = ""
+    @State private var choosingAvatar = false
 
     private static let selfTest = "self"
     private static let localNetworkSettings =
@@ -32,17 +34,44 @@ struct PeerSettings: View {
             }
             if enabled {
                 LabeledContent {
-                    TextField("显示名", text: $name)
-                        .labelsHidden()
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 160)
-                        .focused($nameFocused)
-                        .onSubmit(commitName)
+                    HStack(spacing: 6) {
+                        TextField("显示名", text: $name)
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 160)
+                            .focused($nameFocused)
+                            .onSubmit(commitName)
+                        Button {
+                            UserDefaults.standard.set("", forKey: PeerExchange.Key.displayName)
+                            PeerExchange.rerollRandomName()
+                            name = PeerExchange.displayName
+                        } label: {
+                            Label("换一个随机名字", systemImage: "dice").labelStyle(.iconOnly)
+                        }
+                        .buttonStyle(.borderless)
+                        .help("换一个随机名字和头像")
+                    }
                 } label: {
                     Text("显示名")
                     Text(savedName.isEmpty
-                         ? "同事在「发给同事」菜单里看到的名字。现在用的是账户名，同事认不出时改成大家熟悉的称呼"
+                         ? "现在是随机名字，同事在「发给同事」里看到的就是它。可以改成大家认得出的称呼；和 MR 有关的地方会显示 GitLab 上的名字"
                          : "同事在「发给同事」菜单里看到的名字")
+                }
+                LabeledContent {
+                    Button {
+                        choosingAvatar = true
+                    } label: {
+                        Text(avatar.isEmpty ? "🙂" : avatar).font(.system(size: 20))
+                            .frame(width: 32, height: 28)
+                    }
+                    .help("换头像")
+                    .accessibilityLabel("头像 \(avatar)，换头像")
+                    .popover(isPresented: $choosingAvatar, arrowEdge: .bottom) {
+                        AvatarPicker(avatar: $avatar) { choosingAvatar = false }
+                    }
+                } label: {
+                    Text("头像")
+                    Text("显示在你的名字前面。只广播这个 emoji，不会上传图片")
                 }
                 Toggle(isOn: $nudgesEnabled) {
                     Text("接收戳一戳")
@@ -56,7 +85,7 @@ struct PeerSettings: View {
                     Text("走一遍网络、收件箱和通知，不用真的审查")
                 }
                 ForEach(peers.peers) { peer in
-                    LabeledContent(peer.title(among: peers.peers)) {
+                    LabeledContent(peer.label(among: peers.peers)) {
                         Button(sending == peer.deviceID ? "正在发送…" : "发测试消息") { confirmingPeer = peer }
                             .disabled(sending != nil || peers.status != .ready)
                     }
@@ -138,5 +167,50 @@ struct PeerSettings: View {
             UserDefaults.standard.set(saved, forKey: PeerExchange.Key.displayName)
         }
         name = PeerExchange.displayName
+    }
+}
+
+/// The preset emoji, and any other single emoji typed in.
+private struct AvatarPicker: View {
+    @Binding var avatar: String
+    let done: () -> Void
+
+    @State private var custom = ""
+    @State private var invalid = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(32), spacing: 4), count: 8), spacing: 4) {
+                ForEach(PeerProfile.presetAvatars, id: \.self) { emoji in
+                    Button {
+                        avatar = emoji
+                        done()
+                    } label: {
+                        Text(emoji).font(.system(size: 20)).frame(width: 32, height: 32)
+                            .background(emoji == avatar ? Color.accentColor.opacity(0.18) : .clear,
+                                        in: RoundedRectangle(cornerRadius: 6))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(emoji)
+                }
+            }
+            HStack(spacing: 6) {
+                TextField("或输入任意一个 emoji", text: $custom)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(useCustom)
+                Button("使用", action: useCustom).disabled(custom.isEmpty)
+            }
+            if invalid {
+                Text("只能是一个 emoji").font(.callout).foregroundStyle(Color.bellRed)
+            }
+        }
+        .padding(12)
+        .frame(width: 300)
+    }
+
+    private func useCustom() {
+        guard let emoji = PeerProfile.avatar(custom) else { return invalid = true }
+        avatar = emoji
+        done()
     }
 }

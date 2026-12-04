@@ -202,13 +202,14 @@ struct PeerFollowUpTests {
         #expect(PeerError.reason(.dns(PeerError.noSuchRecord)).contains("离线"))
     }
 
-    @Test func colleaguesOfTheSameNameAreToldApartByTheirMac() {
+    @Test func colleaguesOfTheSameNameAreToldApartByTheirDevice() {
         let endpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: 1)
-        let a = PeerEndpoint(name: "张三", deviceID: "a", host: "张三的 MacBook", endpoint: endpoint)
-        let b = PeerEndpoint(name: "张三", deviceID: "b", host: "张三的 iMac", endpoint: endpoint)
-        let c = PeerEndpoint(name: "李四", deviceID: "c", host: "李四的 Mac", endpoint: endpoint)
-        #expect(a.title(among: [a, b, c]) == "张三（张三的 MacBook）")
-        #expect(c.title(among: [a, b, c]) == "李四")
+        let a = PeerEndpoint(name: "认真的水獭", deviceID: "3F7A-1", avatar: "🦦", endpoint: endpoint)
+        let b = PeerEndpoint(name: "认真的水獭", deviceID: "9C2B-2", endpoint: endpoint)
+        let c = PeerEndpoint(name: "李四", deviceID: "c", endpoint: endpoint)
+        #expect(a.title(among: [a, b, c]) == "认真的水獭（#3F7A）")
+        #expect(a.label(among: [a, b, c]) == "🦦 认真的水獭（#3F7A）")
+        #expect(c.label(among: [a, b, c]) == "李四")
     }
 }
 
@@ -296,10 +297,47 @@ struct NudgeTests {
 struct PeerGitLabNameTests {
     @Test func colleaguesAreFoundByTheirGitLabUsernameWhateverTheirDisplayName() {
         let endpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: 1)
-        let colleague = PeerEndpoint(name: "Z.S.", deviceID: "a", gitlabUsernames: ["zhangsan"], endpoint: endpoint)
+        let colleague = PeerEndpoint(name: "认真的水獭", deviceID: "a",
+                                     gitlabDigests: [PeerProfile.digest(gitLabUsername: "zhangsan")], endpoint: endpoint)
         #expect(colleague.isPerson("张三（zhangsan）"))
         #expect(colleague.isPerson("ZhangSan"))
         #expect(!colleague.isPerson("李四（lisi）"))
         #expect(!PeerEndpoint(name: "", deviceID: "b", endpoint: endpoint).isPerson("（）"))
+    }
+}
+
+struct PeerProfileTests {
+    @Test func randomIdentitiesPairANameWithItsAnimal() {
+        for _ in 0..<20 {
+            let identity = PeerProfile.randomIdentity()
+            let animal = PeerProfile.animals.first { identity.name.hasSuffix($0.0) }
+            #expect(animal?.1 == identity.avatar)
+            #expect(PeerProfile.adjectives.contains { identity.name.hasPrefix($0) })
+        }
+    }
+
+    @Test func avatarsAreOneEmoji() {
+        #expect(PeerProfile.avatar(" 🦦 ") == "🦦")
+        #expect(PeerProfile.avatar("👩‍💻") == "👩‍💻")
+        #expect(PeerProfile.avatar("🐿️") == "🐿️")
+        #expect(PeerProfile.avatar("a") == nil)
+        #expect(PeerProfile.avatar("1") == nil)
+        #expect(PeerProfile.avatar("🦦🦦") == nil)
+        #expect(PeerProfile.avatar("") == nil)
+        #expect(PeerProfile.presetAvatars.allSatisfy { PeerProfile.avatar($0) == $0 })
+    }
+
+    @Test func gitLabUsernamesGoOutOnlyAsDigests() {
+        let digest = PeerProfile.digest(gitLabUsername: "zhangsan")
+        #expect(digest.count == 16 && !digest.contains("zhangsan"))
+        #expect(PeerProfile.digest(gitLabUsername: " ZhangSan ") == digest)
+        #expect(PeerProfile.digest(gitLabUsername: "lisi") != digest)
+    }
+
+    @Test func messagesCarryAValidAvatarOnly() throws {
+        let message = PeerMessage.test(sender: "认真的水獭", avatar: "🦦")
+        #expect(try PeerMessage.decode(message.encoded()).from == "🦦 认真的水獭")
+        let bad = PeerMessage.test(sender: "a", avatar: "not an emoji")
+        #expect(throws: PeerError.invalid) { try PeerMessage.decode(bad.encoded()) }
     }
 }

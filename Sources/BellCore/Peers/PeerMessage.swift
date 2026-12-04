@@ -21,8 +21,9 @@ public struct PeerMessage: Sendable, Equatable, Codable, Identifiable {
     /// A UUID: it names the receiver's inbox file.
     public let id: String
     public let kind: Kind
-    /// The sender's display name, as set in their Settings.
+    /// The sender's display name and avatar emoji, as set in their Settings.
     public let sender: String
+    public let avatar: String?
     public let sentAt: Date
     /// The repository's folder name on the sender's machine, such as robot-web. Its path
     /// there means nothing on the receiver's machine.
@@ -34,12 +35,13 @@ public struct PeerMessage: Sendable, Equatable, Codable, Identifiable {
     public let head: String?
 
     public init(kind: Kind, sender: String, repository: String?, report: String,
-                id: String = UUID().uuidString, sentAt: Date = Date(),
+                id: String = UUID().uuidString, sentAt: Date = Date(), avatar: String? = nil,
                 mergeRequest: String? = nil, title: String? = nil, head: String? = nil) {
         version = Self.protocolVersion
         self.id = id
         self.kind = kind
         self.sender = sender
+        self.avatar = avatar
         self.sentAt = sentAt
         self.repository = repository
         self.report = report
@@ -48,15 +50,15 @@ public struct PeerMessage: Sendable, Equatable, Codable, Identifiable {
         self.head = head
     }
 
-    public static func nudge(sender: String, mergeRequest: String, title: String, head: String,
+    public static func nudge(sender: String, avatar: String? = nil, mergeRequest: String, title: String, head: String,
                              at date: Date = Date()) -> PeerMessage {
-        PeerMessage(kind: .nudge, sender: sender, repository: nil, report: "", sentAt: date,
+        PeerMessage(kind: .nudge, sender: sender, repository: nil, report: "", sentAt: date, avatar: avatar,
                     mergeRequest: mergeRequest, title: title, head: head)
     }
 
     /// A message that runs the whole path, from sending to the receiver's inbox and
     /// notification, without a review. Its header names a branch no task is on.
-    public static func test(sender: String, at date: Date = Date()) -> PeerMessage {
+    public static func test(sender: String, avatar: String? = nil, at date: Date = Date()) -> PeerMessage {
         let time = date.formatted(date: .omitted, time: .standard)
         let report = """
         ## Review
@@ -67,8 +69,11 @@ public struct PeerMessage: Sendable, Equatable, Codable, Identifiable {
 
         看到它，说明同事互传可以送达。可以直接删除；挂到任务也行，只是任务里会多一份测试报告。
         """
-        return PeerMessage(kind: .test, sender: sender, repository: nil, report: report, sentAt: date)
+        return PeerMessage(kind: .test, sender: sender, repository: nil, report: report, sentAt: date, avatar: avatar)
     }
+
+    /// The sender's avatar, then their name.
+    public var from: String { [avatar, sender].compactMap { $0 }.joined(separator: " ") }
 
     public func encoded() throws -> Data { try PeerCoding.encoder.encode(self) }
 
@@ -86,6 +91,7 @@ public struct PeerMessage: Sendable, Equatable, Codable, Identifiable {
               message.sender.count <= maxSender,
               (message.repository?.count ?? 0) <= maxRepository,
               (message.title?.count ?? 0) <= maxTitle,
+              message.avatar.map { PeerProfile.avatar($0) != nil } ?? true,
               message.carriesWhatItsKindNeeds
         else { throw PeerError.invalid }
         return message

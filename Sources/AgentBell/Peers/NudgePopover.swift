@@ -49,7 +49,7 @@ struct NudgePopover: View {
         let peer = peers.peers.first { $0.isPerson(reviewer.text) }
         return VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 8) {
-                Text(reviewer.displayName).lineLimit(1)
+                Text([peer?.avatar, reviewer.displayName].compactMap { $0 }.joined(separator: " ")).lineLimit(1)
                 Spacer(minLength: 8)
                 if let peer, peers.status == .ready {
                     if let next = peers.nextNudge(of: target.url, to: peer) {

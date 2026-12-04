@@ -234,7 +234,7 @@ struct InboxRow: View {
 
     /// Who sent it, and whose MR it is when the report says.
     static func people(_ item: InboxItem) -> String {
-        var parts = ["来自 \(item.message.sender)"]
+        var parts = ["来自 \(item.message.from)"]
         if let author = item.header?.mergeRequestAuthor { parts.append("提交人 \(author)") }
         return parts.joined(separator: " · ")
     }
@@ -322,7 +322,7 @@ struct PeerSendMenu: View {
             if authors.isEmpty {
                 peerButtons(peers.peers)
             } else {
-                Section("MR 提交人") { peerButtons(authors) }
+                Section("MR 提交人" + (author.map { " " + Self.name(of: $0) } ?? "")) { peerButtons(authors) }
                 Section { peerButtons(peers.peers.filter { !$0.isPerson(author) }) }
             }
             if peers.status == .ready {
@@ -347,9 +347,14 @@ struct PeerSendMenu: View {
         }
     }
 
+    /// 张三 from `张三（zhangsan）`.
+    private static func name(of person: String) -> String {
+        person.components(separatedBy: "（").first ?? person
+    }
+
     private func peerButtons(_ list: [PeerEndpoint]) -> some View {
         ForEach(list) { peer in
-            Button(peer.title(among: store.peers.peers)) { send(to: peer) }
+            Button(peer.label(among: store.peers.peers)) { send(to: peer) }
         }
     }
 

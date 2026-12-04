@@ -6,10 +6,10 @@ public enum PeerBonjour {
     public static let type = "_agentbell._tcp"
     /// The TXT key that carries the device id, so a copy can leave itself out.
     static let deviceKey = "id"
-    /// The Mac's name, to tell apart two colleagues of the same name.
-    static let hostKey = "host"
-    /// The user's GitLab usernames, comma separated, so an MR's people can be found
-    /// whatever display name they chose.
+    /// The user's avatar emoji.
+    static let avatarKey = "avatar"
+    /// Digests of the user's GitLab usernames (`PeerProfile.digest`), comma separated,
+    /// so an MR's people can be found whatever display name they chose.
     static let gitlabKey = "gitlab"
 }
 
@@ -17,26 +17,32 @@ public enum PeerBonjour {
 public struct PeerEndpoint: Sendable, Equatable, Identifiable {
     public let name: String
     public let deviceID: String
-    /// The Mac's name, when it says.
-    public let host: String?
-    /// Their GitLab usernames, once their copy has asked GitLab.
-    public let gitlabUsernames: [String]
+    /// Their avatar emoji, when they have one.
+    public let avatar: String?
+    /// Digests of their GitLab usernames, once their copy has asked GitLab.
+    public let gitlabDigests: [String]
     public let endpoint: NWEndpoint
     public var id: String { deviceID }
 
-    public init(name: String, deviceID: String, host: String? = nil, gitlabUsernames: [String] = [],
+    public init(name: String, deviceID: String, avatar: String? = nil, gitlabDigests: [String] = [],
                 endpoint: NWEndpoint) {
         self.name = name
         self.deviceID = deviceID
-        self.host = host
-        self.gitlabUsernames = gitlabUsernames
+        self.avatar = avatar
+        self.gitlabDigests = gitlabDigests
         self.endpoint = endpoint
     }
 
-    /// The name, with the Mac's name after it when another colleague has the same name.
+    /// The name, with the start of its device id after it when another colleague has
+    /// the same name.
     public func title(among peers: [PeerEndpoint]) -> String {
-        guard let host, !host.isEmpty, peers.contains(where: { $0.id != id && $0.name == name }) else { return name }
-        return "\(name)（\(host)）"
+        guard peers.contains(where: { $0.id != id && $0.name == name }) else { return name }
+        return "\(name)（#\(deviceID.prefix(4))）"
+    }
+
+    /// The avatar, then the title.
+    public func label(among peers: [PeerEndpoint]) -> String {
+        [avatar, title(among: peers)].compactMap { $0 }.joined(separator: " ")
     }
 
     /// Whether this colleague is a person written the way report headers write an MR's
@@ -49,8 +55,9 @@ public struct PeerEndpoint: Sendable, Equatable, Identifiable {
             names = [String(author[..<open.lowerBound]), String(author[open.upperBound...].dropLast())]
         }
         let wanted = Set(names.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty })
-        let own = [name] + gitlabUsernames
-        return own.contains { wanted.contains($0.trimmingCharacters(in: .whitespaces).lowercased()) }
+        if wanted.contains(name.trimmingCharacters(in: .whitespaces).lowercased()) { return true }
+        let digests = Set(wanted.map { PeerProfile.digest(gitLabUsername: $0) })
+        return gitlabDigests.contains(where: digests.contains)
     }
 }
 
@@ -71,13 +78,14 @@ public final class PeerListener: @unchecked Sendable {
     private let onFailure: @Sendable (String) -> Void
 
     /// Without `service` it listens without advertising, as the tests do.
-    public init(service: (name: String, deviceID: String, host: String, gitlab: [String])?, handler: @escaping Handler,
+    /// `gitlab` holds digests, never usernames.
+    public init(service: (name: String, deviceID: String, avatar: String, gitlab: [String])?, handler: @escaping Handler,
                 onFailure: @escaping @Sendable (String) -> Void = { _ in }) throws {
         listener = try NWListener(using: .tcp)
         if let service {
             listener.service = NWListener.Service(
                 name: service.name, type: PeerBonjour.type, domain: nil,
-                txtRecord: NWTXTRecord([PeerBonjour.deviceKey: service.deviceID, PeerBonjour.hostKey: service.host,
+                txtRecord: NWTXTRecord([PeerBonjour.deviceKey: service.deviceID, PeerBonjour.avatarKey: service.avatar,
                                         PeerBonjour.gitlabKey: service.gitlab.joined(separator: ",")]))
         }
         self.handler = handler
@@ -216,8 +224,8 @@ public final class PeerBrowser: @unchecked Sendable {
                   let id = txt[PeerBonjour.deviceKey], !id.isEmpty,
                   seen.insert(id).inserted else { return nil }
             let gitlab = (txt[PeerBonjour.gitlabKey] ?? "").split(separator: ",").map(String.init)
-            return PeerEndpoint(name: name, deviceID: id, host: txt[PeerBonjour.hostKey], gitlabUsernames: gitlab,
-                                endpoint: result.endpoint)
+            return PeerEndpoint(name: name, deviceID: id, avatar: txt[PeerBonjour.avatarKey].flatMap(PeerProfile.avatar),
+                                gitlabDigests: gitlab, endpoint: result.endpoint)
         }
         .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
