@@ -30,8 +30,9 @@ enum LampKind: Equatable {
 
 /// A session's state as a small, still dot. Shape says whether it asks for you: filled
 /// when there is something to answer or read (waiting, failed, done), half filled while a
-/// round runs, a ring when there is nothing. Colour says which; with "Differentiate
-/// without colour" on, each state gets its own symbol instead.
+/// round runs, a ring when there is nothing. Colour says which, and the filled ones also
+/// differ in a mark (none, a bar, a tick), so they read apart without it; with
+/// "Differentiate without colour" on, each state gets its own symbol instead.
 struct LampView: View {
     let kind: LampKind
 
@@ -56,8 +57,16 @@ struct LampView: View {
 
     @ViewBuilder private var dot: some View {
         switch kind {
-        case .waiting, .completed:
+        case .waiting:
             Circle().fill(kind.color)
+        case .completed:
+            // A tick in the green dot, so done reads apart from waiting by shape too.
+            Circle().fill(kind.color)
+                .overlay {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 5, weight: .heavy))
+                        .foregroundStyle(.white)
+                }
         case .failed:
             // A white bar in the red dot, so it reads apart from the other filled ones.
             Circle().fill(kind.color)

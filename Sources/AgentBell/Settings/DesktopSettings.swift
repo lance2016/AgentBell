@@ -13,6 +13,7 @@ struct DesktopSettings: View {
     @State private var selectedStatus = DesktopMascotAppearance.idle
     @State private var selectedInteraction = MascotInteraction.meeting
     @State private var showsInteractions = false
+    @State private var showsGuide = false
 
     var body: some View {
         Form {
@@ -29,11 +30,11 @@ struct DesktopSettings: View {
                 .disabled(menuBarIcon && !desktopIcon)
                 Toggle(isOn: $desktopIcon) {
                     Text("桌面")
-                    Text(desktopIcon && !menuBarIcon ? "菜单栏和桌面至少保留一个" : "拖到屏幕左右边缘可贴边，点一下打开会话窗口")
+                    Text(desktopIcon && !menuBarIcon ? "菜单栏和桌面至少保留一个" : "拖到屏幕左右边缘可贴边，点一下打开工作台")
                 }
                 .disabled(desktopIcon && !menuBarIcon)
             }
-            Section("面板") {
+            Section("工作台") {
                 LabeledContent {
                     Picker("排列方式", selection: $style) {
                         ForEach(PanelStyle.allCases) { item in
@@ -62,30 +63,49 @@ struct DesktopSettings: View {
                     desktopSizeRow
                     Toggle(isOn: $hidesOverFullScreen) {
                         Text("其他应用全屏时隐藏")
-                        Text("角色和气泡都不显示，演示或共享屏幕时不会露出来；系统通知照常发")
+                        Text("只管全屏：别的应用进入全屏时，角色和气泡不显示，系统通知照常发。窗口模式下共享屏幕仍会露出来，可以开会议模式，或关掉「通知里显示具体内容」")
                     }
-                }
-
-                if let artwork = DesktopMascotArtwork.bundled(for: desktopRole) {
-                    Section("角色图鉴") {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Picker("预览类型", selection: $showsInteractions) {
-                                Text("任务状态").tag(false)
-                                Text("小互动").tag(true)
-                            }
-                            .pickerStyle(.segmented)
-                            .labelsHidden()
-                            if showsInteractions {
-                                interactionGuide(artwork)
-                            } else {
-                                statusGuide(artwork)
-                            }
+                    if DesktopMascotArtwork.bundled(for: desktopRole) != nil {
+                        LabeledContent {
+                            Button("查看角色图鉴…") { showsGuide = true }
+                        } label: {
+                            Text("角色图鉴")
+                            Text("每种状态和小互动的样子")
                         }
-                        .padding(.vertical, 8)
                     }
                 }
             }
         }
+        .sheet(isPresented: $showsGuide) {
+            if let artwork = DesktopMascotArtwork.bundled(for: desktopRole) {
+                guide(artwork)
+            }
+        }
+    }
+
+    /// Not a setting: shown on request, so the pane stays about what can be changed.
+    private func guide(_ artwork: DesktopMascotArtwork) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("角色图鉴").font(.headline)
+            Picker("预览类型", selection: $showsInteractions) {
+                Text("任务状态").tag(false)
+                Text("小互动").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            if showsInteractions {
+                interactionGuide(artwork)
+            } else {
+                statusGuide(artwork)
+            }
+            HStack {
+                Spacer()
+                Button("完成") { showsGuide = false }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
     }
 
     private func statusGuide(_ artwork: DesktopMascotArtwork) -> some View {
