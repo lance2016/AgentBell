@@ -2,7 +2,8 @@ import AppKit
 import SwiftUI
 
 /// What this version adds, opened from Settings › About. Update `items` with each release,
-/// and add the same version to CHANGELOG.md.
+/// and add the same version to CHANGELOG.md; scripts/release.sh stops a new minor version
+/// whose items are unchanged.
 enum ReleaseNotes {
     /// Every version's notes, kept in the repository.
     static let changelogURL = URL(string: "https://github.com/lance2016/AgentBell/blob/main/CHANGELOG.md")!
@@ -15,18 +16,18 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "square.stack.3d.up",
-             title: "前后端一起改",
-             detail: "一个任务挂了几个仓库的会话时，每个仓库各写小结、各提 MR，MR 描述里互相附上配套 MR。"),
-        Item(symbol: "flag",
-             title: "优先级和截止日期",
-             detail: "任务可以设 P0 到 P3 和截止日期。列表按优先级排，每行右侧显示还剩几天。"),
-        Item(symbol: "arrow.triangle.branch",
-             title: "会话记得自己的分支",
-             detail: "几个会话共用一个目录时，各自显示自己的分支。目录被切走后，回到会话前会问要不要切回。"),
-        Item(symbol: "sparkles",
-             title: "叫我\(AppBrand.displayName)",
-             detail: "应用和面包终端都叫麦麦了。小橘子还在，原来的设置和记录也都保留。"),
+        Item(symbol: "text.bubble",
+             title: "发到 GitLab",
+             detail: "审查报告里勾选几条意见，挂到 MR 的代码行上一起发布，提交人只收到一次通知。"),
+        Item(symbol: "paperplane",
+             title: "发给同事",
+             detail: "审完的报告可以直接发给局域网里的同事，也能写几句话发过去，对方挂到任务上或复制去处理。"),
+        Item(symbol: "tray.and.arrow.down",
+             title: "待我审查",
+             detail: "GitLab 上请你审查的 MR 会列在审查页，有新的会提醒你，点一下就填好新建审查。"),
+        Item(symbol: "hand.tap",
+             title: "戳一下审查人",
+             detail: "MR 等人审时，可以戳一下在线的审查人，对方桌面上的\(AppBrand.displayName)会跳一下。"),
     ]
 }
 

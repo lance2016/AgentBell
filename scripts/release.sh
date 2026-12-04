@@ -40,6 +40,17 @@ EMBEDDED="$(sed -n 's/.*publicKey = "\(.*\)"$/\1/p' Sources/BellCore/Updates/Upd
   || fail "$KEY does not match UpdateSignature.publicKey; installed apps would reject this release"
 grep -q "^## $VERSION " CHANGELOG.md || fail "CHANGELOG.md has no section for $VERSION"
 
+# The app's "这一版的新变化" sheet shows ReleaseNotes.items. A new minor or major version
+# must bring its own items; a patch release may keep the last ones.
+NOTES_FILE="Sources/AgentBell/Settings/WhatsNewView.swift"
+LAST_TAG="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)"
+LAST_VERSION="${LAST_TAG#v}"
+if [ -n "$LAST_TAG" ] && [ "${VERSION%.*}" != "${LAST_VERSION%.*}" ]; then
+  release_items() { sed -n '/static let items = \[/,/^    \]/p'; }
+  [ "$(git show "$LAST_TAG:$NOTES_FILE" 2>/dev/null | release_items)" != "$(release_items < "$NOTES_FILE")" ] \
+    || fail "ReleaseNotes.items in $NOTES_FILE is unchanged since $LAST_TAG; write the items for $VERSION"
+fi
+
 # Copies still under a name a build has shipped with are renamed on update only while
 # that name is in PREVIOUS_APP_BASENAMES. Forgetting one strands those copies.
 while IFS= read -r shipped; do
