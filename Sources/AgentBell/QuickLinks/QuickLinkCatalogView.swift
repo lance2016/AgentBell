@@ -22,13 +22,13 @@ struct QuickLinkCatalogView: View {
     private var groups: [Section] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         return catalog.groups.compactMap { group -> Section? in
-            let rows = group.entries.compactMap { entry -> Row? in
+            let rows: [Row] = group.entries.compactMap { entry -> Row? in
                 guard let destination = entry.destination(in: environment),
                       entry.matches(query, url: destination.url) else { return nil }
-                return (entry, destination)
+                return (entry: entry, destination: destination)
             }
             let isShared = rows.allSatisfy { $0.destination.environment == nil }
-            return rows.isEmpty ? nil : (group.title, isShared, rows)
+            return rows.isEmpty ? nil : (title: group.title, isShared: isShared, rows: rows)
         }
     }
 
@@ -43,7 +43,10 @@ struct QuickLinkCatalogView: View {
                         .focused($searchFocused)
                         .onChange(of: searchFocusRequest) { _, _ in searchFocused = true }
                     if !search.isEmpty {
-                        Button("清除搜索", systemImage: "xmark.circle.fill") { search = "" }
+                        Button("清除搜索", systemImage: "xmark.circle.fill") {
+                            search = ""
+                            searchFocused = true
+                        }
                             .labelStyle(.iconOnly)
                             .buttonStyle(.borderless)
                             .foregroundStyle(.secondary)
@@ -70,7 +73,7 @@ struct QuickLinkCatalogView: View {
                 let sections = groups
                 if sections.isEmpty {
                     ContentUnavailableView("没有匹配的链接", systemImage: "magnifyingglass")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .workspaceEmptyState()
                 } else {
                     ScrollView {
                         if let embeddedWidth {

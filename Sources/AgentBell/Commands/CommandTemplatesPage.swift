@@ -36,7 +36,7 @@ struct CommandTemplatesPage: View {
                                            description: Text(project == nil
                                              ? "用 {{name}} 标出变量，填入值后就能复制命令或查询。"
                                              : "新建模板会保存到这个项目。也可以在上方切回「通用」。"))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .workspaceEmptyState()
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: BellLayout.sectionGap) {

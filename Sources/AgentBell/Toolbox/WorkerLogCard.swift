@@ -50,25 +50,16 @@ struct WorkerLogCard: View {
                 }
                 GridRow {
                     fieldLabel("环境")
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 10) {
-                            environmentPicker
-                            dateControls
-                        }
-                        VStack(alignment: .leading, spacing: 8) {
-                            environmentPicker
-                            dateControls
-                        }
-                    }
-                    .onChange(of: environmentName) { copied = nil }
-                    .onChange(of: date) { copied = nil }
+                    environmentPicker.onChange(of: environmentName) { copied = nil }
                 }
-                if !room.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    GridRow {
-                        fieldLabel("目录")
-                        result
-                    }
+                GridRow {
+                    fieldLabel("日期")
+                    dateControls.onChange(of: date) { copied = nil }
                 }
+            }
+            if !room.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                CardDivider()
+                result
             }
         }
         .toolCard()
@@ -130,12 +121,16 @@ struct WorkerLogCard: View {
     @ViewBuilder private func serviceRow(_ service: WorkerLogPath.Service) -> some View {
         if let directory = directory(service) {
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    Text(verbatim: service.rawValue)
-                        .font(.rowDetail.weight(.semibold))
-                    ToolEnvironmentBadge(label: environmentLabel, production: production)
-                    Spacer(minLength: 4)
-                    serviceActions(service)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        serviceLabel(service).fixedSize()
+                        Spacer(minLength: 4)
+                        serviceActions(service)
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        serviceLabel(service)
+                        serviceActions(service)
+                    }
                 }
                 Text(verbatim: directory)
                     .font(.toolCode)
@@ -146,6 +141,13 @@ struct WorkerLogCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(BellLayout.insetFill, in: RoundedRectangle(cornerRadius: BellLayout.controlRadius))
             }
+        }
+    }
+
+    private func serviceLabel(_ service: WorkerLogPath.Service) -> some View {
+        HStack(spacing: 8) {
+            Text(verbatim: service.rawValue).font(.rowDetail.weight(.semibold))
+            ToolEnvironmentBadge(label: environmentLabel, production: production)
         }
     }
 

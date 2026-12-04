@@ -9,7 +9,7 @@ struct QuickLinkEditor: View {
     let close: () -> Void
 
     @State private var draft: QuickLink
-    @State private var choosingImage = false
+    @Environment(\.presentTaskOpenPanel) private var openPanel
     @State private var confirmingDelete = false
     @State private var fetchingIcon = false
     @State private var iconMessage: String?
@@ -90,7 +90,7 @@ struct QuickLinkEditor: View {
                             }
                             .labelsHidden()
                         case .image:
-                            Button("选择图片…") { choosingImage = true }
+                            Button("选择图片…", action: chooseImage)
                         }
                     }
                     if let iconMessage {
@@ -128,18 +128,27 @@ struct QuickLinkEditor: View {
             if draft.icon == .website { draft.iconData = nil }
             iconMessage = nil
         }
-        .fileImporter(isPresented: $choosingImage, allowedContentTypes: [.image]) { result in
-            if let url = try? result.get(), let image = WebsiteIcon.importImage(url) {
-                draft.iconData = image
-                iconMessage = nil
-            } else {
-                iconMessage = "无法读取图片，请选择 12 MB 以内的 PNG、JPEG 或其他常用图片。"
-            }
-        }
         .alert("删除「\(draft.name)」？", isPresented: $confirmingDelete) {
             Button("取消", role: .cancel) {}
             Button("删除", role: .destructive) {
                 if store.remove(draft.id) { close() }
+            }
+        }
+    }
+
+    private func chooseImage() {
+        let picker = NSOpenPanel()
+        picker.allowedContentTypes = [.image]
+        picker.canChooseDirectories = false
+        picker.allowsMultipleSelection = false
+        picker.prompt = "选择"
+        openPanel(picker) { urls in
+            guard let url = urls.first, draft.icon == .image else { return }
+            if let image = WebsiteIcon.importImage(url) {
+                draft.iconData = image
+                iconMessage = nil
+            } else {
+                iconMessage = "无法读取图片，请选择 12 MB 以内的 PNG、JPEG 或其他常用图片。"
             }
         }
     }

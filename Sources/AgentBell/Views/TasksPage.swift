@@ -177,10 +177,12 @@ struct TasksPage: View {
     private func list(splitWidth: CGFloat?) -> some View {
         let matching = matching
         let shown = DevTask.listOrder(matching.filter { statusFilter == nil || $0.status == statusFilter })
-        let picked = state.tasksNarrow ? state.taskID : picked(in: shown)?.id
+        let ids = shown.map(\.id)
+        let narrow = splitWidth == nil
+        let picked = narrow ? state.taskID : picked(in: shown)?.id
         return VStack(spacing: 8) {
             HStack(spacing: 6) {
-                searchField
+                searchField(hasResults: !ids.isEmpty)
                 if let splitWidth { taskLayoutMenu(total: splitWidth) }
                 projectMenu
             }
@@ -197,6 +199,7 @@ struct TasksPage: View {
                                     state.closeIssueCapture()
                                     state.selectTask(task.id)
                                 }
+                                .modifier(ListRowFocus(focused: listFocused && task.id == picked, radius: BellLayout.rowRadius + 2))
                                 .contextMenu { rowCommands(task) }
                             }
                         }
@@ -206,24 +209,36 @@ struct TasksPage: View {
                     if shown.isEmpty { emptyList }
                 }
                 .scrollPosition(id: Bindable(state).firstVisibleTask, anchor: .top)
-                // As in the session list: ↑ ↓ pick a task, ↩ opens it when the list is
-                // alone; beside the detail the pick shows at once.
-                .focusable()
-                .focused($listFocused)
-                .accessibilityLabel("任务列表")
-                .accessibilityHint(state.tasksNarrow ? "用上下方向键选择任务，回车打开" : "用上下方向键选择任务")
-                .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
-                    guard press.modifiers.isEmpty,
-                          let id = state.moveTaskSelection(by: press.key == .upArrow ? -1 : 1,
-                                                           in: shown.map(\.id), narrow: state.tasksNarrow)
-                    else { return .ignored }
-                    state.closeIssueCapture()
-                    proxy.scrollTo(id)
-                    return .handled
+                .background(alignment: .topLeading) {
+                    ListKeyboardTarget(enabled: !ids.isEmpty)
+                        .focused($listFocused)
+                        .accessibilityLabel("任务列表")
+                        .accessibilityHint(narrow ? "用上下方向键选择任务，回车打开" : "用上下方向键选择任务")
+                        .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
+                            guard listFocused, press.modifiers.isEmpty,
+                                  let id = state.moveTaskSelection(by: press.key == .upArrow ? -1 : 1, in: ids, narrow: narrow)
+                            else { return .ignored }
+                            state.closeIssueCapture()
+                            proxy.scrollTo(id)
+                            return .handled
+                        }
+                        .onKeyPress(keys: [.return], phases: .down) { press in
+                            guard listFocused, narrow, press.modifiers.isEmpty else { return .ignored }
+                            return state.openPickedTask(in: ids) ? .handled : .ignored
+                        }
                 }
-                .onKeyPress(.return) {
-                    guard state.tasksNarrow else { return .ignored }
-                    return state.openPickedTask(in: shown.map(\.id)) ? .handled : .ignored
+                .onChange(of: listFocused) { _, focused in
+                    guard focused else { return }
+                    let id = narrow ? state.moveTaskSelection(by: 0, in: ids, narrow: true) : picked
+                    if let id { proxy.scrollTo(id) }
+                }
+                .onChange(of: ids) { _, ids in
+                    guard listFocused else { return }
+                    if ids.isEmpty {
+                        searchFocused = true
+                    } else if narrow, let id = state.moveTaskSelection(by: 0, in: ids, narrow: true) {
+                        proxy.scrollTo(id)
+                    }
                 }
             }
         }
@@ -323,7 +338,7 @@ struct TasksPage: View {
         .accessibilityLabel("按项目筛选")
     }
 
-    private var searchField: some View {
+    private func searchField(hasResults: Bool) -> some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 12))
@@ -341,6 +356,7 @@ struct TasksPage: View {
                 }
                 // On into the list, to pick a match with the arrows.
                 .onKeyPress(.downArrow) {
+                    guard hasResults else { return .ignored }
                     listFocused = true
                     return .handled
                 }

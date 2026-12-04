@@ -41,7 +41,7 @@ struct PanelView: View {
     let weekly: WeeklyStore
     let state: PanelState
     let actions: PanelActions
-    /// In the session window the panel draws under the title bar, around the traffic lights.
+    /// The standalone window and the menu-bar panel use different header heights.
     let inWindow: Bool
 
     @AppStorage(PanelStyle.key) private var style = PanelStyle.defaultStyle
@@ -53,6 +53,7 @@ struct PanelView: View {
     enum ListFocus: Hashable { case sessionList, sidebar }
     /// Whether 快捷链接 shows the team catalog, which the personal tool scope does not narrow.
     @State private var linksShowCatalog = false
+    @ViewState private var toolboxImportRequest = 0
     @FocusState var listFocus: ListFocus?
     /// The session list's own width, which decides how much a row says.
     @State private var listWidth: CGFloat = 0
@@ -77,8 +78,7 @@ struct PanelView: View {
                         sidebar(compact: compact, canToggle: !sidebarForcedCompact)
                             .frame(width: sidebarWidth)
                         VStack(spacing: 0) {
-                            contentHeader(detail: detailSession, width: geometry.size.width - sidebarWidth,
-                                          leading: headerLeading(sidebarWidth: sidebarWidth))
+                            contentHeader(detail: detailSession, width: geometry.size.width - sidebarWidth)
                             contentPane
                         }
                         .background(BellLayout.contentFill)
@@ -96,7 +96,6 @@ struct PanelView: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { paneWidth = $0 }
             }
         }
-        .ignoresSafeArea()
         .alert(closingTitle, isPresented: closing, presenting: closingSession) { session in
             Button("关闭会话", role: .destructive) { actions.closeSession(session) }
             Button("取消", role: .cancel) {}
@@ -128,7 +127,7 @@ struct PanelView: View {
     }
 
     /// One column: the app's name and search on top, or the way back from a detail. In
-    /// the window it starts past the traffic lights.
+    /// the window it sits below the native title bar.
     private func listHeader(detail: Session?) -> some View {
         HStack(spacing: 10) {
             if let detail {
@@ -140,7 +139,7 @@ struct PanelView: View {
             } else if state.toolPage != nil {
                 // One column has no sidebar: the tools switch here instead.
                 pageBar(back: { state.showToolPage(nil, store) }, iconOnly: true) { toolPicker }
-                ToolSettingsTransferMenu(project: activeToolProject, compact: true)
+                ToolSettingsTransferMenu(project: activeToolProject, compact: true, importRequest: toolboxImportRequest)
             } else if state.searchVisible {
                 BellAppIcon(size: 28)
                 searchField
@@ -157,7 +156,7 @@ struct PanelView: View {
                 headerAction
             }
         }
-        .padding(.leading, max(inWindow ? BellLayout.trafficLightsWidth : 16, columnInset(paneWidth: paneWidth)))
+        .padding(.leading, columnInset(paneWidth: paneWidth))
         .padding(.trailing, columnInset(paneWidth: paneWidth))
         .modifier(PanelHeaderSurface(inWindow: inWindow))
         .background(BellLayout.contentFill)
@@ -167,7 +166,9 @@ struct PanelView: View {
     /// its edges; nil when the page fills the pane, as the task list beside its detail does.
     private var pageColumnWidth: CGFloat? {
         if state.detailSession(store) != nil { return BellLayout.readingWidth }
-        if state.toolPage != nil { return BellLayout.workspaceWidth }
+        if let toolPage = state.toolPage {
+            return toolPage == .toolbox ? BellLayout.toolboxWidth : BellLayout.workspaceWidth
+        }
         if state.tasksVisible { return nil }
         if state.reportPage != nil {
             return state.showsReportDetail ? BellLayout.reportWidth : BellLayout.readingWidth
@@ -180,15 +181,7 @@ struct PanelView: View {
         pageColumnWidth.map { BellLayout.columnInset(paneWidth: paneWidth, maxWidth: $0) } ?? BellLayout.inset
     }
 
-    /// Beside the sidebar: the current page or the way back from a detail, then search and
-    /// the new session at the trailing end, as in Mail. Search runs across every project.
-    /// A folded sidebar is narrower than the traffic lights: the header starts past them.
-    private func headerLeading(sidebarWidth: CGFloat) -> CGFloat {
-        guard inWindow else { return BellLayout.inset }
-        return max(BellLayout.inset, BellLayout.trafficLightsWidth - sidebarWidth + 8)
-    }
-
-    private func contentHeader(detail: Session?, width: CGFloat, leading: CGFloat) -> some View {
+    private func contentHeader(detail: Session?, width: CGFloat) -> some View {
         let sessionPage = state.toolPage == nil && !state.tasksVisible && state.reportPage == nil
         // Wide enough for the field beside the title; narrower, a button opens it.
         let roomy = width >= BellLayout.headerSearchWidth
@@ -236,7 +229,7 @@ struct PanelView: View {
             }
             if detail != nil { QuickLinksButton(project: state.currentProject(store)) }
             if detail == nil && state.toolPage != nil {
-                ToolSettingsTransferMenu(project: activeToolProject, compact: width < 460)
+                ToolSettingsTransferMenu(project: activeToolProject, compact: width < 460, importRequest: toolboxImportRequest)
             }
             // A narrow header gives the open field the new session's room.
             if detail == nil && state.toolPage == nil && (roomy || !(sessionPage && state.searchVisible)) {
@@ -244,7 +237,7 @@ struct PanelView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.leading, max(leading, columnInset(paneWidth: width)))
+        .padding(.leading, columnInset(paneWidth: width))
         .padding(.trailing, columnInset(paneWidth: width))
         .modifier(PanelHeaderSurface(inWindow: inWindow))
     }
@@ -531,12 +524,7 @@ struct PanelView: View {
         }
         let names = Dictionary(grouping: paths, by: { ($0 as NSString).lastPathComponent })
         return WorkspaceColumnScope {
-            if state.toolPage == .toolbox {
-                Label("通用工具", systemImage: "globe")
-                    .font(.rowDetail)
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel("工具范围：通用")
-            } else if state.toolPage == .links && linksShowCatalog {
+            if state.toolPage == .links && linksShowCatalog {
                 // The team catalog is the same in every project; the scope only narrows my links.
                 Label("团队目录不分项目", systemImage: "globe")
                     .font(.rowDetail)
@@ -600,14 +588,14 @@ struct PanelView: View {
         return Group {
             if let page = state.toolPage {
                 VStack(spacing: 0) {
-                    toolScopeBar
+                    if page != .toolbox { toolScopeBar }
                     switch page {
                     case .links:
                         QuickLinksPage(project: state.toolProject, searchFocusRequest: state.linksSearchFocusRequest) {
                             linksShowCatalog = $0
                         }
                     case .commands: CommandTemplatesPage(project: state.toolProject)
-                    case .toolbox: ToolboxPage()
+                    case .toolbox: ToolboxPage { toolboxImportRequest &+= 1 }
                     }
                 }
             } else if state.tasksVisible || state.canBrowse(store) || session != nil {
@@ -738,7 +726,7 @@ struct PanelView: View {
     }
 
     /// The field itself. Beside the sidebar it stays in the header when there is room:
-    /// typing starts the search, Esc or the clear button ends it.
+    /// typing starts the search and Esc closes it.
     var searchBox: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
@@ -764,12 +752,8 @@ struct PanelView: View {
                 }
             if !state.query.isEmpty {
                 Button {
-                    if showsSidebar {
-                        state.closeSearch(restorePage: true)
-                    } else {
-                        state.query = ""
-                        searchFocused = true
-                    }
+                    state.query = ""
+                    searchFocused = true
                 } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
                 }
@@ -783,6 +767,7 @@ struct PanelView: View {
         .overlay {
             RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous)
                 .strokeBorder(searchFocused ? BellLayout.focusRing : .clear, lineWidth: 2)
+                .allowsHitTesting(false)
         }
     }
 
@@ -872,32 +857,51 @@ struct PanelView: View {
 
     func sessionScroll<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         let rows = content()
+        let visible = state.selectableSessions(store)
+        let canFocusSessions = !visible.isEmpty && state.detailSession(store) == nil
+        let focusID = visible.first { $0.id == state.selectedID }?.id ?? visible.first?.id
         return ScrollViewReader { proxy in
             ScrollView { rows }
-                .focusable()
-                .focused($listFocus, equals: .sessionList)
-                .accessibilityLabel("会话列表")
-                .accessibilityHint("用上下方向键选择会话，回车回到对应终端")
-                .onChange(of: state.sessionListFocusRequest) { _, _ in listFocus = .sessionList }
+                .background(alignment: .topLeading) {
+                    ListKeyboardTarget(enabled: canFocusSessions)
+                        .focused($listFocus, equals: .sessionList)
+                        .accessibilityLabel("会话列表")
+                        .accessibilityHint("用上下方向键选择会话，回车回到对应终端")
+                        .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
+                            guard press.modifiers.isEmpty else { return .ignored }
+                            let key: SessionListKey = press.key == .upArrow ? .previous : .next
+                            let handled = state.handleSessionListKey(key, focused: listFocus == .sessionList,
+                                                                      visible: visible, using: actions.activate)
+                            return handled ? .handled : .ignored
+                        }
+                        .onKeyPress(keys: [.return], phases: .down) { press in
+                            guard press.modifiers.isEmpty else { return .ignored }
+                            let handled = state.handleSessionListKey(.open, focused: listFocus == .sessionList,
+                                                                      visible: visible, using: actions.activate)
+                            return handled ? .handled : .ignored
+                        }
+                }
+                .onChange(of: state.sessionListFocusRequest) { _, _ in
+                    if canFocusSessions { listFocus = .sessionList }
+                }
                 .onChange(of: listFocus) { _, focus in
-                    if focus != .sessionList { state.hideSessionKeyboardSelection() }
+                    if focus == .sessionList {
+                        state.selectedID = focusID
+                        if let focusID { proxy.scrollTo(focusID) }
+                    } else {
+                        state.hideSessionKeyboardSelection()
+                    }
+                }
+                .onChange(of: canFocusSessions) { _, enabled in
+                    if !enabled && listFocus == .sessionList { listFocus = nil }
+                }
+                .onChange(of: focusID) { _, id in
+                    if listFocus == .sessionList, let id, id != state.selectedID {
+                        state.hideSessionKeyboardSelection()
+                        state.selectedID = id
+                    }
                 }
                 .onDisappear { state.hideSessionKeyboardSelection() }
-                .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
-                    guard press.modifiers.isEmpty else { return .ignored }
-                    let key: SessionListKey = press.key == .upArrow ? .previous : .next
-                    let handled = state.handleSessionListKey(key, focused: listFocus == .sessionList,
-                                                            visible: state.selectableSessions(store),
-                                                            using: actions.activate)
-                    return handled ? .handled : .ignored
-                }
-                .onKeyPress(keys: [.return], phases: .down) { press in
-                    guard press.modifiers.isEmpty else { return .ignored }
-                    let handled = state.handleSessionListKey(.open, focused: listFocus == .sessionList,
-                                                            visible: state.selectableSessions(store),
-                                                            using: actions.activate)
-                    return handled ? .handled : .ignored
-                }
                 .onAppear {
                     if let id = state.selectedID { proxy.scrollTo(id) }
                 }
@@ -1094,6 +1098,7 @@ struct PanelView: View {
             compact: compact,
             wide: listWidth >= BellLayout.wideRowWidth,
             selected: state.selectionShown && state.selectedID == session.id,
+            keyboardFocused: listFocus == .sessionList && state.selectedID == session.id,
             highlight: state.highlightTerm,
             feedback: state.feedbackText(for: session.id),
             statusPending: store.tracker.isPendingClosure(session.id),

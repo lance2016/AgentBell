@@ -10,6 +10,7 @@ struct SessionRowView: View {
     /// The list has room to show elapsed time alongside the textual status.
     let wide: Bool
     let selected: Bool
+    let keyboardFocused: Bool
     /// The search term to mark in the title and branch, while a search shows.
     let highlight: String?
     let feedback: String?
@@ -33,8 +34,6 @@ struct SessionRowView: View {
     var host: SessionHost? = nil
 
     @ViewState private var hovered = false
-    private enum RowFocus: Hashable { case detail, terminal, more }
-    @FocusState private var focus: RowFocus?
 
     /// What the row keeps clear inside its fill where the card has no inset around it.
     private var innerInset: CGFloat { fillsCard ? BellLayout.rowInset : 0 }
@@ -94,8 +93,8 @@ struct SessionRowView: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: fillsCard ? BellLayout.groupRadius : BellLayout.rowRadius + 2,
-                                     style: .continuous)
+        let radius = fillsCard ? BellLayout.groupRadius : BellLayout.rowRadius + 2
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         HStack(alignment: .top, spacing: 0) {
             if renaming {
                 // Not inside the row's button: clicks in the field must not go to the terminal.
@@ -112,7 +111,7 @@ struct SessionRowView: View {
                             Text(SearchHighlight.text(session.title, term: highlight))
                                 .font(session.isEnded ? .rowTitle : .sessionTitle)
                                 .foregroundStyle(session.isEnded ? .secondary : .primary)
-                                .lineLimit(1)
+                                .lineLimit(wide ? 1 : 2)
                             Spacer(minLength: 4)
                             statusAndTime
                                 .font(.rowTime)
@@ -123,7 +122,6 @@ struct SessionRowView: View {
                     }
                 }
                 .buttonStyle(.plain)
-                .focused($focus, equals: .detail)
                 // The full title, cut short in the row, and both ways out of it: a click
                 // shows the detail, ↩ on the selected row goes to the terminal.
                 .help("\(session.title)\n点按查看详情，选中后按 ↩ \(primaryTitle)")
@@ -147,7 +145,6 @@ struct SessionRowView: View {
                             .frame(width: BellLayout.inlineControlSize, height: BellLayout.inlineControlSize)
                     }
                     .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius, filled: true))
-                    .focused($focus, equals: .terminal)
                     .accessibilityLabel(Text(primaryTitle))
                     .help(primaryTitle)
                     moreMenu
@@ -158,6 +155,7 @@ struct SessionRowView: View {
             }
         }
         .background(selected ? BellLayout.selectionFill : hovered ? BellLayout.controlFill : .clear, in: shape)
+        .modifier(ListRowFocus(focused: keyboardFocused, radius: radius))
         .padding(.horizontal, BellLayout.rowInset - innerInset)
         .onHover { hovered = $0 }
         .contextMenu { commands(showingKeys: true) }
@@ -187,11 +185,9 @@ struct SessionRowView: View {
         }
     }
 
-    /// One way into everything else the row can do. Shown on the row being pointed at or
-    /// picked, its place always kept, so the lamp stays the loudest thing and rows never jump.
+    /// The row keeps one visible entry point for the rest of its actions.
     private var moreMenu: some View {
-        let shown = hovered || selected || focus != nil
-        return Menu { commands(showingKeys: false) } label: {
+        Menu { commands(showingKeys: false) } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 13))
         }
@@ -200,9 +196,6 @@ struct SessionRowView: View {
         .fixedSize()
         .foregroundStyle(.secondary)
         .frame(width: BellLayout.inlineControlSize, height: BellLayout.inlineControlSize)
-        .focused($focus, equals: .more)
-        .opacity(shown ? 1 : 0)
-        .allowsHitTesting(shown)
         .help("更多")
         .accessibilityLabel("更多操作：\(session.title)")
     }

@@ -88,7 +88,8 @@ final class PanelController {
     @discardableResult
     func focusSessionList() -> Bool {
         guard state.toolPage == nil, !state.tasksVisible, state.reportPage == nil,
-              state.detailSession(store) == nil, state.canBrowse(store) else { return false }
+              state.detailSession(store) == nil, state.canBrowse(store),
+              !state.selectableSessions(store).isEmpty else { return false }
         state.requestSessionListFocus()
         return true
     }
@@ -156,22 +157,20 @@ final class PanelController {
         return panel
     }
 
-    /// The panel draws under a transparent title bar: the sidebar runs to the top behind
-    /// the traffic lights, and the content pane's header shares their row. No toolbar:
-    /// it would cover the SwiftUI header underneath it.
+    /// Keep the native title bar above the hosted workspace so AppKit owns its
+    /// controls and the workspace's menus never overlap the title-bar hit region.
     private static func makeWindow() -> NSWindow {
         // Roomier than the popover: wide enough beside the sidebar for the detail's two
         // columns. The user's own size wins once saved.
         let width: CGFloat = PanelStyle.current == .sidebar ? 840 : 480
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: width, height: 600),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: true
         )
         window.title = AppBrand.displayName
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
+        window.collectionBehavior.insert(.fullScreenPrimary)
         window.isMovableByWindowBackground = false
         window.isReleasedWhenClosed = false
         window.contentMinSize = NSSize(width: BellLayout.minWindowWidth, height: 420)
@@ -414,9 +413,18 @@ final class PanelController {
         let parent = panel.attachedSheet ?? panel
         guard !showingAttachedFilePanel, parent.attachedSheet == nil else { return }
         showingAttachedFilePanel = true
-        picker.beginSheetModal(for: parent) { [weak self] response in
-            self?.showingAttachedFilePanel = false
+        let finished: @MainActor (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard let self else { return }
+            showingAttachedFilePanel = false
+            if presentation == .popover && panel.isVisible { panel.makeKey() }
             if response == .OK { complete() }
+        }
+        if presentation == .popover && parent === panel {
+            picker.level = panel.level
+            picker.collectionBehavior.insert(.fullScreenAuxiliary)
+            picker.begin(completionHandler: finished)
+        } else {
+            picker.beginSheetModal(for: parent, completionHandler: finished)
         }
     }
 

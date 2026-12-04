@@ -107,10 +107,9 @@ extension Font {
 enum BellLayout {
     static let height: CGFloat = 520
     static func headerHeight(inWindow: Bool) -> CGFloat { inWindow ? 54 : 60 }
-    /// Room the traffic lights take at the left of a window's title bar.
-    static let trafficLightsWidth: CGFloat = 78
     static let inset: CGFloat = 16
     static let workspaceWidth: CGFloat = 1264
+    static let toolboxWidth: CGFloat = 980
     static let readingWidth: CGFloat = 960
     static let reportWidth: CGFloat = 820
     static let sectionGap: CGFloat = 12
@@ -207,6 +206,7 @@ struct CardDivider: View {
             .fill(BellLayout.hairline.opacity(0.6))
             .frame(height: 1)
             .padding(.leading, leading)
+            .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
 }
@@ -265,6 +265,37 @@ struct TightLabelStyle: LabelStyle {
         HStack(spacing: 4) {
             configuration.icon
             configuration.title
+        }
+    }
+}
+
+/// A keyboard stop for a list, placed behind its scroll view. Keeping it a sibling
+/// of the rows lets buttons, menus and inline editors keep their native focus effects.
+struct ListKeyboardTarget: View {
+    let enabled: Bool
+
+    var body: some View {
+        Color.clear
+            .frame(width: 1, height: 1)
+            .focusable(enabled)
+            .focusEffectDisabled()
+            .allowsHitTesting(false)
+            .accessibilityHidden(!enabled)
+    }
+}
+
+struct ListRowFocus: ViewModifier {
+    let focused: Bool
+    let radius: CGFloat
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            if focused {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(BellLayout.focusRing, lineWidth: 1)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
         }
     }
 }

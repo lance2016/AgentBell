@@ -6,13 +6,12 @@ import UniformTypeIdentifiers
 struct ToolSettingsTransferMenu: View {
     let project: String?
     let compact: Bool
+    var importRequest = 0
 
     @Environment(\.presentTaskOpenPanel) private var openPanel
     @Environment(\.presentToolSavePanel) private var savePanel
-    @State private var exporting = false
-    @State private var document: ToolSettingsDocument?
-    @State private var filename = ""
     @State private var message: String?
+    private static let maximumSize = 64 * 1024 * 1024
     private enum ImportRequest {
         case tools(ToolSettingsArchive, project: String?, replacesToolbox: Bool)
         case team(QuickLinkCatalogArchive, replacesCatalog: Bool)
@@ -73,10 +72,7 @@ struct ToolSettingsTransferMenu: View {
         .fixedSize()
         .accessibilityLabel("导入／导出")
         .help("导入／导出：\(scopeName(project))")
-        .fileExporter(isPresented: $exporting, document: document, contentType: .json,
-                      defaultFilename: filename) { result in
-            if case .failure = result { message = "无法导出文件，请确认目标位置可写。" }
-        }
+        .onChange(of: importRequest) { _, _ in chooseImport() }
         .alert("确认导入", isPresented: Binding(
             get: { pendingImport != nil },
             set: { if !$0 { pendingImport = nil } }
@@ -124,7 +120,7 @@ struct ToolSettingsTransferMenu: View {
             defer { if accessed { url.stopAccessingSecurityScopedResource() } }
             let file = try FileHandle(forReadingFrom: url)
             defer { try? file.close() }
-            let limit = ToolSettingsDocument.maximumSize
+            let limit = Self.maximumSize
             let data = try file.read(upToCount: limit + 1) ?? Data()
             guard data.count <= limit else { throw TemplateArchiveError.tooLarge }
             if let archive = try QuickLinkCatalogArchive.readIfCatalog(data) {
@@ -206,34 +202,28 @@ struct ToolSettingsTransferMenu: View {
     }
 
     private func exportTeam(_ catalog: QuickLinkCatalog) {
-        do {
-            let data = try ToolSettingsArchive.jsonData(for: QuickLinkCatalogArchive(catalog: catalog))
-            guard data.count <= ToolSettingsDocument.maximumSize else { throw TemplateArchiveError.tooLarge }
-            let picker = NSSavePanel()
-            picker.allowedContentTypes = [.json]
-            picker.nameFieldStringValue = "CodeMarten 团队快捷链接.json"
-            picker.canCreateDirectories = true
-            picker.message = "将导出 \(catalog.groups.count) 组、\(catalog.entryCount) 条团队链接，包含内部地址。请仅分享给有权限的团队成员。不会包含个人链接。"
-            savePanel(picker) { url in
-                do {
-                    try data.write(to: url, options: .atomic)
-                    message = "已导出 \(catalog.entryCount) 条团队链接。"
-                } catch {
-                    message = "无法导出团队目录，请确认目标位置可写。"
-                }
-            }
-        } catch {
-            message = error.localizedDescription
-        }
+        export(QuickLinkCatalogArchive(catalog: catalog), as: "\(AppBrand.displayName) 团队快捷链接",
+               detail: "将导出 \(catalog.groups.count) 组、\(catalog.entryCount) 条团队链接，包含内部地址。请仅分享给有权限的团队成员。")
     }
 
-    private func export(_ value: some Encodable, as filename: String) {
+    private func export(_ value: some Encodable, as filename: String, detail: String? = nil) {
         do {
             let data = try ToolSettingsArchive.jsonData(for: value)
-            guard data.count <= ToolSettingsDocument.maximumSize else { throw TemplateArchiveError.tooLarge }
-            document = ToolSettingsDocument(data: data)
-            self.filename = filename
-            exporting = true
+            guard data.count <= Self.maximumSize else { throw TemplateArchiveError.tooLarge }
+            let picker = NSSavePanel()
+            picker.allowedContentTypes = [.json]
+            picker.nameFieldStringValue = "\(filename).json"
+            picker.canCreateDirectories = true
+            if let detail { picker.message = detail }
+            savePanel(picker) { url in
+                let accessed = url.startAccessingSecurityScopedResource()
+                defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+                do {
+                    try data.write(to: url, options: .atomic)
+                } catch {
+                    message = "无法导出文件，请确认目标位置可写。"
+                }
+            }
         } catch let error as TemplateArchiveError {
             message = error.localizedDescription
         } catch {
@@ -242,28 +232,17 @@ struct ToolSettingsTransferMenu: View {
     }
 }
 
-private struct ToolSettingsDocument: FileDocument {
-    static let readableContentTypes: [UTType] = [.json]
-    static let maximumSize = 64 * 1024 * 1024
-    let data: Data
-
-    init(data: Data) { self.data = data }
-    init(configuration: ReadConfiguration) throws {
-        guard let content = configuration.file.regularFileContents else {
-            throw CocoaError(.fileReadCorruptFile)
+private enum ToolSavePanelPresenter: EnvironmentKey {
+    static let defaultValue: @MainActor (NSSavePanel, @escaping @MainActor (URL) -> Void) -> Void = { panel, complete in
+        panel.begin { response in
+            if response == .OK, let url = panel.url { complete(url) }
         }
-        data = content
-    }
-
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        FileWrapper(regularFileWithContents: data)
     }
 }
 
 extension EnvironmentValues {
-    @Entry var presentToolSavePanel: @MainActor (NSSavePanel, @escaping @MainActor (URL) -> Void) -> Void = { panel, complete in
-        panel.begin { response in
-            if response == .OK, let url = panel.url { complete(url) }
-        }
+    var presentToolSavePanel: @MainActor (NSSavePanel, @escaping @MainActor (URL) -> Void) -> Void {
+        get { self[ToolSavePanelPresenter.self] }
+        set { self[ToolSavePanelPresenter.self] = newValue }
     }
 }

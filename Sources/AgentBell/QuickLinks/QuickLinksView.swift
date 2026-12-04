@@ -238,7 +238,7 @@ struct QuickLinksView: View {
                 }
             }
 
-            if embedded {
+            if embedded && (!sections.isEmpty || !query.isEmpty) {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                         .accessibilityHidden(true)
@@ -254,6 +254,7 @@ struct QuickLinksView: View {
                 }
                 .padding(7)
                 .background(BellLayout.controlFill, in: RoundedRectangle(cornerRadius: BellLayout.controlRadius))
+                .frame(maxWidth: 460)
                 .padding(.top, 10)
                 .onChange(of: searchFocusRequest) { _, _ in searchFocused = true }
             }
@@ -267,13 +268,13 @@ struct QuickLinksView: View {
             if sections.isEmpty {
                 if embedded && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     ContentUnavailableView("没有匹配的链接", systemImage: "magnifyingglass")
-                        .frame(maxHeight: .infinity)
+                        .workspaceEmptyState()
                 } else if embedded {
                     ContentUnavailableView(project == nil ? "还没有通用链接" : "该项目还没有链接", systemImage: "link",
                                            description: Text(project == nil
                                              ? "通用链接可在所有项目使用。也可从上方切换到某个项目。"
                                              : "添加后只在这个项目显示。其他链接可在上方切回「通用」。"))
-                    .frame(maxHeight: .infinity)
+                    .workspaceEmptyState()
                 } else {
                     Text("还没有快捷链接")
                         .foregroundStyle(.secondary)

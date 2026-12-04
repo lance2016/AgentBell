@@ -184,12 +184,19 @@ struct AttachmentControls: View {
     }
 }
 
-/// Present file pickers on the window that owns the task, even in the menu bar panel.
-extension EnvironmentValues {
-    @Entry var presentTaskOpenPanel: @MainActor (NSOpenPanel, @escaping @MainActor ([URL]) -> Void) -> Void = { panel, complete in
+private enum TaskOpenPanelPresenter: EnvironmentKey {
+    static let defaultValue: @MainActor (NSOpenPanel, @escaping @MainActor ([URL]) -> Void) -> Void = { panel, complete in
         panel.begin { response in
             if response == .OK { complete(panel.urls) }
         }
+    }
+}
+
+/// Present file pickers from the workspace or a standalone editor.
+extension EnvironmentValues {
+    var presentTaskOpenPanel: @MainActor (NSOpenPanel, @escaping @MainActor ([URL]) -> Void) -> Void {
+        get { self[TaskOpenPanelPresenter.self] }
+        set { self[TaskOpenPanelPresenter.self] = newValue }
     }
 }
 

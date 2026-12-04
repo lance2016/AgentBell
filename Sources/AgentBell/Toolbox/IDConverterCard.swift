@@ -45,12 +45,10 @@ struct IDConverterCard: View {
                         prefixField
                     }
                 }
-                if !isEmpty {
-                    GridRow {
-                        fieldLabel("结果")
-                        result
-                    }
-                }
+            }
+            if !isEmpty {
+                CardDivider()
+                result
             }
         }
         .toolCard()

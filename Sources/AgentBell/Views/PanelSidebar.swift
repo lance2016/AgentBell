@@ -14,11 +14,11 @@ extension PanelView {
         let picked = attentionPicked || tasksPicked || reportPicked != nil || state.toolPage != nil
             || (state.showsResults && state.detailID == nil)
             ? nil : state.detailSession(store)?.project.root ?? state.pickedEntry(store)?.id
+        let visibleProjects = projectGroups.visible(olderExpanded: state.olderProjectsExpanded)
+        let keyboardProject = visibleProjects.first { $0.id == picked }?.id ?? visibleProjects.first?.id
+        let canFocusProjects = state.canNavigateSidebarProjects && keyboardProject != nil
 
         return VStack(alignment: .leading, spacing: 0) {
-            if inWindow {
-                Color.clear.frame(height: BellLayout.headerHeight(inWindow: true))
-            }
             VStack(spacing: 2) {
                 sidebarAttention(picked: attentionPicked, compact: compact)
                 sidebarTasks(picked: tasksPicked, compact: compact)
@@ -26,7 +26,7 @@ extension PanelView {
                 sidebarReport(.weekly, picked: reportPicked == .weekly, compact: compact)
             }
             .padding(.horizontal, 10)
-            .padding(.top, inWindow ? 0 : 12)
+            .padding(.top, 12)
             ScrollViewReader { proxy in
                 // The tools scroll with the projects: in a short window the pages above
                 // stay put and the projects keep more than a row.
@@ -49,27 +49,44 @@ extension PanelView {
                         sidebarHeading("项目", compact: compact)
                         VStack(spacing: 2) {
                             ForEach(projectGroups.active) { project in
-                                sidebarProject(project, picked: picked, compact: compact, showCount: true)
+                                sidebarProject(project, picked: picked, keyboardProject: keyboardProject,
+                                               compact: compact, showCount: true)
                             }
-                            olderProjects(projectGroups.older, picked: picked, compact: compact)
+                            olderProjects(projectGroups.older, picked: picked, keyboardProject: keyboardProject, compact: compact)
                         }
                         .padding(.horizontal, 10)
                         .accessibilityElement(children: .contain)
                         .accessibilityLabel("项目")
                     }
                 }
-                .focusable()
-                .focused($listFocus, equals: .sidebar)
-                .accessibilityHint("用上下方向键切换项目")
-                .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
-                    guard press.modifiers.isEmpty else { return .ignored }
-                    return state.pickAdjacentProject(by: press.key == .upArrow ? -1 : 1, store) ? .handled : .ignored
+                .background(alignment: .topLeading) {
+                    ListKeyboardTarget(enabled: canFocusProjects)
+                        .focused($listFocus, equals: .sidebar)
+                        .accessibilityLabel("项目列表")
+                        .accessibilityHint("用上下方向键切换项目")
+                        .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
+                            guard press.modifiers.isEmpty, listFocus == .sidebar else { return .ignored }
+                            return state.pickAdjacentProject(by: press.key == .upArrow ? -1 : 1, store) ? .handled : .ignored
+                        }
                 }
-                .onAppear {
-                    if let picked { proxy.scrollTo(picked) }
+                .onChange(of: picked, initial: true) { _, id in
+                    guard let id else { return }
+                    if projectGroups.older.contains(where: { $0.id == id }) && !state.olderProjectsExpanded {
+                        state.olderProjectsExpanded = true
+                    } else {
+                        proxy.scrollTo(id)
+                    }
                 }
-                .onChange(of: picked) { _, id in
-                    if let id { proxy.scrollTo(id) }
+                .onChange(of: state.olderProjectsExpanded) { _, expanded in
+                    if expanded, let picked, projectGroups.older.contains(where: { $0.id == picked }) {
+                        proxy.scrollTo(picked)
+                    }
+                }
+                .onChange(of: listFocus) { _, focus in
+                    if focus == .sidebar, let keyboardProject { proxy.scrollTo(keyboardProject) }
+                }
+                .onChange(of: canFocusProjects) { _, enabled in
+                    if !enabled && listFocus == .sidebar { listFocus = nil }
                 }
                 .onChange(of: store.pinnedProjects) { previous, current in
                     if let id = current.first, !previous.contains(id) { proxy.scrollTo(id, anchor: .top) }
@@ -126,10 +143,10 @@ extension PanelView {
         .keyboardShortcut("s", modifiers: [.control, .command])
     }
 
-    /// Projects with only older sessions, folded under the rest; open while one is picked.
-    @ViewBuilder private func olderProjects(_ older: [ProjectEntry], picked: String?, compact: Bool) -> some View {
+    /// Projects with only older sessions, folded under the rest.
+    @ViewBuilder private func olderProjects(_ older: [ProjectEntry], picked: String?, keyboardProject: String?, compact: Bool) -> some View {
         if !older.isEmpty {
-            let expanded = state.olderProjectsExpanded || older.contains { $0.id == picked }
+            let expanded = state.olderProjectsExpanded
             Button { state.olderProjectsExpanded.toggle() } label: {
                 HStack(spacing: 8) {
                     if compact {
@@ -155,13 +172,14 @@ extension PanelView {
             .accessibilityValue(expanded ? "已展开" : "已折叠")
             if expanded {
                 ForEach(older) { project in
-                    sidebarProject(project, picked: picked, compact: compact, showCount: false)
+                    sidebarProject(project, picked: picked, keyboardProject: keyboardProject, compact: compact, showCount: false)
                 }
             }
         }
     }
 
-    private func sidebarProject(_ project: ProjectEntry, picked: String?, compact: Bool, showCount: Bool) -> some View {
+    private func sidebarProject(_ project: ProjectEntry, picked: String?, keyboardProject: String?,
+                                compact: Bool, showCount: Bool) -> some View {
         let isPicked = project.id == picked
         let pinned = store.pinnedProjects.contains(project.id)
         return ProjectPinRow(pinned: pinned, radius: BellLayout.rowRadius + 2,
@@ -180,6 +198,7 @@ extension PanelView {
         }
         .background(isPicked ? BellLayout.selectionFill : .clear,
                     in: RoundedRectangle(cornerRadius: BellLayout.rowRadius + 2, style: .continuous))
+        .modifier(ListRowFocus(focused: listFocus == .sidebar && project.id == keyboardProject, radius: BellLayout.rowRadius + 2))
         .id(project.id)
     }
 
@@ -286,6 +305,10 @@ struct SidebarProjectGroups {
     let active: [ProjectEntry]
     let older: [ProjectEntry]
 
+    func visible(olderExpanded: Bool) -> [ProjectEntry] {
+        olderExpanded ? active + older : active
+    }
+
     init(current: [ProjectEntry], historical: [ProjectEntry], pinned: [String]) {
         let known = Dictionary((current + historical).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let pinnedIDs = Set(pinned)
@@ -300,23 +323,18 @@ extension PanelState {
         SidebarProjectGroups(current: projects(store), historical: olderProjects(store), pinned: store.pinnedProjects)
     }
 
-    /// The rows that the sidebar actually displays, in keyboard order.
-    func sidebarProjects(_ store: SessionStore) -> [ProjectEntry] {
-        let groups = sidebarProjectGroups(store)
-        let showOlder = olderProjectsExpanded || groups.older.contains { $0.id == pickedEntry(store)?.id }
-        return groups.active + (showOlder ? groups.older : [])
+    var canNavigateSidebarProjects: Bool {
+        !needsAttentionOnly && !tasksVisible && reportPage == nil && toolPage == nil && !searchVisible && detailID == nil
     }
 
-    /// ↑↓ in the focused sidebar pick the project above or below, as in Finder's sidebar.
-    /// While a page or search is shown, the first press comes back to the project.
+    /// ↑↓ move between projects while the project list has keyboard focus.
     func pickAdjacentProject(by offset: Int, _ store: SessionStore) -> Bool {
-        let onProject = !needsAttentionOnly && !tasksVisible && reportPage == nil && toolPage == nil && !showsResults
-        let current = detailSession(store)?.project.root ?? pickedEntry(store)?.id
-        let ids = sidebarProjects(store).map(\.id)
-        guard let target = onProject ? Self.adjacent(in: ids, from: current, by: offset) : current ?? ids.first
-        else { return false }
+        guard canNavigateSidebarProjects else { return false }
+        let current = pickedEntry(store)?.id
+        let ids = sidebarProjectGroups(store).visible(olderExpanded: olderProjectsExpanded).map(\.id)
+        guard let target = Self.adjacent(in: ids, from: current, by: offset) else { return false }
         // At either end the key is still taken, so it does not beep.
-        if onProject, detailID == nil, target == current { return true }
+        if target == current { return true }
         pick(project: target, store)
         return true
     }

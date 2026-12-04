@@ -63,10 +63,29 @@ VERSION="2.18.0"
 
 cd "$ROOT"
 
+SWIFT_SDK_PATH="$(xcrun --sdk macosx --show-sdk-path)"
+RESOLVED_SDK_PATH="$(cd "$SWIFT_SDK_PATH" && pwd -P)"
+SDK_PARENT="$(dirname "$RESOLVED_SDK_PATH")"
+if [ "$(basename "$RESOLVED_SDK_PATH")" = "MacOSX27.0.sdk" ] \
+  && [ -d "$SDK_PARENT/MacOSX26.5.sdk" ]; then
+  SWIFT_SDK_PATH="$SDK_PARENT/MacOSX26.5.sdk"
+  echo "==> using compatible SDK $(basename "$SWIFT_SDK_PATH")"
+fi
+
+SWIFT_CACHE_ROOT="${TMPDIR:-/tmp}/agentbell-swift-cache"
+mkdir -p "$SWIFT_CACHE_ROOT/clang" "$SWIFT_CACHE_ROOT/swift"
+export CLANG_MODULE_CACHE_PATH="$SWIFT_CACHE_ROOT/clang"
+export SWIFTPM_MODULECACHE_OVERRIDE="$SWIFT_CACHE_ROOT/swift"
+
+swift_build() {
+  swift build --disable-sandbox --manifest-cache none --sdk "$SWIFT_SDK_PATH" \
+    -debug-info-format none "$@"
+}
+
 echo "==> swift build -c release"
-swift build -c release --product AgentBell
-swift build -c release --product agent-bell-hook
-BIN_DIR="$(swift build -c release --show-bin-path)"
+swift_build -c release --product AgentBell
+swift_build -c release --product agent-bell-hook
+BIN_DIR="$(swift_build -c release --show-bin-path)"
 
 echo "==> assembling $APP"
 rm -rf "$APP"
@@ -137,12 +156,21 @@ if [ "$INSTALL" = 1 ]; then
   echo "==> installing into /Applications"
   DEST="/Applications/CodeMarten.app"
   OLD="/Applications/AgentBell.app"
+  LEGACY_DUPLICATE=""
   if [ -e "$DEST" ] || [ -L "$DEST" ]; then
     if [ -e "$OLD" ] || [ -L "$OLD" ]; then
-      echo "    both app names exist; quit both and choose the copy to retain first" >&2
-      exit 1
+      if [ -L "$DEST" ] || [ -L "$OLD" ] \
+        || [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$DEST/Contents/Info.plist" 2>/dev/null || true)" != "$BUNDLE_ID" ] \
+        || [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$OLD/Contents/Info.plist" 2>/dev/null || true)" != "$BUNDLE_ID" ]; then
+        echo "    both app names exist and one is not a recognized CodeMarten bundle; refusing to replace either" >&2
+        exit 1
+      fi
+      echo "    both app names exist; preserving the legacy copy until the new app starts"
+      LEGACY_DUPLICATE="$OLD"
+      OLD="$DEST"
+    else
+      OLD="$DEST"
     fi
-    OLD="$DEST"
   fi
   if [ -e "$OLD" ] || [ -L "$OLD" ]; then
     if [ -L "$OLD" ] || [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$OLD/Contents/Info.plist" 2>/dev/null || true)" != "$BUNDLE_ID" ]; then
@@ -164,6 +192,13 @@ if [ "$INSTALL" = 1 ]; then
     exit 1
   fi
 
+  # A prior manual install can leave both basenames behind. Park the recognized
+  # legacy bundle inside the staging directory so the swap helper can remove it
+  # only after the canonical bundle has launched successfully.
+  if [ -n "$LEGACY_DUPLICATE" ]; then
+    mv "$LEGACY_DUPLICATE" "$STAGING/AgentBell-legacy.app"
+  fi
+
   # The helper owns the stage from here. Never delete it on failure: it can contain
   # the only remaining previous bundle.
   trap - EXIT
@@ -172,6 +207,9 @@ if [ "$INSTALL" = 1 ]; then
   if ! "$STAGED_APP/Contents/MacOS/AgentBell" --codemarten-update-swap \
         0 "$STAGED_APP" "$OLD" "$DEST" "$STAGING" "$MODE"; then
     echo "    installation did not complete; see $STAGING/install.log (if present) for recovery" >&2
+    if [ -n "$LEGACY_DUPLICATE" ] && [ -e "$STAGING/AgentBell-legacy.app" ]; then
+      echo "    the previous AgentBell.app is preserved at $STAGING/AgentBell-legacy.app" >&2
+    fi
     exit 1
   fi
   echo "==> done: $DEST"

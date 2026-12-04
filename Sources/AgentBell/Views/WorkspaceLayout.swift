@@ -3,11 +3,12 @@ import SwiftUI
 /// Fits a page to the available pane, including when the sidebar is folded or resized.
 /// Wider than the page's cap, the column stays in the middle of the pane.
 struct WorkspacePage<Content: View>: View {
+    var maxWidth: CGFloat = BellLayout.workspaceWidth
     @ViewBuilder let content: (CGFloat) -> Content
 
     var body: some View {
         GeometryReader { geometry in
-            let width = min(geometry.size.width, BellLayout.workspaceWidth)
+            let width = min(geometry.size.width, maxWidth)
             let contentWidth = max(0, width - 2 * BellLayout.inset)
             content(contentWidth)
                 .frame(width: contentWidth)
@@ -37,6 +38,13 @@ extension View {
     func fillsPane() -> some View {
         frame(maxWidth: .infinity)
             .containerRelativeFrame(.vertical) { height, _ in max(0, height - 2 * BellLayout.inset) }
+    }
+
+    /// Keep an empty message near the controls and centered across the content column.
+    func workspaceEmptyState() -> some View {
+        frame(maxWidth: 440)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 36)
     }
 
     /// A grouped form kept to a readable width in the middle of a wide pane.

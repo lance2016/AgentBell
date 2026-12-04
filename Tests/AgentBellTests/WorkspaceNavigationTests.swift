@@ -269,6 +269,34 @@ struct WorkspaceNavigationTests {
         #expect(PanelState.adjacent(in: [], from: nil, by: 1) == nil)
     }
 
+    @Test func switchingAwayFromProjectSessionsDisablesSidebarArrowNavigation() {
+        let nav = PanelState()
+        #expect(nav.canNavigateSidebarProjects)
+
+        nav.showTasks(true)
+        #expect(!nav.canNavigateSidebarProjects)
+        nav.showReportPage(.weekly)
+        #expect(!nav.canNavigateSidebarProjects)
+        nav.showReportPage(nil)
+
+        nav.showSearch(global: false)
+        #expect(!nav.canNavigateSidebarProjects)
+        nav.closeSearch()
+        nav.detailID = "session-detail"
+        #expect(!nav.canNavigateSidebarProjects)
+        nav.detailID = nil
+        #expect(nav.canNavigateSidebarProjects)
+    }
+
+    @Test func collapsedOlderProjectsAreExcludedFromArrowNavigation() {
+        let current = ProjectEntry(id: "/current", name: "Current", live: [], closed: [])
+        let older = ProjectEntry(id: "/older", name: "Older", live: [], closed: [])
+        let groups = SidebarProjectGroups(current: [current], historical: [older], pinned: [])
+
+        #expect(groups.visible(olderExpanded: false).map(\.id) == [current.id])
+        #expect(groups.visible(olderExpanded: true).map(\.id) == [current.id, older.id])
+    }
+
     private func session(_ id: String, root: String) -> Session {
         let cwd = root + "/worktree/review"
         return Session(id: id, pid: 0, cwd: cwd, project: ProjectInfo(root: root, branch: "main", worktree: cwd),
