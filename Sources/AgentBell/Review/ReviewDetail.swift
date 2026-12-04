@@ -64,42 +64,63 @@ struct JobDetail: View {
     let reviews: ReviewStore
     /// Asks before stopping: the window holds the confirmation, shared with the list's menu.
     let stop: () -> Void
+    /// Takes a failed review off the list; the panel also leaves its page.
+    let remove: () -> Void
+    let openSettings: () -> Void
+
+    /// What a missing or logged-out glab needs, to copy into a terminal.
+    private static let glabCommands = "brew install glab\nglab auth login"
 
     var body: some View {
-        VStack(spacing: 16) {
-            Spacer()
-            switch job.stage {
-            case .preparing, .reviewing:
-                ProgressView().controlSize(.large)
-                TimelineView(.periodic(from: job.startedAt, by: 1)) { context in
-                    Text("\(job.stage == .preparing ? "正在拉取审查范围" : "Claude 正在审查")（\(ReviewActions.elapsed(since: job.startedAt, now: context.date))）")
+        // Left-aligned in the report's column, as a saved report reads.
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                switch job.stage {
+                case .preparing, .reviewing:
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        TimelineView(.periodic(from: job.startedAt, by: 1)) { context in
+                            Text("\(job.stage == .preparing ? "正在拉取审查范围" : "Claude 正在审查")（\(ReviewActions.elapsed(since: job.startedAt, now: context.date))）")
+                                .font(.title3)
+                                .monospacedDigit()
+                        }
+                    }
+                    Text("可以关闭窗口或开始其他审查，完成后会通知你。")
+                        .foregroundStyle(.secondary)
+                    Button("停止审查…", action: stop)
+                case .failed(let message):
+                    Label("审查失败", systemImage: "exclamationmark.triangle.fill")
                         .font(.title3)
-                        .monospacedDigit()
+                        .foregroundStyle(Color.bellRed)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(message)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if message.contains("glab") {
+                        HStack(alignment: .top, spacing: 8) {
+                            Text(Self.glabCommands)
+                                .font(.system(.callout, design: .monospaced))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            CopyReportButton(report: Self.glabCommands, compact: true, prefixed: false)
+                        }
+                        .padding(10)
+                        .background(BellLayout.insetFill, in: RoundedRectangle(cornerRadius: 6))
+                    }
+                    HStack {
+                        Button("审查设置…", action: openSettings)
+                        Spacer(minLength: 0)
+                        Button("移除", action: remove)
+                        Button("重试") { reviews.retry(job.id) }
+                            .buttonStyle(.borderedProminent)
+                    }
                 }
-                Text("可以关闭窗口或开始其他审查，完成后会通知你。")
-                    .foregroundStyle(.secondary)
-                Button("停止审查…", action: stop)
-            case .failed(let message):
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 36))
-                    .foregroundStyle(Color.bellRed)
-                    .accessibilityHidden(true)
-                Text("审查失败").font(.title3)
-                Text(message)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: 440)
-                HStack {
-                    Button("移除") { reviews.delete([job.id]) }
-                    Button("重试") { reviews.retry(job.id) }
-                        .buttonStyle(.borderedProminent)
-                }
+                Divider()
+                summary
             }
-            Spacer()
-            summary
+            .workspaceColumn(maxWidth: BellLayout.reportWidth)
         }
-        .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle(job.repositoryName)
         .navigationSubtitle(job.range ?? "")
@@ -235,6 +256,7 @@ struct ReportDetail: View {
                     if !editing {
                         editButton
                         sendMenu
+                        if record.mergeRequest != nil { gitLabButton }
                     }
                     reportActions
                 }
@@ -266,6 +288,8 @@ struct ReportDetail: View {
                     } else {
                         editButton
                         sendMenu
+                        // Out on the bar beside 发给同事 when there is an MR to post to.
+                        if record.mergeRequest != nil { gitLabButton }
                         Menu("更多操作", systemImage: "ellipsis.circle") { reportActions }
                             .fixedSize()
                     }
@@ -301,18 +325,18 @@ struct ReportDetail: View {
     }
 
     @ViewBuilder private var reportActions: some View {
-        Button {
-            copied = ReviewActions.copy(record, from: archive)
-        } label: {
-            Label(copied ? "已复制" : "复制报告", systemImage: copied ? "checkmark" : "doc.on.doc")
+        // While editing it would copy the file, not the words on screen.
+        if !editing {
+            Button {
+                copied = ReviewActions.copy(record, from: archive)
+                if copied { AccessibilityNotification.Announcement("已复制").post() }
+            } label: {
+                Label(copied ? "已复制" : "复制报告", systemImage: copied ? "checkmark" : "doc.on.doc")
+            }
+            .help("复制报告的 Markdown 内容")
         }
-        .help("复制报告的 Markdown 内容")
         taskMenu
-        Button { commenting = true } label: { Label("发到 GitLab…", systemImage: "text.bubble") }
-            .help(record.mergeRequest == nil
-                  ? "这份报告不是审查 MR 得来的，没有可以发的 MR"
-                  : "挑几条问题，作为评论发到 MR 上")
-            .disabled(record.mergeRequest == nil || report == nil || draft != nil)
+        if record.mergeRequest == nil { gitLabButton }
         Button { ReviewActions.reveal(record) } label: { Label("在访达中显示", systemImage: "folder") }
             .help("在访达中显示 report.md")
             .disabled(missing)
@@ -328,9 +352,21 @@ struct ReportDetail: View {
             .help("删除这条审查记录")
     }
 
+    /// Both ways out send the file, so neither goes while a draft differs from it.
+    private var draftBlocks: String? { draft == nil ? nil : "先保存或放弃草稿" }
+
+    private var gitLabButton: some View {
+        Button { commenting = true } label: { Label("发到 GitLab…", systemImage: "text.bubble") }
+            .help(record.mergeRequest == nil
+                  ? "这份报告不是审查 MR 得来的，没有可以发的 MR"
+                  : draftBlocks ?? "挑几条问题，作为评论发到 MR 上")
+            .disabled(record.mergeRequest == nil || report == nil || draft != nil)
+    }
+
     /// Out on the bar, not under 更多操作: sending to the MR's author is the usual next step.
     private var sendMenu: some View {
-        PeerSendMenu(store: store, report: report, repository: record.repositoryName, reviewID: record.id)
+        PeerSendMenu(store: store, report: report, repository: record.repositoryName, reviewID: record.id,
+                     unavailable: draftBlocks)
             .fixedSize()
     }
 
@@ -344,6 +380,7 @@ struct ReportDetail: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("\(record.repositoryName) · \(record.range)").font(.title2.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
             if let number = record.mergeRequestNumber {
                 Text("!\(number) " + (record.mergeRequestTitle ?? "")).font(.headline)
             }

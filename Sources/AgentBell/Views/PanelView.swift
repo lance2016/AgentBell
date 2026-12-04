@@ -365,13 +365,27 @@ struct PanelView: View {
         }
     }
 
-    /// The page's short name and icon, and a number while something runs.
+    /// What waits on the user on a report page: the MRs to review and what colleagues sent.
+    func waitingCount(_ page: ReportPage) -> Int {
+        switch page {
+        case .reviews: reviews.assigned.waitingCount + store.peers.waitingCount
+        case .weekly: 0
+        }
+    }
+
+    /// The page's short name and icon, and a number while something runs; a red badge
+    /// instead when something waits on the user.
     private func reportButton(_ page: ReportPage, compact: Bool) -> some View {
         let running = runningCount(page)
+        let waiting = waitingCount(page)
         return Button { state.showReportPage(page) } label: {
             HStack(spacing: 4) {
                 Label(page.shortTitle, systemImage: page.symbol).labelStyle(TightLabelStyle())
-                if running > 0 { Text("\(running)").monospacedDigit() }
+                if waiting > 0 {
+                    FilledBadge(count: waiting, color: Color(nsColor: .systemRed))
+                } else if running > 0 {
+                    Text("\(running)").monospacedDigit()
+                }
             }
             .font(.rowDetail)
             .fixedSize()
@@ -380,8 +394,14 @@ struct PanelView: View {
         }
         .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
         .accessibilityLabel(page.title)
-        .accessibilityValue(running > 0 ? "\(running) 个进行中" : "")
+        .accessibilityValue(Self.reportValue(running: running, waiting: waiting))
         .help(page.note)
+    }
+
+    /// What a report page's button reads out: what waits, then what runs.
+    static func reportValue(running: Int, waiting: Int) -> String {
+        [waiting > 0 ? "\(waiting) 项等你处理" : nil, running > 0 ? "\(running) 个进行中" : nil]
+            .compactMap { $0 }.joined(separator: "，")
     }
 
     /// A click starts a session in the current project; the arrow picks another one.

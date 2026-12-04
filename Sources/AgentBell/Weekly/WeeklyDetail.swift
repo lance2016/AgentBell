@@ -129,7 +129,7 @@ struct NewWeeklyForm: View {
                         .foregroundStyle(.secondary)
                 }
                 if let problem {
-                    Text(problem).foregroundStyle(Color.bellRed).textSelection(.enabled)
+                    InlineError(problem).textSelection(.enabled)
                 }
             }
             .formStyle(.grouped)
@@ -139,9 +139,11 @@ struct NewWeeklyForm: View {
             HStack {
                 Button("周报设置…", action: openSettings)
                 Spacer()
+                // ⌘↩, as 开始审查 starts a review.
                 Button("生成\(state.period.kind)", action: start)
                     .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .help("生成\(state.period.kind)（⌘↩）")
                     .disabled(!canStart)
             }
             .padding(.vertical, 16)
@@ -258,49 +260,54 @@ struct WeeklyJobDetail: View {
     let weekly: WeeklyStore
     /// Asks before stopping: the window holds the confirmation, shared with the list's menu.
     let stop: () -> Void
+    /// Takes a failed report off the list; the panel also leaves its page.
+    let remove: () -> Void
 
     var body: some View {
-        VStack(spacing: 16) {
-            Spacer()
-            switch job.stage {
-            case .collecting, .writing:
-                ProgressView().controlSize(.large)
-                TimelineView(.periodic(from: job.startedAt, by: 1)) { context in
-                    Text("\(job.stage == .collecting ? "正在读取会话记录" : "Claude 正在写周报")（\(ReviewActions.elapsed(since: job.startedAt, now: context.date))）")
+        // Left-aligned in the report's column, as a saved report reads.
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                switch job.stage {
+                case .collecting, .writing:
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        TimelineView(.periodic(from: job.startedAt, by: 1)) { context in
+                            Text("\(job.stage == .collecting ? "正在读取会话记录" : "Claude 正在写周报")（\(ReviewActions.elapsed(since: job.startedAt, now: context.date))）")
+                                .font(.title3)
+                                .monospacedDigit()
+                        }
+                    }
+                    Text("可以关闭窗口，写好后会通知你。")
+                        .foregroundStyle(.secondary)
+                    Button("停止生成…", action: stop)
+                case .failed(let message):
+                    Label("周报没写成", systemImage: "exclamationmark.triangle.fill")
                         .font(.title3)
-                        .monospacedDigit()
+                        .foregroundStyle(Color.bellRed)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(message)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Spacer(minLength: 0)
+                        Button("移除", action: remove)
+                        Button("重试") { weekly.retry(job.id) }
+                            .buttonStyle(.borderedProminent)
+                    }
                 }
-                Text("可以关闭窗口，写好后会通知你。")
-                    .foregroundStyle(.secondary)
-                Button("停止生成…", action: stop)
-            case .failed(let message):
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 36))
-                    .foregroundStyle(Color.bellRed)
-                    .accessibilityHidden(true)
-                Text("周报没写成").font(.title3)
-                Text(message)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: 440)
-                HStack {
-                    Button("移除") { weekly.delete([job.id]) }
-                    Button("重试") { weekly.retry(job.id) }
-                        .buttonStyle(.borderedProminent)
+                Divider()
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
+                    GridRow { Text("时间").foregroundStyle(.secondary); Text("\(job.period.title) · \(WeeklyPeriod.days(job.interval))") }
+                    if let material = job.material {
+                        GridRow { Text("素材").foregroundStyle(.secondary); Text("\(material.sessionCount) 个会话 · \(material.turnCount) 轮对话") }
+                    }
+                    GridRow { Text("模型").foregroundStyle(.secondary); Text(job.model.title) }
                 }
+                .font(.callout)
             }
-            Spacer()
-            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
-                GridRow { Text("时间").foregroundStyle(.secondary); Text("\(job.period.title) · \(WeeklyPeriod.days(job.interval))") }
-                if let material = job.material {
-                    GridRow { Text("素材").foregroundStyle(.secondary); Text("\(material.sessionCount) 个会话 · \(material.turnCount) 轮对话") }
-                }
-                GridRow { Text("模型").foregroundStyle(.secondary); Text(job.model.title) }
-            }
-            .font(.callout)
+            .workspaceColumn(maxWidth: BellLayout.reportWidth)
         }
-        .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle(job.title)
     }
@@ -416,6 +423,7 @@ struct WeeklyReportDetail: View {
         Button {
             NSPasteboard.general.clearContents()
             copied = NSPasteboard.general.setString(text, forType: .string)
+            if copied { AccessibilityNotification.Announcement("已复制").post() }
         } label: {
             Label(copied ? "已复制" : "复制周报", systemImage: copied ? "checkmark" : "doc.on.doc")
         }
@@ -451,6 +459,7 @@ struct WeeklyReportDetail: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(record.title).font(.title2.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
             Text("\(record.period.title) · \(record.sessionCount) 个会话、\(record.turnCount) 轮对话 · \(record.model.title) · \(record.finishedAt.formatted(date: .abbreviated, time: .shortened))")
                 .foregroundStyle(.secondary)
             Text((record.reportURL.path as NSString).abbreviatingWithTildeInPath)

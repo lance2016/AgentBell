@@ -42,6 +42,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.peers.openSettings = { settings.showProfile() }
         // Use the work window for normal report navigation. A detached window is optional.
         review.openTask = { [weak panel, weak window] id in (Entry.menuBar ? panel : window)?.openTask(id) }
+        review.isWatchedInPanel = { [weak panel, weak window] id in
+            [panel, window].contains { $0?.isWatchingReport(id, on: .reviews) == true }
+        }
+        reports.isWatchedInPanel = { [weak panel, weak window] id in
+            [panel, window].contains { $0?.isWatchingReport(id, on: .weekly) == true }
+        }
         for controller in [panel, window] {
             controller.openReview = { review.show(selecting: $0) }
             controller.openWeekly = { reports.show(selecting: $0) }

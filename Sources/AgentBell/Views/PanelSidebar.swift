@@ -226,13 +226,16 @@ extension PanelView {
         .accessibilityValue("\(count) 个未完成任务")
     }
 
-    /// The count is what still runs; a failed one waits on the page, not as a badge.
+    /// The count is what still runs; a failed one waits on the page, not as a badge. What
+    /// waits on the user, such as an MR to review, is a red badge instead.
     private func sidebarReport(_ page: ReportPage, picked: Bool, compact: Bool) -> some View {
-        let count = runningCount(page)
-        return sidebarPage(page.title, symbol: page.symbol, count: count, picked: picked, compact: compact, note: page.note) {
+        let running = runningCount(page)
+        let waiting = waitingCount(page)
+        return sidebarPage(page.title, symbol: page.symbol, count: waiting > 0 ? waiting : running, picked: picked,
+                           compact: compact, asksForYou: waiting > 0, note: page.note) {
             state.showReportPage(page)
         }
-        .accessibilityValue("\(count) 个进行中")
+        .accessibilityValue(Self.reportValue(running: running, waiting: waiting))
     }
 
     /// 新建审查 in a project's menu, only where there is a Git repository to review.

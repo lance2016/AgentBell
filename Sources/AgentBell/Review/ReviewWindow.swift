@@ -78,9 +78,12 @@ final class ReviewWindowController {
         show(selecting: nil)
     }
 
+    /// Whether the panel or work window shows this review's progress to the user now.
+    var isWatchedInPanel: (String) -> Bool = { _ in false }
+
     /// Reviews run for minutes: say when one ends, unless the user is looking at it.
     private func finished(id: String, title: String, body: String, failed: Bool) {
-        guard !(NSApp.isActive && window.isKeyWindow && state.selection == [id]) else { return }
+        guard !(NSApp.isActive && window.isKeyWindow && state.selection == [id]), !isWatchedInPanel(id) else { return }
         store.notifier.postBackground(.review, id: id, title: title, body: body, kind: failed ? .failed : .done)
     }
 }
@@ -149,7 +152,8 @@ private struct ReviewView: View {
                     .disabled(deletable(state.selection).isEmpty)
             }
         } else if let id = state.selection.first, let job = reviews.job(id) {
-            JobDetail(job: job, reviews: reviews, stop: { pendingStop = job.id })
+            JobDetail(job: job, reviews: reviews, stop: { pendingStop = job.id },
+                      remove: { reviews.delete([job.id]) }, openSettings: openSettings)
         } else if let id = state.selection.first, let record = reviews.record(id) {
             ReportDetail(record: record, reviews: reviews, store: store,
                          openTask: { state.openTask?($0) },
@@ -198,7 +202,7 @@ private struct ReviewSidebar: View {
                 }
             }
         }
-        .searchable(text: $query, placement: .sidebar, prompt: "搜索仓库或分支")
+        .searchable(text: $query, placement: .sidebar, prompt: "搜索仓库、分支、MR 或提交人")
         .overlay {
             if reviews.jobs.isEmpty && reviews.records.isEmpty {
                 ContentUnavailableView("还没有审查", systemImage: "text.magnifyingglass",
@@ -217,7 +221,11 @@ private struct ReviewSidebar: View {
         if ids.count == 1, let id = ids.first, let record = reviews.record(id) {
             Button("用默认应用打开") { ReviewActions.open(record) }
             Button("在访达中显示") { ReviewActions.reveal(record) }
-            Button("复制报告") { _ = ReviewActions.copy(record, from: reviews.archive) }
+            Button("复制报告") {
+                if ReviewActions.copy(record, from: reviews.archive) {
+                    AccessibilityNotification.Announcement("已复制").post()
+                }
+            }
             Button("在终端继续") { ReviewActions.resume(record, store: store) }
                 .disabled(!ReviewActions.canResume(record))
             Divider()
@@ -246,14 +254,10 @@ struct JobRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            Group {
-                if job.running {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.bellRed)
-                }
+            // A failed one lines up with the saved reports it is listed among; 失败 says it.
+            if job.running {
+                ProgressView().controlSize(.small).frame(width: 16)
             }
-            .frame(width: 16)
             VStack(alignment: .leading, spacing: 2) {
                 Text(job.repositoryName).fontWeight(.medium)
                 Text(job.range ?? job.message).lineLimit(1).foregroundStyle(.secondary)
@@ -261,6 +265,7 @@ struct JobRow: View {
             }
         }
         .padding(.vertical, 2)
+        .help(job.range ?? job.message)
         .accessibilityElement(children: .combine)
     }
 
@@ -274,7 +279,8 @@ struct JobRow: View {
                     .monospacedDigit()
             }
         case .failed:
-            Text("失败").foregroundStyle(Color.bellRed)
+            Label("失败", systemImage: "exclamationmark.triangle.fill").labelStyle(TightLabelStyle())
+                .foregroundStyle(Color.bellRed)
         }
     }
 }
@@ -323,7 +329,8 @@ struct RecordRow: View {
             }
             .padding(.vertical, 2)
         }
-        .help(Self.finished(record) + " · " + record.model.title)
+        // The title in full, as the row cuts it short.
+        .help(Self.headline(record) + "\n" + Self.finished(record) + " · " + record.model.title)
         .accessibilityElement(children: .combine)
     }
 }
