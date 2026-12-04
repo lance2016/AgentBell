@@ -10,18 +10,27 @@ extension CommandTemplate.Kind {
 
 struct CommandTemplatesPage: View {
     let project: String?
+    /// ⌘F on this page: moves focus to its search field.
+    var searchFocusRequest = 0
     var store = CommandTemplateStore.shared
 
     @State private var draft: CommandTemplate?
+    @State private var query = ""
+    @FocusState private var searchFocused: Bool
+
+    private var scoped: [CommandTemplate] { store.templates.filter { $0.project == project } }
 
     private var sections: [(title: String, templates: [CommandTemplate])] {
-        let matching = store.templates.filter { $0.project == project }
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matching = term.isEmpty ? scoped : scoped.filter {
+            $0.name.localizedStandardContains(term) || $0.source.localizedStandardContains(term)
+        }
         let label = project.map { ($0 as NSString).lastPathComponent } ?? "通用"
         return matching.isEmpty ? [] : [(label, matching)]
     }
 
     var body: some View {
-        WorkspacePage { width in
+        WorkspacePage { _ in
             VStack(alignment: .leading, spacing: 0) {
                 WorkspaceToolbar(horizontalInset: 0) {
                     EmptyView()
@@ -31,7 +40,13 @@ struct CommandTemplatesPage: View {
                     }
                     .buttonStyle(.borderedProminent)
                 }
-                if sections.isEmpty && store.error == nil {
+                if !scoped.isEmpty {
+                    searchField
+                }
+                if sections.isEmpty && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    ContentUnavailableView("没有匹配的命令", systemImage: "magnifyingglass")
+                        .workspaceEmptyState()
+                } else if sections.isEmpty && store.error == nil {
                     ContentUnavailableView(project == nil ? "还没有通用命令" : "该项目还没有常用命令", systemImage: "terminal",
                                            description: Text(project == nil
                                              ? "用 {{name}} 标出变量，填入值后就能复制命令或查询。"
@@ -41,10 +56,11 @@ struct CommandTemplatesPage: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: BellLayout.sectionGap) {
                             if let error = store.error {
-                                InlineError(error)
+                                StoreProblemRow(message: error, file: store.file, unreadable: store.unreadable,
+                                                reset: store.backUpAndReset)
                             }
                             ForEach(sections.indices, id: \.self) { index in
-                                section(index, width: width)
+                                section(index)
                             }
                         }
                         .padding(.vertical, BellLayout.inset)
@@ -59,10 +75,32 @@ struct CommandTemplatesPage: View {
         }
     }
 
-    private func section(_ index: Int, width: CGFloat) -> some View {
+    /// The same field as 快捷链接's: searches the names and the template text.
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField("搜索命令", text: $query).textFieldStyle(.plain).focused($searchFocused)
+            if !query.isEmpty {
+                Button("清除搜索", systemImage: "xmark.circle.fill") {
+                    query = ""
+                    searchFocused = true
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+            }
+        }
+        .padding(7)
+        .background(BellLayout.controlFill, in: RoundedRectangle(cornerRadius: BellLayout.controlRadius))
+        .frame(maxWidth: 460)
+        .padding(.top, 10)
+        .onChange(of: searchFocusRequest) { _, _ in searchFocused = true }
+    }
+
+    private func section(_ index: Int) -> some View {
         let section = sections[index]
-        let count = width >= BellLayout.splitToolWidth && section.templates.count > 1 ? 2 : 1
-        let columns = Array(repeating: GridItem(.flexible(), spacing: BellLayout.sectionGap, alignment: .top), count: count)
+        let columns = [GridItem(.adaptive(minimum: BellLayout.toolCardMinWidth), spacing: BellLayout.sectionGap,
+                                alignment: .top)]
         return VStack(alignment: .leading, spacing: 8) {
             LazyVGrid(columns: columns, alignment: .leading, spacing: BellLayout.sectionGap) {
                 ForEach(section.templates) { template in

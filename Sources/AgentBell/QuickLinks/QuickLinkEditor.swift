@@ -15,9 +15,12 @@ struct QuickLinkEditor: View {
     @State private var iconMessage: String?
     @FocusState private var nameFocused: Bool
 
-    private static let symbols = [
-        "link", "globe", "chevron.left.forwardslash.chevron.right", "terminal", "server.rack",
-        "doc.text", "chart.bar", "ant", "gearshape", "books.vertical", "shippingbox", "point.3.connected.trianglepath.dotted"
+    /// Each symbol with the name VoiceOver reads for it.
+    private static let symbols: [(name: String, label: String)] = [
+        ("link", "链接"), ("globe", "地球"), ("chevron.left.forwardslash.chevron.right", "代码"),
+        ("terminal", "终端"), ("server.rack", "服务器"), ("doc.text", "文档"), ("chart.bar", "图表"),
+        ("ant", "虫子"), ("gearshape", "齿轮"), ("books.vertical", "书架"), ("shippingbox", "包裹"),
+        ("point.3.connected.trianglepath.dotted", "节点"),
     ]
 
     init(store: QuickLinkStore, existing: QuickLink?, project: String?, close: @escaping () -> Void) {
@@ -34,10 +37,14 @@ struct QuickLinkEditor: View {
                 Section {
                     TextField("名称", text: $draft.name, prompt: Text("例如 Phoenix 日志"))
                         .focused($nameFocused)
-                    Picker("显示范围", selection: $draft.project) {
-                        Text("通用").tag(nil as String?)
-                        ForEach(Array(Set([project, existing?.project].compactMap { $0 })).sorted(), id: \.self) { root in
-                            Text((root as NSString).lastPathComponent).tag(Optional(root))
+                    // Without a project there is one scope, so no choice to show, as in the command editor.
+                    let projects = Set([project, existing?.project].compactMap { $0 }).sorted()
+                    if !projects.isEmpty {
+                        Picker("显示范围", selection: $draft.project) {
+                            Text("通用").tag(nil as String?)
+                            ForEach(projects, id: \.self) { root in
+                                Text((root as NSString).lastPathComponent).tag(Optional(root))
+                            }
                         }
                     }
                 }
@@ -84,8 +91,8 @@ struct QuickLinkEditor: View {
                             if fetchingIcon { ProgressView().controlSize(.small) }
                         case .symbol:
                             Picker("系统图标", selection: $draft.symbol) {
-                                ForEach(Self.symbols, id: \.self) { symbol in
-                                    Image(systemName: symbol).accessibilityLabel(symbol).tag(symbol)
+                                ForEach(Self.symbols, id: \.name) { symbol in
+                                    Image(systemName: symbol.name).accessibilityLabel(symbol.label).tag(symbol.name)
                                 }
                             }
                             .labelsHidden()
@@ -103,11 +110,11 @@ struct QuickLinkEditor: View {
             .formStyle(.grouped)
             Divider()
             HStack {
-                if let error = store.error {
-                    Text(error).font(.caption).foregroundStyle(.red)
-                }
                 if existing != nil {
                     Button("删除…", role: .destructive) { confirmingDelete = true }
+                }
+                if let error = store.error {
+                    Text(error).font(.caption).foregroundStyle(Color.bellRed)
                 }
                 Spacer()
                 Button("取消", role: .cancel, action: close).keyboardShortcut(.cancelAction)
@@ -212,7 +219,7 @@ final class QuickLinksWindow {
     func edit(_ link: QuickLink?, project: String?, returnToList: Bool = false) {
         present(QuickLinkEditor(store: store, existing: link, project: project) { [weak self] in
             if returnToList { self?.show(project: project, personalLinks: true) } else { self?.close() }
-        }, size: NSSize(width: 460, height: 455), minSize: NSSize(width: 420, height: 360))
+        }, size: NSSize(width: 460, height: 460), minSize: NSSize(width: 420, height: 360))
     }
 
     private func present<V: View>(_ view: V, size: NSSize, minSize: NSSize, fitting: Bool = false) {

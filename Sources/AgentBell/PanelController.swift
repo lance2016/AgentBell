@@ -76,7 +76,7 @@ final class PanelController {
     @discardableResult
     func searchCurrentPage() -> Bool {
         if state.tasksVisible && state.issueCapture == nil { state.focusTaskSearch() }
-        else if state.toolPage == .links { state.focusLinksSearch() }
+        else if state.toolPage == .links || state.toolPage == .commands { state.focusLinksSearch() }
         else if state.reportPage != nil { return state.focusReportSearch() }
         else if state.toolPage == nil, !state.tasksVisible, state.reportPage == nil,
                 state.detailSession(store) == nil, state.canBrowse(store) {

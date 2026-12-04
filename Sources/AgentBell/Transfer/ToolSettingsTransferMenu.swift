@@ -16,10 +16,17 @@ struct ToolSettingsTransferMenu: View {
         case tools(ToolSettingsArchive, project: String?, replacesToolbox: Bool)
         case team(QuickLinkCatalogArchive, replacesCatalog: Bool)
 
-        var confirmTitle: String {
+        var title: String {
             switch self {
-            case .tools(_, _, let replaces): replaces ? "导入并替换日志配置" : "确认导入"
-            case .team(_, let replaces): replaces ? "替换团队目录" : "导入团队目录"
+            case .tools(_, _, let replaces): replaces ? "导入并替换日志配置？" : "导入工具配置？"
+            case .team(_, let replaces): replaces ? "替换团队目录？" : "导入团队目录？"
+            }
+        }
+
+        /// Overwrites what is there now, not only adds to it.
+        var replaces: Bool {
+            switch self {
+            case .tools(_, _, let replaces), .team(_, let replaces): replaces
             }
         }
     }
@@ -73,12 +80,19 @@ struct ToolSettingsTransferMenu: View {
         .accessibilityLabel("导入／导出")
         .help("导入／导出：\(scopeName(project))")
         .onChange(of: importRequest) { _, _ in chooseImport() }
-        .alert("确认导入", isPresented: Binding(
+        .alert(pendingImport?.title ?? "导入工具配置？", isPresented: Binding(
             get: { pendingImport != nil },
             set: { if !$0 { pendingImport = nil } }
         ), presenting: pendingImport) { request in
-            Button(request.confirmTitle) { apply(request) }
-            Button("取消", role: .cancel) {}
+            // Replacing is not the default: Return cancels it.
+            if request.replaces {
+                Button("替换", role: .destructive) { apply(request) }
+                Button("取消", role: .cancel) {}
+                    .keyboardShortcut(.defaultAction)
+            } else {
+                Button("导入") { apply(request) }
+                Button("取消", role: .cancel) {}
+            }
         } message: { request in
             Text(preview(request))
         }
@@ -220,6 +234,8 @@ struct ToolSettingsTransferMenu: View {
                 defer { if accessed { url.stopAccessingSecurityScopedResource() } }
                 do {
                     try data.write(to: url, options: .atomic)
+                    // Shown in Finder, as the exported log is.
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
                 } catch {
                     message = "无法导出文件，请确认目标位置可写。"
                 }
