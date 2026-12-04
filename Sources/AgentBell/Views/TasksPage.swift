@@ -191,20 +191,29 @@ struct TasksPage: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     TimelineView(.everyMinute) { context in
-                        LazyVStack(spacing: 2) {
-                            ForEach(shown) { task in
-                                TaskRow(task: task, query: state.taskQuery, picked: task.id == picked,
-                                        now: context.date,
-                                        mrRefreshFailed: store.mergeRequests.refreshFailures[task.id] != nil) {
-                                    state.closeIssueCapture()
-                                    state.selectTask(task.id)
+                        // One card, rows parted by hairlines, as the session list.
+                        if !shown.isEmpty {
+                            LazyVStack(spacing: 0) {
+                                ForEach(shown) { task in
+                                    if task.id != shown.first?.id {
+                                        CardDivider(leading: BellLayout.rowInset + 10)
+                                    }
+                                    TaskRow(task: task, query: state.taskQuery, picked: task.id == picked,
+                                            now: context.date,
+                                            mrRefreshFailed: store.mergeRequests.refreshFailures[task.id] != nil) {
+                                        state.closeIssueCapture()
+                                        state.selectTask(task.id)
+                                    }
+                                    .modifier(ListRowFocus(focused: listFocused && task.id == picked, radius: BellLayout.rowRadius + 2))
+                                    .padding(.horizontal, BellLayout.rowInset)
+                                    .contextMenu { rowCommands(task) }
                                 }
-                                .modifier(ListRowFocus(focused: listFocused && task.id == picked, radius: BellLayout.rowRadius + 2))
-                                .contextMenu { rowCommands(task) }
                             }
+                            .scrollTargetLayout()
+                            .padding(.vertical, BellLayout.rowInset)
+                            .modifier(SessionGroupSurface())
+                            .padding(.bottom, 12)
                         }
-                        .scrollTargetLayout()
-                        .padding(.bottom, 12)
                     }
                     if shown.isEmpty { emptyList }
                 }
@@ -632,10 +641,17 @@ private struct TaskRow: View {
         return text
     }
 
-    /// The issue a search found it by, or the first line of the note.
-    private var line: String? {
-        if let issue = matchedIssue { return "问题：\(issue.title)" }
-        return task.note.split(whereSeparator: \.isNewline).first.map(String.init)
+    /// The MR and how it stands, such as "!732 待合并".
+    private var mergeRequestText: String? {
+        guard let request = task.mergeRequest else { return nil }
+        let title = request.number.map { "!\($0)" } ?? "MR"
+        let status = switch request.state {
+        case .merged: "已合并"
+        case .closed: "已关闭"
+        case .opened: "待合并"
+        case nil: "待同步"
+        }
+        return "\(title) \(status)" + (mrRefreshFailed ? " · 同步失败" : "")
     }
 
     var body: some View {
@@ -645,16 +661,21 @@ private struct TaskRow: View {
                     Text(task.title.isEmpty ? "未命名任务" : task.title)
                         .font(.rowTitle)
                         .foregroundStyle(task.status == .done ? .secondary : .primary)
-                        .lineLimit(2)
+                        .lineLimit(1)
                         .help(task.title)
                     Spacer(minLength: 0)
                     TaskStatusTag(status: task.status, onSelection: picked)
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    // The count is its own piece, so the place and milestone give way
-                    // before it does.
+                    // The MR and the count are their own pieces, so the place and
+                    // milestone give way before they do.
                     HStack(alignment: .firstTextBaseline, spacing: 0) {
                         meta.lineLimit(1)
+                        if let mergeRequestText {
+                            Text(" · \(mergeRequestText)")
+                                .fixedSize()
+                                .help(task.mergeRequest?.checkedAt.map { "上次同步：\($0.formatted())" } ?? "尚未同步 MR 状态")
+                        }
                         let open = task.openIssues.count
                         if open > 0 {
                             Text(" · \(open) 条待处理")
@@ -670,22 +691,10 @@ private struct TaskRow: View {
                 }
                 .font(.rowDetail)
                 .foregroundStyle(.secondary)
-                if let request = task.mergeRequest {
-                    let title = request.number.map { "!\($0)" } ?? "MR"
-                    let status = switch request.state {
-                    case .merged: "已合并"
-                    case .closed: "已关闭"
-                    case .opened: "待合并"
-                    case nil: "待同步"
-                    }
-                    Text("\(title) · \(status)" + (mrRefreshFailed ? " · 同步失败" : ""))
-                        .font(.rowMeta)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .help(request.checkedAt.map { "上次同步：\($0.formatted())" } ?? "尚未同步 MR 状态")
-                }
-                if let line {
-                    Text(line)
+                // Only while a search found the task by one of its issues: says why it
+                // is listed. Otherwise every row keeps to its two lines.
+                if let issue = matchedIssue {
+                    Text("问题：\(issue.title)")
                         .font(.rowDetail)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
