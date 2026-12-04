@@ -12,7 +12,7 @@ public enum IssueBrief {
                               directory: String, branch: String?) -> String {
         let issuesFolder = TaskArchive.issuesFolder(in: taskFolder)
         var lines = ["# 处理问题：\(task.title)", ""]
-        lines.append("这份说明由 AgentBell 生成。任务的记录在 `\(taskFolder.path)`，可以直接读。")
+        lines.append("这份说明是自动生成的。任务的记录在 `\(taskFolder.path)`，可以直接读。")
         lines.append("")
         lines.append("## 任务")
         lines.append("")
@@ -39,7 +39,7 @@ public enum IssueBrief {
             "",
             "1. 逐条处理上面的问题。附件是截图或日志时，直接读那个文件。有拿不准、需要我确认的，先问我。",
             "2. 改完后跑相关的测试。",
-            "3. 不要修改任务文件夹里的文件，处理结果由 AgentBell 回填。",
+            "3. 不要修改任务文件夹里的文件，处理结果会自动回填。",
             "4. 全部处理完后，最后一条回复按下面的格式写处理结果，每条问题一节：改了哪里、为什么这么改；没改的写原因。",
             "",
             "```",
