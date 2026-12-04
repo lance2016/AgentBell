@@ -59,7 +59,7 @@ if [ -n "$LOCAL_LINKS" ] || [ -n "$LOCAL_COMMANDS" ] || [ -n "$LOCAL_TOOLBOX" ];
   APP="$ROOT/build/local/$APP_BASENAME"
 fi
 BUNDLE_ID="com.agentbell.AgentBell"
-VERSION="2.26.0"
+VERSION="2.27.0"
 
 cd "$ROOT"
 

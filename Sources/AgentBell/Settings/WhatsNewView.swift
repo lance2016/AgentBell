@@ -16,18 +16,18 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "text.bubble",
-             title: "发到 GitLab",
-             detail: "审查报告里勾选几条意见，挂到 MR 的代码行上一起发布，提交人只收到一次通知。"),
-        Item(symbol: "paperplane",
-             title: "发给同事",
-             detail: "审完的报告可以直接发给局域网里的同事，也能写几句话发过去，对方挂到任务上或复制去处理。"),
-        Item(symbol: "tray.and.arrow.down",
-             title: "待我审查",
-             detail: "GitLab 上请你审查的 MR 会列在审查页，有新的会提醒你，点一下就填好新建审查。"),
-        Item(symbol: "hand.tap",
-             title: "戳一下审查人",
-             detail: "MR 等人审时，可以戳一下在线的审查人，对方桌面上的\(AppBrand.displayName)会跳一下。"),
+        Item(symbol: "keyboard",
+             title: "键盘走得通",
+             detail: "⌘1 到 ⌘7 切页面，⌃Tab 切详情里的标签，打开工作台直接用方向键选会话。常用命令都能在菜单栏里找到。"),
+        Item(symbol: "bell.badge",
+             title: "通知更好管",
+             detail: "会议模式时菜单栏图标会变。提示音可以单独关，几件事同时到时合成一条通知，气泡处理过的通知中心里也会清掉。"),
+        Item(symbol: "tray.full",
+             title: "写了的不再丢",
+             detail: "MR 表单、问题的处理结果、任务说明，按 Esc 或关掉后都还在。提交前会核对改动，和看到的不一样就先停下。"),
+        Item(symbol: "checklist",
+             title: "审查页看得清",
+             detail: "侧栏标出等你审的 MR 和同事来件。正在审的 MR 显示进度，在 GitLab 上处理过的可以标为已处理。"),
     ]
 }
 
