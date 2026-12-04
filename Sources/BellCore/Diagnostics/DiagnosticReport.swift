@@ -23,15 +23,17 @@ public enum DiagnosticReport {
         return lines.map { "\(formatter.string(from: $0.date)) [\($0.level)] \($0.category): \($0.message)" }
     }
 
+    /// - Parameter appName: the app's display name, which heads the report.
     /// - Parameter environment: label and value pairs, in the order shown.
     public static func render(
+        appName: String,
         environment: [(String, String)],
         lines: [Line],
         generatedAt: Date,
         timeZone: TimeZone = .current
     ) -> String {
         let header = [
-            "AgentBell 诊断报告",
+            "\(appName) 诊断报告",
             "导出时间：\(dateFormatter("yyyy-MM-dd HH:mm:ss", timeZone: timeZone).string(from: generatedAt))",
             "",
             "== 环境 ==",
@@ -42,8 +44,8 @@ public enum DiagnosticReport {
         return (header + facts + logHeader + log).joined(separator: "\n") + "\n"
     }
 
-    public static func fileName(at date: Date, timeZone: TimeZone = .current) -> String {
-        "AgentBell-log-\(dateFormatter("yyyyMMdd-HHmmss", timeZone: timeZone).string(from: date)).txt"
+    public static func fileName(appName: String, at date: Date, timeZone: TimeZone = .current) -> String {
+        "\(appName)-log-\(dateFormatter("yyyyMMdd-HHmmss", timeZone: timeZone).string(from: date)).txt"
     }
 
     private static func dateFormatter(_ format: String, timeZone: TimeZone) -> DateFormatter {

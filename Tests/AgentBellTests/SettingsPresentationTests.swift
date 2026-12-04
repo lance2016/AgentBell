@@ -38,11 +38,47 @@ struct SettingsPresentationTests {
 
     @Test func eachWorkflowDeepLinkSelectsItsOwnSettingsGroup() {
         let navigation = WorkflowSettingsNavigation()
-        #expect(navigation.destination == .tasks)
+        // One page: nothing to scroll to until a link asks.
+        #expect(navigation.destination == nil)
         navigation.destination = .review
-        #expect(navigation.destination.title == "代码审查")
+        #expect(navigation.destination?.title == "代码审查")
         navigation.destination = .weekly
-        #expect(navigation.destination.title == "周报和月报")
+        #expect(navigation.destination?.title == "周报和月报")
+    }
+
+    @Test func settingsReopenOnTheLastPane() throws {
+        let suite = "SettingsPresentationTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        #expect(SettingsNavigation(defaults: defaults).tab == .general)
+        SettingsNavigation(defaults: defaults).tab = .workflows
+        #expect(SettingsNavigation(defaults: defaults).tab == .workflows)
+        // A pane a later version dropped falls back to 通用.
+        defaults.set("gone", forKey: SettingsNavigation.lastTabKey)
+        #expect(SettingsNavigation(defaults: defaults).tab == .general)
+    }
+
+    @Test func remindersPaneIsNamedForScheduledReminders() {
+        #expect(SettingsTab.reminders.title == "定时提醒")
+        #expect(SettingsTab.notifications.title == "通知")
+    }
+
+    @Test func reviewTargetBranchMustBeABranchName() {
+        #expect(ReviewPreference.validBranch(" main ") == "main")
+        #expect(ReviewPreference.validBranch("release/2.26") == "release/2.26")
+        #expect(ReviewPreference.validBranch("") == nil)
+        #expect(ReviewPreference.validBranch("  ") == nil)
+        #expect(ReviewPreference.validBranch("my branch") == nil)
+        #expect(ReviewPreference.validBranch("-main") == nil)
+        #expect(ReviewPreference.validBranch("a..b") == nil)
+        #expect(ReviewPreference.validBranch("main.lock") == nil)
+        #expect(ReviewPreference.validBranch("feat~1") == nil)
+    }
+
+    @Test func lastEventReadsTheSameOnEveryPage() {
+        let now = Date()
+        #expect(HookController.lastEventText(now.addingTimeInterval(-20), now: now) == "刚刚收到事件")
+        #expect(HookController.lastEventText(now.addingTimeInterval(-300), now: now) == "上次收到事件 5 分前")
     }
 
     @Test func olderPinnedProjectsMoveIntoActiveGroupWithoutDuplication() {
@@ -88,7 +124,7 @@ struct SettingsPresentationTests {
     @Test func eachSettingsActionHasItsOwnLabel() {
         let labels = [SettingsAction.allowNotifications, SettingsAction.openSystemSettings,
                       SettingsAction.showPermissions, SettingsAction.showNotifications,
-                      SettingsAction.showAppearance, SettingsAction.showDiagnostics]
+                      SettingsAction.showAppearance]
         #expect(Set(labels).count == labels.count)
     }
 }

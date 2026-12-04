@@ -23,12 +23,13 @@ enum DeveloperLogs {
     static func export(model: SettingsModel, store: SessionStore) async {
         model.refresh()
         await store.notifier.refresh()
-        let text = DiagnosticReport.render(environment: environment(model: model, store: store),
+        let text = DiagnosticReport.render(appName: AppBrand.displayName,
+                                           environment: environment(model: model, store: store),
                                            lines: await LogReader.read(), generatedAt: Date())
 
         let panel = NSSavePanel()
         panel.title = "导出日志"
-        panel.nameFieldStringValue = DiagnosticReport.fileName(at: Date())
+        panel.nameFieldStringValue = DiagnosticReport.fileName(appName: AppBrand.displayName, at: Date())
         panel.allowedContentTypes = [.plainText]
         panel.directoryURL = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
         NSApp.activate()
@@ -58,7 +59,7 @@ enum DeveloperLogs {
             (AppBrand.displayName, "\(version) (\(build))"),
             ("macOS", ProcessInfo.processInfo.operatingSystemVersionString),
             ("claude", claudeState(store.claude)),
-            ("钩子", hookState),
+            ("会话事件", hookState),
             ("通知权限", "\(store.notifier.permission)"),
             ("辅助功能", model.accessibilityAllowed ? "已允许" : "未允许"),
             ("新会话终端", TerminalApp.current.title),
@@ -82,7 +83,7 @@ enum DeveloperLogs {
         else { return "未安装" }
         let version = Bundle(url: url)?.infoDictionary?["CFBundleShortVersionString"] as? String ?? "版本未知"
         let permission = switch model.automation[app] ?? .targetNotRunning {
-        case .allowed: "已授权"
+        case .allowed: "已允许"
         case .denied: "已拒绝"
         case .notAsked: "还没询问"
         case .targetNotRunning: "没在运行，授权未知"
@@ -127,8 +128,6 @@ struct DeveloperLogsView: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Text("运行日志").font(.headline)
-                Text(loading ? "正在读取…" : "最近 \(LogLimits.standard.keepDays) 天 · \(lines.count) 条 · \(size.formatted(.byteCount(style: .file)))")
-                    .foregroundStyle(.secondary)
                 Spacer()
                 Picker("显示", selection: $minimum) {
                     Text("全部").tag(LogLevel.debug)
@@ -142,13 +141,20 @@ struct DeveloperLogsView: View {
                 Button("清空…") { confirmingClear = true }
                     .disabled(loading || lines.isEmpty)
                 Button("导出…") { Task { await DeveloperLogs.export(model: model, store: store) } }
+            }
+            .padding(12)
+            Divider()
+            content
+            Divider()
+            HStack(spacing: 8) {
+                Text(loading ? "正在读取…" : "最近 \(LogLimits.standard.keepDays) 天 · \(lines.count) 条 · \(size.formatted(.byteCount(style: .file)))")
+                    .foregroundStyle(.secondary)
+                Spacer()
                 Button("完成") { dismiss() }
                     .keyboardShortcut(.defaultAction)
             }
             .padding(12)
             .closesOnEscape(dismiss)
-            Divider()
-            content
         }
         .frame(width: sheetSize.width, height: sheetSize.height)
         .task { await load() }
