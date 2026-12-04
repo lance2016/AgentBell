@@ -62,6 +62,11 @@ final class PanelController {
     /// Whether the store counts this panel as open. A minimized window is not visible yet
     /// was never closed, so `isShown` alone would count it twice when it comes back.
     private var countedOpen = false
+    /// When the panel was last put away; nil while it is open, minimized or hidden with
+    /// the app included, none of which is a new opening when it comes back.
+    private var hiddenAt: Date? = .distantPast
+    /// The SwiftUI content, which holds the keyboard while nothing in it has focus.
+    private weak var hostingView: NSView?
 
     var isShown: Bool { panel.isVisible }
     var isKeyWorkspace: Bool { panel.isKeyWindow }
@@ -87,11 +92,102 @@ final class PanelController {
 
     @discardableResult
     func focusSessionList() -> Bool {
-        guard state.toolPage == nil, !state.tasksVisible, state.reportPage == nil,
-              state.detailSession(store) == nil, state.canBrowse(store),
-              !state.selectableSessions(store).isEmpty else { return false }
+        guard canFocusSessionList else { return false }
         state.requestSessionListFocus()
         return true
+    }
+
+    // MARK: - Menu commands
+
+    /// What `searchCurrentPage` acts on; the menu greys ⌘F elsewhere.
+    var canSearchCurrentPage: Bool {
+        if state.tasksVisible { return state.issueCapture == nil }
+        if state.toolPage == .links { return true }
+        if state.reportPage != nil { return !state.showsReportDetail }
+        return state.toolPage == nil && state.detailSession(store) == nil && state.canBrowse(store)
+    }
+
+    var canSearchGlobally: Bool { state.canBrowse(store) }
+
+    var canFocusSessionList: Bool {
+        sessionPage && state.detailSession(store) == nil && state.canBrowse(store)
+            && !state.selectableSessions(store).isEmpty
+    }
+
+    private var sessionPage: Bool {
+        !state.tasksVisible && state.reportPage == nil && state.toolPage == nil
+    }
+
+    var canShowSelectedDetail: Bool {
+        sessionPage && state.detailSession(store) == nil && state.selectionShown && selectedSession() != nil
+    }
+
+    /// ⌘I: the detail of the row that shows as selected.
+    @discardableResult
+    func showSelectedDetail() -> Bool {
+        guard sessionPage, state.detailSession(store) == nil else { return false }
+        return state.openSelectedDetail(in: state.selectableSessions(store))
+    }
+
+    /// The name ⌘N's menu item takes on this page.
+    var newItemTitle: String {
+        switch state.reportPage {
+        case .reviews: return "新建代码审查"
+        case .weekly: return "生成周报"
+        case nil: return state.tasksVisible && state.detailID == nil ? "新建任务" : "新建会话"
+        }
+    }
+
+    var canCreateOnCurrentPage: Bool {
+        state.reportPage != nil || (state.tasksVisible && state.detailID == nil) || state.currentProject(store) != nil
+    }
+
+    /// ⌘N: a report on its page, a task on the tasks page, else a session in the current project.
+    @discardableResult
+    func newOnCurrentPage() -> Bool {
+        if let page = state.reportPage {
+            state.composeReport(on: page)
+            return true
+        }
+        // On the tasks page ⌘N adds a task, as the + in its header does.
+        if state.tasksVisible && state.detailID == nil {
+            state.openTaskCreator()
+            return true
+        }
+        guard let project = state.currentProject(store) else { return false }
+        launchClaude(project: project)
+        return true
+    }
+
+    /// ⌘1–⌘7: the pages in the sidebar's order.
+    func showPage(_ number: Int) {
+        switch number {
+        case 1: state.showAttention(true, store)
+        case 2: state.showTasks(true)
+        case 3: state.showReportPage(.reviews)
+        case 4: state.showReportPage(.weekly)
+        case 5: state.showToolPage(.links, store)
+        case 6: state.showToolPage(.commands, store)
+        case 7: state.showToolPage(.toolbox, store)
+        default: break
+        }
+    }
+
+    /// ⌃⌘S folds the sidebar only where there is one.
+    var canToggleSidebar: Bool { PanelStyle.current == .sidebar && state.canBrowse(store) }
+
+    func toggleSidebar() {
+        guard canToggleSidebar else { return }
+        let key = PanelView.sidebarCollapsedKey
+        UserDefaults.standard.set(!UserDefaults.standard.bool(forKey: key), forKey: key)
+    }
+
+    var canCycleDetailTab: Bool { state.detailSession(store) != nil }
+
+    /// ⌃Tab and ⌃⇧Tab: the next or previous tab of the open session's detail.
+    func cycleDetailTab(by offset: Int) {
+        guard canCycleDetailTab else { return }
+        state.cycleSessionTab(by: offset)
     }
 
     init(store: SessionStore, reviews: ReviewStore, weekly: WeeklyStore, presentation: Presentation) {
@@ -196,8 +292,12 @@ final class PanelController {
     /// - Parameter anchor: where the popover hangs from; the window ignores it.
     func show(anchor: (() -> NSRect?)? = nil) {
         let wasShown = isShown
+        // A window that was only minimized or hidden with the app comes back as it was; so
+        // does the popover put away a short while ago, as when a click went to another app.
+        let keepsPlace = hiddenAt.map { presentation == .popover && state.keepsPlace(hiddenAt: $0) } ?? true
+        var placeChanged = false
         if !wasShown {
-            state.resetSelection(store)
+            placeChanged = state.reopen(store, keepingPlace: keepsPlace)
             let terminal = TerminalApp.current
             state.outdatedTerminal = terminal.outdatedVersion.map { (terminal, $0) }
             countOpen(true)
@@ -209,17 +309,23 @@ final class PanelController {
             self.anchor = anchor
             reposition()
         }
+        if panel.isMiniaturized { panel.deminiaturize(nil) }
         // Become the active app while the panel is open, as native menu bar panels do.
         // Without it, controls in the panel lose their click to the app in front, and
         // macOS 14 lets only the active app hand activation over to the terminal.
         NSApp.activate()
         panel.makeKeyAndOrderFront(nil)
         if !wasShown {
-            // The sidebar's search field would take the keyboard as the window comes up,
-            // and the arrow keys with it. It gets focus on a click or ⌘F instead.
-            panel.makeFirstResponder(nil)
+            if placeChanged {
+                // The sidebar's search field would take the keyboard as the window comes
+                // up; the session list takes it instead, so ↑↓ and ↩ work at once. The
+                // field gets focus on a click or ⌘F.
+                panel.makeFirstResponder(nil)
+                state.requestSessionListFocus()
+            }
             installMonitors()
         }
+        hiddenAt = nil
     }
 
     /// The desktop icon: brings the window forward, or closes it when it already is.
@@ -285,6 +391,7 @@ final class PanelController {
     }
 
     private func didHide() {
+        hiddenAt = Date()
         countOpen(false)
         removeMonitors()
         onVisibilityChange?(false)
@@ -415,13 +522,18 @@ final class PanelController {
             )
         )
         let root = PanelView(store: store, reviews: reviews, weekly: weekly, state: state, actions: actions, inWindow: presentation == .window)
-        shape.install(FirstClickHostingView(rootView: root
+        let content = root
             .environment(\.presentTaskOpenPanel) { [weak self] picker, complete in
                 self?.presentFilePanel(picker) { complete(picker.urls) }
             }
             .environment(\.presentToolSavePanel) { [weak self] picker, complete in
                 self?.presentFilePanel(picker) { if let url = picker.url { complete(url) } }
-            }))
+            }
+        // A window behind others only comes forward on the first click, as windows do: a
+        // click on a row must not jump to a terminal or resume a session unseen.
+        let hosting = presentation == .popover ? FirstClickHostingView(rootView: content) : NSHostingView(rootView: content)
+        hostingView = hosting
+        shape.install(hosting)
         return shape
     }
 
@@ -520,6 +632,7 @@ final class PanelController {
                         alert.addButton(withTitle: "取消")
                         dismiss()
                         NSApp.activate()
+                        Self.showOnCurrentSpace(alert)
                         guard alert.runModal() == .alertFirstButtonReturn,
                               let selected = chooseLaunchFolder(prompt: "恢复会话") else { return }
                         directory = selected
@@ -763,6 +876,7 @@ final class PanelController {
         alert.addButton(withTitle: "取消")
         dismiss()
         NSApp.activate()
+        Self.showOnCurrentSpace(alert)
         guard alert.runModal() == .alertFirstButtonReturn,
               checkouts.indices.contains(picker.indexOfSelectedItem) else { return nil }
         return checkouts[picker.indexOfSelectedItem].path
@@ -776,6 +890,7 @@ final class PanelController {
         picker.canChooseFiles = false
         picker.canChooseDirectories = true
         picker.allowsMultipleSelection = false
+        picker.collectionBehavior.insert([.canJoinAllSpaces, .fullScreenAuxiliary])
         NSApp.activate()
         return picker.runModal() == .OK ? picker.url?.path : nil
     }
@@ -788,6 +903,7 @@ final class PanelController {
         alert.informativeText = message
         alert.addButton(withTitle: "好")
         NSApp.activate()
+        Self.showOnCurrentSpace(alert)
         alert.runModal()
     }
 
@@ -933,6 +1049,7 @@ final class PanelController {
         alert.addButton(withTitle: "复制整段对话")
         alert.addButton(withTitle: "取消")
         NSApp.activate()
+        Self.showOnCurrentSpace(alert)
         return alert.runModal() == .alertFirstButtonReturn
     }
 
@@ -958,7 +1075,7 @@ final class PanelController {
             state.showFeedback("正在关闭…", for: session.id)
             store.pollNow()
         } else {
-            state.showFeedback("没能关闭：找不到这个会话的 Claude 进程", for: session.id)
+            state.showFeedback("没能关闭：找不到这个会话的 Claude 进程", for: session.id, failed: true)
         }
     }
 
@@ -975,6 +1092,7 @@ final class PanelController {
         alert.informativeText = HookController.changesExplained
         alert.addButton(withTitle: "好")
         NSApp.activate()
+        Self.showOnCurrentSpace(alert)
         alert.runModal()
     }
 
@@ -1081,27 +1199,19 @@ final class PanelController {
         case (_, true, _) where key.keyCode == 37 && key.modifiers == [.command, .control]:
             return focusSessionList()
         // With text focused (the search field, or selected words of the conversation),
-        // ⌘C copies that text, not the resume command.
+        // ⌘C copies that text, not the resume command. In the detail, any responder other
+        // than the content itself may hold selected text, so the key is left to it.
         // The row they act on lights up, so a key never acts on a row nobody can see.
-        case (_, true, "c") where sessionPage && editor == nil && key.modifiers == .command:
+        case (_, true, "c") where sessionPage && editor == nil && key.modifiers == .command
+            && (!inDetail || panel.firstResponder === panel || panel.firstResponder === hostingView):
             if state.detailSession(store) == nil, selectedSession() != nil { state.showSelection() }
             (state.detailSession(store) ?? selectedSession()).map {
                 copyResume($0, message: "已复制恢复命令")
             }
         case (_, true, "i") where sessionPage && !inDetail && !editingText && key.modifiers == .command:
-            state.detailID = selectedSession()?.id
+            return showSelectedDetail()
         case (_, true, "n") where key.modifiers == .command:
-            if let page = state.reportPage {
-                state.composeReport(on: page)
-                return true
-            }
-            // On the tasks page ⌘N adds a task, as the + in its header does.
-            if state.tasksVisible && state.detailID == nil {
-                state.openTaskCreator()
-                return true
-            }
-            guard let project = state.currentProject(store) else { return false }
-            launchClaude(project: project)
+            return newOnCurrentPage()
         case (_, true, ","):
             openSettings?()
             dismiss()
@@ -1142,12 +1252,12 @@ private final class PanelShapeView: NSView {
         wantsLayer = true
         if arrow { layer?.mask = mask }
         material.material = .sidebar
-        // A popover is always in front. A window keeps the inactive look, a steady grey,
-        // so the sidebar does not take on the wallpaper's colour while it is in front.
+        // A popover is always in front. A window keeps the inactive look, a steady grey;
+        // its sidebar and content pane lay opaque fills over it anyway.
         material.state = arrow ? .active : .inactive
         material.blendingMode = .behindWindow
         addSubview(material)
-        // The popover's faint wash would cloud a window sidebar's translucency.
+        // Only the popover's sidebar shows the material, so only it takes the wash.
         if arrow { addSubview(wash) }
     }
 

@@ -136,7 +136,7 @@ extension PanelView {
 
     /// Folds the sidebar to its icons and back, as ⌃⌘S does in Finder and Mail.
     private var sidebarToggle: some View {
-        let title = sidebarCollapsed ? "展开侧边栏" : "收起侧边栏"
+        let title = sidebarCollapsed ? "展开侧栏" : "收起侧栏"
         return toolButton(title, symbol: "sidebar.left", note: "\(title)（⌃⌘S）") {
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { sidebarCollapsed.toggle() }
         }
@@ -169,6 +169,8 @@ extension PanelView {
             .buttonStyle(BellButtonStyle(radius: BellLayout.rowRadius + 2))
             .padding(.top, 10)
             .help(compact ? "更早的项目（\(older.count) 个）" : "30 天内有会话、但最近没打开过的项目")
+            // Folded, the chevron alone says nothing.
+            .accessibilityLabel("更早的项目")
             .accessibilityValue(expanded ? "已展开" : "已折叠")
             if expanded {
                 ForEach(older) { project in
@@ -190,7 +192,8 @@ extension PanelView {
                              handleReview: { state.captureIssue(project: project.id, review: true) },
                              reveal: { actions.revealProject(project.id) },
                              remove: project.live.isEmpty ? { store.forgetProject(project.id) } : nil,
-                             menuLabel: compact ? nil : "更多项目操作：\(project.name)") {
+                             menuLabel: compact ? nil : "更多项目操作：\(project.name)",
+                             overlaysMenu: true) {
             ProjectItem(project: project, picked: isPicked, showCount: showCount,
                         compact: compact, pinned: pinned) {
                 state.pick(project: project.id, store)
@@ -283,13 +286,13 @@ extension PanelView {
     /// folded away on a card under it. Its name and how it stands are the pane's title.
     func projectPage(_ project: ProjectEntry, now: Date) -> some View {
         let live = project.live.filter { state.matches($0) }
-        return VStack(spacing: 10) {
+        return VStack(spacing: BellLayout.cardGap) {
             if !live.isEmpty {
                 sessionCards(live, now: now)
             }
             if state.isFiltering && live.isEmpty && state.closedItems(project, store).isEmpty {
                 ContentUnavailableView("没有匹配的项目会话", systemImage: "magnifyingglass",
-                                       description: Text("搜索所有项目按 ⇧⌘F"))
+                                       description: Text("全局搜索按 ⇧⌘F"))
                     .fillsPane()
             } else {
                 closedCard(project, now: now)
@@ -355,6 +358,7 @@ private struct ProjectItem: View {
     /// A quiet pin mark after the name when pinned.
     var pinned = false
     let onPick: () -> Void
+    @Environment(\.rowHovered) private var hovered
 
     /// What wants you most: an answer, a failure, a finished round to read, then work
     /// still running. An idle project has no lamp, its count says the rest.
@@ -372,7 +376,8 @@ private struct ProjectItem: View {
             Group {
                 if compact { initial } else { row }
             }
-            .frame(height: 34)
+            // As tall as the pages above it.
+            .frame(height: 30)
             .contentShape(Rectangle())
         }
         .buttonStyle(BellButtonStyle(radius: BellLayout.rowRadius + 2, hovers: false))
@@ -413,7 +418,9 @@ private struct ProjectItem: View {
                 LampView(kind: lamp)
             }
             if showCount && !project.live.isEmpty {
+                // Hidden, not removed, under the ···, so nothing moves on hover.
                 SidebarCount(count: project.live.count, picked: picked)
+                    .opacity(hovered ? 0 : 1)
             }
         }
         .padding(.horizontal, 8)
@@ -421,8 +428,8 @@ private struct ProjectItem: View {
 }
 
 
-/// A sidebar item's count: plain text, in the accent once picked, or a red badge when it
-/// asks for you.
+/// A sidebar item's count: plain text, primary once picked (the row's wash already holds
+/// the accent), or a red badge when it asks for you.
 private struct SidebarCount: View {
     let count: Int
     let picked: Bool
@@ -435,7 +442,7 @@ private struct SidebarCount: View {
             } else {
                 Text("\(count)")
                     .font(.rowTime)
-                    .foregroundStyle(picked ? Color.bellAccent : .secondary)
+                    .foregroundStyle(picked ? .primary : .secondary)
                     .frame(minWidth: 20)
             }
         }
@@ -470,6 +477,9 @@ struct ProjectPinRow<Content: View>: View {
     /// Takes the project off the list; nil while it has open sessions.
     var remove: (() -> Void)? = nil
     var menuLabel: String? = nil
+    /// The ··· lies over the row's end, where its count is, instead of keeping room of
+    /// its own: a sidebar row is too narrow to give a project's name less.
+    var overlaysMenu = false
     @ViewBuilder let content: () -> Content
     @ViewState private var hovering = false
 
@@ -478,23 +488,15 @@ struct ProjectPinRow<Content: View>: View {
 
     var body: some View {
         Group {
-            if let menuLabel {
+            if let menuLabel, overlaysMenu {
+                content()
+                    .environment(\.rowHovered, hovering)
+                    .overlay(alignment: .trailing) { moreMenu(menuLabel) }
+                    .accessibilityElement(children: .contain)
+            } else if let menuLabel {
                 HStack(spacing: 0) {
                     content()
-                    Menu { menu } label: {
-                        Image(systemName: "ellipsis")
-                            .frame(width: 22, height: 24)
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .foregroundStyle(.secondary)
-                    .padding(.trailing, 4)
-                    // Shown on hover, as a Mac sidebar shows a row's extras; the same
-                    // commands are in the context menu and VoiceOver's actions.
-                    .opacity(hovering ? 1 : 0)
-                    .help(menuLabel)
-                    .accessibilityLabel(menuLabel)
+                    moreMenu(menuLabel)
                 }
                 .accessibilityElement(children: .contain)
             } else {
@@ -508,10 +510,10 @@ struct ProjectPinRow<Content: View>: View {
             .contextMenu { menu }
             .accessibilityAction(named: Text(title), toggle)
             .accessibilityAction(named: Text("新建会话"), newSession)
-            .accessibilityAction(named: Text("记一条问题"), newIssue)
+            .accessibilityAction(named: Text("记问题"), newIssue)
             .accessibilityAction(named: Text("处理评审意见"), handleReview)
             .accessibilityActions {
-                if let newReview { Button("新建审查", action: newReview) }
+                if let newReview { Button("新建代码审查", action: newReview) }
             }
             .accessibilityAction(named: Text("在访达中显示"), reveal)
             .accessibilityActions {
@@ -519,13 +521,30 @@ struct ProjectPinRow<Content: View>: View {
             }
     }
 
+    private func moreMenu(_ label: String) -> some View {
+        Menu { menu } label: {
+            Image(systemName: "ellipsis")
+                .frame(width: 22, height: 24)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .foregroundStyle(.secondary)
+        .padding(.trailing, 4)
+        // Shown on hover, as a Mac sidebar shows a row's extras; the same
+        // commands are in the context menu and VoiceOver's actions.
+        .opacity(hovering ? 1 : 0)
+        .help(label)
+        .accessibilityLabel(label)
+    }
+
     @ViewBuilder private var menu: some View {
         Section("从项目开始") {
             Button("新建会话", systemImage: "plus", action: newSession)
             if let newReview {
-                Button("新建审查", systemImage: "text.magnifyingglass", action: newReview)
+                Button("新建代码审查…", systemImage: "text.magnifyingglass", action: newReview)
             }
-            Button("记一条问题…", systemImage: "exclamationmark.bubble", action: newIssue)
+            Button("记问题…", systemImage: "exclamationmark.bubble", action: newIssue)
             Button("处理评审意见…", systemImage: "text.badge.checkmark", action: handleReview)
         }
         Section("项目") {
@@ -534,7 +553,21 @@ struct ProjectPinRow<Content: View>: View {
         }
         if let remove {
             Divider()
+            // Not undone here: the project's next session puts it back, as the tooltip says.
             Button("从列表中移除", systemImage: "minus.circle", role: .destructive, action: remove)
+                .help("从侧栏移除这个项目，不删除任何文件；有新会话时会重新出现")
         }
+    }
+}
+
+/// Whether the pointer is over a sidebar project's row, whose ··· then covers its count.
+private struct RowHoveredKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private extension EnvironmentValues {
+    var rowHovered: Bool {
+        get { self[RowHoveredKey.self] }
+        set { self[RowHoveredKey.self] = newValue }
     }
 }

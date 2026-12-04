@@ -1,6 +1,7 @@
 import BellCore
 import Foundation
 import Observation
+import SwiftUI
 
 struct TaskFormDraft {
     var issue = IssueDraft()
@@ -17,8 +18,8 @@ final class PanelState {
     /// each time the panel opens, so updating it clears the notice.
     var outdatedTerminal: (app: TerminalApp, version: String)?
     var selectedID: String?
-    /// The selection is drawn only once the arrow keys moved it, as in a menu; until
-    /// then it only tells ⌘C and ⌘I which row they act on, and ⌘C draws it as it copies.
+    /// The selection is drawn once the list has the keyboard or the arrow keys moved it;
+    /// until then ⌘I ignores it, and ⌘C draws it as it copies.
     private(set) var selectionShown = false
     var recentExpanded = false
     private(set) var needsAttentionOnly = false
@@ -32,8 +33,11 @@ final class PanelState {
     private(set) var linksSearchFocusRequest = 0
     private(set) var reportSearchFocusRequest = 0
     private(set) var sessionListFocusRequest = 0
+    /// ⌃Tab and ⌃⇧Tab add +1 or -1; the open session detail moves its tab by the change.
+    private(set) var sessionTabCycle = 0
 
     func requestSessionListFocus() { sessionListFocusRequest &+= 1 }
+    func cycleSessionTab(by offset: Int) { sessionTabCycle &+= offset }
     func hideSessionKeyboardSelection() { selectionShown = false }
     func showSelection() { selectionShown = selectedID != nil }
 
@@ -351,8 +355,9 @@ final class PanelState {
     /// The session a bubble, notification or shortcut went to while the panel was away:
     /// the next opening lands on it instead of the pinned project, once.
     var focusOnShow: String?
-    /// A row whose second line temporarily reads a message, like "已复制恢复命令".
-    private(set) var feedback: (id: String, text: String)?
+    /// A row whose second line temporarily reads a message, like "已复制恢复命令", or why
+    /// something failed.
+    private(set) var feedback: (id: String, text: String, failed: Bool)?
 
     @ObservationIgnored private var feedbackReset: Task<Void, Never>?
 
@@ -611,6 +616,33 @@ final class PanelState {
         selectFirst(store)
     }
 
+    /// Put away this recently, the popover comes back where it was rather than on the list.
+    static let keepPlaceInterval: TimeInterval = 5 * 60
+
+    /// Whether the popover, put away at `hiddenAt`, opens again where it was: always with
+    /// a task form or an unconfirmed edit up, which the list would hide, else for a while.
+    func keepsPlace(hiddenAt: Date, now: Date = .now) -> Bool {
+        let unsavedTaskWork = tasksVisible && (addingTask || issueCapture != nil || addingIssueTo != nil
+            || addingReviewTo != nil || addingMemoTo != nil || !taskDrafts.isEmpty)
+        return unsavedTaskWork || now.timeIntervalSince(hiddenAt) < Self.keepPlaceInterval
+    }
+
+    /// The panel opens again: on the list as `resetSelection` says, or where it was. A
+    /// session a bubble or notification asked for meanwhile shows either way.
+    /// - Returns: whether the page changed, so the list should take the keyboard.
+    @discardableResult
+    func reopen(_ store: SessionStore, keepingPlace: Bool) -> Bool {
+        guard keepingPlace else {
+            resetSelection(store)
+            return true
+        }
+        guard let id = focusOnShow else { return false }
+        focusOnShow = nil
+        guard let target = store.tracker.live[id] ?? store.tracker.recent.first(where: { $0.id == id }) else { return false }
+        focus(on: target, store)
+        return true
+    }
+
     /// Shows one session in its place: its project picked, its row selected.
     func focus(on session: Session, _ store: SessionStore) {
         selectionShown = false // External focus does not explicitly choose a keyboard row.
@@ -670,11 +702,18 @@ final class PanelState {
         feedback?.id == id ? feedback?.text : nil
     }
 
-    func showFeedback(_ text: String, for id: String) {
-        feedback = (id, text)
+    func feedbackFailed(for id: String) -> Bool {
+        feedback?.id == id && feedback?.failed == true
+    }
+
+    /// A failure stays long enough to be read and is read out, since the row it is on may
+    /// not be where the user looks.
+    func showFeedback(_ text: String, for id: String, failed: Bool = false) {
+        feedback = (id, text, failed)
+        if failed { AccessibilityNotification.Announcement(text).post() }
         feedbackReset?.cancel()
         feedbackReset = Task {
-            try? await Task.sleep(for: .seconds(1.5))
+            try? await Task.sleep(for: .seconds(failed ? 4 : 1.5))
             guard !Task.isCancelled else { return }
             feedback = nil
         }

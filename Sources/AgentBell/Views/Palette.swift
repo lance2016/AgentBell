@@ -8,17 +8,21 @@ enum Palette {
     static let greenLamp = dynamic(light: 0x237844, dark: 0x64D69A)
     static let red = dynamic(light: 0xAD373D, dark: 0xFF9092)
     static let graphite = rgb(0x3A3A3C)
+    /// The detail's main button in dark mode: light enough to stand above the plain
+    /// buttons, dark enough for its white title, drawn at full or half strength.
+    static let graphiteRaised = rgb(0x737378)
     /// Branch names: a hue no lamp uses, so a branch never reads as a state. Both
     /// shades stay above 4.5:1 on the card.
     static let branchText = dynamic(light: 0x5856D6, dark: 0xA09EF5)
-    /// The one accent: the user's own system accent, for what is picked and for a
-    /// session's task tag, so it matches the prominent buttons and focus rings (HIG).
+    /// The one accent: the user's own system accent, so it matches the prominent buttons
+    /// and focus rings (HIG). Only as a fill, such as what is picked or a session's task
+    /// tag: as small text it is too faint on the card.
     static let accent = NSColor.controlAccentColor
 
     /// Cards: white on the content pane, a faint lift in dark mode.
     static let card = dynamic(light: (0xFFFFFF, 1), dark: (0xFFFFFF, 0.06))
-    /// The content pane, its header included: solid, so the translucent sidebar beside
-    /// it reads as a separate layer.
+    /// The content pane, its header included: solid, a step apart from the sidebar beside
+    /// it, so the two read as separate layers.
     static let content = dynamic(light: (0xF3F4F6, 1), dark: (0x202124, 1))
     /// Opaque so a desktop wallpaper cannot change either window's sidebar hue.
     static let sidebar = dynamic(light: (0xE8E9EC, 1), dark: (0x28292D, 1))
@@ -57,11 +61,16 @@ extension Color {
     static let bellAccent = Color(nsColor: Palette.accent)
     static let branchText = Color(nsColor: Palette.branchText)
 
-    /// The detail's main button: neutral, so the lamps stay the only colour. Picked per
-    /// scheme because AppKit resolves a button's tint as light, and in dark mode draws the
-    /// fill at about half strength: white lands one step above the plain buttons there.
+    /// A main button drawn by hand, as on a bubble: neutral, so the lamps stay the only
+    /// colour; white in dark mode, under a dark title.
     static func mainButton(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? .white : Color(nsColor: Palette.graphite)
+    }
+
+    /// The tint of the detail's prominent main button. AppKit draws its title white
+    /// whatever the tint, so dark mode takes a mid grey rather than white.
+    static func mainButtonTint(_ scheme: ColorScheme) -> Color {
+        Color(nsColor: scheme == .dark ? Palette.graphiteRaised : Palette.graphite)
     }
 }
 
@@ -111,8 +120,9 @@ enum BellLayout {
     static func headerHeight(inWindow: Bool) -> CGFloat { inWindow ? 54 : 60 }
     static let inset: CGFloat = 16
     static let workspaceWidth: CGFloat = 1264
-    static let toolboxWidth: CGFloat = 980
     static let readingWidth: CGFloat = 960
+    /// One width fewer to jump between: the reading column's.
+    static let toolboxWidth: CGFloat = readingWidth
     static let reportWidth: CGFloat = 820
     static let sectionGap: CGFloat = 12
     static let splitToolWidth: CGFloat = 800
@@ -126,12 +136,13 @@ enum BellLayout {
     }
     /// The sidebar folded to its icons: a 36 pt row inside 10 pt edges.
     static let collapsedSidebarWidth: CGFloat = 56
-    static let expandedSidebarMinWindowWidth: CGFloat = 560
+    /// Narrower, an open sidebar would leave the list less room than the folded one does.
+    static let expandedSidebarMinWindowWidth: CGFloat = 640
     /// The narrowest session window: the folded sidebar beside a pane as wide as the list.
     static let minWindowWidth: CGFloat = 400 + collapsedSidebarWidth
     static let groupRadius: CGFloat = 12
-    /// Between the cards of open sessions beside the sidebar.
-    static let cardGap: CGFloat = 8
+    /// Between the cards of a page: sessions, closed sessions, a detail's sections and rounds.
+    static let cardGap: CGFloat = 10
     /// From this content width the header keeps the search field open beside the title.
     static let headerSearchWidth: CGFloat = 560
     static let headerSearchFieldWidth: CGFloat = 200
@@ -147,8 +158,9 @@ enum BellLayout {
     static let rowGap: CGFloat = 10
     /// Where a row's text starts: past the inset, the padding, the lamp and the gap.
     static let rowTextLeading: CGFloat = rowInset + rowLeading + 12 + rowGap
-    /// Time accompanies textual status only when the title has room to breathe.
-    static let wideRowWidth: CGFloat = 400
+    /// Time accompanies textual status only when the title has room to breathe; the
+    /// popover's list, about 390 wide, has it.
+    static let wideRowWidth: CGFloat = 360
     static let controlFill = Color.primary.opacity(0.065)
     static let cardFill = Color(nsColor: Palette.card)
     static let contentFill = Color(nsColor: Palette.content)
@@ -161,6 +173,8 @@ enum BellLayout {
     static let insetFill = Color.primary.opacity(0.045)
     /// Around a text box that has the focus.
     static let focusRing = Color.accentColor.opacity(0.6)
+    /// One weight for every focus ring: fields, the list's row, a name being edited.
+    static let focusRingWidth: CGFloat = 2
 
     /// The sidebar needs room for its project column; the list reads best narrow.
     static func width(for style: PanelStyle) -> CGFloat {
@@ -295,7 +309,7 @@ struct ListRowFocus: ViewModifier {
         content.overlay {
             if focused {
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .strokeBorder(BellLayout.focusRing, lineWidth: 1)
+                    .strokeBorder(BellLayout.focusRing, lineWidth: BellLayout.focusRingWidth)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -347,6 +361,19 @@ struct PanelHeaderSurface: ViewModifier {
         content
             .padding(.top, 4)
             .frame(height: BellLayout.headerHeight(inWindow: inWindow))
+            // The header sits right under the transparent title bar and reads as part of
+            // it, so its empty room moves the window too.
+            .background { if inWindow { WindowDragArea() } }
             .overlay(alignment: .bottom) { CardDivider() }
     }
+}
+
+/// Room behind a header's controls that drags the window, as its title bar does.
+private struct WindowDragArea: NSViewRepresentable {
+    final class DragView: NSView {
+        override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
+    }
+
+    func makeNSView(context: Context) -> DragView { DragView() }
+    func updateNSView(_ view: DragView, context: Context) {}
 }

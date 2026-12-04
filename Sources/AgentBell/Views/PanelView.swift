@@ -45,8 +45,9 @@ struct PanelView: View {
     let inWindow: Bool
 
     @AppStorage(PanelStyle.key) private var style = PanelStyle.defaultStyle
-    /// The sidebar folded to its icons, kept across launches.
-    @AppStorage("sidebarCollapsed") var sidebarCollapsed = false
+    /// The sidebar folded to its icons, kept across launches; ⌃⌘S in the menu flips it too.
+    static let sidebarCollapsedKey = "sidebarCollapsed"
+    @AppStorage(PanelView.sidebarCollapsedKey) var sidebarCollapsed = false
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.presentTaskOpenPanel) private var presentProjectPicker
     @FocusState private var searchFocused: Bool
@@ -71,19 +72,26 @@ struct PanelView: View {
                 // The sidebar runs the full height on the material; the content pane,
                 // its header included, is a solid layer beside it.
                 GeometryReader { geometry in
-                    let sidebarForcedCompact = geometry.size.width < BellLayout.expandedSidebarMinWindowWidth
+                    // The popover keeps its fixed width and its open sidebar.
+                    let sidebarForcedCompact = inWindow && geometry.size.width < BellLayout.expandedSidebarMinWindowWidth
                     let compact = sidebarCollapsed || sidebarForcedCompact
                     let sidebarWidth = compact ? BellLayout.collapsedSidebarWidth : BellLayout.sidebarWidth(for: geometry.size.width)
+                    // Folded, the sidebar is narrower than the window's buttons: its fill
+                    // starts under the title bar, so the edge between the two fills does not
+                    // run through them.
+                    let foldedInWindow = inWindow && compact
                     HStack(spacing: 0) {
                         sidebar(compact: compact, canToggle: !sidebarForcedCompact)
                             .frame(width: sidebarWidth)
-                            .background(inWindow ? BellLayout.sidebarFill : .clear)
+                            .background(inWindow ? BellLayout.sidebarFill : .clear,
+                                        ignoresSafeAreaEdges: foldedInWindow ? [] : .all)
                         VStack(spacing: 0) {
                             contentHeader(detail: detailSession, width: geometry.size.width - sidebarWidth)
                             contentPane
                         }
                         .background(BellLayout.contentFill)
                     }
+                    .background(foldedInWindow ? BellLayout.contentFill : .clear)
                 }
             } else {
                 VStack(spacing: 0) {
@@ -104,11 +112,15 @@ struct PanelView: View {
             Text("会结束这个会话的 Claude 进程，正在进行的这一轮会中断。对话会保留，之后可以用 claude --resume 恢复。")
         }
         .onChange(of: style) { _, style in state.preserveSelection(afterSwitchTo: style, store) }
-        .onChange(of: state.searchVisible) { _, visible in searchFocused = visible }
+        // A field that stays in the header beside the sidebar keeps the keyboard when its
+        // search ends; one that goes away takes the focus with it.
+        .onChange(of: state.searchVisible) { _, visible in if visible { searchFocused = true } }
         .onChange(of: state.searchFocusRequest) { _, _ in searchFocused = true }
         .onChange(of: state.detailID) { _, id in
             if let id { store.markSeen(id) }
             searchFocused = id == nil && state.searchVisible
+            // Back from a detail, the list takes the keyboard again, so ↑↓ and ↩ carry on.
+            if id == nil && !state.searchVisible { state.requestSessionListFocus() }
             if state.renamingID != id { state.renamingID = nil }
         }
     }
@@ -196,7 +208,7 @@ struct PanelView: View {
             } else if let page = state.toolPage {
                 pageTitle(page.title)
             } else if state.showsResults {
-                pageTitle("全局会话搜索")
+                pageTitle("全局搜索")
             } else if state.needsAttentionOnly {
                 pageTitle("待处理")
             } else if let project = state.pickedEntry(store) {
@@ -220,9 +232,9 @@ struct PanelView: View {
                 }
                 if sessionPage {
                     if roomy {
-                        searchBox.frame(width: BellLayout.headerSearchFieldWidth)
+                        searchBox(alwaysShown: true).frame(width: BellLayout.headerSearchFieldWidth)
                     } else if state.searchVisible {
-                        searchBox.frame(maxWidth: .infinity)
+                        searchBox().frame(maxWidth: .infinity)
                     } else {
                         searchButton
                     }
@@ -308,7 +320,7 @@ struct PanelView: View {
 
     private func newReportButton(_ page: ReportPage) -> some View {
         let (title, note, action) = switch page {
-        case .reviews: ("新建审查", "填写要审查的 MR 或分支", { actions.newReview(nil) })
+        case .reviews: ("新建代码审查", "填写要审查的 MR 或分支", { actions.newReview(nil) })
         case .weekly: ("生成周报", "选本周、上周或一个月，整理这段时间的工作", actions.newWeekly)
         }
         return Button(action: action) {
@@ -612,7 +624,8 @@ struct PanelView: View {
                 }
             } else {
                 ScrollView {
-                    setup.frame(maxWidth: .infinity, minHeight: 205)
+                    // In the middle of the pane, as the empty states are.
+                    setup.fillsPane()
                 }
             }
         }
@@ -679,7 +692,7 @@ struct PanelView: View {
     private func attentionPage(now: Date) -> some View {
         let all = state.attentionSessions(store)
         let shown = state.shownAttentionSessions(store).filter { state.matches($0) }
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: BellLayout.cardGap) {
             if all.isEmpty {
                 ContentUnavailableView("没有待处理会话", systemImage: "checkmark.circle")
                     .fillsPane()
@@ -687,6 +700,7 @@ struct PanelView: View {
                 if PanelState.canFilter(all) { attentionFilters(all) }
                 if shown.isEmpty {
                     ContentUnavailableView("没有匹配的待处理会话", systemImage: "magnifyingglass")
+                        .workspaceEmptyState()
                 } else {
                     sessionCards(shown, now: now, showProject: true)
                 }
@@ -711,7 +725,7 @@ struct PanelView: View {
 
     private var searchField: some View {
         HStack(spacing: 10) {
-            searchBox
+            searchBox()
             Button("取消") { state.closeSearch(restorePage: true) }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
@@ -726,9 +740,9 @@ struct PanelView: View {
         return "搜索会话"
     }
 
-    /// The field itself. Beside the sidebar it stays in the header when there is room:
-    /// typing starts the search and Esc closes it.
-    var searchBox: some View {
+    /// The field itself. Beside the sidebar it stays in the header when there is room
+    /// (`alwaysShown`): typing starts the search, emptying it or Esc ends it.
+    func searchBox(alwaysShown: Bool = false) -> some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 12))
@@ -740,16 +754,23 @@ struct PanelView: View {
                 // Beside the sidebar the header's field keeps to the picked project.
                 .help(state.isGlobalSearch || !showsSidebar
                       ? "搜索会话、Worktree 分支或代码审查范围"
-                      : "\(searchPrompt)；搜索所有项目按 ⇧⌘F")
+                      : "\(searchPrompt)；全局搜索按 ⇧⌘F")
                 .accessibilityLabel(searchPrompt)
                 .onChange(of: state.query) { _, query in
                     if showsSidebar && !query.isEmpty && !state.searchVisible { state.showSearch(global: false) }
+                    // An emptied field that stays in place is no search: the sidebar's arrows
+                    // work again and one Esc puts the popover away.
+                    if alwaysShown && query.isEmpty && state.searchVisible && !state.isGlobalSearch {
+                        state.closeSearch()
+                    }
                     if state.searchVisible { state.selectedID = nil }
                 }
                 // ⌘F, type, ↩: on into the results without the mouse.
                 .onSubmit { _ = state.enterSessionList(visible: state.selectableSessions(store)) }
                 .onKeyPress(.downArrow) {
-                    state.enterSessionList(visible: state.selectableSessions(store)) ? .handled : .ignored
+                    // While the input method composes, ↓ moves through its candidates.
+                    if (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() == true { return .ignored }
+                    return state.enterSessionList(visible: state.selectableSessions(store)) ? .handled : .ignored
                 }
             if !state.query.isEmpty {
                 Button {
@@ -887,7 +908,9 @@ struct PanelView: View {
                 }
                 .onChange(of: listFocus) { _, focus in
                     if focus == .sessionList {
+                        // The list has the keyboard: the row ↩, ⌘C and ⌘I act on shows it.
                         state.selectedID = focusID
+                        state.showSelection()
                         if let focusID { proxy.scrollTo(focusID) }
                     } else {
                         state.hideSessionKeyboardSelection()
@@ -921,9 +944,16 @@ struct PanelView: View {
     private func listContent(now: Date) -> some View {
         let groups = PanelLayout.groups(store.liveSessions.filter { state.matches($0) }, pinned: store.pinnedProjects)
         let recent = PanelLayout.listed(store.tracker.recent).filter { state.matches($0) }
-        return VStack(spacing: 10) {
+        let asksRecords = state.isGlobalSearch && state.highlightTerm != nil && hasRecords
+        return VStack(spacing: BellLayout.cardGap) {
             if groups.isEmpty && recent.isEmpty {
-                emptySessions
+                if asksRecords {
+                    // Not the full pane: the way to ask Claude below has to stay in sight.
+                    ContentUnavailableView("没有匹配的会话", systemImage: "magnifyingglass")
+                        .workspaceEmptyState()
+                } else {
+                    emptySessions
+                }
             }
             ForEach(groups) { group in
                 let expanded = state.isExpanded(group.id)
@@ -962,7 +992,7 @@ struct PanelView: View {
                                onToggle: state.searchVisible ? nil : { state.recentExpanded.toggle() })
                     .modifier(SessionGroupSurface())
             }
-            if state.isGlobalSearch, let question = state.highlightTerm, hasRecords {
+            if asksRecords, let question = state.highlightTerm {
                 askRecordsRow(question)
             }
         }
@@ -1127,7 +1157,11 @@ struct PanelView: View {
             taskActions: actions.tasks,
             fillsCard: fillsCard,
             host: store.hosts[session.id],
-            workBranch: store.workBranch(of: session.id, cwd: session.cwd)
+            workBranch: store.workBranch(of: session.id, cwd: session.cwd),
+            feedbackFailed: state.feedbackFailed(for: session.id),
+            // Beside the sidebar a project's page has its branch in the header.
+            headerBranch: showsSidebar && !state.showsResults && !state.needsAttentionOnly
+                ? store.rootBranches[session.project.root] : nil
         )
         .id(session.id)
     }
@@ -1157,7 +1191,9 @@ struct PanelView: View {
                     tasks: store.tasks,
                     taskActions: actions.tasks,
                     host: store.hosts[session.id],
-                    workBranch: store.workBranch(of: session.id, cwd: session.cwd)
+                    workBranch: store.workBranch(of: session.id, cwd: session.cwd),
+                    feedbackFailed: state.feedbackFailed(for: session.id),
+                    tabCycle: state.sessionTabCycle
                 )
                 .workspaceColumn(maxWidth: BellLayout.readingWidth, top: 12)
             }
@@ -1222,7 +1258,8 @@ struct PanelView: View {
         }
         .font(.rowDetail)
         .foregroundStyle(.secondary)
-        .padding(.horizontal, 8)
+        // On the page's column, as the header is; the buttons' own padding makes up the 8.
+        .padding(.horizontal, columnInset(paneWidth: paneWidth) - 8)
         .frame(height: 40)
     }
 

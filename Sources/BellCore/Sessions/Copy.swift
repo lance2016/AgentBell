@@ -103,7 +103,7 @@ public enum Copy {
     }
 
     public static func statusWord(_ session: Session) -> String {
-        if session.isEnded { return "已结束" }
+        if session.isEnded { return "已关闭" }
         switch session.state {
         case .waiting: return "等你"
         case .working: return "在工作"

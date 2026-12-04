@@ -297,6 +297,67 @@ struct WorkspaceNavigationTests {
         #expect(groups.visible(olderExpanded: true).map(\.id) == [current.id, older.id])
     }
 
+    @Test func popoverKeepsItsPlaceForAWhileAndAlwaysOverUnsavedTaskWork() {
+        let nav = PanelState()
+        let now = Date(timeIntervalSinceReferenceDate: 100_000)
+        let recently = now.addingTimeInterval(-60)
+        let longAgo = now.addingTimeInterval(-PanelState.keepPlaceInterval - 1)
+
+        #expect(nav.keepsPlace(hiddenAt: recently, now: now))
+        #expect(!nav.keepsPlace(hiddenAt: longAgo, now: now))
+
+        nav.showTasks(true)
+        #expect(!nav.keepsPlace(hiddenAt: longAgo, now: now))
+        let task = UUID()
+        nav.addingIssueTo = task
+        #expect(nav.keepsPlace(hiddenAt: longAgo, now: now))
+        nav.addingIssueTo = nil
+        nav.taskDrafts[TaskDraftKey(task: task, field: .nextStep)] = "unconfirmed"
+        #expect(nav.keepsPlace(hiddenAt: longAgo, now: now))
+
+        // A draft left behind on a page no longer shown is not lost by going back to the list.
+        nav.showTasks(false)
+        #expect(!nav.keepsPlace(hiddenAt: longAgo, now: now))
+    }
+
+    @Test func commandIOpensOnlyARowShownAsSelected() {
+        let nav = PanelState()
+        let first = session("first", root: "/fixtures/alpha")
+        let second = session("second", root: "/fixtures/beta")
+        nav.selectedID = second.id
+
+        #expect(!nav.openSelectedDetail(in: [first, second]))
+        #expect(nav.detailID == nil)
+
+        nav.showSelection()
+        #expect(!nav.openSelectedDetail(in: [first]))
+        #expect(nav.detailID == nil)
+        #expect(nav.openSelectedDetail(in: [first, second]))
+        #expect(nav.detailID == second.id)
+    }
+
+    @Test func failedFeedbackIsMarkedForItsRowOnly() {
+        let nav = PanelState()
+        nav.showFeedback("已复制恢复命令", for: "copied")
+        #expect(nav.feedbackText(for: "copied") == "已复制恢复命令")
+        #expect(!nav.feedbackFailed(for: "copied"))
+
+        nav.showFeedback("没能关闭", for: "stuck", failed: true)
+        #expect(nav.feedbackText(for: "copied") == nil)
+        #expect(nav.feedbackFailed(for: "stuck"))
+        #expect(!nav.feedbackFailed(for: "copied"))
+    }
+
+    @Test func controlTabStepsTheSessionDetailBothWays() {
+        let nav = PanelState()
+        let start = nav.sessionTabCycle
+        nav.cycleSessionTab(by: 1)
+        #expect(nav.sessionTabCycle - start == 1)
+        nav.cycleSessionTab(by: -1)
+        nav.cycleSessionTab(by: -1)
+        #expect(nav.sessionTabCycle - start == -1)
+    }
+
     private func session(_ id: String, root: String) -> Session {
         let cwd = root + "/worktree/review"
         return Session(id: id, pid: 0, cwd: cwd, project: ProjectInfo(root: root, branch: "main", worktree: cwd),
