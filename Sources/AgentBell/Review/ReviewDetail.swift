@@ -218,7 +218,10 @@ struct ReportDetail: View {
         .toolbar {
             if !embedded {
                 ToolbarItemGroup(placement: .primaryAction) {
-                    if !editing { editButton }
+                    if !editing {
+                        editButton
+                        sendMenu
+                    }
                     reportActions
                 }
             }
@@ -248,6 +251,7 @@ struct ReportDetail: View {
                             .disabled(draft?.text == draft?.original)
                     } else {
                         editButton
+                        sendMenu
                         Menu("更多操作", systemImage: "ellipsis.circle") { reportActions }
                             .fixedSize()
                     }
@@ -305,63 +309,30 @@ struct ReportDetail: View {
             .help("删除这条审查记录")
     }
 
-    /// 挂到任务: the open tasks on the reviewed branch first, then a new task, then the
-    /// other open ones. A task that already has this report is shown instead.
+    /// Out on the bar, not under 更多操作: sending to the MR's author is the usual next step.
+    private var sendMenu: some View {
+        PeerSendMenu(store: store, report: report, repository: record.repositoryName, reviewID: record.id)
+            .fixedSize()
+    }
+
     private var taskMenu: some View {
-        let tasks = store.tasks
-        let attached = tasks.tasks.filter { task in
-            task.reviews.contains { $0.head == record.head && $0.branch == record.sourceBranch }
-        }
-        let header = ReviewHeader(report ?? "")
-        let matching = header?.matchingTasks(tasks.tasks, repository: record.repository) ?? []
-        let others = DevTask.listOrder(tasks.tasks)
-            .filter { $0.status != .done && !matching.map(\.id).contains($0.id) }
-        return Menu {
-            if !attached.isEmpty {
-                Section("已挂到") {
-                    ForEach(attached) { task in Button(Self.name(task)) { openTask(task.id) } }
-                }
-            }
-            if !matching.isEmpty {
-                Section("分支对得上的任务") {
-                    ForEach(matching) { task in Button(Self.name(task)) { attach(to: task.id) } }
-                }
-            }
-            Button("新建任务", systemImage: "plus") {
-                guard let report else { return }
-                let task = tasks.addTask(forReview: TaskReview(report: report,
-                                                               repository: ProjectInfo.lookup(cwd: record.repository).name,
-                                                               createdAt: Date()),
-                                         project: record.repository)
-                openTask(task.id)
-            }
-            if !others.isEmpty {
-                Section("其他进行中的任务") {
-                    ForEach(others) { task in Button(Self.name(task)) { attach(to: task.id) } }
-                }
-            }
-        } label: {
-            Label("挂到任务", systemImage: "checklist")
-        }
-        .disabled(report == nil)
-        .help("把这份报告挂到开发任务下面，之后开会话逐条处理")
-    }
-
-    private func attach(to id: UUID) {
-        guard let report else { return }
-        let repository = ProjectInfo.lookup(cwd: record.repository).name
-        store.tasks.addReview(TaskReview(report: report, repository: repository, createdAt: Date()), to: id)
-        openTask(id)
-    }
-
-    private static func name(_ task: DevTask) -> String {
-        task.title.isEmpty ? "未命名任务" : task.title
+        ReviewTaskMenu(report: report, head: record.head, branch: record.sourceBranch,
+                       repository: record.repository,
+                       repositoryName: ProjectInfo.lookup(cwd: record.repository).name,
+                       tasks: store.tasks, attached: openTask, openTask: openTask)
     }
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("\(record.repositoryName) · \(record.range)").font(.title2.weight(.semibold))
+            if let number = record.mergeRequestNumber {
+                Text("!\(number) " + (record.mergeRequestTitle ?? "")).font(.headline)
+            }
             HStack(spacing: 6) {
+                if let author = record.mergeRequestAuthor {
+                    Text("提交人 \(author)")
+                    Text("·")
+                }
                 Text(record.finishedAt.formatted(date: .abbreviated, time: .shortened))
                 Text("·")
                 Text(record.model.title)
@@ -373,6 +344,11 @@ struct ReportDetail: View {
             .foregroundStyle(.secondary)
             if !record.focus.isEmpty {
                 Text("关注点：\(record.focus)").foregroundStyle(.secondary)
+            }
+            if let notes = store.peers.sent[record.id], !notes.isEmpty {
+                Text("已发给 " + notes.map { "\($0.name)（\($0.at.formatted(date: .abbreviated, time: .shortened))）" }
+                    .joined(separator: "、"))
+                    .foregroundStyle(.secondary)
             }
             Text((record.reportURL.path as NSString).abbreviatingWithTildeInPath)
                 .font(.caption)

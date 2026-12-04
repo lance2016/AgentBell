@@ -174,6 +174,8 @@ final class PanelState {
     private(set) var reportPage: ReportPage?
     private(set) var reportComposing = false
     let reviewWorkspace = ReviewWindowState()
+    /// The 审查 page shows 同事发来 in place of 我的审查; kept while other pages are open.
+    var reviewsShowIncoming = false
     let weeklyWorkspace = WeeklyWindowState()
 
     var reportRecordID: String? {

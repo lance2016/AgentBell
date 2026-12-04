@@ -404,6 +404,8 @@ enum BackgroundWork: String, CaseIterable, Sendable {
     case reminder
     /// A newer AgentBell, by its version: a click installs it.
     case update
+    /// A review report a colleague sent, by its inbox id: a click opens it.
+    case incoming
 
     /// What clicking its bubble does.
     var openTitle: String {
@@ -413,6 +415,7 @@ enum BackgroundWork: String, CaseIterable, Sendable {
         case .task: "打开任务"
         case .reminder: "知道了"
         case .update: "安装更新"
+        case .incoming: "打开报告"
         }
     }
 
@@ -436,6 +439,7 @@ private extension BackgroundWork {
         case .task: "有一条开发任务提醒"
         case .reminder: "有一条定时提醒"
         case .update: "有一条软件更新提醒"
+        case .incoming: "有同事发来评审报告"
         }
     }
 }

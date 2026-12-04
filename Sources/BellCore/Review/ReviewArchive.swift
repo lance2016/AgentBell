@@ -26,6 +26,9 @@ public struct ReviewRecord: Sendable, Equatable, Codable, Identifiable {
     public let sourceBranch: String
     public let targetBranch: String
     public let mergeRequest: String?
+    /// Who opened the MR and its title; absent in records from before they were kept.
+    public private(set) var mergeRequestAuthor: String?
+    public private(set) var mergeRequestTitle: String?
     public let head: String
     public let model: ReviewModel
     public let focus: String
@@ -39,7 +42,7 @@ public struct ReviewRecord: Sendable, Equatable, Codable, Identifiable {
     public internal(set) var folder = URL(fileURLWithPath: "/")
 
     private enum CodingKeys: String, CodingKey {
-        case id, repository, sourceBranch, targetBranch, mergeRequest, head, model, focus,
+        case id, repository, sourceBranch, targetBranch, mergeRequest, mergeRequestAuthor, mergeRequestTitle, head, model, focus,
              startedAt, finishedAt, sessionID, checkout
     }
 
@@ -50,6 +53,8 @@ public struct ReviewRecord: Sendable, Equatable, Codable, Identifiable {
         sourceBranch = plan.sourceBranch
         targetBranch = plan.targetBranch
         mergeRequest = plan.mergeRequest
+        mergeRequestAuthor = plan.mergeRequestAuthor
+        mergeRequestTitle = plan.mergeRequestTitle
         head = plan.head
         self.model = model
         self.focus = focus
@@ -61,6 +66,7 @@ public struct ReviewRecord: Sendable, Equatable, Codable, Identifiable {
 
     public var repositoryName: String { (repository as NSString).lastPathComponent }
     public var range: String { "\(sourceBranch) → \(targetBranch)" }
+    public var mergeRequestNumber: Int? { ReviewHeader.number(ofMergeRequest: mergeRequest) }
     public var reportURL: URL { folder.appendingPathComponent(ReviewArchive.reportName) }
 }
 

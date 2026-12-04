@@ -27,6 +27,25 @@ struct TaskReviewTests {
         #expect(review.branch == "feat/share" && review.head == "3f2a9c1")
     }
 
+    @Test func headersCarryTheMRsAuthorAndTitleWhenWritten() throws {
+        let header = try #require(ReviewHeader("""
+        ## Review
+        - MR https://gitlab.example.org/team/robot/-/merge_requests/718
+        - 标题 照片分享支持重试
+        - 提交人 祖天培（zutianpei）
+        - 审查范围 feat/share → main
+        - 源提交 3f2a9c1
+        """))
+        #expect(header.mergeRequest == "https://gitlab.example.org/team/robot/-/merge_requests/718")
+        #expect(header.mergeRequestNumber == 718)
+        #expect(header.mergeRequestTitle == "照片分享支持重试")
+        #expect(header.mergeRequestAuthor == "祖天培（zutianpei）")
+        let older = try #require(ReviewHeader(report))
+        #expect(older.mergeRequestAuthor == nil && older.mergeRequestTitle == nil)
+        #expect(ReviewHeader.number(ofMergeRequest: "https://x/g/p/-/merge_requests/12/diffs") == 12)
+        #expect(ReviewHeader.number(ofMergeRequest: "https://x/g/p") == nil)
+    }
+
     @Test func otherTextIsTitledByItsFirstLine() {
         #expect(ReviewHeader("# 张三的意见\n- 命名不统一") == nil)
         let review = TaskReview(report: "# 张三的意见\n- 命名不统一", createdAt: now)

@@ -25,6 +25,9 @@ struct BubbleCard: View {
         BackgroundWork.parse(notice.session)?.work.openTitle ?? "回到终端"
     }
 
+    /// A report a colleague sent: news to read, not a question waiting on an answer.
+    private var isIncoming: Bool { BackgroundWork.parse(notice.session)?.work == .incoming }
+
     /// A reminder has its own 知道了; the others show × under the pointer.
     private var hasButtons: Bool { notice.kind.snoozes || notice.kind == .lightReminder }
     private var closes: Bool { !hasButtons }
@@ -106,7 +109,7 @@ struct BubbleCard: View {
 
     private var words: some View {
         HStack(alignment: .top, spacing: 9) {
-            BubbleStatusMark(kind: notice.kind, clock: notice.clock)
+            BubbleStatusMark(kind: notice.kind, clock: notice.clock, incoming: isIncoming)
             VStack(alignment: .leading, spacing: 3) {
                 let taskTitle = notice.subtitle.flatMap { $0.isEmpty ? nil : $0 }
                 Text(taskTitle ?? notice.title)
@@ -151,7 +154,8 @@ struct BubbleCard: View {
     /// The state colour where the words matter: what it asks, what went wrong. What a
     /// finished round says is the news, so it reads above the meta line.
     private var bodyColor: Color {
-        switch notice.kind {
+        if isIncoming { return .secondary }
+        return switch notice.kind {
         case .waiting: .amberText
         case .failed: .bellRed
         case .done: .primary.opacity(0.86)
@@ -181,6 +185,7 @@ private struct BubbleStatusMark: View {
 
     let kind: Notice.Kind
     let clock: String?
+    var incoming = false
 
     var body: some View {
         Group {
@@ -200,7 +205,8 @@ private struct BubbleStatusMark: View {
     }
 
     private var symbol: String {
-        switch kind {
+        if incoming { return "tray.and.arrow.down" }
+        return switch kind {
         case .waiting: "questionmark"
         case .failed: "exclamationmark"
         case .done: "checkmark"
@@ -209,7 +215,8 @@ private struct BubbleStatusMark: View {
     }
 
     private var ink: Color {
-        switch kind {
+        if incoming { return .accentColor }
+        return switch kind {
         case .waiting: .amberText
         case .failed: .bellRed
         case .done: Color(nsColor: .systemGreen)

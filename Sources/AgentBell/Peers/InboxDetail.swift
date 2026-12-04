@@ -1,0 +1,373 @@
+import AppKit
+import BellCore
+import SwiftUI
+
+/// A report a colleague sent, on the 审查 page: read or copy it, then hang it on a task,
+/// mark it handled, or delete it. Once on a task it leaves the inbox; the task keeps it.
+struct InboxDetail: View {
+    let item: InboxItem
+    let store: SessionStore
+    let openTask: (UUID) -> Void
+    let back: () -> Void
+
+    private var message: PeerMessage { item.message }
+
+    /// Where the sender's repository is on this Mac: the one of the same folder name.
+    private var localRepository: String? {
+        guard let name = message.repository else { return nil }
+        return ReviewPreference.projects(in: store).first { ($0 as NSString).lastPathComponent == name }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                header
+                Divider()
+                MarkdownReport(message.report)
+            }
+            .workspaceColumn(maxWidth: BellLayout.reportWidth)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            WorkspaceToolbar(columnWidth: BellLayout.reportWidth) {
+                ReportBackButton(action: back)
+                Text("同事发来的报告").font(.rowTitle)
+            } trailing: {
+                CopyReportButton(report: message.report)
+                HandledButton(handled: item.isHandled) { store.peers.setHandled(item.id, $0) }
+                ReviewTaskMenu(report: message.report, head: item.header?.head, branch: item.header?.sourceBranch,
+                               repository: localRepository, repositoryName: message.repository,
+                               tasks: store.tasks, attached: attached, openTask: openTask, suggestsMatch: true)
+                    .fixedSize()
+                Button("删除", systemImage: "trash", role: .destructive) {
+                    store.peers.delete(item.id)
+                    back()
+                }
+                .help("从收件箱删除，几秒内可以撤销。不会通知对方")
+            }
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(InboxRow.headline(item)).font(.title2.weight(.semibold))
+            if let header = item.header, header.mergeRequestTitle != nil {
+                Text(header.range).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 6) {
+                Text(InboxRow.people(item))
+                Text("·")
+                Text(item.receivedAt.formatted(date: .abbreviated, time: .shortened))
+                if let name = message.repository {
+                    Text("·")
+                    Text(name)
+                }
+                if message.kind == .test {
+                    Text("·")
+                    Text("测试消息")
+                }
+                if item.isHandled {
+                    Text("·")
+                    Text("已处理")
+                }
+                if let link = item.header?.mergeRequest, let url = URL(string: link) {
+                    Text("·")
+                    Link("打开 MR", destination: url)
+                }
+            }
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    private func attached(_ id: UUID) {
+        store.peers.remove(item.id)
+        openTask(id)
+    }
+}
+
+/// 同事发来: the reports waiting, newest first, then the handled ones folded away. Each
+/// row copies in one click, so a report can go straight into a session of one's own.
+struct InboxList: View {
+    let peers: PeerExchange
+    @Binding var query: String
+    let open: (InboxItem) -> Void
+
+    @State private var showsHandled = false
+    @State private var confirmingClear = false
+
+    var body: some View {
+        let items = peers.inbox
+        let shown = ReportSearch.filter(items, query: query, text: InboxRow.searchText)
+        let waiting = shown.filter { !$0.isHandled }
+        let handled = shown.filter(\.isHandled)
+        VStack(spacing: 0) {
+            if !items.isEmpty {
+                ReportSearchField(prompt: "搜索 MR、发送人或提交人", text: $query)
+                    .padding(.top, BellLayout.inset)
+                    .centeredColumn(maxWidth: BellLayout.readingWidth)
+            }
+            ScrollView {
+                VStack(spacing: BellLayout.sectionGap) {
+                    if let deleted = peers.recentlyDeleted { undoBar(deleted) }
+                    if items.isEmpty {
+                        ContentUnavailableView(
+                            "还没有同事发来的报告", systemImage: "tray",
+                            description: Text("同事在审查报告里点「发给同事」，报告就会出现在这里。想先试试，可以在设置 › 工作流 › 代码审查给自己发一条测试消息。"))
+                    } else if shown.isEmpty {
+                        ContentUnavailableView("没有匹配的报告", systemImage: "magnifyingglass")
+                    } else {
+                        if waiting.isEmpty {
+                            Text("没有待处理的报告").foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 12)
+                        } else {
+                            card { rows(waiting) }
+                        }
+                        if !handled.isEmpty {
+                            card { handledSection(handled) }
+                        }
+                    }
+                }
+                .workspaceColumn(maxWidth: BellLayout.readingWidth, top: items.isEmpty ? BellLayout.inset : 10)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .confirmationDialog("清空已处理的报告？", isPresented: $confirmingClear) {
+            Button("清空", role: .destructive) { peers.deleteHandled() }
+        } message: {
+            Text("这些报告会从收件箱删除，无法撤销。已挂到任务的报告不受影响。")
+        }
+    }
+
+    private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 0) { content() }
+            .modifier(SessionGroupSurface())
+    }
+
+    @ViewBuilder private func rows(_ items: [InboxItem]) -> some View {
+        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+            if index > 0 { CardDivider(leading: 12) }
+            row(item)
+        }
+    }
+
+    private func row(_ item: InboxItem) -> some View {
+        HStack(spacing: 4) {
+            Button { open(item) } label: {
+                InboxRow(item: item)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, 12)
+                    .padding(.vertical, 8)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(BellButtonStyle())
+            .help("打开报告")
+            CopyReportButton(report: item.message.report, compact: true)
+            HandledButton(handled: item.isHandled, compact: true) { peers.setHandled(item.id, $0) }
+                .padding(.trailing, 8)
+        }
+        .contextMenu {
+            Button(item.isHandled ? "移回待处理" : "标为已处理") { peers.setHandled(item.id, !item.isHandled) }
+            Divider()
+            Button("删除", role: .destructive) { peers.delete(item.id) }
+        }
+    }
+
+    @ViewBuilder private func handledSection(_ items: [InboxItem]) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                showsHandled.toggle()
+            } label: {
+                Label("已处理 \(items.count)", systemImage: showsHandled ? "chevron.down" : "chevron.right")
+                    .font(.groupName)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(showsHandled ? "收起" : "展开")
+            Button("清空…") { confirmingClear = true }
+                .buttonStyle(.borderless)
+                .help("删除所有已处理的报告")
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 40)
+        if showsHandled {
+            CardDivider(leading: 12)
+            rows(items)
+        }
+    }
+
+    private func undoBar(_ item: InboxItem) -> some View {
+        HStack(spacing: 8) {
+            Text("已删除「\(InboxRow.headline(item))」").lineLimit(1).foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            Button("撤销") { peers.undoDelete() }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .modifier(SessionGroupSurface())
+    }
+}
+
+/// One report in 同事发来: which MR, who sent it and whose MR it is.
+struct InboxRow: View {
+    let item: InboxItem
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: item.isHandled ? "checkmark.circle" : "tray.and.arrow.down")
+                .foregroundStyle(.secondary).frame(width: 16)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(Self.headline(item)).fontWeight(.medium).lineLimit(1)
+                Text(Self.people(item)).lineLimit(1).foregroundStyle(.secondary)
+                Text(Self.detail(item)).font(.rowMeta).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    /// `!718 照片分享支持重试` for an MR, else the range or the report's first line.
+    static func headline(_ item: InboxItem) -> String {
+        guard let header = item.header, let number = header.mergeRequestNumber else { return item.title }
+        return "!\(number) " + (header.mergeRequestTitle ?? header.range)
+    }
+
+    /// Who sent it, and whose MR it is when the report says.
+    static func people(_ item: InboxItem) -> String {
+        var parts = ["来自 \(item.message.sender)"]
+        if let author = item.header?.mergeRequestAuthor { parts.append("提交人 \(author)") }
+        return parts.joined(separator: " · ")
+    }
+
+    static func detail(_ item: InboxItem) -> String {
+        var parts: [String] = []
+        if item.message.kind == .test { parts.append("测试消息") }
+        if let name = item.message.repository { parts.append(name) }
+        if let header = item.header, header.mergeRequestTitle != nil { parts.append(header.range) }
+        parts.append(item.receivedAt.formatted(date: .abbreviated, time: .shortened))
+        return parts.joined(separator: " · ")
+    }
+
+    static func searchText(_ item: InboxItem) -> [String] {
+        [headline(item), people(item), detail(item)]
+    }
+}
+
+/// Copies the report and says 已复制 for a moment, then is a copy button again. Compact,
+/// as on a row, it shows only its icon until it has copied.
+struct CopyReportButton: View {
+    let report: String
+    var compact = false
+    @State private var copied = false
+
+    var body: some View {
+        Button {
+            NSPasteboard.general.clearContents()
+            let prefix = UserDefaults.standard.string(forKey: PeerExchange.Key.copyPrefix) ?? ""
+            copied = NSPasteboard.general.setString(ReportCopy.text(report, prefix: prefix), forType: .string)
+            if copied { AccessibilityNotification.Announcement("已复制").post() }
+        } label: {
+            let label = Label(copied ? "已复制" : "复制", systemImage: copied ? "checkmark" : "doc.on.doc")
+            if compact && !copied { label.labelStyle(.iconOnly) } else { label.labelStyle(.titleAndIcon) }
+        }
+        .buttonStyle(.borderless)
+        .help("复制报告全文，贴进自己的会话里处理。设置 › 工作流 › 代码审查里可以给复制的内容加一段固定的要求")
+        .task(id: copied) {
+            guard copied else { return }
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            copied = false
+        }
+    }
+}
+
+/// 标为已处理 and back.
+private struct HandledButton: View {
+    let handled: Bool
+    var compact = false
+    let set: (Bool) -> Void
+
+    var body: some View {
+        Button { set(!handled) } label: {
+            let label = Label(handled ? "移回待处理" : "标为已处理",
+                              systemImage: handled ? "arrow.uturn.backward.circle" : "checkmark.circle")
+            if compact { label.labelStyle(.iconOnly) } else { label.labelStyle(.titleAndIcon) }
+        }
+        .buttonStyle(.borderless)
+        .help(handled ? "移回待处理" : "处理完了：收进「已处理」，不再计数")
+    }
+}
+
+/// 发给同事: the colleagues on the network, the MR's author first; the report goes to the
+/// one picked. The button says it is sending, then whom it reached; an alert says why not.
+struct PeerSendMenu: View {
+    let store: SessionStore
+    let report: String?
+    let repository: String?
+    /// The saved review, to note whom it went to.
+    let reviewID: String?
+
+    @State private var sending: String?
+    @State private var sentTo: String?
+
+    var body: some View {
+        let peers = store.peers
+        Menu {
+            if peers.status != .ready {
+                Text(peers.status == .off ? "同事互传已关闭，可在设置 › 工作流 › 代码审查打开" : "同事互传还没就绪")
+            } else if peers.peers.isEmpty {
+                Text("局域网里还没有找到同事")
+            }
+            let author = ReviewHeader(report ?? "")?.mergeRequestAuthor
+            let authors = peers.peers.filter { $0.isAuthor(author) }
+            if authors.isEmpty {
+                peerButtons(peers.peers)
+            } else {
+                Section("MR 提交人") { peerButtons(authors) }
+                Section { peerButtons(peers.peers.filter { !$0.isAuthor(author) }) }
+            }
+            if peers.status == .ready {
+                Divider()
+                Text("没看到对方？对方可能合上了电脑、退出了应用，或者关闭了接收")
+            }
+        } label: {
+            if let sending {
+                Label("正在发给 \(sending)…", systemImage: "paperplane")
+            } else if let sentTo {
+                Label("已发给 \(sentTo)", systemImage: "checkmark")
+            } else {
+                Label("发给同事", systemImage: "paperplane")
+            }
+        }
+        .disabled(report == nil || sending != nil)
+        .help("把报告直接发给局域网里装了 \(AppBrand.displayName) 的同事")
+        .task(id: sentTo) {
+            guard sentTo != nil else { return }
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            sentTo = nil
+        }
+    }
+
+    private func peerButtons(_ list: [PeerEndpoint]) -> some View {
+        ForEach(list) { peer in
+            Button(peer.title(among: store.peers.peers)) { send(to: peer) }
+        }
+    }
+
+    private func send(to peer: PeerEndpoint) {
+        guard let report, sending == nil else { return }
+        sending = peer.name
+        sentTo = nil
+        Task {
+            do {
+                try await store.peers.send(report: report, repository: repository, to: peer, reviewID: reviewID)
+                sentTo = peer.name
+            } catch {
+                let alert = NSAlert()
+                alert.messageText = "没能发给 \(peer.name)"
+                alert.informativeText = "\(error.localizedDescription)\n\n可以先用「复制报告」发给对方。"
+                alert.runModal()
+            }
+            sending = nil
+        }
+    }
+}

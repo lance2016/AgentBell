@@ -7,6 +7,9 @@ public struct ReviewPlan: Sendable {
     public let target: String
     public let behind: Int
     public let mergeRequest: String?
+    /// Who opened the MR, as `name（username）`, and its title; nil for a branch review.
+    public let mergeRequestAuthor: String?
+    public let mergeRequestTitle: String?
     let directory: URL
     let diff: Data
     /// `git log --oneline` of the reviewed commits, newest first.
@@ -33,9 +36,22 @@ public enum ReviewRunner {
     """
 
     private struct MergeRequest: Decodable {
+        struct Author: Decodable {
+            let username: String
+            let name: String
+        }
+
         let source_branch: String
         let target_branch: String
         let sha: String
+        let title: String?
+        let author: Author?
+
+        var authorText: String? {
+            guard let author else { return nil }
+            return author.name.isEmpty || author.name == author.username
+                ? author.username : "\(author.name)（\(author.username)）"
+        }
     }
 
     /// Review checkouts live here, one folder per review, until they are this old.
@@ -105,6 +121,8 @@ public enum ReviewRunner {
         let targetBranch: String
         let sourceRef: String
         let mergeRequest: String?
+        let mergeRequestAuthor: String?
+        let mergeRequestTitle: String?
         let expectedSHA: String?
         switch request {
         case .mergeRequest(let requestedProject, let iid):
@@ -117,12 +135,17 @@ public enum ReviewRunner {
             targetBranch = metadata.target_branch
             sourceRef = "refs/merge-requests/\(iid)/head"
             mergeRequest = "https://\(project.host)/\(project.path)/-/merge_requests/\(iid)"
+            mergeRequestAuthor = metadata.authorText
+            mergeRequestTitle = metadata.title?.replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespaces)
             expectedSHA = metadata.sha
         case .branch(let name):
             sourceBranch = name
             targetBranch = base.trimmingCharacters(in: .whitespacesAndNewlines)
             sourceRef = "refs/heads/" + name
             mergeRequest = nil
+            mergeRequestAuthor = nil
+            mergeRequestTitle = nil
             expectedSHA = nil
         }
 
@@ -137,7 +160,8 @@ public enum ReviewRunner {
             let plan = try await fetchPlan(
                 git: git, directory: directory, sourceRef: sourceRef, targetRef: targetRef,
                 headRef: headRef, baseRef: baseRef, sourceBranch: sourceBranch,
-                targetBranch: targetBranch, mergeRequest: mergeRequest, expectedSHA: expectedSHA
+                targetBranch: targetBranch, mergeRequest: mergeRequest, mergeRequestAuthor: mergeRequestAuthor,
+                mergeRequestTitle: mergeRequestTitle, expectedSHA: expectedSHA
             )
             await removeRefs(git, directory, [headRef, baseRef])
             return plan
@@ -150,7 +174,8 @@ public enum ReviewRunner {
 
     private static func fetchPlan(
         git: URL, directory: URL, sourceRef: String, targetRef: String, headRef: String, baseRef: String,
-        sourceBranch: String, targetBranch: String, mergeRequest: String?, expectedSHA: String?
+        sourceBranch: String, targetBranch: String, mergeRequest: String?, mergeRequestAuthor: String?,
+        mergeRequestTitle: String?, expectedSHA: String?
     ) async throws -> ReviewPlan {
         _ = try await runGit(
             git, directory,
@@ -181,7 +206,9 @@ public enum ReviewRunner {
             failure: "无法读取本次提交记录。"
         ))
         return ReviewPlan(sourceBranch: sourceBranch, targetBranch: targetBranch, head: head, target: target,
-                          behind: count, mergeRequest: mergeRequest, directory: directory, diff: diff, commits: commits)
+                          behind: count, mergeRequest: mergeRequest, mergeRequestAuthor: mergeRequestAuthor,
+                          mergeRequestTitle: mergeRequestTitle,
+                          directory: directory, diff: diff, commits: commits)
     }
 
     public static func run(
@@ -237,6 +264,8 @@ public enum ReviewRunner {
             let metadata = [
                 "## Review",
                 plan.mergeRequest.map { "- MR " + $0 },
+                plan.mergeRequestTitle.flatMap { $0.isEmpty ? nil : "- 标题 " + $0 },
+                plan.mergeRequestAuthor.map { "- 提交人 " + $0 },
                 "- 审查范围 \(plan.sourceBranch) → \(plan.targetBranch)",
                 "- 源提交 \(plan.head)",
                 "- 目标提交 \(plan.target)",

@@ -88,8 +88,18 @@ public struct ReviewHeader: Sendable, Equatable {
     public let targetBranch: String
     public let head: String?
     public let mergeRequest: String?
+    /// Who opened the MR and its title, in reports written since they were added.
+    public let mergeRequestAuthor: String?
+    public let mergeRequestTitle: String?
 
     public var range: String { "\(sourceBranch) → \(targetBranch)" }
+    public var mergeRequestNumber: Int? { Self.number(ofMergeRequest: mergeRequest) }
+
+    /// 718 for `https://host/group/project/-/merge_requests/718`.
+    public static func number(ofMergeRequest url: String?) -> Int? {
+        guard let url, let marker = url.range(of: "/-/merge_requests/") else { return nil }
+        return Int(url[marker.upperBound...].prefix { $0.isNumber })
+    }
 
     /// Nil when the text does not start with AgentBell's `## Review` header.
     public init?(_ report: String) {
@@ -99,7 +109,7 @@ public struct ReviewHeader: Sendable, Equatable {
         for line in lines[(start + 1)...] {
             guard line.hasPrefix("- ") else { break }
             let item = line.dropFirst(2)
-            for key in ["MR ", "审查范围 ", "源提交 "] where item.hasPrefix(key) {
+            for key in ["MR ", "审查范围 ", "源提交 ", "提交人 ", "标题 "] where item.hasPrefix(key) {
                 values[key] = item.dropFirst(key.count).trimmingCharacters(in: .whitespaces)
             }
         }
@@ -109,6 +119,8 @@ public struct ReviewHeader: Sendable, Equatable {
         targetBranch = range[1]
         head = values["源提交 "]
         mergeRequest = values["MR "]
+        mergeRequestAuthor = values["提交人 "]
+        mergeRequestTitle = values["标题 "]
     }
 
     /// The open tasks with a workspace on the report's branch, in `repository` when given.

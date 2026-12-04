@@ -51,6 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let openBackground = { [weak self] (work: BackgroundWork, id: String) in
             switch work {
             case .review: window.openReport(id, on: .reviews)
+            case .incoming: window.openReport(PeerExchange.selectionPrefix + id, on: .reviews)
             case .weekly: window.openReport(id, on: .weekly)
             case .task:
                 if let task = UUID(uuidString: id) { (Entry.menuBar ? panel : window).openTask(task) }
@@ -117,6 +118,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         store.start()
+        store.peers.onReceive = { [weak store] item in
+            let message = item.message
+            let title = message.kind == .test ? "\(message.sender) 发来一条测试消息" : "\(message.sender) 发来评审报告"
+            let body = [message.repository, item.header?.range].compactMap { $0 }.joined(separator: " · ")
+            store?.notifier.postBackground(.incoming, id: item.id, title: title,
+                                           body: body.isEmpty ? item.title : body, kind: .waiting)
+        }
+        store.peers.start()
         let reminders = MilestoneReminders(tasks: store.tasks, notifier: store.notifier)
         reminders.start()
         self.reminders = reminders

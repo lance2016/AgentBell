@@ -154,6 +154,7 @@ struct ReviewSettings: View {
                            note: "每次审查保存为一个文件夹，内含 report.md。更改位置后，已有报告仍留在原文件夹。")
             }
         }
+        PeerSettings(peers: store.peers)
     }
 
     /// Same menu item and tag as the new-review form's repository menu.

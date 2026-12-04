@@ -16,11 +16,21 @@ struct ReviewsPage: View {
     @State private var pendingStop: String?
     /// Kept here, not on the list, so it survives opening a report and coming back.
     @State private var query = ""
+    @State private var incomingQuery = ""
 
     var body: some View {
         Group {
             if state.showsReportDetail {
-                if let id = state.reportRecordID, reviews.job(id) == nil, let record = reviews.record(id) {
+                if let id = state.reportRecordID, id.hasPrefix(PeerExchange.selectionPrefix) {
+                    if let item = store.peers.item(String(id.dropFirst(PeerExchange.selectionPrefix.count))) {
+                        InboxDetail(item: item, store: store, openTask: openTask, back: state.closeReportDetail)
+                            .id(id)
+                    } else {
+                        ReportWorkspaceBar(back: state.closeReportDetail) {
+                            ContentUnavailableView("这份报告已经不在收件箱里", systemImage: "tray")
+                        }
+                    }
+                } else if let id = state.reportRecordID, reviews.job(id) == nil, let record = reviews.record(id) {
                     // A saved report has a bar of its own: back and detach join it rather than stack above it.
                     ReportDetail(record: record, reviews: reviews, store: store,
                                  openTask: openTask, delete: { pendingDeletion = id }, embedded: true,
@@ -42,25 +52,22 @@ struct ReviewsPage: View {
                     }
                 }
             } else {
-                let running = reviews.jobs.filter(\.running).map(\.id)
-                let finished = reviews.jobs.filter { !$0.running }.map(\.id) + reviews.records.map(\.id)
-                ReportCards(running: ("进行中", running), finished: finished, query: $query,
-                            searchPrompt: "搜索仓库或分支", searchFocusRequest: searchFocusRequest,
-                            text: searchText, open: { state.openReportRecord($0, on: .reviews) }) { id in
-                    if let job = reviews.job(id) {
-                        JobRow(job: job)
-                    } else if let record = reviews.record(id) {
-                        RecordRow(record: record)
+                VStack(spacing: 0) {
+                    sourcePicker
+                    if state.reviewsShowIncoming {
+                        InboxList(peers: store.peers, query: $incomingQuery,
+                                  open: { state.openReportRecord(PeerExchange.selectionPrefix + $0.id, on: .reviews) })
+                    } else {
+                        ownReviews
                     }
-                } menu: { id in
-                    menu(for: id)
-                } empty: {
-                    ContentUnavailableView("还没有审查", systemImage: "text.magnifyingglass",
-                                           description: Text("用「新建审查」发起，完成的报告会列在这里。"))
                 }
             }
         }
         .onAppear { reviews.reload() }
+        // Back from a colleague's report, the list shows theirs.
+        .onChange(of: state.reportRecordID, initial: true) { _, id in
+            if id?.hasPrefix(PeerExchange.selectionPrefix) == true { state.reviewsShowIncoming = true }
+        }
         .alert("删除这条审查记录？", isPresented: pending($pendingDeletion)) {
             Button("取消", role: .cancel) { pendingDeletion = nil }
             Button("删除", role: .destructive) {
@@ -79,6 +86,39 @@ struct ReviewsPage: View {
             }
         } message: {
             Text("已经花掉的用量不会退回，也不会保存报告。")
+        }
+    }
+
+    /// Reviews of one's own, and reports colleagues sent, apart: theirs wait on the user.
+    private var sourcePicker: some View {
+        let count = store.peers.waitingCount
+        return Picker("审查来源", selection: Binding(get: { state.reviewsShowIncoming },
+                                                 set: { state.reviewsShowIncoming = $0 })) {
+            Text("我的审查").tag(false)
+            Text(count == 0 ? "同事发来" : "同事发来（\(count)）").tag(true)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .padding(.top, BellLayout.inset)
+        .centeredColumn(maxWidth: BellLayout.readingWidth)
+    }
+
+    private var ownReviews: some View {
+        let running = reviews.jobs.filter(\.running).map(\.id)
+        let finished = reviews.jobs.filter { !$0.running }.map(\.id) + reviews.records.map(\.id)
+        return ReportCards(running: ("进行中", running), finished: finished, query: $query,
+                           searchPrompt: "搜索仓库、分支、MR 或提交人", searchFocusRequest: searchFocusRequest,
+                           text: searchText, open: { state.openReportRecord($0, on: .reviews) }) { id in
+            if let job = reviews.job(id) {
+                JobRow(job: job)
+            } else if let record = reviews.record(id) {
+                RecordRow(record: record)
+            }
+        } menu: { id in
+            menu(for: id)
+        } empty: {
+            ContentUnavailableView("还没有审查", systemImage: "text.magnifyingglass",
+                                   description: Text("用「新建审查」发起，完成的报告会列在这里。"))
         }
     }
 
@@ -286,15 +326,13 @@ private struct ReportCards<Row: View, Actions: View, Empty: View>: View {
     @ViewBuilder let menu: (String) -> Actions
     @ViewBuilder let empty: () -> Empty
 
-    @FocusState private var searchFocused: Bool
-
     var body: some View {
         let isEmpty = running.ids.isEmpty && finished.isEmpty
         let shownRunning = ReportSearch.filter(running.ids, query: query, text: text)
         let shownFinished = ReportSearch.filter(finished, query: query, text: text)
         VStack(spacing: 0) {
             if !isEmpty {
-                searchField
+                ReportSearchField(prompt: searchPrompt, text: $query, focusRequest: searchFocusRequest)
                     .padding(.top, BellLayout.inset)
                     .centeredColumn(maxWidth: BellLayout.readingWidth)
             }
@@ -316,25 +354,6 @@ private struct ReportCards<Row: View, Actions: View, Empty: View>: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private var searchField: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            TextField(searchPrompt, text: $query).textFieldStyle(.plain).focused($searchFocused)
-            if !query.isEmpty {
-                Button("清除搜索", systemImage: "xmark.circle.fill") {
-                    query = ""
-                    searchFocused = true
-                }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-            }
-        }
-        .padding(7)
-        .background(BellLayout.controlFill, in: RoundedRectangle(cornerRadius: BellLayout.controlRadius))
-        .onChange(of: searchFocusRequest) { _, _ in searchFocused = true }
     }
 
     private func card(_ title: String, ids: [String]) -> some View {
@@ -359,5 +378,34 @@ private struct ReportCards<Row: View, Actions: View, Empty: View>: View {
             }
         }
         .modifier(SessionGroupSurface())
+    }
+}
+
+/// The search field above a report list.
+struct ReportSearchField: View {
+    let prompt: String
+    @Binding var text: String
+    /// Bumped to put the cursor in the field.
+    var focusRequest = 0
+
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField(prompt, text: $text).textFieldStyle(.plain).focused($focused)
+            if !text.isEmpty {
+                Button("清除搜索", systemImage: "xmark.circle.fill") {
+                    text = ""
+                    focused = true
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+            }
+        }
+        .padding(7)
+        .background(BellLayout.controlFill, in: RoundedRectangle(cornerRadius: BellLayout.controlRadius))
+        .onChange(of: focusRequest) { _, _ in focused = true }
     }
 }

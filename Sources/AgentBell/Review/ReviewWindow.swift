@@ -285,7 +285,20 @@ struct RecordRow: View {
 
     /// The row's words, for the lists' search.
     static func searchText(_ record: ReviewRecord) -> [String] {
-        [record.repositoryName, record.range, finished(record), record.model.title]
+        [record.repositoryName, record.range, finished(record), record.model.title,
+         record.mergeRequestNumber.map { "!\($0)" } ?? "", record.mergeRequestTitle ?? "", record.mergeRequestAuthor ?? ""]
+    }
+
+    /// The MR's title when known, else the range.
+    private static func subtitle(_ record: ReviewRecord) -> String {
+        record.mergeRequestTitle ?? record.range
+    }
+
+    /// The range moves here when the title took its line.
+    private static func meta(_ record: ReviewRecord) -> String {
+        ([record.mergeRequestAuthor.map { "提交人 \($0)" }, record.mergeRequestTitle.map { _ in record.range },
+          finished(record), record.model.title] as [String?])
+            .compactMap { $0 }.joined(separator: " · ")
     }
 
     private static func finished(_ record: ReviewRecord) -> String {
@@ -296,9 +309,9 @@ struct RecordRow: View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "doc.text").foregroundStyle(.secondary).frame(width: 16)
             VStack(alignment: .leading, spacing: 2) {
-                Text(record.repositoryName).fontWeight(.medium)
-                Text(record.range).lineLimit(1).foregroundStyle(.secondary)
-                Text("\(Self.finished(record)) · \(record.model.title)")
+                Text(record.repositoryName + (record.mergeRequestNumber.map { " !\($0)" } ?? "")).fontWeight(.medium)
+                Text(Self.subtitle(record)).lineLimit(1).foregroundStyle(.secondary)
+                Text(Self.meta(record))
                     .font(.rowMeta)
                     .foregroundStyle(.secondary)
             }

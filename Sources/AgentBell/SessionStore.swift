@@ -29,6 +29,7 @@ final class SessionStore {
     @ObservationIgnored let notifier = Notifier()
     @ObservationIgnored let updates = UpdateChecker()
     @ObservationIgnored let tasks = TaskStore()
+    @ObservationIgnored let peers = PeerExchange()
     /// China's holiday schedule, for 工作日 reminders.
     @ObservationIgnored let holidays = HolidayUpdater()
     /// The sessions Claude Code keeps on disk, past what `tracker.recent` holds.
