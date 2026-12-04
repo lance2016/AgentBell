@@ -164,10 +164,14 @@ public enum AssignedReviews {
         try await JSONDecoder().decode(T.self, from: run(glab, host, path))
     }
 
-    /// `glab api` on `host`, for its output; throws when it fails.
-    static func run(_ glab: URL, _ host: String, _ path: String) async throws -> Data {
+    /// `glab api` on `host`, for its output; throws when it fails. `input` is a JSON body.
+    static func run(_ glab: URL, _ host: String, _ path: String, method: String = "GET",
+                    input: URL? = nil) async throws -> Data {
+        var arguments = ["api", "--hostname", host, path]
+        if method != "GET" { arguments += ["--method", method] }
+        if let input { arguments += ["--input", input.path, "--header", "Content-Type: application/json"] }
         let output = try await ProcessRunner.run(
-            glab, arguments: ["api", "--hostname", host, path],
+            glab, arguments: arguments,
             environment: ClaudeCLI.environment(for: glab), timeout: 25,
             currentDirectory: FileManager.default.homeDirectoryForCurrentUser
         )

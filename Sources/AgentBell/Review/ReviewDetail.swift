@@ -139,6 +139,9 @@ struct ReportDetail: View {
     @ViewState private var editing = false
     @ViewState private var confirmDiscard = false
     @ViewState private var editError: String?
+    @ViewState private var commenting = false
+    /// Which findings went to GitLab, and when.
+    @ViewState private var commented: [String: Date] = [:]
 
     private var archive: ReviewArchive { reviews.archive }
     private var draft: ReviewStore.ReportEditDraft? { reviews.reportDrafts[record.reportURL] }
@@ -192,6 +195,17 @@ struct ReportDetail: View {
             editError = nil
             report = archive.report(record)
             loaded = true
+            commented = CommentLog().load()[record.id] ?? [:]
+        }
+        .sheet(isPresented: $commenting) {
+            if let report {
+                GitLabCommentSheet(record: record, report: report) { ids in
+                    if !ids.isEmpty {
+                        commented = (try? CommentLog().add(ids, for: record.id))?[record.id] ?? commented
+                    }
+                    commenting = false
+                }
+            }
         }
         .onChange(of: draft?.text) { old, new in
             if old != nil && new == nil {
@@ -294,6 +308,11 @@ struct ReportDetail: View {
         }
         .help("复制报告的 Markdown 内容")
         taskMenu
+        Button { commenting = true } label: { Label("发到 GitLab…", systemImage: "text.bubble") }
+            .help(record.mergeRequest == nil
+                  ? "这份报告不是审查 MR 得来的，没有可以发的 MR"
+                  : "挑几条问题，作为评论发到 MR 上")
+            .disabled(record.mergeRequest == nil || report == nil || draft != nil)
         Button { ReviewActions.reveal(record) } label: { Label("在访达中显示", systemImage: "folder") }
             .help("在访达中显示 report.md")
             .disabled(missing)
@@ -344,6 +363,10 @@ struct ReportDetail: View {
             .foregroundStyle(.secondary)
             if !record.focus.isEmpty {
                 Text("关注点：\(record.focus)").foregroundStyle(.secondary)
+            }
+            if let last = commented.values.max() {
+                Text("已发到 GitLab \(commented.count) 条（\(last.formatted(date: .abbreviated, time: .shortened))）")
+                    .foregroundStyle(.secondary)
             }
             if let notes = store.peers.sent[record.id], !notes.isEmpty {
                 Text("已发给 " + notes.map { "\($0.name)（\($0.at.formatted(date: .abbreviated, time: .shortened))）" }

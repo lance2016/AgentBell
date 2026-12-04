@@ -91,7 +91,7 @@ public struct PeerMessage: Sendable, Equatable, Codable, Identifiable {
               message.sender.count <= maxSender,
               (message.repository?.count ?? 0) <= maxRepository,
               (message.title?.count ?? 0) <= maxTitle,
-              message.avatar.map { PeerProfile.avatar($0) != nil } ?? true,
+              message.avatar.map({ PeerProfile.avatar($0) != nil }) ?? true,
               message.carriesWhatItsKindNeeds
         else { throw PeerError.invalid }
         return message
