@@ -418,7 +418,7 @@ enum BackgroundWork: String, CaseIterable, Sendable {
         case .task: "打开任务"
         case .reminder: "知道了"
         case .update: "安装更新"
-        case .incoming: "打开报告"
+        case .incoming: "查看"
         case .assigned: "去审查"
         }
     }
@@ -443,7 +443,7 @@ private extension BackgroundWork {
         case .task: "有一条开发任务提醒"
         case .reminder: "有一条定时提醒"
         case .update: "有一条软件更新提醒"
-        case .incoming: "有同事发来评审报告"
+        case .incoming: "有同事发来报告或消息"
         case .assigned: "有 MR 等你审查"
         }
     }

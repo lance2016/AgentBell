@@ -122,6 +122,10 @@ final class SettingsWindowController {
         present(tab: .diagnostics)
     }
 
+    func showProfile() {
+        present(tab: .profile)
+    }
+
     func showNotificationSettings() {
         present(tab: .notifications)
     }

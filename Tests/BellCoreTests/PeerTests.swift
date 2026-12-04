@@ -130,7 +130,7 @@ struct ReviewInboxTests {
     }
 
     @Test func titlesComeFromTheHeader() {
-        #expect(item("## Review\n- 审查范围 feat/a → main", at: 0).title == "评审 feat/a → main")
+        #expect(item("## Review\n- 审查范围 feat/a → main", at: 0).title == "审查 feat/a → main")
         #expect(item("# 一些意见\n正文", at: 0).title == "一些意见")
     }
 
@@ -214,6 +214,17 @@ struct PeerFollowUpTests {
         #expect(!loaded.handled(false).isHandled)
         let test = InboxItem(message: .test(sender: "a", at: now), receivedAt: now)
         #expect(!test.counts)
+    }
+
+    @Test func openingAMessageHandlesItButAReportWaits() {
+        let message = InboxItem(message: .message(sender: "a", text: "晚上聚餐", at: now), receivedAt: now)
+        #expect(message.counts)
+        let read = message.opened(at: now)
+        #expect(read.isHandled && !read.counts)
+        #expect(read.opened(at: now.addingTimeInterval(60)) == read)
+        let report = InboxItem(message: PeerMessage(kind: .review, sender: "a", repository: nil, report: "r", sentAt: now),
+                               receivedAt: now)
+        #expect(report.opened(at: now) == report)
     }
 
     @Test func itemsSavedBeforeTheHandledStateStillRead() throws {
@@ -305,6 +316,17 @@ struct NudgeTests {
         #expect(NudgePolicy.nextAllowed(yesterday, mergeRequest: url, to: "d", now: now) == nil)
     }
 
+    @Test func theNextNudgeSaysTomorrowWhenItIsNotToday() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "Asia/Shanghai"))
+        let afternoon = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 4, hour: 15)))
+        let later = afternoon.addingTimeInterval(30 * 60)
+        #expect(NudgePolicy.waitText(until: later, now: afternoon, calendar: calendar) == "15:30")
+        // Three nudges since 10:00 today: the next is tomorrow at 10:00, not a time already past.
+        let tomorrow = afternoon.addingTimeInterval(19 * 3600)
+        #expect(NudgePolicy.waitText(until: tomorrow, now: afternoon, calendar: calendar) == "明天 10:00")
+    }
+
     @Test func aReceiverRingsOncePerMRAWhileAndCapsEachSender() {
         #expect(NudgePolicy.rings([], mergeRequest: url, from: "张三", now: now))
         #expect(!NudgePolicy.rings([note("李四", minutesAgo: 5)], mergeRequest: url, from: "张三", now: now))
@@ -356,6 +378,14 @@ struct PeerProfileTests {
             #expect(animal?.1 == identity.avatar)
             #expect(PeerProfile.adjectives.contains { identity.name.hasPrefix($0) })
         }
+    }
+
+    @Test func aChosenNameOrAvatarCountsAsTheUsersOwn() {
+        #expect(!PeerProfile.isCustomized(name: "", randomName: "认真的水獭", avatar: "🦦"))
+        #expect(!PeerProfile.isCustomized(name: "认真的水獭", randomName: "认真的水獭", avatar: "🦦"))
+        #expect(PeerProfile.isCustomized(name: "张三", randomName: "认真的水獭", avatar: "🦦"))
+        #expect(PeerProfile.isCustomized(name: "", randomName: "认真的水獭", avatar: "🐙"))
+        #expect(!PeerProfile.isCustomized(name: "", randomName: "好奇的猫头鹰", avatar: "🦉"))
     }
 
     @Test func avatarsAreOneEmoji() {

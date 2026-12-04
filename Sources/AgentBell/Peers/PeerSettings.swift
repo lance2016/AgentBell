@@ -27,22 +27,31 @@ struct ProfileCard: View {
                 Text(savedName.isEmpty ? randomName : savedName)
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
-                Text("同事互传")
+                // Whether colleagues can reach the user, said where it is seen first.
+                Text(status)
                     .font(.rowMeta)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(failed ? Color.bellRed : .secondary)
+                    .lineLimit(1)
             }
         }
-        .help(status)
+        .help(failedReason.map { "\(status)：\($0)" } ?? status)
         .accessibilityElement(children: .combine)
-        .accessibilityValue(status)
     }
 
+    private var failedReason: String? {
+        if case .failed(let reason) = peers.status { return reason }
+        return nil
+    }
+
+    private var failed: Bool { failedReason != nil }
+
+    /// How the exchange stands, in the words used wherever it matters.
     static func status(_ status: PeerExchange.Status, found: Int) -> String {
         switch status {
         case .off: "同事互传已关闭"
         case .starting: "同事互传正在启动"
         case .ready: found == 0 ? "同事互传 · 在线" : "同事互传 · \(found) 位同事在线"
-        case .failed: "同事互传出错了"
+        case .failed(let reason): reason.contains("本地网络") ? "同事互传需要本地网络权限" : "同事互传出错了"
         }
     }
 }
@@ -65,7 +74,9 @@ struct PeerSettings: View {
     @AppStorage(PeerExchange.Key.copyPrefix) private var copyPrefix = ""
     @AppStorage(PeerExchange.Key.nudgesEnabled) private var nudgesEnabled = true
     @AppStorage(PeerExchange.Key.avatar) private var avatar = ""
+    @AppStorage(PeerExchange.Key.randomName) private var randomName = ""
     @State private var choosingAvatar = false
+    @State private var confirmingReroll = false
 
     private static let selfTest = "self"
     private static let localNetworkSettings =
@@ -81,7 +92,7 @@ struct PeerSettings: View {
                 }
                 Toggle(isOn: $nudgesEnabled) {
                     Text("接收戳一戳")
-                    Text("同事提醒你审查 MR 时，桌面上的麦麦会跳一下。同一个 MR 半小时内只提醒一次")
+                    Text("同事提醒你审查 MR 时，桌面角色会跳一下。同一个 MR 半小时内只提醒一次")
                 }
                 .disabled(!enabled)
             }
@@ -133,15 +144,32 @@ struct PeerSettings: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
             Button("随机换一个", systemImage: "dice") {
-                UserDefaults.standard.set("", forKey: PeerExchange.Key.displayName)
-                PeerExchange.rerollRandomName()
-                name = PeerExchange.displayName
+                // A name or avatar the user chose is not thrown away unasked.
+                // The field counts too: a name typed a moment ago may not be saved yet.
+                let typed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                if PeerProfile.isCustomized(name: savedName.isEmpty ? typed : savedName, randomName: randomName,
+                                            avatar: avatar) {
+                    confirmingReroll = true
+                } else {
+                    reroll()
+                }
             }
             .buttonStyle(.borderless)
             .help("换一个随机名字和头像")
+            .confirmationDialog("换成随机的名字和头像？", isPresented: $confirmingReroll) {
+                Button("换一个", action: reroll)
+            } message: {
+                Text("你起的名字和选的头像会被替换。")
+            }
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 8)
+    }
+
+    private func reroll() {
+        UserDefaults.standard.set("", forKey: PeerExchange.Key.displayName)
+        PeerExchange.rerollRandomName()
+        name = PeerExchange.displayName
     }
 
     private var colleagues: some View {
@@ -151,7 +179,7 @@ struct PeerSettings: View {
                     PeerAvatar(emoji: peer.avatar, size: 28)
                     Text(peer.title(among: peers.peers)).lineLimit(1)
                     Spacer(minLength: 8)
-                    Button("发消息") { draft = MessageDraft(to: peer.deviceID) }
+                    Button("写消息…") { draft = MessageDraft(to: peer.deviceID) }
                     Menu {
                         Button("发测试消息") { confirmingPeer = peer }
                     } label: {
@@ -175,9 +203,13 @@ struct PeerSettings: View {
                 Text("走一遍网络、收件箱和通知")
             }
             if let outcome {
-                Text(outcome.text)
-                    .foregroundStyle(outcome.failed ? Color.bellRed : .secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                if outcome.failed {
+                    InlineError(outcome.text)
+                } else {
+                    Text(outcome.text)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         } header: {
             Text("同事")
@@ -193,7 +225,7 @@ struct PeerSettings: View {
                 .foregroundStyle(.secondary)
         case .failed(let reason):
             HStack(spacing: 8) {
-                Text("出错：\(reason)").foregroundStyle(Color.bellRed).lineLimit(2)
+                InlineError("出错：\(reason)")
                 Spacer(minLength: 8)
                 if let url = Self.localNetworkSettings {
                     Button("检查本地网络权限") { NSWorkspace.shared.open(url) }

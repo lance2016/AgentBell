@@ -17,14 +17,22 @@ struct NudgePopover: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("戳一下审查人").font(.headline)
             if let failure {
-                Text(failure).foregroundStyle(Color.bellRed).fixedSize(horizontal: false, vertical: true)
+                InlineError(failure)
             } else if let target {
                 if target.reviewers.isEmpty {
                     Text("这个 MR 还没有审查人，先在 GitLab 上指定一位。").foregroundStyle(.secondary)
                 } else {
                     ForEach(target.reviewers, id: \.username) { reviewer in row(reviewer, of: target) }
                 }
-                Text("对方的麦麦会跳一下并弹出提醒。同一个 MR 每人半小时只能戳一次，一天最多 3 次")
+                if peers.status != .ready {
+                    HStack(spacing: 8) {
+                        Text(ProfileCard.status(peers.status, found: 0)).foregroundStyle(.secondary)
+                        Spacer(minLength: 8)
+                        Button("打开同事互传设置…", action: peers.openSettings)
+                    }
+                    .font(.callout)
+                }
+                Text("对方的桌面角色会跳一下并弹出提醒。同一个 MR 每人半小时只能戳一次，一天最多 3 次")
                     .font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
@@ -54,20 +62,26 @@ struct NudgePopover: View {
                 Spacer(minLength: 8)
                 if let peer, peers.status == .ready {
                     if let next = peers.nextNudge(of: target.url, to: peer) {
-                        Text("\(next.formatted(date: .omitted, time: .shortened)) 后可再戳").foregroundStyle(.secondary)
+                        Text("\(NudgePolicy.waitText(until: next)) 后可再戳").foregroundStyle(.secondary)
                     } else {
                         Button(sending == reviewer.username ? "正在戳…" : "戳一下") { nudge(reviewer, peer, target) }
                             .disabled(sending != nil)
                     }
+                } else if peers.status == .ready {
+                    Text("不在线").foregroundStyle(.secondary)
+                        .help("对方要开着 \(AppBrand.displayName)，和你在同一个局域网，并且用过「待我审查」，\(AppBrand.displayName) 才认得出是谁")
                 } else {
-                    Text(peers.status == .ready ? "不在线" : "同事互传没有开启").foregroundStyle(.secondary)
-                        .help("对方要开着 \(AppBrand.displayName)，和你在同一个局域网，并且用过「待我审查」，麦麦才认得出是谁")
+                    Text("戳不了").foregroundStyle(.secondary)
+                        .help(ProfileCard.status(peers.status, found: 0))
                 }
             }
             if let outcome = outcomes[reviewer.username] {
-                Text(outcome.text).font(.callout)
-                    .foregroundStyle(outcome.failed ? Color.bellRed : .secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                if outcome.failed {
+                    InlineError(outcome.text)
+                } else {
+                    Text(outcome.text).font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }

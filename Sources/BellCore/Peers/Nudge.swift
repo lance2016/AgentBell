@@ -57,6 +57,17 @@ public enum NudgePolicy {
         return nil
     }
 
+    /// When a nudge may go again, from `nextAllowed`: 10:00 today, 明天 10:00 after a
+    /// day's nudges are used up. It is never further off than a day.
+    public static func waitText(until next: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.dateFormat = "HH:mm"
+        let time = formatter.string(from: next)
+        return calendar.isDate(next, inSameDayAs: now) ? time : "明天 " + time
+    }
+
     /// Whether a nudge of `mergeRequest` from `sender` rings now, or is only counted.
     public static func rings(_ received: [NudgeNote], mergeRequest: String, from sender: String,
                              now: Date = Date()) -> Bool {

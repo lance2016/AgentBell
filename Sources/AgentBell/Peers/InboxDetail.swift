@@ -70,6 +70,7 @@ struct InboxDetail: View {
         .sheet(item: $draft) { draft in
             MessageComposer(peers: store.peers, to: draft.to) { self.draft = nil }
         }
+        .onAppear { store.peers.opened(item.id) }
     }
 
     @ViewBuilder private var header: some View {
@@ -78,6 +79,7 @@ struct InboxDetail: View {
                 PeerAvatar(emoji: message.avatar, size: 40)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(message.sender).font(.title3.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
                     Text(item.receivedAt.formatted(date: .abbreviated, time: .shortened) + (item.isHandled ? " · 已处理" : ""))
                         .foregroundStyle(.secondary)
                 }
@@ -90,6 +92,7 @@ struct InboxDetail: View {
     private var reportHeader: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(InboxRow.headline(item)).font(.title2.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
             if let header = item.header, header.mergeRequestTitle != nil {
                 Text(header.range).foregroundStyle(.secondary)
             }
@@ -135,6 +138,7 @@ struct InboxDetail: View {
 struct InboxList: View {
     let peers: PeerExchange
     @Binding var query: String
+    var searchFocusRequest = 0
     let open: (InboxItem) -> Void
 
     @State private var showsHandled = false
@@ -149,13 +153,13 @@ struct InboxList: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 if !items.isEmpty {
-                    ReportSearchField(prompt: "搜索", text: $query)
+                    ReportSearchField(prompt: "搜索 MR、发送人或提交人", text: $query, focusRequest: searchFocusRequest)
                 } else {
                     Spacer(minLength: 0)
                 }
-                Button("写消息", systemImage: "square.and.pencil") { draft = MessageDraft() }
+                Button("写消息…", systemImage: "square.and.pencil") { draft = MessageDraft() }
                     .disabled(peers.status != .ready)
-                    .help(peers.status == .ready ? "给局域网里的同事发一条消息" : "同事互传没有开启或还没就绪")
+                    .help(peers.status == .ready ? "给局域网里的同事发一条消息" : ProfileCard.status(peers.status, found: 0))
             }
             .padding(.top, BellLayout.inset)
             .centeredColumn(maxWidth: BellLayout.readingWidth)
@@ -163,11 +167,9 @@ struct InboxList: View {
                 VStack(spacing: BellLayout.sectionGap) {
                     if let deleted = peers.recentlyDeleted { undoBar(deleted) }
                     if items.isEmpty {
-                        ContentUnavailableView(
-                            "同事发来的报告和消息会在这里", systemImage: "tray",
-                            description: Text("同事在审查报告里点「发给同事」，或者给你写消息，都会出现在这里。想先试试，可以在设置 › 同事互传给自己发一条测试消息"))
+                        emptyInbox
                     } else if shown.isEmpty {
-                        ContentUnavailableView("没有匹配的报告", systemImage: "magnifyingglass")
+                        ContentUnavailableView("没有匹配的报告或消息", systemImage: "magnifyingglass")
                     } else {
                         if waiting.isEmpty {
                             Text("都处理完了").foregroundStyle(.secondary)
@@ -188,10 +190,36 @@ struct InboxList: View {
         .sheet(item: $draft) { draft in
             MessageComposer(peers: peers, to: draft.to) { self.draft = nil }
         }
-        .confirmationDialog("清空已处理的报告？", isPresented: $confirmingClear) {
+        .confirmationDialog("清空已处理的报告和消息？", isPresented: $confirmingClear) {
             Button("清空", role: .destructive) { peers.deleteHandled() }
         } message: {
-            Text("这些报告会从收件箱删除，无法撤销。已挂到任务的报告不受影响。")
+            Text("这些报告和消息会从收件箱删除，无法撤销。已挂到任务的报告不受影响。")
+        }
+        // The undo bar is easy to miss without seeing it.
+        .onChange(of: peers.recentlyDeleted?.id, initial: true) { _, id in
+            if id != nil { AccessibilityNotification.Announcement("已删除，几秒内可以撤销").post() }
+        }
+    }
+
+    /// Says why nothing can come in when the exchange is off or failing, with the way to fix it.
+    @ViewBuilder private var emptyInbox: some View {
+        switch peers.status {
+        case .ready, .starting:
+            ContentUnavailableView(
+                "同事发来的报告和消息会在这里", systemImage: "tray",
+                description: Text("同事在审查报告里点「发给同事」，或者给你写消息，都会出现在这里。想先试试，可以在设置 › 同事互传给自己发一条测试消息"))
+        case .off, .failed:
+            ContentUnavailableView {
+                Label(ProfileCard.status(peers.status, found: 0), systemImage: "tray")
+            } description: {
+                if case .failed(let reason) = peers.status {
+                    Text("现在收不到同事发来的报告和消息：\(reason)")
+                } else {
+                    Text("打开后，同事发来的报告和消息会出现在这里")
+                }
+            } actions: {
+                Button("打开同事互传设置…", action: peers.openSettings)
+            }
         }
     }
 
@@ -217,7 +245,8 @@ struct InboxList: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(BellButtonStyle())
-            .help("打开报告")
+            // The title in full, as the row cuts it short.
+            .help(InboxRow.headline(item))
             if item.message.kind == .message {
                 CopyReportButton(report: item.message.text ?? "", compact: true, prefixed: false)
             } else {
@@ -247,7 +276,7 @@ struct InboxList: View {
             .help(showsHandled ? "收起" : "展开")
             Button("清空…") { confirmingClear = true }
                 .buttonStyle(.borderless)
-                .help("删除所有已处理的报告")
+                .help("删除所有已处理的报告和消息")
         }
         .padding(.horizontal, 12)
         .frame(height: 40)
@@ -372,6 +401,8 @@ struct PeerSendMenu: View {
     let repository: String?
     /// The saved review, to note whom it went to.
     let reviewID: String?
+    /// Why it cannot be sent now, such as an unsaved draft: it is then off and says so.
+    var unavailable: String? = nil
 
     @State private var sending: String?
     @State private var sentTo: String?
@@ -380,7 +411,8 @@ struct PeerSendMenu: View {
         let peers = store.peers
         Menu {
             if peers.status != .ready {
-                Text(peers.status == .off ? "同事互传已关闭，可在设置 › 同事互传打开" : "同事互传还没就绪")
+                Text(ProfileCard.status(peers.status, found: 0))
+                Button("打开同事互传设置…", action: peers.openSettings)
             } else if peers.peers.isEmpty {
                 Text("局域网里还没有找到同事")
             }
@@ -405,8 +437,8 @@ struct PeerSendMenu: View {
                 Label("发给同事", systemImage: "paperplane")
             }
         }
-        .disabled(report == nil || sending != nil)
-        .help("把报告直接发给局域网里装了 \(AppBrand.displayName) 的同事")
+        .disabled(report == nil || sending != nil || unavailable != nil)
+        .help(unavailable ?? "把报告直接发给局域网里装了 \(AppBrand.displayName) 的同事")
         .task(id: sentTo) {
             guard sentTo != nil else { return }
             do { try await Task.sleep(for: .seconds(3)) } catch { return }

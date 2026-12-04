@@ -55,6 +55,8 @@ final class PeerExchange {
     @ObservationIgnored var onNudge: ((_ message: PeerMessage, _ rings: Bool) -> Void)?
     /// Whether a saved report covers this MR at this commit: a nudge for it is turned down.
     @ObservationIgnored var hasReviewed: (_ mergeRequest: String, _ head: String) -> Bool = { _, _ in false }
+    /// Opens Settings › 同事互传, where a switch that is off or a failure is dealt with.
+    @ObservationIgnored var openSettings: () -> Void = {}
 
     @ObservationIgnored private var listener: PeerListener?
     @ObservationIgnored private var browser: PeerBrowser?
@@ -164,6 +166,13 @@ final class PeerExchange {
         store(item.handled(handled))
     }
 
+    /// A message stops counting once it is read; a report waits to be marked handled.
+    func opened(_ id: String) {
+        guard let item = item(id) else { return }
+        let opened = item.opened()
+        if opened != item { store(opened) }
+    }
+
     /// Hung on a task: the task keeps it, so it leaves the inbox for good.
     func remove(_ id: String) {
         try? archive.delete(id)
@@ -244,7 +253,7 @@ final class PeerExchange {
 
     func sendNudge(_ target: NudgeTarget, to peer: PeerEndpoint) async throws {
         if let next = nextNudge(of: target.url, to: peer) {
-            throw ReviewFailure("\(next.formatted(date: .omitted, time: .shortened)) 之后才能再戳 \(peer.name)")
+            throw ReviewFailure("\(NudgePolicy.waitText(until: next)) 之后才能再戳 \(peer.name)")
         }
         let message = PeerMessage.nudge(sender: Self.displayName, avatar: Self.avatar, mergeRequest: target.url,
                                         title: target.title,
