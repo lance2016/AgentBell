@@ -174,8 +174,8 @@ final class PanelState {
     private(set) var reportPage: ReportPage?
     private(set) var reportComposing = false
     let reviewWorkspace = ReviewWindowState()
-    /// The 审查 page shows 同事发来 in place of 我的审查; kept while other pages are open.
-    var reviewsShowIncoming = false
+    /// Which list the 审查 page shows; kept while other pages are open.
+    var reviewsSource = ReviewsSource.own
     let weeklyWorkspace = WeeklyWindowState()
 
     var reportRecordID: String? {
@@ -200,6 +200,16 @@ final class PanelState {
         showReportPage(page)
         if page == .reviews, let repository { reviewWorkspace.repository = repository }
         reportComposing = true
+    }
+
+    /// 待我审查, with a new review of `url` ready to start when given.
+    func reviewAssigned(_ url: String?) {
+        reviewsSource = .assigned
+        guard let url else { return showReportPage(.reviews) }
+        reviewWorkspace.message = url
+        reviewWorkspace.repository = nil
+        reviewWorkspace.selection = []
+        composeReport(on: .reviews)
     }
 
     func closeReportDetail() {
@@ -703,6 +713,14 @@ enum ToolPage: CaseIterable {
 }
 
 /// The pages listing what AgentBell ran in the background; reading one is in its window.
+/// The 审查 page's lists: one's own reviews, the MRs waiting on one, and the reports
+/// colleagues sent.
+enum ReviewsSource {
+    case own
+    case assigned
+    case incoming
+}
+
 enum ReportPage {
     case reviews
     case weekly

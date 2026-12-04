@@ -54,11 +54,15 @@ struct ReviewsPage: View {
             } else {
                 VStack(spacing: 0) {
                     sourcePicker
-                    if state.reviewsShowIncoming {
+                    switch state.reviewsSource {
+                    case .own:
+                        ownReviews
+                    case .assigned:
+                        AssignedList(assigned: reviews.assigned, review: { state.reviewAssigned($0.url) },
+                                     openReport: { state.openReportRecord($0, on: .reviews) })
+                    case .incoming:
                         InboxList(peers: store.peers, query: $incomingQuery,
                                   open: { state.openReportRecord(PeerExchange.selectionPrefix + $0.id, on: .reviews) })
-                    } else {
-                        ownReviews
                     }
                 }
             }
@@ -66,7 +70,7 @@ struct ReviewsPage: View {
         .onAppear { reviews.reload() }
         // Back from a colleague's report, the list shows theirs.
         .onChange(of: state.reportRecordID, initial: true) { _, id in
-            if id?.hasPrefix(PeerExchange.selectionPrefix) == true { state.reviewsShowIncoming = true }
+            if id?.hasPrefix(PeerExchange.selectionPrefix) == true { state.reviewsSource = .incoming }
         }
         .alert("删除这条审查记录？", isPresented: pending($pendingDeletion)) {
             Button("取消", role: .cancel) { pendingDeletion = nil }
@@ -89,13 +93,16 @@ struct ReviewsPage: View {
         }
     }
 
-    /// Reviews of one's own, and reports colleagues sent, apart: theirs wait on the user.
+    /// Reviews of one's own, the MRs waiting on the user, and reports colleagues sent:
+    /// the last two count what waits.
     private var sourcePicker: some View {
-        let count = store.peers.waitingCount
-        return Picker("审查来源", selection: Binding(get: { state.reviewsShowIncoming },
-                                                 set: { state.reviewsShowIncoming = $0 })) {
-            Text("我的审查").tag(false)
-            Text(count == 0 ? "同事发来" : "同事发来（\(count)）").tag(true)
+        let assigned = reviews.assigned.waitingCount
+        let incoming = store.peers.waitingCount
+        return Picker("审查来源", selection: Binding(get: { state.reviewsSource },
+                                                 set: { state.reviewsSource = $0 })) {
+            Text("我的审查").tag(ReviewsSource.own)
+            Text(assigned == 0 ? "待我审查" : "待我审查（\(assigned)）").tag(ReviewsSource.assigned)
+            Text(incoming == 0 ? "同事发来" : "同事发来（\(incoming)）").tag(ReviewsSource.incoming)
         }
         .pickerStyle(.segmented)
         .labelsHidden()

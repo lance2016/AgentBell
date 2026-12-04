@@ -406,6 +406,9 @@ enum BackgroundWork: String, CaseIterable, Sendable {
     case update
     /// A review report a colleague sent, by its inbox id: a click opens it.
     case incoming
+    /// An MR naming the user as a reviewer, by its link, or empty for several: a click
+    /// readies a review of it, or shows 待我审查.
+    case assigned
 
     /// What clicking its bubble does.
     var openTitle: String {
@@ -416,6 +419,7 @@ enum BackgroundWork: String, CaseIterable, Sendable {
         case .reminder: "知道了"
         case .update: "安装更新"
         case .incoming: "打开报告"
+        case .assigned: "去审查"
         }
     }
 
@@ -440,6 +444,7 @@ private extension BackgroundWork {
         case .reminder: "有一条定时提醒"
         case .update: "有一条软件更新提醒"
         case .incoming: "有同事发来评审报告"
+        case .assigned: "有 MR 等你审查"
         }
     }
 }

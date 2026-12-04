@@ -25,8 +25,11 @@ struct BubbleCard: View {
         BackgroundWork.parse(notice.session)?.work.openTitle ?? "回到终端"
     }
 
-    /// A report a colleague sent: news to read, not a question waiting on an answer.
-    private var isIncoming: Bool { BackgroundWork.parse(notice.session)?.work == .incoming }
+    /// A report a colleague sent or an MR to review: news to read, not a question
+    /// waiting on an answer.
+    private var isIncoming: Bool {
+        [.incoming, .assigned].contains(BackgroundWork.parse(notice.session)?.work)
+    }
 
     /// A reminder has its own 知道了; the others show × under the pointer.
     private var hasButtons: Bool { notice.kind.snoozes || notice.kind == .lightReminder }

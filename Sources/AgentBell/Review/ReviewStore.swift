@@ -31,6 +31,8 @@ final class ReviewStore {
 
     private(set) var jobs: [Job] = []
     private(set) var records: [ReviewRecord] = []
+    /// 待我审查, judged against `records`.
+    let assigned = AssignedReviewStore()
     /// A review ended: its id, and whether it failed.
     @ObservationIgnored var onFinish: ((_ id: String, _ title: String, _ body: String, _ failed: Bool) -> Void)?
 
@@ -40,6 +42,7 @@ final class ReviewStore {
 
     init(sessions: SessionStore) {
         self.sessions = sessions
+        assigned.records = { [weak self] in self?.records ?? [] }
         NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in

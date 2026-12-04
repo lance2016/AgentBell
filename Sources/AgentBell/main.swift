@@ -52,6 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             switch work {
             case .review: window.openReport(id, on: .reviews)
             case .incoming: window.openReport(PeerExchange.selectionPrefix + id, on: .reviews)
+            case .assigned: window.reviewAssigned(id.isEmpty ? nil : id)
             case .weekly: window.openReport(id, on: .weekly)
             case .task:
                 if let task = UUID(uuidString: id) { (Entry.menuBar ? panel : window).openTask(task) }
@@ -126,6 +127,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                            body: body.isEmpty ? item.title : body, kind: .waiting)
         }
         store.peers.start()
+        reviews.assigned.onNew = { [weak store] new in
+            guard let store else { return }
+            if new.count > 2 {
+                store.notifier.postBackground(.assigned, id: "", title: "有 \(new.count) 个 MR 等你审查",
+                                              body: new.map { "!\($0.iid)" }.joined(separator: "、"), kind: .waiting)
+                return
+            }
+            for request in new {
+                let who = request.authorName.isEmpty ? request.authorUsername : request.authorName
+                store.notifier.postBackground(.assigned, id: request.url, title: "\(who) 请你审查 !\(request.iid)",
+                                              body: request.title, kind: .waiting)
+            }
+        }
+        reviews.assigned.start()
         let reminders = MilestoneReminders(tasks: store.tasks, notifier: store.notifier)
         reminders.start()
         self.reminders = reminders

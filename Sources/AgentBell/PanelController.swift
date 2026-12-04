@@ -257,6 +257,11 @@ final class PanelController {
         state.openReportRecord(id, on: page)
     }
 
+    func reviewAssigned(_ url: String?) {
+        if !isShown { showUnprompted() }
+        state.reviewAssigned(url)
+    }
+
     func openQuickLinks() {
         QuickLinksWindow.shared.show(project: state.currentProject(store))
     }
