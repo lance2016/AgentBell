@@ -396,7 +396,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let pages = ["待处理", "开发任务", ReportPage.reviews.title, ReportPage.weekly.title]
             + ToolPage.allCases.map(\.title)
         for (index, title) in pages.enumerated() {
-            let item = view.addItem(withTitle: title, action: #selector(showWorkspacePage(_:)), keyEquivalent: "\(index + 1)")
+            // ⌘1–⌘9, then ⌘0 for the tenth; any later page has no shortcut.
+            let key = index < 9 ? "\(index + 1)" : index == 9 ? "0" : ""
+            let item = view.addItem(withTitle: title, action: #selector(showWorkspacePage(_:)), keyEquivalent: key)
             item.tag = index + 1
             item.target = self
         }

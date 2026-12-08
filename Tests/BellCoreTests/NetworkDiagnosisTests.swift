@@ -1,0 +1,218 @@
+import BellCore
+import Darwin
+import Foundation
+import Testing
+
+struct NetworkTargetTests {
+    @Test(arguments: [
+        ("10.0.0.5", "10.0.0.5", nil),
+        ("10.0.0.5:8080", "10.0.0.5", 8080),
+        ("Git.Example.com", "git.example.com", nil),
+        ("https://git.example.com/group/repo", "git.example.com", 443),
+        ("http://git.example.com:8080/x", "git.example.com", 8080),
+        ("ssh://git@git.example.com", "git.example.com", 22),
+        ("[2001:db8::1]:443", "2001:db8::1", 443),
+        ("2001:db8::1", "2001:db8::1", nil),
+        ("git.example.com/path", "git.example.com", nil),
+    ] as [(String, String, UInt16?)])
+    func readsWhatIsPasted(input: String, host: String, port: UInt16?) throws {
+        let target = try #require(NetworkTarget(input))
+        #expect(target.host == host)
+        #expect(target.port == port)
+    }
+
+    @Test func aTypedPortWins() throws {
+        #expect(try #require(NetworkTarget("https://git.example.com", port: "8443")).port == 8443)
+        #expect(NetworkTarget("git.example.com", port: "99999") == nil)
+    }
+
+    @Test(arguments: ["", "  ", "a b", "host:0", "host:http", "https://"])
+    func refusesWhatIsNotATarget(input: String) {
+        #expect(NetworkTarget(input) == nil)
+    }
+
+    @Test func labelsBracketIPv6() {
+        #expect(NetworkTarget(host: "2001:db8::1", port: 443).label == "[2001:db8::1]:443")
+        #expect(NetworkTarget(host: "10.0.0.5", port: nil).label == "10.0.0.5")
+    }
+
+    @Test func classifiesAddresses() {
+        #expect(IPAddress.isPrivate("10.1.2.3") && IPAddress.isPrivate("172.20.0.1") && IPAddress.isPrivate("192.168.1.1"))
+        #expect(!IPAddress.isPrivate("172.32.0.1") && !IPAddress.isPrivate("8.8.8.8"))
+        #expect(IPAddress.isFakeIP("198.18.0.12") && IPAddress.isFakeIP("198.19.255.1") && !IPAddress.isFakeIP("198.20.0.1"))
+        #expect(IPAddress.sameSlash16("10.89.1.1", "10.89.200.3") && !IPAddress.sameSlash16("10.89.1.1", "10.90.1.1"))
+    }
+}
+
+struct NetworkCommandOutputTests {
+    @Test func readsPingSummary() throws {
+        let text = """
+        PING 10.0.0.1 (10.0.0.1): 56 data bytes
+        64 bytes from 10.0.0.1: icmp_seq=0 ttl=64 time=2.1 ms
+
+        --- 10.0.0.1 ping statistics ---
+        4 packets transmitted, 3 packets received, 25.0% packet loss
+        round-trip min/avg/max/stddev = 1.000/2.500/4.000/0.800 ms
+        """
+        let ping = try #require(NetworkCommandOutput.ping(text))
+        #expect(ping.sent == 4 && ping.received == 3)
+        #expect(ping.lossPercent == 25)
+        #expect(ping.averageMilliseconds == 2.5)
+    }
+
+    @Test func readsAPingWithNoReplies() throws {
+        let ping = try #require(NetworkCommandOutput.ping("4 packets transmitted, 0 packets received, 100.0% packet loss"))
+        #expect(ping.lossPercent == 100 && ping.averageMilliseconds == nil)
+        #expect(NetworkCommandOutput.ping("ping: cannot resolve x: Unknown host") == nil)
+    }
+
+    @Test func readsRoute() {
+        let text = """
+           route to: default
+        destination: default
+               mask: default
+            gateway: 192.168.1.1
+          interface: en0
+              flags: <UP,GATEWAY,DONE,STATIC,PRCLONING,GLOBAL>
+        """
+        let route = NetworkCommandOutput.route(text)
+        #expect(route?.gateway == "192.168.1.1" && route?.interface == "en0")
+        #expect(NetworkCommandOutput.route("route: writing to routing socket: not in table") == nil)
+    }
+
+    @Test func readsTheFirstResolversNameServers() {
+        let text = """
+        DNS configuration
+
+        resolver #1
+          nameserver[0] : 10.0.0.53
+          nameserver[1] : 223.5.5.5
+          flags    : Request A records
+
+        resolver #2
+          domain   : local
+          nameserver[0] : 10.9.9.9
+        """
+        #expect(NetworkCommandOutput.nameServers(text) == ["10.0.0.53", "223.5.5.5"])
+    }
+
+    @Test func knowsTunnels() {
+        #expect(NetworkCommandOutput.isTunnel("utun4") && NetworkCommandOutput.isTunnel("ppp0"))
+        #expect(!NetworkCommandOutput.isTunnel("en0"))
+    }
+}
+
+struct NetworkConclusionTests {
+    static func findings(_ input: String, _ change: (inout NetworkDiagnosis.Findings) -> Void) -> NetworkDiagnosis.Findings {
+        var findings = NetworkDiagnosis.Findings(target: NetworkTarget(input)!)
+        findings.localAddresses = ["192.168.1.20"]
+        change(&findings)
+        return findings
+    }
+
+    @Test func offlineComesFirst() {
+        let text = NetworkDiagnosis.conclusion(Self.findings("git.example.com") { $0.online = false })
+        #expect(text.hasPrefix("这台 Mac 没连上网络"))
+    }
+
+    @Test func dnsFailureNamesTheServers() {
+        let text = NetworkDiagnosis.conclusion(Self.findings("git.example.com") {
+            $0.dnsFailed = true
+            $0.nameServers = ["10.0.0.53"]
+        })
+        #expect(text.contains("解析不出来") && text.contains("10.0.0.53") && text.contains("VPN"))
+    }
+
+    @Test func portResultsTellWhereItStops() {
+        let refused = NetworkDiagnosis.conclusion(Self.findings("192.168.1.5:8080") { $0.pingLoss = 0; $0.port = .refused })
+        #expect(refused.hasPrefix("主机在线，但端口 8080 没有服务在监听"))
+        let filtered = NetworkDiagnosis.conclusion(Self.findings("192.168.1.5:8080") { $0.pingLoss = 0; $0.port = .timedOut })
+        #expect(filtered.hasPrefix("主机能 ping 通，但端口 8080 连接超时"))
+        let noPing = NetworkDiagnosis.conclusion(Self.findings("192.168.1.5:443") { $0.pingLoss = 100; $0.port = .open(milliseconds: 9) })
+        #expect(noPing.hasPrefix("端口 443 能连上") && noPing.contains("不回 ping"))
+        let fine = NetworkDiagnosis.conclusion(Self.findings("192.168.1.5:443") { $0.pingLoss = 0; $0.port = .open(milliseconds: 9) })
+        #expect(fine == "一切正常：从这台 Mac 到 192.168.1.5:443 是通的，建立连接用了 9 毫秒")
+        let shaky = NetworkDiagnosis.conclusion(Self.findings("192.168.1.5:443") { $0.pingLoss = 50; $0.port = .open(milliseconds: 9) })
+        #expect(shaky.hasSuffix("不过 ping 丢包 50%，网络不太稳"))
+    }
+
+    @Test func withoutAPortPingDecides() {
+        let up = NetworkDiagnosis.conclusion(Self.findings("192.168.1.5") { $0.pingLoss = 0; $0.pingAverage = 3.25 })
+        #expect(up.hasPrefix("主机能 ping 通，平均 3.2 毫秒") || up.hasPrefix("主机能 ping 通，平均 3.3 毫秒"))
+        let down = NetworkDiagnosis.conclusion(Self.findings("192.168.1.5") { $0.pingLoss = 100 })
+        #expect(down.hasPrefix("主机 ping 不通"))
+    }
+
+    @Test func anUnreachableCompanyAddressWithoutVPNSaysSo() {
+        let far = NetworkDiagnosis.conclusion(Self.findings("10.20.0.5:22") { $0.pingLoss = 100; $0.port = .timedOut })
+        #expect(far.contains("没连 VPN"))
+        let tunnel = NetworkDiagnosis.conclusion(Self.findings("10.20.0.5:22") {
+            $0.pingLoss = 100; $0.port = .timedOut; $0.hasTunnel = true
+        })
+        #expect(!tunnel.contains("VPN"))
+        let sameLAN = NetworkDiagnosis.conclusion(Self.findings("192.168.7.5:22") { $0.pingLoss = 100; $0.port = .timedOut })
+        #expect(!sameLAN.contains("VPN"))
+    }
+
+    @Test func fakeIPIsPointedOut() {
+        let text = NetworkDiagnosis.conclusion(Self.findings("github.com:443") {
+            $0.resolved = ["198.18.0.7"]; $0.pingLoss = 0; $0.port = .open(milliseconds: 1)
+        })
+        #expect(text.contains("被代理软件接管"))
+    }
+}
+
+/// Real probes against this Mac only: nothing leaves the machine.
+struct NetworkProbeTests {
+    @Test func aClosedLocalPortIsRefused() async throws {
+        let port = try Self.freePort()
+        #expect(await NetworkProbes.connect(host: "127.0.0.1", port: port) == .refused)
+    }
+
+    @Test func aListeningLocalPortIsOpen() async throws {
+        let (socket, port) = try Self.listen()
+        defer { close(socket) }
+        guard case .open = await NetworkProbes.connect(host: "127.0.0.1", port: port) else {
+            Issue.record("expected the port to be open")
+            return
+        }
+    }
+
+    @Test func localhostResolves() async {
+        guard case .addresses(let addresses) = await NetworkProbes.resolve("localhost") else {
+            Issue.record("localhost did not resolve")
+            return
+        }
+        #expect(addresses.contains("127.0.0.1") || addresses.contains("::1"))
+    }
+
+    @Test func pingsLoopback() async {
+        let (_, ping) = await NetworkProbes.ping("127.0.0.1", count: 2)
+        #expect(ping?.received == 2)
+    }
+
+    /// A socket bound to a port the system picked, listening.
+    static func listen() throws -> (Int32, UInt16) {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        address.sin_port = 0
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        try withUnsafeMutablePointer(to: &address) { pointer in
+            try pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { raw in
+                guard bind(fd, raw, length) == 0, Darwin.listen(fd, 1) == 0, getsockname(fd, raw, &length) == 0 else {
+                    throw POSIXError(.EADDRINUSE)
+                }
+            }
+        }
+        return (fd, UInt16(bigEndian: address.sin_port))
+    }
+
+    /// A port nothing listens on: bound and released at once.
+    static func freePort() throws -> UInt16 {
+        let (fd, port) = try listen()
+        close(fd)
+        return port
+    }
+}

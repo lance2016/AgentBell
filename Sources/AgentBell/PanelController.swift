@@ -165,7 +165,7 @@ final class PanelController {
         return true
     }
 
-    /// ⌘1–⌘9: the pages in the sidebar's order.
+    /// ⌘1–⌘9 and ⌘0: the pages in the sidebar's order.
     func showPage(_ number: Int) {
         switch number {
         case 1: state.showAttention(true, store)
@@ -177,6 +177,7 @@ final class PanelController {
         case 7: state.showToolPage(.commands, store)
         case 8: state.showToolPage(.toolbox, store)
         case 9: state.showToolPage(.secrets, store)
+        case 10: state.showToolPage(.network, store)
         default: break
         }
     }

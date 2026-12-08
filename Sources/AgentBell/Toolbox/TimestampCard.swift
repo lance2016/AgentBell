@@ -24,7 +24,7 @@ struct TimestampCard: View {
             CardDivider()
             if isEmpty {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
-                    rows(for: context.date)
+                    rows(for: Date(timeIntervalSince1970: context.date.timeIntervalSince1970.rounded(.down)))
                 }
             } else if let reading {
                 rows(for: reading.date)

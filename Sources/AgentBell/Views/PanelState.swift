@@ -769,6 +769,7 @@ enum ToolPage: CaseIterable {
     case commands
     case toolbox
     case secrets
+    case network
 
     var title: String {
         switch self {
@@ -777,6 +778,7 @@ enum ToolPage: CaseIterable {
         case .commands: "常用命令"
         case .toolbox: "工具箱"
         case .secrets: "密钥"
+        case .network: "网络"
         }
     }
 
@@ -787,6 +789,7 @@ enum ToolPage: CaseIterable {
         case .commands: "terminal"
         case .toolbox: "briefcase"
         case .secrets: "key"
+        case .network: "network"
         }
     }
 
@@ -798,6 +801,7 @@ enum ToolPage: CaseIterable {
         case .commands: "填好变量就能复制的终端命令和查询"
         case .toolbox: "ID 转换、时间戳、JWT 解码等小工具"
         case .secrets: "API key 等密钥，验证指纹后查看"
+        case .network: "连不上或很慢时，一层层查出卡在哪"
         }
     }
 
