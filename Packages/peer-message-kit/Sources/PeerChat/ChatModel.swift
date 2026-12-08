@@ -37,6 +37,40 @@ public struct ChatQuote: Codable, Equatable, Sendable {
     var isValid: Bool { UUID(uuidString: id) != nil && !preview.isEmpty && preview.count <= Self.maxPreview }
 }
 
+/// A small gesture between colleagues, such as a poke. `action` is open, like
+/// `PeerRefusal`: an app adds its own, and shows `fallback` for one it does not know. Worth
+/// nothing later, so it goes once and only while the colleague is on the network; what it
+/// looks like is up to each app.
+public struct ChatInteraction: PeerPayload, Equatable {
+    public static let kind: PeerKindName = "interaction"
+    public static let level = 2
+    public static let delivery = PeerDelivery.once
+    public static let maxAction = 32
+    public static let maxFallback = 40
+    /// Least time between two of one's own to the same colleague.
+    public static let cooldown: TimeInterval = 10
+    /// The most taken from one colleague in a minute.
+    public static let perMinute = 5
+
+    public static let poke = "poke"
+
+    public let action: String
+    /// For the receiver, after the sender's name, such as 戳了戳你.
+    public let fallback: String
+
+    public init(action: String, fallback: String) {
+        self.action = action
+        self.fallback = fallback
+    }
+
+    public func validate() throws {
+        guard !action.isEmpty, action.count <= Self.maxAction,
+              action.unicodeScalars.allSatisfy({ $0.isASCII && (CharacterSet.alphanumerics.contains($0) || $0 == "-") }),
+              !fallback.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, fallback.count <= Self.maxFallback
+        else { throw PeerError.invalid }
+    }
+}
+
 /// Tells the colleague how far their messages were read: up to and including `upTo`.
 /// Sent only while they are on the network; one that does not get through is dropped.
 public struct ChatRead: PeerPayload, Equatable {
@@ -96,6 +130,8 @@ public struct ChatContent: Codable, Equatable, Sendable {
         case image
         case sticker
         case file
+        /// A gesture such as a poke: `action`, with `text` for one this app does not know.
+        case interaction
         /// Taken back by its sender: nothing of what it said is kept.
         case revoked
 
@@ -110,24 +146,31 @@ public struct ChatContent: Codable, Equatable, Sendable {
     public let replyTo: ChatQuote?
     /// A file's name, safe to save under.
     public let fileName: String?
+    /// An interaction's action.
+    public let action: String?
 
     public static func text(_ text: String, replyTo: ChatQuote? = nil) -> ChatContent {
-        ChatContent(kind: .text, text: text, attachment: nil, replyTo: replyTo, fileName: nil)
+        ChatContent(kind: .text, text: text, attachment: nil, replyTo: replyTo, fileName: nil, action: nil)
     }
 
     public static func image(_ attachment: PeerAttachment) -> ChatContent {
-        ChatContent(kind: .image, text: nil, attachment: attachment, replyTo: nil, fileName: nil)
+        ChatContent(kind: .image, text: nil, attachment: attachment, replyTo: nil, fileName: nil, action: nil)
     }
 
     public static func sticker(_ attachment: PeerAttachment) -> ChatContent {
-        ChatContent(kind: .sticker, text: nil, attachment: attachment, replyTo: nil, fileName: nil)
+        ChatContent(kind: .sticker, text: nil, attachment: attachment, replyTo: nil, fileName: nil, action: nil)
     }
 
     public static func file(_ attachment: PeerAttachment, name: String) -> ChatContent {
-        ChatContent(kind: .file, text: nil, attachment: attachment, replyTo: nil, fileName: name)
+        ChatContent(kind: .file, text: nil, attachment: attachment, replyTo: nil, fileName: name, action: nil)
     }
 
-    public static let revoked = ChatContent(kind: .revoked, text: nil, attachment: nil, replyTo: nil, fileName: nil)
+    public static func interaction(_ action: String, fallback: String) -> ChatContent {
+        ChatContent(kind: .interaction, text: fallback, attachment: nil, replyTo: nil, fileName: nil, action: action)
+    }
+
+    public static let revoked = ChatContent(kind: .revoked, text: nil, attachment: nil, replyTo: nil, fileName: nil,
+                                            action: nil)
 
     /// One line for a list or a notification.
     public var preview: String {
@@ -138,6 +181,7 @@ public struct ChatContent: Codable, Equatable, Sendable {
         case .image: return "[图片]"
         case .sticker: return "[表情]"
         case .file: return "[文件] " + (fileName ?? "")
+        case .interaction: return "[" + (text ?? "互动") + "]"
         case .revoked: return "撤回了一条消息"
         }
     }
@@ -187,7 +231,8 @@ public struct ChatMessage: Codable, Equatable, Sendable, Identifiable {
     /// One's own message, still within `ChatRevoke.window` of being written, that went or
     /// waits to go.
     public func canRevoke(now: Date = Date()) -> Bool {
-        direction == .outgoing && content.kind != .revoked && (delivery == .sent || delivery == .queued)
+        direction == .outgoing && content.kind != .revoked && content.kind != .interaction
+            && (delivery == .sent || delivery == .queued)
             && now.timeIntervalSince(at) <= ChatRevoke.window
     }
 
@@ -305,4 +350,9 @@ public struct ConversationStore: Sendable {
         guard Conversation.isValidID(id) else { throw PeerError.invalid }
         return root.appendingPathComponent(id.lowercased() + ".json")
     }
+}
+
+extension PeerRefusal {
+    /// The receiver takes no interactions such as pokes.
+    public static let interactionsOff = PeerRefusal("interactions_off")
 }

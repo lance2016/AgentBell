@@ -37,6 +37,7 @@ final class SessionStore {
         let chat = ChatCenter(messenger: peers.messenger,
                               root: BellPaths.supportDirectory.appendingPathComponent("Messages/Conversations", isDirectory: true))
         chat.log = { AppLog("chat").error($0) }
+        chat.takesInteractions = { PeerExchange.nudgesEnabled }
         chat.sendsReadReceipts = { UserDefaults.standard.object(forKey: PeerExchange.Key.readReceipts) as? Bool ?? true }
         // Tidying the attachments leaves the stickers' files.
         chat.otherAttachmentsInUse = { [weak self] in self?.stickers.inUse ?? [] }

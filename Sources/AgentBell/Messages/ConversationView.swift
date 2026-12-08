@@ -103,6 +103,15 @@ struct ConversationView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
+            Button(action: poke) {
+                Image(systemName: "hand.point.up.left")
+                    .font(.system(size: 14))
+                    .frame(width: BellLayout.controlHeight, height: BellLayout.controlHeight)
+            }
+            .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
+            .disabled(peer == nil)
+            .accessibilityLabel("戳一戳")
+            .help(peer == nil ? "对方在线时才能戳" : "戳一戳 \(conversation.name)，对方的桌面角色会动一下")
             if !conversation.messages.isEmpty {
                 Menu {
                     ConversationMenu(chat: chat, conversation: conversation, delete: delete)
@@ -375,6 +384,17 @@ struct ConversationView: View {
         writing = true
     }
 
+    private func poke() {
+        failure = nil
+        Task {
+            do {
+                try await chat.interact(ChatInteraction.poke, fallback: "戳了戳你", in: conversation)
+            } catch {
+                failure = "没能戳到：\(error.localizedDescription)"
+            }
+        }
+    }
+
     /// Takes it back; why it could not be shows under the field.
     private func revoke(_ message: ChatMessage) {
         failure = nil
@@ -497,9 +517,22 @@ struct MessageBubble: View {
     private var outgoing: Bool { message.direction == .outgoing }
     private var attachment: PeerAttachment? { message.content.attachment }
 
+    /// A line in the middle for what is not a bubble: a gesture, or a message taken back.
+    private var line: String? {
+        switch message.content.kind {
+        case .revoked: return outgoing ? "你撤回了一条消息" : "\(colleague) 撤回了一条消息"
+        case .interaction:
+            if message.content.action == ChatInteraction.poke {
+                return outgoing ? "你戳了戳 \(colleague)" : "\(colleague) 戳了戳你"
+            }
+            return outgoing ? "你向 \(colleague) 发了一个互动" : "\(colleague) \(message.content.text ?? "")"
+        default: return nil
+        }
+    }
+
     var body: some View {
-        if message.content.kind == .revoked {
-            Text(outgoing ? "你撤回了一条消息" : "\(colleague) 撤回了一条消息")
+        if let line {
+            Text(line)
                 .font(.rowTime)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity)

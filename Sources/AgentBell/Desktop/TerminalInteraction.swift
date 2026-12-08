@@ -217,6 +217,24 @@ struct MeetingBadge: View {
     }
 }
 
+/// 戳一戳: rocks side to side on its feet and settles.
+struct PokeWiggle: ViewModifier {
+    let trigger: Int
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        content.keyframeAnimator(initialValue: 0.0, trigger: trigger) { view, angle in
+            view.rotationEffect(.degrees(enabled ? angle : 0), anchor: .bottom)
+        } keyframes: { _ in
+            CubicKeyframe(-7, duration: 0.07)
+            CubicKeyframe(6, duration: 0.11)
+            CubicKeyframe(-4, duration: 0.10)
+            CubicKeyframe(2, duration: 0.09)
+            CubicKeyframe(0, duration: 0.10)
+        }
+    }
+}
+
 struct TerminalLanding: ViewModifier {
     let trigger: Int
     let enabled: Bool

@@ -631,12 +631,12 @@ final class DesktopIconController: NSObject {
             && mascot.dragTilt == nil && !mouse.isPressed
     }
 
-    /// 戳一戳: a hop, as on landing. Not while dragged, in a meeting or out of sight;
-    /// Reduce Motion keeps it still.
+    /// 戳一戳: a wiggle, and for the terminal a hop as on landing. Not while dragged, in a
+    /// meeting or out of sight; Reduce Motion keeps it still.
     func poke() {
-        guard mascot.role == .terminal, mascot.isVisible, mascot.onScreen, !mascot.inMeeting,
-              mascot.dragTilt == nil, !mouse.isPressed else { return }
-        mascot.terminalLandings += 1
+        guard mascot.isVisible, mascot.onScreen, !mascot.inMeeting, mascot.dragTilt == nil, !mouse.isPressed else { return }
+        mascot.pokes += 1
+        if mascot.role == .terminal { mascot.terminalLandings += 1 }
     }
 
     /// Shaken while dragged: spiral eyes and a sway, then back to normal.

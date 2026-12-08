@@ -229,6 +229,56 @@ struct ChatCenterTests {
         #expect(!decoded.muted && !decoded.pinned && decoded.showsImages && decoded.seenUpTo == nil)
     }
 
+    @Test func aPokeReachesTheColleagueOnceInAWhile() async throws {
+        let theirs = messenger()
+        let them = ChatCenter(messenger: theirs, root: folder("their-chat"))
+        var poked: [String] = []
+        var rang = 0
+        them.onReceive = { _, _ in rang += 1 }
+        them.onInteraction = { _, message in poked.append(message.content.action ?? "") }
+        let target = try await ready(theirs)
+        defer { theirs.stop() }
+        let mine = messenger()
+        let me = ChatCenter(messenger: mine, root: folder("my-chat"))
+        try await seeing(target, from: mine)
+        defer { mine.stop() }
+
+        let conversation = me.conversation(with: target)
+        try await me.interact(ChatInteraction.poke, fallback: "戳了戳你", in: conversation)
+        #expect(poked == ["poke"] && rang == 0)
+        #expect(them.conversations.first?.last?.content == .interaction("poke", fallback: "戳了戳你"))
+        #expect(me.conversations.first?.last?.content.kind == .interaction)
+        // Not again at once.
+        #expect(me.interactionWait(in: conversation.id) != nil)
+        await #expect(throws: PeerError.self) {
+            try await me.interact(ChatInteraction.poke, fallback: "戳了戳你", in: conversation)
+        }
+        // Turned off on their side, the sender hears why.
+        them.takesInteractions = { false }
+        let later = Date().addingTimeInterval(ChatInteraction.cooldown + 1)
+        #expect(me.interactionWait(in: conversation.id, now: later) == nil)
+        #expect(throws: PeerError.refused("对方关闭了戳一戳", code: .interactionsOff)) {
+            try them.interacted(PeerHeader(kind: ChatInteraction.kind, sender: "a", senderID: UUID().uuidString),
+                                ChatInteraction(action: "poke", fallback: "戳了戳你"))
+        }
+    }
+
+    @Test func aColleagueWhoPokesTooOftenIsTurnedDown() throws {
+        let center = ChatCenter(messenger: messenger(), root: folder("chat"))
+        let device = UUID().uuidString
+        let poke = ChatInteraction(action: "poke", fallback: "戳了戳你")
+        let now = Date()
+        for _ in 0..<ChatInteraction.perMinute {
+            try center.interacted(PeerHeader(kind: ChatInteraction.kind, sender: "a", senderID: device), poke, now: now)
+        }
+        #expect(throws: PeerError.self) {
+            try center.interacted(PeerHeader(kind: ChatInteraction.kind, sender: "a", senderID: device), poke, now: now)
+        }
+        try center.interacted(PeerHeader(kind: ChatInteraction.kind, sender: "a", senderID: device), poke,
+                              now: now.addingTimeInterval(61))
+        #expect(throws: PeerError.invalid) { try ChatInteraction(action: "戳", fallback: "x").validate() }
+    }
+
     @Test func onlyRecentMessagesOfOnesOwnCanBeTakenBack() throws {
         let now = Date()
         let sent = ChatMessage(direction: .outgoing, content: .text("hi"), at: now, delivery: .sent, read: true)

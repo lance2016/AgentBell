@@ -199,6 +199,9 @@ struct MessagesPage: View {
         guard let last = row.last else { return row.online ? PresenceAvatar.label(row.presence) : "" }
         if last.delivery == .failed { return "没有送达：" + last.content.preview }
         if last.delivery == .queued { return "等对方上线：" + last.content.preview }
+        if last.content.kind == .interaction, last.content.action == ChatInteraction.poke {
+            return last.direction == .outgoing ? "你戳了戳对方" : "戳了戳你"
+        }
         if last.content.kind == .revoked { return last.direction == .outgoing ? "你撤回了一条消息" : "对方撤回了一条消息" }
         return (last.direction == .outgoing ? "我：" : "") + last.content.preview
     }

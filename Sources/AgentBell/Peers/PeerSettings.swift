@@ -95,7 +95,7 @@ struct PeerSettings: View {
                 }
                 Toggle(isOn: $nudgesEnabled) {
                     Text("接收戳一戳")
-                    Text("同事提醒你审查 MR 时，桌面角色会跳一下。同一个 MR 半小时内只提醒一次")
+                    Text("同事在聊天里戳你，或提醒你审查 MR 时，桌面角色会动一下。同一个 MR 半小时内只提醒一次")
                 }
                 .disabled(!enabled)
                 Toggle(isOn: $sharesPresence) {

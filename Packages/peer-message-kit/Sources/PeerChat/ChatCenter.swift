@@ -24,6 +24,12 @@ public final class ChatCenter {
     @ObservationIgnored public var otherAttachmentsInUse: () -> Set<String> = { [] }
     /// Whether colleagues are told how far their messages were read.
     @ObservationIgnored public var sendsReadReceipts: () -> Bool = { true }
+    /// Whether interactions such as pokes are taken; turned down with `interactionsOff`.
+    @ObservationIgnored public var takesInteractions: () -> Bool = { true }
+    /// An interaction arrived and was kept, after `onReceive`.
+    @ObservationIgnored public var onInteraction: ((Conversation, ChatMessage) -> Void)?
+    /// When interactions came from each colleague in the last minute.
+    @ObservationIgnored private var interactionTimes: [String: [Date]] = [:]
 
     @ObservationIgnored private let store: ConversationStore
 
@@ -45,6 +51,9 @@ public final class ChatCenter {
         }
         messenger.register(ChatRevoke.self) { [weak self] incoming in
             try await Self.deliver(to: self) { $0.revoked(incoming.payload.target, by: incoming.header) }
+        }
+        messenger.register(ChatInteraction.self) { [weak self] incoming in
+            try await Self.deliver(to: self) { try $0.interacted(incoming.header, incoming.payload) }
         }
         messenger.register(ChatRead.self) { [weak self] incoming in
             try await Self.deliver(to: self) { $0.seen(upTo: incoming.payload.upTo, by: incoming.header) }
@@ -276,6 +285,51 @@ public final class ChatCenter {
                 }
             }
         }
+    }
+
+    /// How long until the user may interact with this colleague again; nil now.
+    public func interactionWait(in conversationID: String, now: Date = Date()) -> TimeInterval? {
+        guard let last = conversation(conversationID)?.messages
+            .last(where: { $0.direction == .outgoing && $0.content.kind == .interaction }) else { return nil }
+        let wait = ChatInteraction.cooldown - now.timeIntervalSince(last.at)
+        return wait > 0 ? wait : nil
+    }
+
+    /// Sends a gesture to the colleague while they are on the network, and notes it in the
+    /// conversation once they took it. Throws when they are away, it is too soon, or they
+    /// turned it down.
+    public func interact(_ action: String, fallback: String, in target: Conversation) async throws {
+        let interaction = ChatInteraction(action: action, fallback: fallback)
+        try interaction.validate()
+        guard let peer = peer(for: target) else { throw PeerError.unreachable("对方不在局域网里") }
+        if let wait = interactionWait(in: target.id) {
+            throw PeerError.refused("\(Int(wait.rounded(.up))) 秒后才能再来一次", code: .limited)
+        }
+        let header = try await messenger.send(interaction, to: peer)
+        var conversation = conversation(target.id) ?? conversation(with: peer)
+        conversation.messages.append(ChatMessage(id: header.id, direction: .outgoing,
+                                                 content: .interaction(action, fallback: fallback), delivery: .sent,
+                                                 read: true))
+        put(conversation)
+    }
+
+    /// A gesture from a colleague: turned down while the user takes none, or when they
+    /// sent many in a minute; else kept like a message, then handed to the app.
+    func interacted(_ header: PeerHeader, _ interaction: ChatInteraction, now: Date = Date()) throws {
+        guard takesInteractions() else { throw PeerError.refused("对方关闭了戳一戳", code: .interactionsOff) }
+        let sender = header.senderID ?? header.sender
+        let recent = (interactionTimes[sender] ?? []).filter { now.timeIntervalSince($0) < 60 }
+        guard recent.count < ChatInteraction.perMinute else {
+            interactionTimes[sender] = recent
+            throw PeerError.refused("戳得太频繁了，过一会儿再试", code: .limited)
+        }
+        interactionTimes[sender] = recent + [now]
+        // Rung through `onInteraction` alone.
+        try receive(header, .interaction(interaction.action, fallback: interaction.fallback), at: now, notify: false)
+        let id = Conversation.id(senderID: header.senderID, sender: header.sender, avatar: header.avatar)
+        guard let conversation = conversation(id), let message = conversation.messages.last(where: { $0.id == header.id })
+        else { return }
+        onInteraction?(conversation, message)
     }
 
     /// Takes back a message of one's own within `ChatRevoke.window`: the colleague's copy

@@ -163,6 +163,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                           title: [conversation.avatar, conversation.name].compactMap { $0 }.joined(separator: " "),
                                           body: message.content.preview, kind: .message)
         }
+        // 戳一戳 in chat: the mascot reacts, and a notification unless the conversation is open.
+        store.chat.onInteraction = { [weak store, weak panel, weak window, weak desktop] conversation, message in
+            guard let store, !conversation.muted else { return }
+            desktop?.poke()
+            guard ![panel, window].contains(where: { $0?.isReadingConversation(conversation.id) == true }) else { return }
+            let what = message.content.action == ChatInteraction.poke ? "戳了戳你" : message.content.text ?? "戳了戳你"
+            store.notifier.postBackground(.message, id: conversation.id,
+                                          title: [conversation.avatar, conversation.name].compactMap { $0 }.joined(separator: " "),
+                                          body: what, kind: .message)
+        }
         store.peers.start(movingMessagesTo: store.chat)
         reviews.assigned.onNew = { [weak store] new in
             guard let store else { return }

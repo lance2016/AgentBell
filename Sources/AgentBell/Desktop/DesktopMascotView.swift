@@ -21,6 +21,8 @@ final class DesktopMascotState {
     var terminalPressed = false
     var terminalLandings = 0
     var terminalDizzies = 0
+    /// Bumped by 戳一戳: a quick wiggle, whichever character.
+    var pokes = 0
     var tuckedEdge: DesktopEdge?
     var terminalTucked: Bool { tuckedEdge != nil }
     var terminalPeeking = false
@@ -175,6 +177,7 @@ struct DesktopMascotView: View {
                 drawing
             }
         }
+        .modifier(PokeWiggle(trigger: state.pokes, enabled: moves))
         .modifier(MeetingNod(enabled: moves && showsMeetingAction && state.dragTilt == nil, size: size))
         .overlay(alignment: badgeOnRight ? .topTrailing : .topLeading) {
             if showsMeetingBadge {
