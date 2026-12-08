@@ -24,6 +24,7 @@ extension PanelView {
                 sidebarTasks(picked: tasksPicked, compact: compact)
                 sidebarReport(.reviews, picked: reportPicked == .reviews, compact: compact)
                 sidebarReport(.weekly, picked: reportPicked == .weekly, compact: compact)
+                sidebarMessages(picked: state.toolPage == .messages, compact: compact)
             }
             .padding(.horizontal, 10)
             .padding(.top, 12)
@@ -36,7 +37,7 @@ extension PanelView {
                         // each under its own heading.
                         sidebarHeading("工具", compact: compact)
                         VStack(spacing: 2) {
-                            ForEach(ToolPage.allCases, id: \.self) { page in
+                            ForEach(ToolPage.tools, id: \.self) { page in
                                 sidebarPage(page.title, symbol: page.symbol, count: 0, picked: state.toolPage == page,
                                             compact: compact, note: page.note) {
                                     state.showToolPage(page, store)
@@ -239,6 +240,17 @@ extension PanelView {
             state.showReportPage(page)
         }
         .accessibilityValue(Self.reportValue(running: running, waiting: waiting))
+    }
+
+    /// 消息, with how many messages are unread: they ask for the user, so the count is red.
+    private func sidebarMessages(picked: Bool, compact: Bool) -> some View {
+        let page = ToolPage.messages
+        let unread = store.chat.unreadCount
+        return sidebarPage(page.title, symbol: page.symbol, count: unread, picked: picked, compact: compact,
+                           asksForYou: unread > 0, note: page.note) {
+            state.showToolPage(.messages, store)
+        }
+        .accessibilityValue(unread > 0 ? "\(unread) 条未读" : "")
     }
 
     /// 新建审查 in a project's menu, only where there is a Git repository to review.

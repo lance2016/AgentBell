@@ -1,6 +1,7 @@
 import AppKit
 import BellCore
 import Observation
+import PeerChat
 import PeerRuntime
 import PeerTransport
 import PeerWire
@@ -57,6 +58,8 @@ final class PeerExchange {
     @ObservationIgnored var hasReviewed: (_ mergeRequest: String, _ head: String) -> Bool = { _, _ in false }
     /// Opens Settings › 同事互传, where a switch that is off or a failure is dealt with.
     @ObservationIgnored var openSettings: () -> Void = {}
+    /// Opens the 消息 page on the conversation with a colleague, by device id.
+    @ObservationIgnored var openConversation: (String) -> Void = { _ in }
 
     @ObservationIgnored private let archive = ReviewInbox()
     @ObservationIgnored private let sentLog = SentLog()
@@ -93,8 +96,11 @@ final class PeerExchange {
     /// What the 同事发来 tab counts: waiting reports, tests left out.
     var waitingCount: Int { inbox.filter(\.counts).count }
 
-    func start() {
+    /// Starts the network side. Texts the inbox kept before chat had its own page move
+    /// into `chat` first.
+    func start(movingMessagesTo chat: ChatCenter) {
         inbox = archive.load()
+        moveMessages(to: chat)
         sent = sentLog.load()
         nudges = nudgeLog.load()
         let archive = archive
@@ -110,7 +116,6 @@ final class PeerExchange {
         }
         messenger.register(ReviewPayload.self) { try await keep(PeerMessage($0.header, $0.payload)) }
         messenger.register(TestPayload.self) { try await keep(PeerMessage($0.header, $0.payload)) }
-        messenger.register(TextPayload.self) { try await keep(PeerMessage($0.header, $0.payload)) }
         messenger.register(NudgePayload.self) { [weak self] incoming in
             let message = PeerMessage(incoming.header, incoming.payload)
             try await MainActor.run {
@@ -124,6 +129,20 @@ final class PeerExchange {
     }
 
     func item(_ id: String) -> InboxItem? { inbox.first { $0.id == id } }
+
+    /// Texts from before 2.29 sat in the inbox beside reports; they belong to chat now.
+    private func moveMessages(to chat: ChatCenter) {
+        for item in inbox where item.message.kind == .message {
+            do {
+                try chat.adopt(item.message.header, text: item.message.text ?? "", receivedAt: item.receivedAt,
+                               read: item.isHandled)
+                try archive.delete(item.id)
+            } catch {
+                log.error("moving a message into chat failed: \(error.localizedDescription)")
+            }
+        }
+        inbox = archive.load()
+    }
 
     /// Can be taken back for a few seconds with `undoDelete`.
     func delete(_ id: String) {
@@ -193,19 +212,6 @@ final class PeerExchange {
         guard let target = peer ?? messenger.me else { throw PeerError.unreachable("同事互传还没有启动") }
         let report = PeerMessage.test(sender: Self.displayName).report
         try await messenger.send(TestPayload(report: report), to: target)
-    }
-
-    // MARK: - Messages
-
-    func sendMessage(_ text: String, to peer: PeerEndpoint) async throws {
-        try await send(TextPayload(text: text.trimmingCharacters(in: .whitespacesAndNewlines)), to: peer, what: "消息")
-        log.info("sent a message to a colleague")
-    }
-
-    /// The colleague a message came from, while they are on the network: by device, else
-    /// by name and avatar.
-    func sender(of message: PeerMessage) -> PeerEndpoint? {
-        message.sender(among: peers)
     }
 
     /// Sends a kind an older copy may not know; `what` names it when it does not.

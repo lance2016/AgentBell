@@ -13,13 +13,18 @@ let package = Package(
         // The messenger an app holds: identity, kinds it takes, sending with retries,
         // capabilities, attachments kept by digest, and limits on what comes in.
         .library(name: "PeerRuntime", targets: ["PeerRuntime"]),
+        // Chat on top of the messenger: text, images and stickers, one conversation per
+        // colleague, kept on disk. Optional: an app that only needs its own kinds skips it.
+        .library(name: "PeerChat", targets: ["PeerChat"]),
     ],
     targets: [
         .target(name: "PeerWire"),
         .target(name: "PeerTransport", dependencies: ["PeerWire"]),
         .target(name: "PeerRuntime", dependencies: ["PeerWire", "PeerTransport"]),
+        .target(name: "PeerChat", dependencies: ["PeerRuntime"]),
         .testTarget(name: "PeerWireTests", dependencies: ["PeerWire"]),
         .testTarget(name: "PeerTransportTests", dependencies: ["PeerTransport"]),
         .testTarget(name: "PeerRuntimeTests", dependencies: ["PeerRuntime"]),
+        .testTarget(name: "PeerChatTests", dependencies: ["PeerChat"]),
     ]
 )

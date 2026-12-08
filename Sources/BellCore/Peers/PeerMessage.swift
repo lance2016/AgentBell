@@ -2,10 +2,9 @@ import Foundation
 import PeerTransport
 import PeerWire
 
-/// What one AgentBell sends another over the local network: a review report, a test
-/// that takes the same path without a real review, a nudge to review an MR, or a few
-/// lines of text. One message per connection, answered by a `PeerReply` once the
-/// receiver has kept it.
+/// What one AgentBell sends another for review work over the local network: a review
+/// report, a test that takes the same path without a real review, or a nudge to review
+/// an MR, as the inbox keeps it. Text between colleagues is PeerChat's.
 ///
 /// A new kind or field does not bump `protocolVersion`: a receiver that does not know a
 /// kind refuses it with `PeerRefusal.unsupportedKind`, and unknown fields are ignored.
@@ -15,7 +14,8 @@ public struct PeerMessage: Sendable, Equatable, Codable, Identifiable {
         case test
         /// 戳一戳: please review `mergeRequest`. Carries no report.
         case nudge
-        /// A few lines in `text`. Carries no report.
+        /// A few lines in `text`, kept in the inbox before chat had its own page; moved
+        /// into chat at launch. Never sent from here.
         case message
     }
 
@@ -23,7 +23,7 @@ public struct PeerMessage: Sendable, Equatable, Codable, Identifiable {
     public static let protocolVersion = PeerHeader.protocolVersion
     static let maxRepository = 200
     static let maxTitle = 500
-    public static let maxText = TextPayload.maxText
+    public static let maxText = 2000
 
     public let version: Int
     /// A UUID: it names the receiver's inbox file.
@@ -125,16 +125,17 @@ public struct PeerMessage: Sendable, Equatable, Codable, Identifiable {
             return try PeerEnvelope.make(NudgePayload(mergeRequest: mergeRequest ?? "", title: title, head: head),
                                          header: header, compatibility: Self.compatibility)
         case .message:
-            return try PeerEnvelope.make(TextPayload(text: text ?? ""), header: header, compatibility: Self.compatibility)
+            // Text goes as chat now (PeerChat's `ChatText`); an inbox keeps only older ones.
+            throw PeerError.unsupportedKind
         }
     }
 
     public func encoded() throws -> Data { try envelope().data }
 
     /// Only a message this version can read, from a sender with a name, whose id (and
-    /// senderID, when present) is a UUID, and with what its kind needs: a report, a GitLab MR link, or text.
+    /// senderID, when present) is a UUID, and with what its kind needs: a report or a GitLab MR link.
     public static func decode(_ data: Data) throws -> PeerMessage {
-        try PeerMessage(PeerEnvelope.read(data) { Kind(rawValue: $0.rawValue) != nil })
+        try PeerMessage(PeerEnvelope.read(data) { $0.rawValue != Kind.message.rawValue && Kind(rawValue: $0.rawValue) != nil })
     }
 
     public init(_ envelope: PeerEnvelope) throws {
@@ -142,7 +143,6 @@ public struct PeerMessage: Sendable, Equatable, Codable, Identifiable {
         case ReviewPayload.kind: self.init(envelope.header, try envelope.payload(ReviewPayload.self))
         case TestPayload.kind: self.init(envelope.header, try envelope.payload(TestPayload.self))
         case NudgePayload.kind: self.init(envelope.header, try envelope.payload(NudgePayload.self))
-        case TextPayload.kind: self.init(envelope.header, try envelope.payload(TextPayload.self))
         default: throw PeerError.unsupportedKind
         }
     }
@@ -161,11 +161,6 @@ public struct PeerMessage: Sendable, Equatable, Codable, Identifiable {
         self.init(kind: .nudge, sender: header.sender, repository: nil, report: "", senderID: header.senderID,
                   id: header.id, sentAt: header.sentAt, avatar: header.avatar, mergeRequest: payload.mergeRequest,
                   title: payload.title, head: payload.head)
-    }
-
-    public init(_ header: PeerHeader, _ payload: TextPayload) {
-        self.init(kind: .message, sender: header.sender, repository: nil, report: "", senderID: header.senderID,
-                  id: header.id, sentAt: header.sentAt, avatar: header.avatar, text: payload.text)
     }
 }
 
@@ -218,23 +213,6 @@ public struct NudgePayload: PeerPayload {
     public func validate() throws {
         guard case .mergeRequest(_?, _) = try? ReviewRequest.parse(mergeRequest),
               (title?.count ?? 0) <= PeerMessage.maxTitle else { throw PeerError.invalid }
-    }
-}
-
-/// A few lines of text, as every copy since 2.26 reads them.
-public struct TextPayload: PeerPayload {
-    public static let kind: PeerKindName = "message"
-    public static let maxText = 2000
-    public let text: String
-
-    public init(text: String) {
-        self.text = text
-    }
-
-    public func validate() throws {
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.count <= Self.maxText else {
-            throw PeerError.invalid
-        }
     }
 }
 

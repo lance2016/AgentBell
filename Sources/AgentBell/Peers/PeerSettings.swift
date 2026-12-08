@@ -71,7 +71,6 @@ struct PeerSettings: View {
     @State private var outcome: (failed: Bool, text: String)?
     /// A test to a colleague waits on this: it rings on their Mac.
     @State private var confirmingPeer: PeerEndpoint?
-    @State private var draft: MessageDraft?
     @AppStorage(PeerExchange.Key.displayName) private var savedName = ""
     @AppStorage(PeerExchange.Key.copyPrefix) private var copyPrefix = ""
     @AppStorage(PeerExchange.Key.nudgesEnabled) private var nudgesEnabled = true
@@ -90,7 +89,7 @@ struct PeerSettings: View {
             Section("接收") {
                 Toggle(isOn: $enabled) {
                     Text("接收同事发来的报告和消息")
-                    Text("同一局域网里装了 \(AppBrand.displayName) 的同事可以直接发给你，收到的都在「审查」›「同事发来」")
+                    Text("同一局域网里装了 \(AppBrand.displayName) 的同事可以直接发给你。报告在「审查」›「同事发来」，消息在「消息」页")
                 }
                 Toggle(isOn: $nudgesEnabled) {
                     Text("接收戳一戳")
@@ -114,9 +113,6 @@ struct PeerSettings: View {
             Button("发送") { run(peer.deviceID) { try await peers.sendTest(to: peer) } }
         } message: { peer in
             Text("\(peer.name) 的电脑会弹一条通知，收件箱里会多一条测试消息。")
-        }
-        .sheet(item: $draft) { draft in
-            MessageComposer(peers: peers, to: draft.to) { self.draft = nil }
         }
         .onChange(of: nameFocused) { _, focused in if !focused { commitName() } }
         .onDisappear(perform: commitName)
@@ -181,7 +177,8 @@ struct PeerSettings: View {
                     PeerAvatar(emoji: peer.avatar, size: 28)
                     Text(peer.title(among: peers.peers)).lineLimit(1)
                     Spacer(minLength: 8)
-                    Button("写消息…") { draft = MessageDraft(to: peer.deviceID) }
+                    Button("发消息") { peers.openConversation(peer.deviceID) }
+                        .help("在「消息」页和 \(peer.name) 聊")
                     Menu {
                         Button("发测试消息") { confirmingPeer = peer }
                     } label: {

@@ -1,6 +1,7 @@
 import BellCore
 import Foundation
 import Observation
+import PeerChat
 
 /// Owns the session list and the polling loop. Read-only towards Claude Code: it only
 /// runs `claude agents --json`.
@@ -30,6 +31,14 @@ final class SessionStore {
     @ObservationIgnored let updates = UpdateChecker()
     @ObservationIgnored let tasks = TaskStore()
     @ObservationIgnored let peers = PeerExchange()
+    /// Chat with colleagues, on the same messenger as the review exchange. Made before the
+    /// messenger starts, since it registers its kinds.
+    @ObservationIgnored private(set) lazy var chat: ChatCenter = {
+        let chat = ChatCenter(messenger: peers.messenger,
+                              root: BellPaths.supportDirectory.appendingPathComponent("Messages/Conversations", isDirectory: true))
+        chat.log = { AppLog("chat").error($0) }
+        return chat
+    }()
     /// China's holiday schedule, for 工作日 reminders.
     @ObservationIgnored let holidays = HolidayUpdater()
     /// The sessions Claude Code keeps on disk, past what `tracker.recent` holds.

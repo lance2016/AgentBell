@@ -31,21 +31,16 @@ struct PeerMessageTests {
         #expect(throws: PeerError.invalid) { try PeerMessage.decode(empty.encoded()) }
     }
 
-    @Test func plainMessagesCarryTextAndNoReport() throws {
+    /// Texts went to chat in 2.29; an inbox from before still holds some until launch moves them.
+    @Test func olderTextsStillReadFromTheInboxButNeverGoOut() throws {
         let message = PeerMessage.message(sender: "张三", avatar: "🦊", text: "下午三点对一下接口？", at: now)
-        #expect(message.kind == .message && message.report.isEmpty)
-        #expect(try PeerMessage.decode(message.encoded()) == message)
         let item = InboxItem(message: message, receivedAt: now)
-        #expect(item.title == "下午三点对一下接口？" && item.header == nil && item.counts)
-
-        let blank = PeerMessage.message(sender: "张三", text: " \n ", at: now)
-        #expect(throws: PeerError.invalid) { try PeerMessage.decode(blank.encoded()) }
-        let long = PeerMessage.message(sender: "张三", text: String(repeating: "长", count: PeerMessage.maxText + 1), at: now)
-        #expect(throws: PeerError.invalid) { try PeerMessage.decode(long.encoded()) }
+        #expect(item.title == "下午三点对一下接口？" && item.header == nil)
+        #expect(throws: PeerError.unsupportedKind) { try message.encoded() }
     }
 
     @Test func aKindFromANewerCopyIsNamedAsSuch() throws {
-        let message = PeerMessage.message(sender: "a", text: "hi", at: now)
+        let message = PeerMessage(kind: .review, sender: "a", repository: nil, report: "r", sentAt: now)
         var object = try #require(JSONSerialization.jsonObject(with: message.encoded()) as? [String: Any])
         object["kind"] = "sticker"
         let data = try JSONSerialization.data(withJSONObject: object)

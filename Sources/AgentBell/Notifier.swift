@@ -418,7 +418,7 @@ final class Notifier: NSObject {
             default: true
             }
         case .assigned: isOn(Key.assigned)
-        case .incoming: isOn(Key.peers)
+        case .incoming, .message: isOn(Key.peers)
         case .reminder, .update: true
         }
     }
@@ -536,6 +536,8 @@ enum BackgroundWork: String, CaseIterable, Sendable {
     case update
     /// A review report a colleague sent, by its inbox id: a click opens it.
     case incoming
+    /// A chat message from a colleague, by its conversation id: a click opens the conversation.
+    case message
     /// An MR naming the user as a reviewer, by its link, or empty for several: a click
     /// readies a review of it, or shows 待我审查.
     case assigned
@@ -549,6 +551,7 @@ enum BackgroundWork: String, CaseIterable, Sendable {
         case .reminder: "知道了"
         case .update: "安装更新"
         case .incoming: "查看"
+        case .message: "回复"
         case .assigned: "去审查"
         }
     }
@@ -573,7 +576,8 @@ private extension BackgroundWork {
         case .task: "有一条开发任务提醒"
         case .reminder: "有一条定时提醒"
         case .update: "有一条软件更新提醒"
-        case .incoming: "有同事发来报告或消息"
+        case .incoming: "有同事发来报告"
+        case .message: "有同事发来消息"
         case .assigned: "有 MR 等你审查"
         }
     }

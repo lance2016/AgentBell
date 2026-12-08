@@ -140,7 +140,7 @@ PLIST_PATH="$APP/Contents/Info.plist"
 /usr/bin/plutil -replace CFBundleName -string "$DISPLAY_NAME" "$PLIST_PATH"
 /usr/bin/plutil -replace CFBundleDisplayName -string "$DISPLAY_NAME" "$PLIST_PATH"
 /usr/bin/plutil -replace NSAppleEventsUsageDescription -string "$DISPLAY_NAME 要控制你的终端（Ghostty、iTerm2 或「终端」），回到会话所在的窗口和标签页，或在那里打开新会话。" "$PLIST_PATH"
-/usr/bin/plutil -replace NSLocalNetworkUsageDescription -string "$DISPLAY_NAME 要在局域网里找到装了 $DISPLAY_NAME 的同事，互相发送代码审查报告。" "$PLIST_PATH"
+/usr/bin/plutil -replace NSLocalNetworkUsageDescription -string "$DISPLAY_NAME 要在局域网里找到装了 $DISPLAY_NAME 的同事，互相发消息和代码审查报告。" "$PLIST_PATH"
 /usr/bin/plutil -insert AgentBellCanonicalAppBasename -string "$APP_BASENAME" "$PLIST_PATH"
 /usr/bin/plutil -insert AgentBellPreviousAppBasenames -array "$PLIST_PATH"
 i=0

@@ -469,8 +469,17 @@ final class PanelState {
             toolProject = currentProject(store)
             showTasks(false)
         }
-        if let page { lastToolPage = page }
+        if let page, page != .messages { lastToolPage = page }
         toolPage = page
+    }
+
+    /// The conversation open on the 消息 page, by its id; nil shows the list alone.
+    var conversationID: String?
+
+    /// The 消息 page, on one conversation when given.
+    func showMessages(conversation: String?, _ store: SessionStore) {
+        showToolPage(.messages, store)
+        if let conversation { conversationID = conversation }
     }
 
     /// Opens one task, its title ready to edit when it was just made from a session.
@@ -750,7 +759,10 @@ final class PanelState {
     }
 }
 
+/// The pages beside the sessions that are the same in every project: 消息, then the
+/// tools. 消息 is no tool, but it comes and goes the way they do.
 enum ToolPage: CaseIterable {
+    case messages
     case links
     case commands
     case toolbox
@@ -758,6 +770,7 @@ enum ToolPage: CaseIterable {
 
     var title: String {
         switch self {
+        case .messages: "消息"
         case .links: "快捷链接"
         case .commands: "常用命令"
         case .toolbox: "工具箱"
@@ -767,6 +780,7 @@ enum ToolPage: CaseIterable {
 
     var symbol: String {
         switch self {
+        case .messages: "bubble.left.and.bubble.right"
         case .links: "link"
         case .commands: "terminal"
         case .toolbox: "briefcase"
@@ -777,6 +791,7 @@ enum ToolPage: CaseIterable {
     /// The sidebar's tooltip.
     var note: String {
         switch self {
+        case .messages: "和局域网里的同事发消息"
         case .links: "常用网站和服务，按环境一键打开"
         case .commands: "填好变量就能复制的终端命令和查询"
         case .toolbox: "ID 转换等小工具"
@@ -786,6 +801,9 @@ enum ToolPage: CaseIterable {
 
     /// Links and commands can belong to a project; the other pages are the same everywhere.
     var hasProjectScope: Bool { self == .links || self == .commands }
+
+    /// The tools, under their own heading and behind the narrow panel's 工具 button.
+    static var tools: [ToolPage] { allCases.filter { $0 != .messages } }
 }
 
 /// The pages listing what AgentBell ran in the background; reading one is in its window.
