@@ -1,0 +1,13 @@
+{
+  "avatar": "🦊",
+  "head": "d588a1c",
+  "id": "C9B8A7D6-5E4F-4321-9ABC-DEF012345603",
+  "kind": "nudge",
+  "mergeRequest": "https://gitlab.example.com/group/demo/-/merge_requests/42",
+  "report": "",
+  "sender": "沉稳的狐狸",
+  "senderID": "7E2A9D14-3F5B-4C68-B1A7-9C0D4E6F8B20",
+  "sentAt": "2026-12-04T06:20:00Z",
+  "title": "照片分享支持重试",
+  "version": 1
+}

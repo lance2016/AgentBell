@@ -264,6 +264,21 @@ struct PeerFollowUpTests {
         #expect(a.label(among: [a, b, c]) == "🦦 认真的水獭（#3F7A）")
         #expect(c.label(among: [a, b, c]) == "李四")
     }
+
+    /// Replying goes to the device that sent it, even when two colleagues share a name or
+    /// the sender has renamed; a copy before 2.27.2 is still matched by name and avatar.
+    @Test func aMessageFindsItsSenderByDeviceElseByName() {
+        let endpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: 1)
+        let a = PeerEndpoint(name: "认真的水獭", deviceID: UUID().uuidString, avatar: "🦦", endpoint: endpoint)
+        let b = PeerEndpoint(name: "认真的水獭", deviceID: UUID().uuidString, avatar: "🦦", endpoint: endpoint)
+        let peers = [a, b]
+        #expect(PeerMessage.message(sender: "认真的水獭", avatar: "🦦", senderID: b.deviceID, text: "hi")
+            .sender(among: peers) == b)
+        #expect(PeerMessage.message(sender: "改了名", senderID: a.deviceID, text: "hi").sender(among: peers) == a)
+        #expect(PeerMessage.message(sender: "认真的水獭", senderID: UUID().uuidString, text: "hi")
+            .sender(among: peers) == nil)
+        #expect(PeerMessage.message(sender: "认真的水獭", avatar: "🦦", text: "hi").sender(among: peers) == a)
+    }
 }
 
 struct PeerSendingTests {

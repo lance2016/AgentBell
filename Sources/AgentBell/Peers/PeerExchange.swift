@@ -182,7 +182,7 @@ final class PeerExchange {
     /// `reviewID` is the saved review the report came from, to note whom it went to.
     func send(report: String, repository: String?, to peer: PeerEndpoint, reviewID: String?) async throws {
         let message = PeerMessage(kind: .review, sender: Self.displayName, repository: repository, report: report,
-                                  avatar: Self.avatar)
+                                  senderID: Self.deviceID, avatar: Self.avatar)
         try await PeerClient.send(message, to: peer.endpoint)
         log.info("sent a review to a colleague")
         guard let reviewID else { return }
@@ -206,13 +206,13 @@ final class PeerExchange {
         } else {
             throw PeerError.unreachable("同事互传还没有启动")
         }
-        try await PeerClient.send(.test(sender: Self.displayName, avatar: Self.avatar), to: endpoint)
+        try await PeerClient.send(.test(sender: Self.displayName, avatar: Self.avatar, senderID: Self.deviceID), to: endpoint)
     }
 
     // MARK: - Messages
 
     func sendMessage(_ text: String, to peer: PeerEndpoint) async throws {
-        let message = PeerMessage.message(sender: Self.displayName, avatar: Self.avatar,
+        let message = PeerMessage.message(sender: Self.displayName, avatar: Self.avatar, senderID: Self.deviceID,
                                           text: text.trimmingCharacters(in: .whitespacesAndNewlines))
         try await send(message, to: peer, what: "消息")
         log.info("sent a message to a colleague")
@@ -221,8 +221,7 @@ final class PeerExchange {
     /// The colleague a message came from, while they are on the network: by name and
     /// avatar, else by name alone.
     func sender(of message: PeerMessage) -> PeerEndpoint? {
-        let named = peers.filter { $0.name == message.sender }
-        return named.first { $0.avatar == message.avatar } ?? named.first
+        message.sender(among: peers)
     }
 
     /// Sends a kind an older copy may not know; `what` names it when it does not.
@@ -255,7 +254,8 @@ final class PeerExchange {
         if let next = nextNudge(of: target.url, to: peer) {
             throw ReviewFailure("\(NudgePolicy.waitText(until: next)) 之后才能再戳 \(peer.name)")
         }
-        let message = PeerMessage.nudge(sender: Self.displayName, avatar: Self.avatar, mergeRequest: target.url,
+        let message = PeerMessage.nudge(sender: Self.displayName, avatar: Self.avatar, senderID: Self.deviceID,
+                                        mergeRequest: target.url,
                                         title: target.title,
                                         head: target.head)
         try await send(message, to: peer, what: "戳一戳")
