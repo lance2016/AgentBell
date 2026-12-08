@@ -23,7 +23,7 @@ public struct PeerMessage: Sendable, Equatable, Codable, Identifiable {
     public static let protocolVersion = PeerHeader.protocolVersion
     static let maxRepository = 200
     static let maxTitle = 500
-    public static let maxText = 2000
+    public static let maxText = TextPayload.maxText
 
     public let version: Int
     /// A UUID: it names the receiver's inbox file.
@@ -105,24 +105,28 @@ public struct PeerMessage: Sendable, Equatable, Codable, Identifiable {
         return named.first { $0.avatar == avatar } ?? named.first
     }
 
-    /// The kind's own fields, flat beside the header on the wire.
-    private struct Fields: Codable {
-        let repository: String?
-        let report: String
-        let mergeRequest: String?
-        let title: String?
-        let head: String?
-        let text: String?
-    }
-
     public var header: PeerHeader {
         PeerHeader(kind: PeerKindName(rawValue: kind.rawValue), sender: sender, avatar: avatar, senderID: senderID,
                    id: id, sentAt: sentAt)
     }
 
+    /// Every message carries an empty `report`: copies before 2.29 cannot read one without it.
+    public static let compatibility = ["report": ""]
+
     public func envelope() throws -> PeerEnvelope {
-        try PeerEnvelope.make(fields: Fields(repository: repository, report: report, mergeRequest: mergeRequest,
-                                             title: title, head: head, text: text), header: header)
+        let header = header
+        switch kind {
+        case .review:
+            return try PeerEnvelope.make(ReviewPayload(report: report, repository: repository), header: header,
+                                         compatibility: Self.compatibility)
+        case .test:
+            return try PeerEnvelope.make(TestPayload(report: report), header: header, compatibility: Self.compatibility)
+        case .nudge:
+            return try PeerEnvelope.make(NudgePayload(mergeRequest: mergeRequest ?? "", title: title, head: head),
+                                         header: header, compatibility: Self.compatibility)
+        case .message:
+            return try PeerEnvelope.make(TextPayload(text: text ?? ""), header: header, compatibility: Self.compatibility)
+        }
     }
 
     public func encoded() throws -> Data { try envelope().data }
@@ -134,28 +138,102 @@ public struct PeerMessage: Sendable, Equatable, Codable, Identifiable {
     }
 
     public init(_ envelope: PeerEnvelope) throws {
-        let header = envelope.header
-        guard let kind = Kind(rawValue: header.kind.rawValue) else { throw PeerError.unsupportedKind }
-        let fields = try envelope.fields(Fields.self)
-        self.init(kind: kind, sender: header.sender, repository: fields.repository, report: fields.report,
-                  senderID: header.senderID, id: header.id, sentAt: header.sentAt, avatar: header.avatar,
-                  mergeRequest: fields.mergeRequest, title: fields.title, head: fields.head, text: fields.text)
-        guard (repository?.count ?? 0) <= Self.maxRepository,
-              (title?.count ?? 0) <= Self.maxTitle,
-              carriesWhatItsKindNeeds
-        else { throw PeerError.invalid }
+        switch envelope.header.kind {
+        case ReviewPayload.kind: self.init(envelope.header, try envelope.payload(ReviewPayload.self))
+        case TestPayload.kind: self.init(envelope.header, try envelope.payload(TestPayload.self))
+        case NudgePayload.kind: self.init(envelope.header, try envelope.payload(NudgePayload.self))
+        case TextPayload.kind: self.init(envelope.header, try envelope.payload(TextPayload.self))
+        default: throw PeerError.unsupportedKind
+        }
     }
 
-    private var carriesWhatItsKindNeeds: Bool {
-        switch kind {
-        case .review, .test:
-            return !report.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        case .nudge:
-            guard let mergeRequest, case .mergeRequest(_?, _) = try? ReviewRequest.parse(mergeRequest) else { return false }
-            return true
-        case .message:
-            guard let text else { return false }
-            return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && text.count <= Self.maxText
+    public init(_ header: PeerHeader, _ payload: ReviewPayload) {
+        self.init(kind: .review, sender: header.sender, repository: payload.repository, report: payload.report,
+                  senderID: header.senderID, id: header.id, sentAt: header.sentAt, avatar: header.avatar)
+    }
+
+    public init(_ header: PeerHeader, _ payload: TestPayload) {
+        self.init(kind: .test, sender: header.sender, repository: nil, report: payload.report,
+                  senderID: header.senderID, id: header.id, sentAt: header.sentAt, avatar: header.avatar)
+    }
+
+    public init(_ header: PeerHeader, _ payload: NudgePayload) {
+        self.init(kind: .nudge, sender: header.sender, repository: nil, report: "", senderID: header.senderID,
+                  id: header.id, sentAt: header.sentAt, avatar: header.avatar, mergeRequest: payload.mergeRequest,
+                  title: payload.title, head: payload.head)
+    }
+
+    public init(_ header: PeerHeader, _ payload: TextPayload) {
+        self.init(kind: .message, sender: header.sender, repository: nil, report: "", senderID: header.senderID,
+                  id: header.id, sentAt: header.sentAt, avatar: header.avatar, text: payload.text)
+    }
+}
+
+/// A review report for a colleague.
+public struct ReviewPayload: PeerPayload {
+    public static let kind: PeerKindName = "review"
+    public let report: String
+    /// The repository's folder name on the sender's machine.
+    public let repository: String?
+
+    public init(report: String, repository: String?) {
+        self.report = report
+        self.repository = repository
+    }
+
+    public func validate() throws {
+        guard !report.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              (repository?.count ?? 0) <= PeerMessage.maxRepository else { throw PeerError.invalid }
+    }
+}
+
+/// A report that runs the whole path without a review.
+public struct TestPayload: PeerPayload {
+    public static let kind: PeerKindName = "test"
+    public let report: String
+
+    public init(report: String) {
+        self.report = report
+    }
+
+    public func validate() throws {
+        guard !report.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw PeerError.invalid }
+    }
+}
+
+/// 戳一戳: please review this MR. Late is worthless, so it is tried once.
+public struct NudgePayload: PeerPayload {
+    public static let kind: PeerKindName = "nudge"
+    public static let delivery = PeerDelivery.once
+    public let mergeRequest: String
+    public let title: String?
+    public let head: String?
+
+    public init(mergeRequest: String, title: String?, head: String?) {
+        self.mergeRequest = mergeRequest
+        self.title = title
+        self.head = head
+    }
+
+    public func validate() throws {
+        guard case .mergeRequest(_?, _) = try? ReviewRequest.parse(mergeRequest),
+              (title?.count ?? 0) <= PeerMessage.maxTitle else { throw PeerError.invalid }
+    }
+}
+
+/// A few lines of text, as every copy since 2.26 reads them.
+public struct TextPayload: PeerPayload {
+    public static let kind: PeerKindName = "message"
+    public static let maxText = 2000
+    public let text: String
+
+    public init(text: String) {
+        self.text = text
+    }
+
+    public func validate() throws {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.count <= Self.maxText else {
+            throw PeerError.invalid
         }
     }
 }

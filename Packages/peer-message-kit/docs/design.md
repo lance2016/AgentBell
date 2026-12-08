@@ -8,7 +8,7 @@
 |---|---|---|
 | `PeerWire` | 帧、信封、消息类型协议、答复和拒收码、能力、附件清单、一次交换的过程（`PeerDialogue`） | Foundation、CryptoKit |
 | `PeerTransport` | Bonjour 发现（`PeerBrowser`）、广播（`PeerAdvert`）、监听（`PeerListener`）、连接（`PeerConnection`） | Network |
-| `PeerRuntime` | `Messenger`：身份、启停、对端列表、类型注册和分发、发送和重试、能力缓存、附件仓库、收件限流、拉黑、事件流 | 上面两个 |
+| `PeerRuntime` | `Messenger`：身份、启停、对端列表、类型注册和分发、发送和重试、能力缓存、附件仓库、收件限流、拉黑 | 上面两个 |
 | `PeerChat` | 聊天：文字、图片、表情三种内容，会话存储，表情库，图片处理（ImageIO） | `PeerRuntime` |
 
 界面由各个 App 自己写。
@@ -20,7 +20,9 @@
 3. **拒收码开放**：`PeerRefusal` 是字符串包装，App 自己加码（AgentBell 加了 `nudges_off`、`muted`、`already_reviewed`）。
 4. **TXT 记录可追加**：包只管 `id`、`avatar`、`pv` 三个键，其余由 App 放在 `extras` 里（AgentBell 放 GitLab 用户名摘要）。
 5. **附件是通用的字节**：按 SHA-256 命名，带 `mime` 和 `role`。底层不知道什么是图片，`role` 由业务决定（`image`、`sticker`，以后可以有 `file`）。
-6. **事件流**：多个业务模块可以同时订阅收件、对端变化和发送进度。
+6. **收件和状态**：每种类型的处理函数直接拿到收到的消息；状态和对端列表用 Observation 观察；发送进度通过 `send` 的回调给出。原先设想的「事件流」目前没有用处，先不做。
+7. **发送策略**：每种类型声明 `delivery`。`.retry` 在连不上、超时、对方正忙时，隔 1 秒、3 秒再试两次；`.once`（如戳一戳）只发一次。接收方按消息 id 只存一次，重试不会重复。
+8. **收件限制**：拉黑按设备；每台设备每天最多 500 条、1 GB；同时最多处理 8 个连接，多出的回「对方正忙」。
 
 ## 一次交换
 

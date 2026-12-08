@@ -53,14 +53,47 @@
 | `invalid` | 格式不对，或缺了这个类型需要的字段 |
 | `unsupported_kind` | 接收方不认识这个 `kind` |
 | `version_mismatch` | `version` 不同 |
-| `too_large` | 超过 1 MB |
+| `too_large` | 超过 1 MB，或附件超过接收方的上限 |
 | `nudges_off` | 对方关闭了戳一戳 |
 | `muted` | 对方设置了这个 MR 不再提醒 |
 | `already_reviewed` | 对方已经审过这个 MR 的最新提交 |
 | `not_saved` | 对方没能把消息存到磁盘 |
+| `blocked` | 对方不接收这台设备的消息 |
+| `limited` | 这台设备今天发得太多，对方暂时不收 |
 | `unavailable` | 对方的麦麦正在退出 |
 
 2.26 之前的版本只回 `error`，没有 `code`。读到不认识的 `code` 时，按文字原因处理。
+
+## 协议级别、`hello` 和附件
+
+2.29 起，TXT 记录里的 `pv` 是 2。级别 2 多了两样东西，只发给 `pv` 至少是 2 的对方：
+
+- **`hello`**：`kind` 为 `hello`、只有头字段的消息。对方回答时在答复里带上 `capabilities`：
+
+  ```json
+  { "capabilities": { "level": 2, "kinds": ["message", "nudge", "review", "test"], "maxAttachment": 0 } }
+  ```
+
+  `kinds` 是它收的类型，`maxAttachment` 是单个附件的上限（字节），0 表示不收附件。发送方按设备缓存这个结果，对方下线后作废。
+
+- **附件**：头字段里的 `attachments` 是一个列表，每一项：
+
+  | 字段 | 类型 | 说明 |
+  |---|---|---|
+  | `sha256` | 字符串 | 内容的 SHA-256，64 位小写十六进制。接收方只用它命名文件 |
+  | `size` | 整数 | 字节数，大于 0 |
+  | `mime` | 字符串 | 例如 `image/png` |
+  | `role` | 字符串 | 业务怎么用它，例如 `image`、`sticker` |
+  | `width`、`height` | 整数，可省略 | 图片的像素宽高 |
+
+  一条消息最多 16 个附件。交换过程：
+
+  1. 发送方发消息帧。
+  2. 接收方检查完，把它还没有的附件列在答复的 `need` 里：`{"need": ["<sha256>", …]}`。全都有就直接给最终答复。
+  3. 发送方按 `need` 的顺序，把每个附件切成不超过 256 KB 的帧依次发出。每个附件的长度就是清单里的 `size`，帧里没有别的内容。
+  4. 接收方核对哈希，对不上就回 `invalid`；全部收好后给最终答复。
+
+  附件只能出现在级别 2 才有的类型上。级别 1 的类型（`review`、`test`、`nudge`、`message`）不能带附件，否则老版本会只存文字、丢掉附件，还回答「收到了」。
 
 ## 兼容规则
 

@@ -22,6 +22,7 @@ let package = Package(
             .product(name: "KeyVaultStore", package: "key-vault-kit"),
             .product(name: "PeerWire", package: "peer-message-kit"),
             .product(name: "PeerTransport", package: "peer-message-kit"),
+            .product(name: "PeerRuntime", package: "peer-message-kit"),
         ]),
         // Run by Claude Code for each hook event; Foundation and BellCore only, so it starts fast.
         .executableTarget(name: "agent-bell-hook", dependencies: ["BellCore"]),

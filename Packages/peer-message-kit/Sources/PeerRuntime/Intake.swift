@@ -1,0 +1,141 @@
+import Foundation
+import PeerWire
+
+/// How much one sender may send in a day before the rest is turned down. Nobody pairs on
+/// the network, so these keep one copy from filling another's disk or inbox.
+public struct PeerLimits: Sendable, Equatable {
+    public var messagesPerDay: Int
+    public var bytesPerDay: Int64
+
+    public init(messagesPerDay: Int = 500, bytesPerDay: Int64 = 1 << 30) {
+        self.messagesPerDay = messagesPerDay
+        self.bytesPerDay = bytesPerDay
+    }
+}
+
+/// A message of kind `P` that arrived, with its attachments already held.
+public struct PeerIncoming<P: PeerPayload>: Sendable {
+    public let header: PeerHeader
+    public let payload: P
+    let blobs: PeerBlobStore
+
+    public var attachments: [PeerAttachment] { header.attachments ?? [] }
+
+    /// Where an attachment's file is kept.
+    public func file(for attachment: PeerAttachment) -> URL? { blobs.url(for: attachment.sha256) }
+}
+
+/// One kind a messenger takes: how to check it before attachments come, and what to do
+/// with it once they have.
+struct Registration: Sendable {
+    let level: Int
+    let maxAttachments: Int
+    let check: @Sendable (PeerEnvelope) throws -> Void
+    let handle: @Sendable (PeerEnvelope, PeerBlobStore) async throws -> Void
+
+    init<P: PeerPayload>(_ type: P.Type, maxAttachments: Int,
+                         handler: @escaping @Sendable (PeerIncoming<P>) async throws -> Void) {
+        level = P.level
+        self.maxAttachments = maxAttachments
+        check = { _ = try $0.payload(P.self) }
+        handle = { envelope, blobs in
+            try await handler(PeerIncoming(header: envelope.header, payload: envelope.payload(P.self), blobs: blobs))
+        }
+    }
+}
+
+/// The receiving side of a messenger, off the main actor: it turns down what it should
+/// before any attachment is fetched, then hands the message to its kind.
+struct Intake: PeerReceiving {
+    let registry: [PeerKindName: Registration]
+    let store: PeerBlobStore
+    let identity: PeerIdentity
+    let maxAttachment: Int
+    let capabilities: PeerCapabilities
+    let tally: Tally
+
+    var blobs: PeerBlobStoring? { maxAttachment > 0 ? store : nil }
+
+    func knows(_ kind: PeerKindName) -> Bool { kind == .hello || registry[kind] != nil }
+
+    func admit(_ envelope: PeerEnvelope) async throws {
+        let header = envelope.header
+        if header.kind == .hello { return }
+        guard let registration = registry[header.kind] else { throw PeerError.unsupportedKind }
+        if let device = header.senderID, identity.blocked.contains(device) {
+            throw PeerError.refused("对方不接收你的消息", code: .blocked)
+        }
+        let attachments = header.attachments ?? []
+        guard attachments.count <= registration.maxAttachments else { throw PeerError.invalid }
+        if let large = attachments.first(where: { $0.size > maxAttachment }) {
+            throw PeerError.refused("附件 \(Self.megabytes(large.size)) 太大，对方最多收 \(Self.megabytes(maxAttachment))",
+                                    code: .tooLarge)
+        }
+        try registration.check(envelope)
+        let bytes = attachments.reduce(Int64(0)) { $0 + Int64($1.size) }
+        guard tally.admit(header.senderID ?? header.sender, bytes: bytes) else {
+            throw PeerError.refused("今天发得太多了，对方暂时不收", code: .limited)
+        }
+    }
+
+    func keep(_ envelope: PeerEnvelope) async throws -> PeerReply {
+        if envelope.header.kind == .hello { return PeerReply(error: nil, code: nil, capabilities: capabilities) }
+        guard let registration = registry[envelope.header.kind] else { throw PeerError.unsupportedKind }
+        try await registration.handle(envelope, store)
+        return .ok
+    }
+
+    static func megabytes(_ bytes: Int) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+    }
+}
+
+/// What each sender sent today, in memory: a restart starts the count again.
+final class Tally: @unchecked Sendable {
+    private let limits: PeerLimits
+    private let lock = NSLock()
+    private var day = ""
+    private var counts: [String: (messages: Int, bytes: Int64)] = [:]
+
+    init(limits: PeerLimits) {
+        self.limits = limits
+    }
+
+    /// Counts it and says whether it fits within today's limits.
+    func admit(_ sender: String, bytes: Int64, now: Date = Date()) -> Bool {
+        let today = ISO8601DateFormatter.string(from: now, timeZone: .current, formatOptions: [.withFullDate])
+        return lock.withLock {
+            if today != day {
+                day = today
+                counts = [:]
+            }
+            let sent = counts[sender] ?? (0, 0)
+            guard sent.messages < limits.messagesPerDay, sent.bytes + bytes <= limits.bytesPerDay else { return false }
+            counts[sender] = (sent.messages + 1, sent.bytes + bytes)
+            return true
+        }
+    }
+}
+
+/// Connections being served at once; more are turned away until one ends.
+final class Gate: @unchecked Sendable {
+    private let limit: Int
+    private let lock = NSLock()
+    private var open = 0
+
+    init(limit: Int) {
+        self.limit = limit
+    }
+
+    func enter() -> Bool {
+        lock.withLock {
+            guard open < limit else { return false }
+            open += 1
+            return true
+        }
+    }
+
+    func leave() {
+        lock.withLock { open -= 1 }
+    }
+}

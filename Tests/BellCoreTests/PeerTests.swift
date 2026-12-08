@@ -118,59 +118,6 @@ struct ReviewInboxTests {
 }
 
 /// Real connections on this machine: no Bonjour, only the listener's port.
-struct PeerTransportTests {
-    private final class Received: @unchecked Sendable {
-        private let lock = NSLock()
-        private var messages: [PeerMessage] = []
-        var all: [PeerMessage] { lock.withLock { messages } }
-        func add(_ message: PeerMessage) { lock.withLock { messages.append(message) } }
-    }
-
-    private func local(_ port: UInt16) -> NWEndpoint {
-        .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!)
-    }
-
-    @Test func aSentMessageIsHandedOverAndAcknowledged() async throws {
-        let received = Received()
-        let listener = try PeerListener(type: PeerBonjour.type, advert: nil, handler: PeerMessage.receiving { received.add($0) })
-        defer { listener.stop() }
-        let port = try await listener.start()
-        let message = PeerMessage(kind: .review, sender: "a", repository: "robot", report: "## Review")
-        try await message.send(to: local(port))
-        // The wire keeps whole seconds of `sentAt`.
-        #expect(received.all.map(\.id) == [message.id])
-        #expect(received.all.first?.report == message.report)
-    }
-
-    @Test func theReceiversRefusalComesBack() async throws {
-        let listener = try PeerListener(type: PeerBonjour.type, advert: nil, handler: PeerMessage.receiving { _ in
-            throw PeerError.refused("磁盘满了", code: .notSaved)
-        })
-        defer { listener.stop() }
-        let port = try await listener.start()
-        await #expect(throws: PeerError.refused("磁盘满了", code: .notSaved)) {
-            try await PeerMessage.test(sender: "a").send(to: local(port))
-        }
-    }
-
-    @Test func nobodyListeningIsUnreachable() async throws {
-        // Take a free port, then close it.
-        let listener = try PeerListener(type: PeerBonjour.type, advert: nil, handler: PeerMessage.receiving { _ in })
-        let port = try await listener.start()
-        listener.stop()
-        try await Task.sleep(for: .milliseconds(100))
-        do {
-            try await PeerMessage.test(sender: "a").send(to: local(port), timeout: 3)
-            Issue.record("sending to a closed port succeeded")
-        } catch let error as PeerError {
-            switch error {
-            case .unreachable, .connection, .timeout: break
-            default: Issue.record("unexpected \(error)")
-            }
-        }
-    }
-}
-
 struct PeerFollowUpTests {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 

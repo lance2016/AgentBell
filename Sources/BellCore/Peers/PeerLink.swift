@@ -1,5 +1,4 @@
 import Foundation
-import Network
 import PeerTransport
 import PeerWire
 
@@ -30,35 +29,5 @@ extension PeerEndpoint {
         if wanted.contains(name.trimmingCharacters(in: .whitespaces).lowercased()) { return true }
         let digests = Set(wanted.map { PeerProfile.digest(gitLabUsername: $0) })
         return gitlabDigests.contains(where: digests.contains)
-    }
-}
-
-extension PeerMessage {
-    /// Returns once the receiver has kept it; throws why it did not.
-    public func send(to endpoint: NWEndpoint, timeout: TimeInterval = 10) async throws {
-        let connection = PeerConnection(to: endpoint, idleTimeout: timeout)
-        defer { connection.cancel() }
-        _ = try await PeerDialogue.send(envelope(), over: connection)
-    }
-
-    /// Serves a connection: reads one message, hands it to `handler`, and answers with
-    /// whether it was kept.
-    public static func receiving(_ handler: @escaping @Sendable (PeerMessage) async throws -> Void) -> PeerListener.Handler {
-        let receiver = Receiver(handler: handler)
-        return { connection in await PeerDialogue.receive(over: connection, with: receiver) }
-    }
-
-    private struct Receiver: PeerReceiving {
-        let handler: @Sendable (PeerMessage) async throws -> Void
-        var blobs: PeerBlobStoring? { nil }
-
-        func knows(_ kind: PeerKindName) -> Bool { Kind(rawValue: kind.rawValue) != nil }
-
-        func admit(_ envelope: PeerEnvelope) async throws {}
-
-        func keep(_ envelope: PeerEnvelope) async throws -> PeerReply {
-            try await handler(PeerMessage(envelope))
-            return .ok
-        }
     }
 }

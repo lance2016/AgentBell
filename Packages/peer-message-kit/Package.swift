@@ -10,11 +10,16 @@ let package = Package(
         .library(name: "PeerWire", targets: ["PeerWire"]),
         // Bonjour discovery and TCP connections that carry frames.
         .library(name: "PeerTransport", targets: ["PeerTransport"]),
+        // The messenger an app holds: identity, kinds it takes, sending with retries,
+        // capabilities, attachments kept by digest, and limits on what comes in.
+        .library(name: "PeerRuntime", targets: ["PeerRuntime"]),
     ],
     targets: [
         .target(name: "PeerWire"),
         .target(name: "PeerTransport", dependencies: ["PeerWire"]),
+        .target(name: "PeerRuntime", dependencies: ["PeerWire", "PeerTransport"]),
         .testTarget(name: "PeerWireTests", dependencies: ["PeerWire"]),
         .testTarget(name: "PeerTransportTests", dependencies: ["PeerTransport"]),
+        .testTarget(name: "PeerRuntimeTests", dependencies: ["PeerRuntime"]),
     ]
 )

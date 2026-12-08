@@ -35,13 +35,25 @@ public protocol PeerPayload: Codable, Sendable {
     /// The lowest protocol level a receiver must advertise to read it: 1 for the kinds
     /// every copy knows, 2 for those that came with attachments and `hello`.
     static var level: Int { get }
+    /// What a sender does when the way to the receiver fails.
+    static var delivery: PeerDelivery { get }
     /// Checks beyond decoding; throws `PeerError.invalid`.
     func validate() throws
 }
 
 extension PeerPayload {
     public static var level: Int { 1 }
+    public static var delivery: PeerDelivery { .retry }
     public func validate() throws {}
+}
+
+/// Whether a message is tried again after trouble on the way. Receivers keep a message
+/// once by its id, so a second try never doubles it.
+public enum PeerDelivery: Sendable {
+    /// Once: worth nothing later, such as a reminder.
+    case once
+    /// A couple more times within seconds, while the colleague may still be there.
+    case retry
 }
 
 /// A file that travels with a message, named by its content. The receiver asks only for
