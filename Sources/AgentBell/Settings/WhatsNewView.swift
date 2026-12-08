@@ -16,18 +16,18 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "bubble.left.and.bubble.right",
-             title: "消息有了自己的页面",
-             detail: "工作台新增「消息」（⌘5），和同事的对话都在这里，↩ 发送，没送到的点一下重发。"),
-        Item(symbol: "photo",
-             title: "发图片",
-             detail: "⌘V 粘贴截图或直接拖进对话，一次最多 9 张。发出前会去掉拍摄位置等信息。"),
-        Item(symbol: "face.smiling",
-             title: "表情",
-             detail: "对话里的图片右键「添加到表情」就存下来，点笑脸挑一个发出去。"),
-        Item(symbol: "keyboard",
-             title: "快捷键顺延",
-             detail: "快捷链接、常用命令、工具箱、密钥改成 ⌘6 到 ⌘9。审查页只放审查报告。"),
+        Item(symbol: "clock",
+             title: "同事不在线也能发",
+             detail: "消息先存在这台 Mac 上，对方一上线就自动送达。每条消息都带签名，别人冒充不了。"),
+        Item(symbol: "arrowshape.turn.up.left",
+             title: "回复和撤回",
+             detail: "右键一条消息可以回复，2 分钟内发的还能撤回。对方看过后显示「已读」。"),
+        Item(symbol: "paperclip",
+             title: "发文件",
+             detail: "点回形针或直接拖进对话，单个最多 100 MB。"),
+        Item(symbol: "hand.point.up.left",
+             title: "戳一戳",
+             detail: "对话右上角戳一下，对方的桌面角色会摇一摇。同事开会时头像旁显示「开会中」。"),
     ]
 }
 
