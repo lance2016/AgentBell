@@ -8,6 +8,7 @@ struct NetworkPage: View {
                 VStack(alignment: .leading, spacing: BellLayout.sectionGap) {
                     ConnectivityCard()
                     ProxyCard()
+                    PortUsageCard()
                 }
                 .frame(width: width, alignment: .leading)
                 .padding(.vertical, BellLayout.inset)

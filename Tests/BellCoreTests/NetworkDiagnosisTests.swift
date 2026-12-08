@@ -313,3 +313,51 @@ struct ProxyAuditTests {
         #expect(DownloadSpeed.label(1_572_864) == "1.5 MB/s" && DownloadSpeed.label(348_160) == "340 KB/s")
     }
 }
+
+struct PortUsageTests {
+    static let output = """
+    p690
+    cControlCenter
+    Lzhangsan
+    f10
+    n*:7000
+    f11
+    n*:7000
+    p878
+    cpython3
+    Lzhangsan
+    f7
+    n127.0.0.1:8080
+    f8
+    n[::1]:8080
+    p901
+    cnode
+    Lzhangsan
+    f20
+    n*:3000
+    """
+
+    @Test func listsEachListenerOnceSortedByPort() {
+        let listeners = PortUsage.parse(Self.output)
+        #expect(listeners.map(\.port) == [3000, 7000, 8080, 8080])
+        #expect(listeners[1].command == "ControlCenter" && listeners[1].pid == 690 && listeners[1].user == "zhangsan")
+        #expect(listeners[2].host == "127.0.0.1" && listeners[3].host == "[::1]")
+    }
+
+    @Test func saysWhereAListenerIsReachable() {
+        let listeners = PortUsage.parse(Self.output)
+        #expect(listeners[0].reach == "所有网卡，局域网能访问")
+        #expect(listeners[2].reach == "仅本机")
+    }
+
+    @Test func emptyOutputIsNoListeners() {
+        #expect(PortUsage.parse("").isEmpty)
+    }
+
+    @Test func listsThisMachinesOwnListener() async throws {
+        let (socket, port) = try NetworkProbeTests.listen()
+        defer { close(socket) }
+        let listeners = try await PortUsage.list().get()
+        #expect(listeners.contains { $0.port == port && $0.pid == getpid() })
+    }
+}
