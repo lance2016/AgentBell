@@ -70,6 +70,7 @@ struct ConversationView: View {
         .onChange(of: conversation.messages.count) { _, _ in markReadIfSeen() }
         .onChange(of: activeState) { _, _ in markReadIfSeen() }
         .onChange(of: pasteRequest) { _, _ in add(ChatPaste.images(.general)) }
+        .onChange(of: choosingSticker) { _, open in if !open { writing = true } }
         .dropDestination(for: URL.self) { urls, _ in
             let dropped = ChatPaste.split(urls)
             add(dropped.images)
@@ -240,7 +241,7 @@ struct ConversationView: View {
                 .accessibilityLabel("表情")
                 .help("表情")
                 .popover(isPresented: $choosingSticker, arrowEdge: .top) {
-                    StickerPicker(shelf: stickers, chat: chat) { sticker in
+                    ExpressionPicker(shelf: stickers, chat: chat, insert: { draft += $0 }) { sticker in
                         choosingSticker = false
                         guard reachable else {
                             failure = "\(conversation.name) 现在不在局域网里，上线后才能发"
@@ -564,6 +565,10 @@ struct MessageBubble: View {
                                  kept: chat.file(for: attachment) != nil) { saveFile(attachment) }
                 } else if let attachment {
                     ChatPicture(attachment: attachment, file: chat.file(for: attachment), folded: folded, reveal: reveal)
+                } else if message.content.replyTo == nil, ChatEmoji.isBig(message.content.text ?? "") {
+                    Text(message.content.text ?? "")
+                        .font(.system(size: 44))
+                        .fixedSize()
                 } else {
                     textBubble
                 }

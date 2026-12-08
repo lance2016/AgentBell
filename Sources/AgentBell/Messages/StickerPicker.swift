@@ -2,7 +2,7 @@ import AppKit
 import PeerChat
 import SwiftUI
 
-/// 表情: the user's stickers, newest first; a click sends one. Pictures become stickers
+/// 收藏: the user's stickers, newest first; a click sends one. Pictures become stickers
 /// from a conversation's menu or from a file.
 struct StickerPicker: View {
     let shelf: StickerShelf
@@ -18,7 +18,7 @@ struct StickerPicker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Text("表情").font(.rowTitle)
+                Text("收藏的表情").font(.rowTitle)
                 Spacer(minLength: 8)
                 Button("从文件添加…", action: pick)
                     .controlSize(.small)
@@ -28,7 +28,7 @@ struct StickerPicker: View {
                     Image(systemName: "face.smiling")
                         .font(.system(size: 22))
                         .foregroundStyle(.secondary)
-                    Text("还没有表情")
+                    Text("还没有收藏的表情")
                         .font(.rowTitle)
                     Text("在对话里右键一张图片，选「添加到表情」，或者从文件添加")
                         .font(.rowDetail)
