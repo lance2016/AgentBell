@@ -266,7 +266,7 @@ struct PeerFollowUpTests {
     }
 
     /// Replying goes to the device that sent it, even when two colleagues share a name or
-    /// the sender has renamed; a copy before 2.27.2 is still matched by name and avatar.
+    /// the sender has renamed; a copy before 2.28.0 is still matched by name and avatar.
     @Test func aMessageFindsItsSenderByDeviceElseByName() {
         let endpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: 1)
         let a = PeerEndpoint(name: "认真的水獭", deviceID: UUID().uuidString, avatar: "🦦", endpoint: endpoint)

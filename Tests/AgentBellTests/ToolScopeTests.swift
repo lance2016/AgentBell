@@ -41,6 +41,39 @@ struct ToolScopeTests {
         #expect(general.result.projectItemsMovedToGeneral == 1)
     }
 
+    @Test func exportWritesOnlyThePickedKindsOfOneScope() throws {
+        var general = QuickLink()
+        general.name = "General"
+        general.destinations = [.init(address: "https://general.example.test")]
+        var scoped = general
+        scoped.name = "Scoped"
+        scoped.project = "/Users/someone/project-a"
+        var command = CommandTemplate()
+        command.name = "Echo"
+        command.source = "echo hello"
+        command.project = "/Users/someone/project-a"
+        let toolbox = try ToolboxConfig.decode(Data(#"{"workerLogs": {"environments": [{"name": "a", "console": "https://x.example.test/?p={path}"}]}}"#.utf8))
+
+        let all = ToolSettingsArchive.selection(links: [general, scoped], commands: [command], toolbox: toolbox,
+                                                project: nil, includeLinks: true, includeCommands: true, includeToolbox: true)
+        #expect(all.links?.count == 1, "only the general link")
+        #expect(all.commands == nil, "the only command belongs to a project")
+        #expect(all.toolbox != nil)
+
+        let project = ToolSettingsArchive.selection(links: [general, scoped], commands: [command], toolbox: toolbox,
+                                                    project: "/Users/someone/project-a", includeLinks: false,
+                                                    includeCommands: true, includeToolbox: true)
+        #expect(project.links == nil, "unpicked")
+        #expect(project.commands?.count == 1)
+        #expect(project.toolbox == nil, "session log settings are general only")
+        let text = String(decoding: try ToolSettingsArchive.jsonData(for: project), as: UTF8.self)
+        #expect(!text.contains("/Users/someone"), "no local path leaves the computer")
+
+        let nothing = ToolSettingsArchive.selection(links: [], commands: [], toolbox: nil, project: nil,
+                                                    includeLinks: true, includeCommands: true, includeToolbox: true)
+        #expect(nothing.isEmpty)
+    }
+
     @Test func commandImportUsesTheSamePreviewedScope() throws {
         var template = CommandTemplate()
         template.name = "Echo"

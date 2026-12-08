@@ -39,6 +39,7 @@ final class PanelController {
     var openReview: ((String) -> Void)?
     /// Reuses workflow settings when opening a form in the workspace.
     var openWorkflowSettings: ((WorkflowSettingsDestination) -> Void)?
+    var openTransferSettings: (() -> Void)?
     /// Opens a weekly report in the weekly window.
     var openWeekly: ((String) -> Void)?
     /// Opens a task's summary in the summary window.
@@ -159,7 +160,7 @@ final class PanelController {
         return true
     }
 
-    /// ⌘1–⌘7: the pages in the sidebar's order.
+    /// ⌘1–⌘8: the pages in the sidebar's order.
     func showPage(_ number: Int) {
         switch number {
         case 1: state.showAttention(true, store)
@@ -169,6 +170,7 @@ final class PanelController {
         case 5: state.showToolPage(.links, store)
         case 6: state.showToolPage(.commands, store)
         case 7: state.showToolPage(.toolbox, store)
+        case 8: state.showToolPage(.secrets, store)
         default: break
         }
     }
@@ -416,6 +418,7 @@ final class PanelController {
 
     private func didHide() {
         hiddenAt = Date()
+        KeyVault.shared.lock()
         countOpen(false)
         removeMonitors()
         onVisibilityChange?(false)
@@ -505,6 +508,10 @@ final class PanelController {
                 self?.openSettings?()
                 self?.dismiss()
             },
+            openTransferSettings: { [weak self] in
+                self?.openTransferSettings?()
+                self?.dismiss()
+            },
             installUpdate: { [weak self] in
                 self?.installUpdate?()
                 self?.dismiss()
@@ -577,7 +584,8 @@ final class PanelController {
     }
 
     private func hidePopoverUnlessPresentingSheet() {
-        guard !showingAttachedFilePanel, panel.attachedSheet == nil else { return }
+        // The Touch ID prompt takes the focus, and its password button is a click outside.
+        guard !showingAttachedFilePanel, panel.attachedSheet == nil, !KeyVault.shared.isAuthenticating else { return }
         hide()
     }
 

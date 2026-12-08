@@ -4,11 +4,18 @@ import PackageDescription
 let package = Package(
     name: "AgentBell",
     platforms: [.macOS(.v14)],
+    dependencies: [
+        // In this repository, so CI and anyone cloning can build; robot-api-console points here too.
+        .package(path: "Packages/key-vault-kit"),
+    ],
     targets: [
         // Pure logic: no AppKit or SwiftUI, fully unit-testable.
         .target(name: "BellCore"),
         // The menu bar app: status item, panel, notifications.
-        .executableTarget(name: "AgentBell", dependencies: ["BellCore"]),
+        .executableTarget(name: "AgentBell", dependencies: [
+            "BellCore",
+            .product(name: "KeyVaultStore", package: "key-vault-kit"),
+        ]),
         // Run by Claude Code for each hook event; Foundation and BellCore only, so it starts fast.
         .executableTarget(name: "agent-bell-hook", dependencies: ["BellCore"]),
         .testTarget(name: "BellCoreTests", dependencies: ["BellCore"]),

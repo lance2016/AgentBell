@@ -52,6 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             controller.openReview = { review.show(selecting: $0) }
             controller.openWeekly = { reports.show(selecting: $0) }
             controller.openWorkflowSettings = { settings.showWorkflows($0) }
+            controller.openTransferSettings = { settings.showTransfer() }
             controller.openSummary = { summary.show($0) }
             controller.installUpdate = { [weak self] in self?.installUpdate() }
         }
@@ -403,6 +404,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .keyEquivalentModifierMask = [.command, .control]
         workspace.items.last?.target = self
         workspace.addItem(withTitle: "查看详情", action: #selector(showWorkspaceDetail), keyEquivalent: "i").target = self
+        workspace.addItem(.separator())
+        // Not on each tool page: one place for files in and out, in Settings.
+        workspace.addItem(withTitle: "导入与导出工具配置…", action: #selector(showTransferSettings), keyEquivalent: "").target = self
         main.addItem(submenu: workspace, title: "工作台")
 
         let windows = NSMenu(title: "窗口")
@@ -433,6 +437,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func showNextDetailTab() { activeWorkspace?.cycleDetailTab(by: 1) }
     @objc private func showPreviousDetailTab() { activeWorkspace?.cycleDetailTab(by: -1) }
     @objc private func toggleWorkspaceSidebar() { activeWorkspace?.toggleSidebar() }
+
+    @objc private func showTransferSettings() { settings?.showTransfer() }
 
     @objc private func showSettings() {
         settings?.show()

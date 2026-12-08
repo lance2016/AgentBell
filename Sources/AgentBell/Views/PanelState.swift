@@ -244,6 +244,8 @@ final class PanelState {
     private(set) var toolPage: ToolPage?
     /// The tool page last open, where the narrow panel's single 工具 button returns.
     private(set) var lastToolPage = ToolPage.links
+    /// Counts the panel coming back on the 密钥 page, whose view stays where it was.
+    private(set) var secretsVisit = 0
     private(set) var toolProject: String?
 
     func selectToolProject(_ project: String?) { toolProject = project }
@@ -658,6 +660,8 @@ final class PanelState {
     /// - Returns: whether the page changed, so the list should take the keyboard.
     @discardableResult
     func reopen(_ store: SessionStore, keepingPlace: Bool) -> Bool {
+        // The vault locked when the panel went away; back on its page, it asks again.
+        defer { if toolPage == .secrets { secretsVisit &+= 1 } }
         guard keepingPlace else {
             resetSelection(store)
             return true
@@ -750,12 +754,14 @@ enum ToolPage: CaseIterable {
     case links
     case commands
     case toolbox
+    case secrets
 
     var title: String {
         switch self {
         case .links: "快捷链接"
         case .commands: "常用命令"
         case .toolbox: "工具箱"
+        case .secrets: "密钥"
         }
     }
 
@@ -764,6 +770,7 @@ enum ToolPage: CaseIterable {
         case .links: "link"
         case .commands: "terminal"
         case .toolbox: "briefcase"
+        case .secrets: "key"
         }
     }
 
@@ -773,8 +780,12 @@ enum ToolPage: CaseIterable {
         case .links: "常用网站和服务，按环境一键打开"
         case .commands: "填好变量就能复制的终端命令和查询"
         case .toolbox: "ID 转换等小工具"
+        case .secrets: "API key 等密钥，验证指纹后查看"
         }
     }
+
+    /// Links and commands can belong to a project; the other pages are the same everywhere.
+    var hasProjectScope: Bool { self == .links || self == .commands }
 }
 
 /// The pages listing what AgentBell ran in the background; reading one is in its window.
