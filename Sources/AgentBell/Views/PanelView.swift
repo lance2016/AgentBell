@@ -178,6 +178,8 @@ struct PanelView: View {
                 pageBar("开发任务") { state.showTasks(false) }
             } else if let page = state.reportPage {
                 pageBar(page.title) { state.showReportPage(nil) }
+            } else if state.toolPage == .messages {
+                pageBar(ToolPage.messages.title) { state.showToolPage(nil, store) }
             } else if state.toolPage != nil {
                 // One column has no sidebar: the tools switch here instead.
                 pageBar(back: { state.showToolPage(nil, store) }, iconOnly: true) { toolPicker }
@@ -332,7 +334,7 @@ struct PanelView: View {
     private var toolPicker: some View {
         Picker("工具", selection: Binding(get: { state.toolPage ?? state.lastToolPage },
                                           set: { state.showToolPage($0, store) })) {
-            ForEach(ToolPage.allCases, id: \.self) { page in
+            ForEach(ToolPage.tools, id: \.self) { page in
                 Text(page.title).tag(page)
             }
         }
@@ -450,6 +452,27 @@ struct PanelView: View {
         .accessibilityLabel(page.title)
         .accessibilityValue(Self.reportValue(running: running, waiting: waiting))
         .help(page.note)
+    }
+
+    /// 消息 in the one-column footer, with the unread count in red.
+    private func messagesButton(compact: Bool) -> some View {
+        let unread = store.chat.unreadCount
+        return Button { state.showToolPage(.messages, store) } label: {
+            HStack(spacing: 4) {
+                Label(ToolPage.messages.title, systemImage: ToolPage.messages.symbol).labelStyle(TightLabelStyle())
+                if unread > 0 { FilledBadge(count: unread, color: Color(nsColor: .systemRed)) }
+            }
+            .font(.rowDetail)
+            .fixedSize()
+            .padding(.horizontal, compact ? 4 : 8)
+            .frame(height: BellLayout.controlHeight)
+            .background(state.toolPage == .messages ? BellLayout.selectionFill : .clear,
+                        in: RoundedRectangle(cornerRadius: BellLayout.controlRadius))
+        }
+        .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
+        .accessibilityLabel(ToolPage.messages.title)
+        .accessibilityValue(unread > 0 ? "\(unread) 条未读" : "")
+        .help(ToolPage.messages.note)
     }
 
     /// What a report page's button reads out: what waits, then what runs.
@@ -671,6 +694,9 @@ struct PanelView: View {
                     case .toolbox: ToolboxPage(importConfig: actions.openTransferSettings)
                     case .secrets:
                         SecretsPage(vault: KeyVault.shared, visit: state.secretsVisit)
+                    case .messages:
+                        MessagesPage(chat: store.chat, stickers: store.stickers, conversationID: Bindable(state).conversationID,
+                                     openSettings: store.peers.openSettings, pasteRequest: state.chatPasteRequest)
                     }
                 }
             } else if state.tasksVisible || state.canBrowse(store) || session != nil {
@@ -1340,7 +1366,8 @@ struct PanelView: View {
     }
 
     private func footerItems(compact: Bool) -> some View {
-        HStack(spacing: 4) {
+        let onTool = state.toolPage != nil && state.toolPage != .messages
+        return HStack(spacing: 4) {
             if compact {
                 toolButton("设置", symbol: "gearshape", note: "打开设置（⌘,）", action: actions.openSettings)
             } else {
@@ -1350,6 +1377,7 @@ struct PanelView: View {
             tasksButton(compact: compact)
             reportButton(.reviews, compact: compact)
             reportButton(.weekly, compact: compact)
+            messagesButton(compact: compact)
             Rectangle()
                 .fill(BellLayout.hairline)
                 .frame(width: 1, height: 14)
@@ -1362,11 +1390,11 @@ struct PanelView: View {
                     .fixedSize()
                     .padding(.horizontal, compact ? 6 : 8)
                     .frame(height: BellLayout.controlHeight)
-                    .background(state.toolPage != nil ? BellLayout.selectionFill : .clear,
+                    .background(onTool ? BellLayout.selectionFill : .clear,
                                 in: RoundedRectangle(cornerRadius: BellLayout.controlRadius))
             }
             .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
-            .accessibilityAddTraits(state.toolPage != nil ? .isSelected : [])
+            .accessibilityAddTraits(onTool ? .isSelected : [])
             .help("快捷链接、常用命令和工具箱")
         }
     }

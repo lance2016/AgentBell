@@ -1,31 +1,28 @@
 import AppKit
 import BellCore
-import Network
 import Observation
+import PeerChat
+import PeerRuntime
+import PeerTransport
+import PeerWire
 
-/// 同事互传: advertises this copy on the local network, lists the colleagues who do the
-/// same, sends them review reports, and keeps what they send in the inbox until it is
-/// hung on a task or deleted. Nothing received is acted on without the user.
+/// 同事互传: the review side of local-network messaging. The package's `Messenger` finds
+/// colleagues and carries messages; this keeps what they send in the inbox until it is
+/// hung on a task or deleted, notes whom reviews went to, and rations 戳一戳. Nothing
+/// received is acted on without the user.
 @MainActor
 @Observable
 final class PeerExchange {
-    enum Status: Equatable {
-        case off
-        case starting
-        case ready
-        case failed(String)
-    }
+    typealias Status = Messenger.Status
 
     enum Key {
-        /// Defaults to on.
-        static let enabled = "peer.enabled"
+        static let enabled = identity.key(.enabled)
         /// Empty for `defaultName`.
-        static let displayName = "peer.displayName"
+        static let displayName = identity.key(.displayName)
         /// Made up once, such as 认真的水獭: the name until the user picks one.
-        static let randomName = "peer.randomName"
+        static let randomName = identity.key(.randomName)
         /// One emoji; made up with the random name.
-        static let avatar = "peer.avatar"
-        static let deviceID = "peer.deviceID"
+        static let avatar = identity.key(.avatar)
         /// Put before a report copied from the inbox; empty copies the report alone.
         static let copyPrefix = "peer.copyPrefix"
         /// 戳一戳 from colleagues; defaults to on.
@@ -36,12 +33,16 @@ final class PeerExchange {
         static let gitlabUsernames = "peer.gitlabUsernames"
     }
 
+    /// Name, avatar, device and the receiving switch, under the `peer.` keys of old.
+    nonisolated static let identity = PeerIdentity(prefix: "peer")
+
     /// Inbox items are opened on the 审查 page by this prefix and their id.
     static let selectionPrefix = "inbox:"
 
-    private(set) var status: Status = .off
+    let messenger: Messenger
+    var status: Status { messenger.status }
     /// The others on the network, without this copy.
-    private(set) var peers: [PeerEndpoint] = []
+    var peers: [PeerEndpoint] { messenger.peers }
     private(set) var inbox: [InboxItem] = []
     /// The one just deleted, for a few seconds, so 撤销 can bring it back.
     private(set) var recentlyDeleted: InboxItem?
@@ -57,14 +58,9 @@ final class PeerExchange {
     @ObservationIgnored var hasReviewed: (_ mergeRequest: String, _ head: String) -> Bool = { _, _ in false }
     /// Opens Settings › 同事互传, where a switch that is off or a failure is dealt with.
     @ObservationIgnored var openSettings: () -> Void = {}
+    /// Opens the 消息 page on the conversation with a colleague, by device id.
+    @ObservationIgnored var openConversation: (String) -> Void = { _ in }
 
-    @ObservationIgnored private var listener: PeerListener?
-    @ObservationIgnored private var browser: PeerBrowser?
-    @ObservationIgnored private var port: UInt16?
-    /// This copy as Bonjour lists it, for a test sent to itself.
-    @ObservationIgnored private var ownEndpoint: NWEndpoint?
-    /// The switch, name, avatar and GitLab usernames the network side was started with.
-    @ObservationIgnored private var applied: (enabled: Bool, name: String, avatar: String, gitlab: [String])?
     @ObservationIgnored private let archive = ReviewInbox()
     @ObservationIgnored private let sentLog = SentLog()
     @ObservationIgnored private let nudgeLog = NudgeLog()
@@ -72,61 +68,81 @@ final class PeerExchange {
     static let undoSeconds = 6
     @ObservationIgnored private let log = AppLog("peer")
 
-    static var isEnabled: Bool { UserDefaults.standard.object(forKey: Key.enabled) as? Bool ?? true }
+    init() {
+        messenger = Messenger(.init(
+            serviceType: PeerBonjour.type, identity: Self.identity,
+            attachments: BellPaths.supportDirectory.appendingPathComponent("Messages/Attachments", isDirectory: true),
+            compatibility: PeerMessage.compatibility, maxAttachment: ChatImages.maxImageBytes))
+        // Only digests of the GitLab usernames go out.
+        messenger.extras = {
+            let usernames = UserDefaults.standard.stringArray(forKey: Key.gitlabUsernames) ?? []
+            return [PeerBonjour.gitlabKey: usernames.map { PeerProfile.digest(gitLabUsername: $0) }.joined(separator: ",")]
+        }
+        let log = log
+        messenger.log = { log.error($0) }
+    }
+
+    static var isEnabled: Bool { identity.isEnabled }
     static var nudgesEnabled: Bool { UserDefaults.standard.object(forKey: Key.nudgesEnabled) as? Bool ?? true }
-
-    static var displayName: String {
-        let saved = UserDefaults.standard.string(forKey: Key.displayName)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return saved.isEmpty ? defaultName : saved
-    }
-
+    static var displayName: String { identity.displayName }
     /// Random until the user picks a name, so nothing on the network names them unasked.
-    static var defaultName: String {
-        if let name = UserDefaults.standard.string(forKey: Key.randomName), !name.isEmpty { return name }
-        return rerollRandomName()
-    }
-
-    static var avatar: String {
-        if let saved = UserDefaults.standard.string(forKey: Key.avatar).flatMap(PeerProfile.avatar) { return saved }
-        let made = PeerProfile.randomIdentity().avatar
-        UserDefaults.standard.set(made, forKey: Key.avatar)
-        return made
-    }
+    static var defaultName: String { identity.defaultName }
+    static var avatar: String { identity.avatar }
 
     /// A new random name, with the avatar that goes with it.
     @discardableResult
-    static func rerollRandomName() -> String {
-        let identity = PeerProfile.randomIdentity()
-        UserDefaults.standard.set(identity.name, forKey: Key.randomName)
-        UserDefaults.standard.set(identity.avatar, forKey: Key.avatar)
-        return identity.name
-    }
-
-    /// Made once and kept: it tells this copy apart from the others in Bonjour's list.
-    private static var deviceID: String {
-        if let id = UserDefaults.standard.string(forKey: Key.deviceID), !id.isEmpty { return id }
-        let id = UUID().uuidString
-        UserDefaults.standard.set(id, forKey: Key.deviceID)
-        return id
-    }
+    static func rerollRandomName() -> String { identity.rerollRandomName() }
 
     /// What the 同事发来 tab counts: waiting reports, tests left out.
     var waitingCount: Int { inbox.filter(\.counts).count }
 
-    func start() {
+    /// Starts the network side. Texts the inbox kept before chat had its own page move
+    /// into `chat` first.
+    func start(movingMessagesTo chat: ChatCenter) {
         inbox = archive.load()
+        moveMessages(to: chat)
         sent = sentLog.load()
         nudges = nudgeLog.load()
-        apply()
-        NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.apply() }
+        let archive = archive
+        let keep: @Sendable (PeerMessage) async throws -> Void = { [weak self] message in
+            let item = InboxItem(message: message, receivedAt: Date())
+            do {
+                try archive.save(item)
+            } catch {
+                throw PeerError.refused(message.kind == .message ? "对方的电脑没能保存这条消息" : "对方的电脑没能保存这份报告",
+                                        code: .notSaved)
+            }
+            await self?.received(item)
         }
+        messenger.register(ReviewPayload.self) { try await keep(PeerMessage($0.header, $0.payload)) }
+        messenger.register(TestPayload.self) { try await keep(PeerMessage($0.header, $0.payload)) }
+        messenger.register(NudgePayload.self) { [weak self] incoming in
+            let message = PeerMessage(incoming.header, incoming.payload)
+            try await MainActor.run {
+                guard let self else {
+                    throw PeerError.refused("对方的 \(AppBrand.displayName) 正在退出", code: .unavailable)
+                }
+                try self.receiveNudge(message)
+            }
+        }
+        messenger.start()
     }
 
     func item(_ id: String) -> InboxItem? { inbox.first { $0.id == id } }
+
+    /// Texts from before 2.30 sat in the inbox beside reports; they belong to chat now.
+    private func moveMessages(to chat: ChatCenter) {
+        for item in inbox where item.message.kind == .message {
+            do {
+                try chat.adopt(item.message.header, text: item.message.text ?? "", receivedAt: item.receivedAt,
+                               read: item.isHandled)
+                try archive.delete(item.id)
+            } catch {
+                log.error("moving a message into chat failed: \(error.localizedDescription)")
+            }
+        }
+        inbox = archive.load()
+    }
 
     /// Can be taken back for a few seconds with `undoDelete`.
     func delete(_ id: String) {
@@ -181,9 +197,7 @@ final class PeerExchange {
 
     /// `reviewID` is the saved review the report came from, to note whom it went to.
     func send(report: String, repository: String?, to peer: PeerEndpoint, reviewID: String?) async throws {
-        let message = PeerMessage(kind: .review, sender: Self.displayName, repository: repository, report: report,
-                                  senderID: Self.deviceID, avatar: Self.avatar)
-        try await PeerClient.send(message, to: peer.endpoint)
+        try await messenger.send(ReviewPayload(report: report, repository: repository), to: peer)
         log.info("sent a review to a colleague")
         guard let reviewID else { return }
         do {
@@ -193,41 +207,17 @@ final class PeerExchange {
         }
     }
 
-    /// Without `peer`, to this copy: through Bonjour once it lists itself, which also
-    /// shows it can be found, else straight to its port.
+    /// Without `peer`, to this copy.
     func sendTest(to peer: PeerEndpoint?) async throws {
-        let endpoint: NWEndpoint
-        if let peer {
-            endpoint = peer.endpoint
-        } else if let ownEndpoint {
-            endpoint = ownEndpoint
-        } else if let port, let local = NWEndpoint.Port(rawValue: port) {
-            endpoint = .hostPort(host: "127.0.0.1", port: local)
-        } else {
-            throw PeerError.unreachable("同事互传还没有启动")
-        }
-        try await PeerClient.send(.test(sender: Self.displayName, avatar: Self.avatar, senderID: Self.deviceID), to: endpoint)
-    }
-
-    // MARK: - Messages
-
-    func sendMessage(_ text: String, to peer: PeerEndpoint) async throws {
-        let message = PeerMessage.message(sender: Self.displayName, avatar: Self.avatar, senderID: Self.deviceID,
-                                          text: text.trimmingCharacters(in: .whitespacesAndNewlines))
-        try await send(message, to: peer, what: "消息")
-        log.info("sent a message to a colleague")
-    }
-
-    /// The colleague a message came from, while they are on the network: by name and
-    /// avatar, else by name alone.
-    func sender(of message: PeerMessage) -> PeerEndpoint? {
-        message.sender(among: peers)
+        guard let target = peer ?? messenger.me else { throw PeerError.unreachable("同事互传还没有启动") }
+        let report = PeerMessage.test(sender: Self.displayName).report
+        try await messenger.send(TestPayload(report: report), to: target)
     }
 
     /// Sends a kind an older copy may not know; `what` names it when it does not.
-    private func send(_ message: PeerMessage, to peer: PeerEndpoint, what: String) async throws {
+    private func send<P: PeerPayload>(_ payload: P, to peer: PeerEndpoint, what: String) async throws {
         do {
-            try await PeerClient.send(message, to: peer.endpoint)
+            try await messenger.send(payload, to: peer)
         } catch let failure as PeerError where failure.isFromOlderReceiver {
             throw ReviewFailure("\(peer.name) 的 \(AppBrand.displayName) 版本太旧，还收不了\(what)，请对方更新到最新版")
         }
@@ -254,11 +244,8 @@ final class PeerExchange {
         if let next = nextNudge(of: target.url, to: peer) {
             throw ReviewFailure("\(NudgePolicy.waitText(until: next)) 之后才能再戳 \(peer.name)")
         }
-        let message = PeerMessage.nudge(sender: Self.displayName, avatar: Self.avatar, senderID: Self.deviceID,
-                                        mergeRequest: target.url,
-                                        title: target.title,
-                                        head: target.head)
-        try await send(message, to: peer, what: "戳一戳")
+        try await send(NudgePayload(mergeRequest: target.url, title: target.title, head: target.head), to: peer,
+                       what: "戳一戳")
         log.info("nudged a colleague")
         do {
             nudges = try nudgeLog.add(sent: NudgeNote(mergeRequest: target.url, person: peer.deviceID, at: Date()))
@@ -287,97 +274,7 @@ final class PeerExchange {
         onNudge?(message, rings)
     }
 
-    // MARK: - The network side
-
-    /// Starts, stops or re-advertises to match Settings.
-    private func apply() {
-        let gitlab = UserDefaults.standard.stringArray(forKey: Key.gitlabUsernames) ?? []
-        let wanted = (enabled: Self.isEnabled, name: Self.displayName, avatar: Self.avatar, gitlab: gitlab)
-        guard applied?.enabled != wanted.enabled || applied?.name != wanted.name || applied?.avatar != wanted.avatar
-                || applied?.gitlab != wanted.gitlab else { return }
-        stopNetwork()
-        applied = wanted
-        if wanted.enabled {
-            startNetwork(name: wanted.name, avatar: wanted.avatar, gitlab: wanted.gitlab)
-        } else {
-            status = .off
-        }
-    }
-
-    /// `gitlab` holds usernames; only their digests are advertised.
-    private func startNetwork(name: String, avatar: String, gitlab: [String]) {
-        status = .starting
-        let deviceID = Self.deviceID
-        let archive = archive
-        let listener: PeerListener
-        do {
-            listener = try PeerListener(service: (name: name, deviceID: deviceID, avatar: avatar,
-                                                  gitlab: gitlab.map { PeerProfile.digest(gitLabUsername: $0) }),
-                                        handler: { [weak self] message in
-                if message.kind == .nudge {
-                    try await MainActor.run {
-                        guard let self else {
-                            throw PeerError.refused("对方的 \(AppBrand.displayName) 正在退出", code: .unavailable)
-                        }
-                        try self.receiveNudge(message)
-                    }
-                    return
-                }
-                let item = InboxItem(message: message, receivedAt: Date())
-                do {
-                    try archive.save(item)
-                } catch {
-                    throw PeerError.refused(message.kind == .message ? "对方的电脑没能保存这条消息" : "对方的电脑没能保存这份报告",
-                                            code: .notSaved)
-                }
-                Task { @MainActor in self?.received(item) }
-            }, onFailure: { [weak self] reason in
-                Task { @MainActor in self?.failed(reason) }
-            })
-        } catch {
-            failed(error.localizedDescription)
-            return
-        }
-        self.listener = listener
-        Task {
-            do {
-                let port = try await listener.start()
-                guard self.listener === listener else { return }
-                self.port = port
-                if status == .starting { status = .ready }
-                log.info("listening on port \(port)")
-            } catch {
-                guard self.listener === listener else { return }
-                failed(error.localizedDescription)
-            }
-        }
-        let browser = PeerBrowser(onChange: { [weak self] found in
-            Task { @MainActor in self?.found(found, own: deviceID) }
-        }, onFailure: { [weak self] reason in
-            Task { @MainActor in self?.failed(reason) }
-        })
-        browser.start()
-        self.browser = browser
-    }
-
-    private func stopNetwork() {
-        listener?.stop()
-        browser?.stop()
-        listener = nil
-        browser = nil
-        port = nil
-        ownEndpoint = nil
-        peers = []
-    }
-
-    private func found(_ endpoints: [PeerEndpoint], own deviceID: String) {
-        guard browser != nil else { return }
-        peers = endpoints.filter { $0.deviceID != deviceID }
-        ownEndpoint = endpoints.first { $0.deviceID == deviceID }?.endpoint
-        // Browsing waits while the network is down, as just after login; results again
-        // mean it is back.
-        if case .failed = status, port != nil, !endpoints.isEmpty { status = .ready }
-    }
+    // MARK: - Received
 
     private func received(_ item: InboxItem) {
         inbox.removeAll { $0.id == item.id }
@@ -397,11 +294,5 @@ final class PeerExchange {
         inbox.removeAll { $0.id == item.id }
         inbox.append(item)
         inbox.sort { $0.receivedAt > $1.receivedAt }
-    }
-
-    private func failed(_ reason: String) {
-        guard applied?.enabled == true else { return }
-        log.error("peer exchange failed: \(reason)")
-        status = .failed(reason)
     }
 }

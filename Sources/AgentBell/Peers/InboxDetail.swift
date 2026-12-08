@@ -1,20 +1,19 @@
 import AppKit
 import BellCore
+import PeerTransport
+import PeerWire
 import SwiftUI
 
-/// What a colleague sent, on the 审查 page. A report can be read or copied, then hung on
-/// a task, marked handled, or deleted; once on a task it leaves the inbox and the task
-/// keeps it. A message is read and answered.
+/// A report a colleague sent, on the 审查 page. It can be read or copied, then hung on a
+/// task, marked handled, or deleted; once on a task it leaves the inbox and the task
+/// keeps it.
 struct InboxDetail: View {
     let item: InboxItem
     let store: SessionStore
     let openTask: (UUID) -> Void
     let back: () -> Void
 
-    @State private var draft: MessageDraft?
-
     private var message: PeerMessage { item.message }
-    private var isMessage: Bool { message.kind == .message }
 
     /// Where the sender's repository is on this Mac: the one of the same folder name.
     private var localRepository: String? {
@@ -25,16 +24,9 @@ struct InboxDetail: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                header
+                reportHeader
                 Divider()
-                if isMessage {
-                    Text(Self.attributed(message.text ?? ""))
-                        .font(.body)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    MarkdownReport(message.report)
-                }
+                MarkdownReport(message.report)
             }
             .workspaceColumn(maxWidth: BellLayout.reportWidth)
         }
@@ -42,24 +34,14 @@ struct InboxDetail: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             WorkspaceToolbar(columnWidth: BellLayout.reportWidth) {
                 ReportBackButton(action: back)
-                Text(isMessage ? "同事发来的消息" : "同事发来的报告").font(.rowTitle)
+                Text("同事发来的报告").font(.rowTitle)
             } trailing: {
-                if isMessage {
-                    let sender = store.peers.sender(of: message)
-                    Button("回复", systemImage: "arrowshape.turn.up.left") { draft = MessageDraft(to: sender?.deviceID) }
-                        .disabled(sender == nil)
-                        .help(sender == nil ? "\(message.sender) 现在不在局域网里" : "回复 \(message.sender)")
-                    CopyReportButton(report: message.text ?? "", prefixed: false)
-                } else {
-                    CopyReportButton(report: message.report)
-                }
+                CopyReportButton(report: message.report)
                 HandledButton(handled: item.isHandled) { store.peers.setHandled(item.id, $0) }
-                if !isMessage {
-                    ReviewTaskMenu(report: message.report, head: item.header?.head, branch: item.header?.sourceBranch,
-                                   repository: localRepository, repositoryName: message.repository,
-                                   tasks: store.tasks, attached: attached, openTask: openTask, suggestsMatch: true)
-                        .fixedSize()
-                }
+                ReviewTaskMenu(report: message.report, head: item.header?.head, branch: item.header?.sourceBranch,
+                               repository: localRepository, repositoryName: message.repository,
+                               tasks: store.tasks, attached: attached, openTask: openTask, suggestsMatch: true)
+                    .fixedSize()
                 Button("删除", systemImage: "trash", role: .destructive) {
                     store.peers.delete(item.id)
                     back()
@@ -67,26 +49,7 @@ struct InboxDetail: View {
                 .help("从收件箱删除，几秒内可以撤销。不会通知对方")
             }
         }
-        .sheet(item: $draft) { draft in
-            MessageComposer(peers: store.peers, to: draft.to) { self.draft = nil }
-        }
         .onAppear { store.peers.opened(item.id) }
-    }
-
-    @ViewBuilder private var header: some View {
-        if isMessage {
-            HStack(spacing: 12) {
-                PeerAvatar(emoji: message.avatar, size: 40)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(message.sender).font(.title3.weight(.semibold))
-                        .accessibilityAddTraits(.isHeader)
-                    Text(item.receivedAt.formatted(date: .abbreviated, time: .shortened) + (item.isHandled ? " · 已处理" : ""))
-                        .foregroundStyle(.secondary)
-                }
-            }
-        } else {
-            reportHeader
-        }
     }
 
     private var reportHeader: some View {
@@ -121,12 +84,6 @@ struct InboxDetail: View {
         }
     }
 
-    /// Links and inline Markdown work; line breaks stay as typed.
-    private static func attributed(_ text: String) -> AttributedString {
-        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(text)
-    }
-
     private func attached(_ id: UUID) {
         store.peers.remove(item.id)
         openTask(id)
@@ -143,7 +100,6 @@ struct InboxList: View {
 
     @State private var showsHandled = false
     @State private var confirmingClear = false
-    @State private var draft: MessageDraft?
 
     var body: some View {
         let items = peers.inbox
@@ -156,9 +112,6 @@ struct InboxList: View {
                 } else {
                     Spacer(minLength: 0)
                 }
-                Button("写消息…", systemImage: "square.and.pencil") { draft = MessageDraft() }
-                    .disabled(peers.status != .ready)
-                    .help(peers.status == .ready ? "给局域网里的同事发一条消息" : ProfileCard.status(peers.status, found: 0))
             }
             .padding(.top, BellLayout.inset)
             .centeredColumn(maxWidth: BellLayout.readingWidth)
@@ -168,7 +121,7 @@ struct InboxList: View {
                     if items.isEmpty {
                         emptyInbox
                     } else if shown.isEmpty {
-                        ContentUnavailableView("没有匹配的报告或消息", systemImage: "magnifyingglass")
+                        ContentUnavailableView("没有匹配的报告", systemImage: "magnifyingglass")
                     } else {
                         if groups.counted.isEmpty {
                             Text("都处理完了").foregroundStyle(.secondary)
@@ -198,13 +151,10 @@ struct InboxList: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .sheet(item: $draft) { draft in
-            MessageComposer(peers: peers, to: draft.to) { self.draft = nil }
-        }
-        .confirmationDialog("清空已处理的报告和消息？", isPresented: $confirmingClear) {
+        .confirmationDialog("清空已处理的报告？", isPresented: $confirmingClear) {
             Button("清空", role: .destructive) { peers.deleteHandled() }
         } message: {
-            Text("这些报告和消息会从收件箱删除，无法撤销。已挂到任务的报告不受影响。")
+            Text("这些报告会从收件箱删除，无法撤销。已挂到任务的报告不受影响。")
         }
         // The undo bar is easy to miss without seeing it.
         .onChange(of: peers.recentlyDeleted?.id, initial: true) { _, id in
@@ -217,16 +167,16 @@ struct InboxList: View {
         switch peers.status {
         case .ready, .starting:
             ContentUnavailableView(
-                "同事发来的报告和消息会在这里", systemImage: "tray",
-                description: Text("同事在审查报告里点「发给同事」，或者给你写消息，都会出现在这里。想先试试，可以在设置 › 同事互传给自己发一条测试消息"))
+                "同事发来的报告会在这里", systemImage: "tray",
+                description: Text("同事在审查报告里点「发给同事」，就会出现在这里。想先试试，可以在设置 › 同事互传给自己发一条测试消息"))
         case .off, .failed:
             ContentUnavailableView {
                 Label(ProfileCard.status(peers.status, found: 0), systemImage: "tray")
             } description: {
                 if case .failed(let reason) = peers.status {
-                    Text("现在收不到同事发来的报告和消息：\(reason)")
+                    Text("现在收不到同事发来的报告：\(reason)")
                 } else {
-                    Text("打开后，同事发来的报告和消息会出现在这里")
+                    Text("打开后，同事发来的报告会出现在这里")
                 }
             } actions: {
                 Button("打开同事互传设置…", action: peers.openSettings)
@@ -258,11 +208,7 @@ struct InboxList: View {
             .buttonStyle(BellButtonStyle())
             // The title in full, as the row cuts it short.
             .help(InboxRow.headline(item))
-            if item.message.kind == .message {
-                CopyReportButton(report: item.message.text ?? "", compact: true, prefixed: false)
-            } else {
-                CopyReportButton(report: item.message.report, compact: true)
-            }
+            CopyReportButton(report: item.message.report, compact: true)
             HandledButton(handled: item.isHandled, compact: true) { peers.setHandled(item.id, $0) }
                 .padding(.trailing, 8)
         }
@@ -344,8 +290,7 @@ struct InboxRow: View {
         var parts: [String] = []
         switch item.message.kind {
         case .test: parts.append("测试消息")
-        case .message: parts.append("消息")
-        case .review, .nudge: break
+        case .review, .nudge, .message: break
         }
         if let name = item.message.repository { parts.append(name) }
         if let header = item.header, header.mergeRequestTitle != nil { parts.append(header.range) }

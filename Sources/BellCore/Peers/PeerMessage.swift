@@ -1,9 +1,10 @@
 import Foundation
+import PeerTransport
+import PeerWire
 
-/// What one AgentBell sends another over the local network: a review report, a test
-/// that takes the same path without a real review, a nudge to review an MR, or a few
-/// lines of text. One message per connection, answered by a `PeerReply` once the
-/// receiver has kept it.
+/// What one AgentBell sends another for review work over the local network: a review
+/// report, a test that takes the same path without a real review, or a nudge to review
+/// an MR, as the inbox keeps it. Text between colleagues is PeerChat's.
 ///
 /// A new kind or field does not bump `protocolVersion`: a receiver that does not know a
 /// kind refuses it with `PeerRefusal.unsupportedKind`, and unknown fields are ignored.
@@ -13,13 +14,13 @@ public struct PeerMessage: Sendable, Equatable, Codable, Identifiable {
         case test
         /// 戳一戳: please review `mergeRequest`. Carries no report.
         case nudge
-        /// A few lines in `text`. Carries no report.
+        /// A few lines in `text`, kept in the inbox before chat had its own page; moved
+        /// into chat at launch. Never sent from here.
         case message
     }
 
     /// Bumped when an older AgentBell could no longer read what a newer one sends.
-    public static let protocolVersion = 1
-    static let maxSender = 100
+    public static let protocolVersion = PeerHeader.protocolVersion
     static let maxRepository = 200
     static let maxTitle = 500
     public static let maxText = 2000
@@ -104,169 +105,123 @@ public struct PeerMessage: Sendable, Equatable, Codable, Identifiable {
         return named.first { $0.avatar == avatar } ?? named.first
     }
 
-    public func encoded() throws -> Data { try PeerCoding.encoder.encode(self) }
+    public var header: PeerHeader {
+        PeerHeader(kind: PeerKindName(rawValue: kind.rawValue), sender: sender, avatar: avatar, senderID: senderID,
+                   id: id, sentAt: sentAt)
+    }
+
+    /// Every message carries an empty `report`: copies before 2.30 cannot read one without it.
+    public static let compatibility = ["report": ""]
+
+    public func envelope() throws -> PeerEnvelope {
+        let header = header
+        switch kind {
+        case .review:
+            return try PeerEnvelope.make(ReviewPayload(report: report, repository: repository), header: header,
+                                         compatibility: Self.compatibility)
+        case .test:
+            return try PeerEnvelope.make(TestPayload(report: report), header: header, compatibility: Self.compatibility)
+        case .nudge:
+            return try PeerEnvelope.make(NudgePayload(mergeRequest: mergeRequest ?? "", title: title, head: head),
+                                         header: header, compatibility: Self.compatibility)
+        case .message:
+            // Text goes as chat now (PeerChat's `ChatText`); an inbox keeps only older ones.
+            throw PeerError.unsupportedKind
+        }
+    }
+
+    public func encoded() throws -> Data { try envelope().data }
 
     /// Only a message this version can read, from a sender with a name, whose id (and
-    /// senderID, when present) is a UUID, and with what its kind needs: a report, a GitLab MR link, or text.
+    /// senderID, when present) is a UUID, and with what its kind needs: a report or a GitLab MR link.
     public static func decode(_ data: Data) throws -> PeerMessage {
-        struct Envelope: Decodable {
-            let version: Int
-            let kind: String
-        }
-        guard let envelope = try? PeerCoding.decoder.decode(Envelope.self, from: data) else {
-            throw PeerError.invalid
-        }
-        guard envelope.version == protocolVersion else { throw PeerError.versionMismatch }
-        guard Kind(rawValue: envelope.kind) != nil else { throw PeerError.unsupportedKind }
-        guard let message = try? PeerCoding.decoder.decode(PeerMessage.self, from: data),
-              UUID(uuidString: message.id) != nil,
-              message.senderID.map({ UUID(uuidString: $0) != nil }) ?? true,
-              !message.sender.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              message.sender.count <= maxSender,
-              (message.repository?.count ?? 0) <= maxRepository,
-              (message.title?.count ?? 0) <= maxTitle,
-              message.avatar.map({ PeerProfile.avatar($0) != nil }) ?? true,
-              message.carriesWhatItsKindNeeds
-        else { throw PeerError.invalid }
-        return message
+        try PeerMessage(PeerEnvelope.read(data) { $0.rawValue != Kind.message.rawValue && Kind(rawValue: $0.rawValue) != nil })
     }
 
-    private var carriesWhatItsKindNeeds: Bool {
-        switch kind {
-        case .review, .test:
-            return !report.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        case .nudge:
-            guard let mergeRequest, case .mergeRequest(_?, _) = try? ReviewRequest.parse(mergeRequest) else { return false }
-            return true
-        case .message:
-            guard let text else { return false }
-            return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && text.count <= Self.maxText
-        }
-    }
-}
-
-/// Why a receiver turned a message down, for the sender to act on. It goes beside the
-/// reason in words, which is what copies before 2.26 send alone.
-public enum PeerRefusal: String, Sendable {
-    case invalid
-    case unsupportedKind = "unsupported_kind"
-    case versionMismatch = "version_mismatch"
-    case tooLarge = "too_large"
-    case nudgesOff = "nudges_off"
-    case muted
-    case alreadyReviewed = "already_reviewed"
-    case notSaved = "not_saved"
-    case unavailable
-}
-
-/// The receiver's answer: saved, or why not, in words and as a code.
-public struct PeerReply: Sendable, Equatable, Codable {
-    /// The reason, for people. Nil when the message was kept.
-    public let error: String?
-    /// A `PeerRefusal`; kept as text so a code from a newer copy still reads.
-    public let code: String?
-
-    public static let ok = PeerReply(error: nil, code: nil)
-
-    public init(error: String?, code: String?) {
-        self.error = error
-        self.code = code
-    }
-
-    public init(_ failure: PeerError) {
-        if case .refused(let reason, _) = failure {
-            error = reason
-        } else {
-            error = failure.localizedDescription
-        }
-        code = failure.refusal?.rawValue
-    }
-
-    public var refusal: PeerRefusal? { code.flatMap(PeerRefusal.init) }
-
-    public func encoded() throws -> Data { try PeerCoding.encoder.encode(self) }
-
-    public static func decode(_ data: Data) throws -> PeerReply {
-        guard let reply = try? PeerCoding.decoder.decode(PeerReply.self, from: data) else { throw PeerError.invalid }
-        return reply
-    }
-}
-
-public enum PeerError: LocalizedError, Equatable {
-    case invalid
-    case versionMismatch
-    /// A kind of message this copy does not know, from a newer one.
-    case unsupportedKind
-    case tooLarge
-    case timeout
-    case unreachable(String)
-    case connection(String)
-    /// The receiver read the message and turned it down, with its reason.
-    case refused(String, code: PeerRefusal? = nil)
-
-    public var errorDescription: String? {
-        switch self {
-        case .invalid: "消息格式不对"
-        case .versionMismatch: "双方的版本不同，请都更新到最新版"
-        case .unsupportedKind: "这个版本还收不了这种消息，请更新到最新版"
-        case .tooLarge: "内容太大，超过 1 MB"
-        case .timeout: "对方没有响应"
-        case .unreachable(let reason): "连不上对方：\(reason)"
-        case .connection(let reason): "连接中断：\(reason)"
-        case .refused(let reason, _): "对方没有收下：\(reason)"
+    public init(_ envelope: PeerEnvelope) throws {
+        switch envelope.header.kind {
+        case ReviewPayload.kind: self.init(envelope.header, try envelope.payload(ReviewPayload.self))
+        case TestPayload.kind: self.init(envelope.header, try envelope.payload(TestPayload.self))
+        case NudgePayload.kind: self.init(envelope.header, try envelope.payload(NudgePayload.self))
+        default: throw PeerError.unsupportedKind
         }
     }
 
-    /// The code a receiver replies with for it.
-    var refusal: PeerRefusal? {
-        switch self {
-        case .invalid: .invalid
-        case .versionMismatch: .versionMismatch
-        case .unsupportedKind: .unsupportedKind
-        case .tooLarge: .tooLarge
-        case .refused(_, let code): code
-        case .timeout, .unreachable, .connection: nil
-        }
+    public init(_ header: PeerHeader, _ payload: ReviewPayload) {
+        self.init(kind: .review, sender: header.sender, repository: payload.repository, report: payload.report,
+                  senderID: header.senderID, id: header.id, sentAt: header.sentAt, avatar: header.avatar)
     }
 
-    /// The receiver is too old for this kind of message: a newer copy says so, an older
-    /// one only that it could not read it.
-    public var isFromOlderReceiver: Bool {
-        guard case .refused(let reason, let code) = self else { return false }
-        return code == .unsupportedKind || (code == nil && reason == PeerError.invalid.localizedDescription)
+    public init(_ header: PeerHeader, _ payload: TestPayload) {
+        self.init(kind: .test, sender: header.sender, repository: nil, report: payload.report,
+                  senderID: header.senderID, id: header.id, sentAt: header.sentAt, avatar: header.avatar)
+    }
+
+    public init(_ header: PeerHeader, _ payload: NudgePayload) {
+        self.init(kind: .nudge, sender: header.sender, repository: nil, report: "", senderID: header.senderID,
+                  id: header.id, sentAt: header.sentAt, avatar: header.avatar, mergeRequest: payload.mergeRequest,
+                  title: payload.title, head: payload.head)
     }
 }
 
-/// A frame is a 4-byte big-endian length, then that many bytes of JSON.
-public enum PeerFrame {
-    public static let headerSize = 4
-    public static let maxBody = 1 << 20
+/// A review report for a colleague.
+public struct ReviewPayload: PeerPayload {
+    public static let kind: PeerKindName = "review"
+    public let report: String
+    /// The repository's folder name on the sender's machine.
+    public let repository: String?
 
-    public static func encode(_ body: Data) throws -> Data {
-        guard !body.isEmpty, body.count <= maxBody else { throw PeerError.tooLarge }
-        var length = UInt32(body.count).bigEndian
-        return Data(bytes: &length, count: headerSize) + body
+    public init(report: String, repository: String?) {
+        self.report = report
+        self.repository = repository
     }
 
-    /// The length the header announces, or nil when it is empty or over the limit.
-    public static func bodyLength(_ header: Data) -> Int? {
-        guard header.count == headerSize else { return nil }
-        let length = header.reduce(0) { $0 << 8 | Int($1) }
-        return length > 0 && length <= maxBody ? length : nil
+    public func validate() throws {
+        guard !report.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              (repository?.count ?? 0) <= PeerMessage.maxRepository else { throw PeerError.invalid }
+    }
+}
+
+/// A report that runs the whole path without a review.
+public struct TestPayload: PeerPayload {
+    public static let kind: PeerKindName = "test"
+    public let report: String
+
+    public init(report: String) {
+        self.report = report
+    }
+
+    public func validate() throws {
+        guard !report.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw PeerError.invalid }
     }
 }
 
-enum PeerCoding {
-    static var encoder: JSONEncoder {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        return encoder
+/// 戳一戳: please review this MR. Late is worthless, so it is tried once.
+public struct NudgePayload: PeerPayload {
+    public static let kind: PeerKindName = "nudge"
+    public static let delivery = PeerDelivery.once
+    public let mergeRequest: String
+    public let title: String?
+    public let head: String?
+
+    public init(mergeRequest: String, title: String?, head: String?) {
+        self.mergeRequest = mergeRequest
+        self.title = title
+        self.head = head
     }
 
-    static var decoder: JSONDecoder {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return decoder
+    public func validate() throws {
+        guard case .mergeRequest(_?, _) = try? ReviewRequest.parse(mergeRequest),
+              (title?.count ?? 0) <= PeerMessage.maxTitle else { throw PeerError.invalid }
     }
 }
+
+/// The reasons only AgentBell's own kinds turn a message down.
+extension PeerRefusal {
+    public static let nudgesOff = PeerRefusal("nudges_off")
+    public static let muted = PeerRefusal("muted")
+    public static let alreadyReviewed = PeerRefusal("already_reviewed")
+}
+
+/// JSON as the wire writes it, for the files beside the inbox.
+typealias PeerCoding = PeerJSON

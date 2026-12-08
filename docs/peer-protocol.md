@@ -1,6 +1,6 @@
 # 同事互传协议
 
-同事互传在局域网里点对点传消息。这份文档写的是线上格式：任何语言的实现，只要按这里读写，就能和麦麦互通。`docs/peer-protocol/examples/` 里是样例，`Tests/BellCoreTests/PeerWireTests.swift` 检查麦麦读写它们的结果和样例一致。改格式时，代码、样例和这份文档一起改。
+同事互传在局域网里点对点传消息。读写这个格式的代码在 `Packages/peer-message-kit`，设计见那里的 `docs/design.md`。这份文档写的是线上格式：任何语言的实现，只要按这里读写，就能和麦麦互通。`docs/peer-protocol/examples/` 里是样例，`Tests/BellCoreTests/PeerWireTests.swift` 检查麦麦读写它们的结果和样例一致。改格式时，代码、样例和这份文档一起改。
 
 ## 发现
 
@@ -9,6 +9,7 @@
   - `id`：设备 ID，一个 UUID，装好后生成一次，之后不变。用来认出自己、区分同名的同事。
   - `avatar`：头像 emoji。
   - `gitlab`：GitLab 用户名的 SHA-256 摘要，逗号分隔。只发摘要，不发用户名。
+  - `pv`：协议级别，整数。没有这个键的是早期版本，按 1 处理。
 - 同一设备在几个网卡上出现时，按 `id` 只算一个。
 
 ## 连接和帧
@@ -23,7 +24,7 @@
 |---|---|---|
 | `version` | 整数 | 协议版本，现在是 `1`。旧版本读不了新格式时才加一。 |
 | `id` | 字符串 | 这条消息的 UUID，接收方用它命名收件箱文件。 |
-| `kind` | 字符串 | `review`、`test`、`nudge`、`message` 之一。 |
+| `kind` | 字符串 | `review`、`test`、`nudge`、`message` 之一；级别 2 另有 `hello` 和 `media`（见下文）。`message` 是聊天的文字，由「消息」页收发。 |
 | `sender` | 字符串 | 显示名，不能为空，最多 100 字。 |
 | `senderID` | 字符串，可省略 | 发送方的设备 ID，和它 TXT 记录里的 `id` 相同，必须是 UUID。2.27.2 起每条都带；接收方靠它找到回复对象，没有时退回按名字和头像找。 |
 | `avatar` | 字符串，可省略 | 头像 emoji。 |
@@ -52,14 +53,47 @@
 | `invalid` | 格式不对，或缺了这个类型需要的字段 |
 | `unsupported_kind` | 接收方不认识这个 `kind` |
 | `version_mismatch` | `version` 不同 |
-| `too_large` | 超过 1 MB |
+| `too_large` | 超过 1 MB，或附件超过接收方的上限 |
 | `nudges_off` | 对方关闭了戳一戳 |
 | `muted` | 对方设置了这个 MR 不再提醒 |
 | `already_reviewed` | 对方已经审过这个 MR 的最新提交 |
 | `not_saved` | 对方没能把消息存到磁盘 |
+| `blocked` | 对方不接收这台设备的消息 |
+| `limited` | 这台设备今天发得太多，对方暂时不收 |
 | `unavailable` | 对方的麦麦正在退出 |
 
 2.26 之前的版本只回 `error`，没有 `code`。读到不认识的 `code` 时，按文字原因处理。
+
+## 协议级别、`hello` 和附件
+
+2.30 起，TXT 记录里的 `pv` 是 2。级别 2 多了两样东西，只发给 `pv` 至少是 2 的对方：
+
+- **`hello`**：`kind` 为 `hello`、只有头字段的消息。对方回答时在答复里带上 `capabilities`：
+
+  ```json
+  { "capabilities": { "level": 2, "kinds": ["message", "nudge", "review", "test"], "maxAttachment": 0 } }
+  ```
+
+  `kinds` 是它收的类型，`maxAttachment` 是单个附件的上限（字节），0 表示不收附件。发送方按设备缓存这个结果，对方下线后作废。
+
+- **附件**：头字段里的 `attachments` 是一个列表，每一项：
+
+  | 字段 | 类型 | 说明 |
+  |---|---|---|
+  | `sha256` | 字符串 | 内容的 SHA-256，64 位小写十六进制。接收方只用它命名文件 |
+  | `size` | 整数 | 字节数，大于 0 |
+  | `mime` | 字符串 | 例如 `image/png` |
+  | `role` | 字符串 | 业务怎么用它，例如 `image`、`sticker` |
+  | `width`、`height` | 整数，可省略 | 图片的像素宽高 |
+
+  一条消息最多 16 个附件。交换过程：
+
+  1. 发送方发消息帧。
+  2. 接收方检查完，把它还没有的附件列在答复的 `need` 里：`{"need": ["<sha256>", …]}`。全都有就直接给最终答复。
+  3. 发送方按 `need` 的顺序，把每个附件切成不超过 256 KB 的帧依次发出。每个附件的长度就是清单里的 `size`，帧里没有别的内容。
+  4. 接收方核对哈希，对不上就回 `invalid`；全部收好后给最终答复。
+
+  附件只能出现在级别 2 才有的类型上。级别 1 的类型（`review`、`test`、`nudge`、`message`）不能带附件，否则老版本会只存文字、丢掉附件，还回答「收到了」。
 
 ## 兼容规则
 

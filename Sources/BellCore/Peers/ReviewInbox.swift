@@ -1,4 +1,6 @@
 import Foundation
+import PeerTransport
+import PeerWire
 
 /// A message a colleague sent, as received.
 public struct InboxItem: Sendable, Equatable, Codable, Identifiable {

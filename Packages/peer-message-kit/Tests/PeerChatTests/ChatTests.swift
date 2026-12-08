@@ -1,0 +1,179 @@
+import Foundation
+import Network
+import PeerRuntime
+import PeerTransport
+import PeerWire
+import Testing
+@testable import PeerChat
+
+func folder(_ name: String) -> URL {
+    FileManager.default.temporaryDirectory.appendingPathComponent("\(name)-\(UUID().uuidString)", isDirectory: true)
+}
+
+@MainActor
+func messenger() -> Messenger {
+    let identity = PeerIdentity(prefix: "chat", defaults: UserDefaults(suiteName: "peerchat-\(UUID().uuidString)")!)
+    return Messenger(.init(serviceType: "_peerkit-test._tcp", identity: identity, attachments: folder("attachments")))
+}
+
+@MainActor
+func ready(_ messenger: Messenger) async throws -> PeerEndpoint {
+    messenger.start()
+    for _ in 0..<100 {
+        if messenger.status == .ready, let me = messenger.me { return me }
+        try await Task.sleep(for: .milliseconds(20))
+    }
+    throw PeerError.timeout
+}
+
+@MainActor
+func settle(seconds: Double = 3, _ condition: () -> Bool) async throws {
+    for _ in 0..<Int(seconds * 50) where !condition() {
+        try await Task.sleep(for: .milliseconds(20))
+    }
+}
+
+struct ConversationTests {
+    @Test func aConversationIsNamedByDeviceElseByNameAndAvatar() {
+        let device = "0b6f3c52-6c1e-4e57-9a43-6d1b2a7f5e10"
+        #expect(Conversation.id(senderID: device, sender: "a", avatar: nil) == device.uppercased())
+        let legacy = Conversation.id(senderID: nil, sender: "认真的水獭", avatar: "🦦")
+        #expect(legacy.hasPrefix("legacy-") && Conversation.isValidID(legacy))
+        #expect(legacy != Conversation.id(senderID: nil, sender: "认真的水獭", avatar: "🐙"))
+        #expect(!Conversation.isValidID("../x"))
+        #expect(!Conversation.isValidID("legacy-../../../x"))
+    }
+
+    @Test func picturesShowFromSomeoneWrittenToOrChosen() {
+        var conversation = Conversation(id: UUID().uuidString, name: "a", avatar: nil)
+        #expect(!conversation.trusted)
+        conversation.messages.append(ChatMessage(direction: .outgoing, content: .text("hi"), delivery: .sent, read: true))
+        #expect(conversation.trusted)
+        #expect(Conversation(id: "x", name: "a", avatar: nil, showsImages: true).trusted)
+    }
+
+    @Test func previewsAreOneLine() {
+        #expect(ChatContent.text("第一行\n第二行").preview == "第一行")
+        let attachment = PeerAttachment(sha256: String(repeating: "a", count: 64), size: 1, mime: "image/png", role: "image")
+        #expect(ChatContent.image(attachment).preview == "[图片]")
+        #expect(ChatContent.sticker(attachment).preview == "[表情]")
+    }
+
+    @Test func conversationsAreKeptOneFileEach() throws {
+        let store = ConversationStore(root: folder("conversations"))
+        let conversation = Conversation(id: UUID().uuidString, name: "张三", avatar: "🦊",
+                                        messages: [ChatMessage(direction: .incoming, content: .text("hi"),
+                                                               at: Date(timeIntervalSince1970: 1_800_000_000),
+                                                               delivery: .received, read: false)])
+        try store.save(conversation)
+        #expect(store.load() == [conversation])
+        try store.delete(conversation.id)
+        #expect(store.load().isEmpty)
+        #expect(throws: PeerError.invalid) { try store.delete("../x") }
+    }
+
+    @Test func textIsCheckedOnTheWire() throws {
+        #expect(throws: PeerError.invalid) { try ChatText(text: " \n").validate() }
+        #expect(throws: PeerError.invalid) { try ChatText(text: String(repeating: "a", count: 2001)).validate() }
+        #expect(ChatText.level == 1 && ChatMedia.level == 2)
+    }
+}
+
+@MainActor
+struct ChatCenterTests {
+    @Test func aTextArrivesInTheSendersConversation() async throws {
+        let theirs = messenger()
+        let them = ChatCenter(messenger: theirs, root: folder("their-chat"))
+        var rang: [String] = []
+        them.onReceive = { _, message in rang.append(message.content.preview) }
+        let target = try await ready(theirs)
+        defer { theirs.stop() }
+
+        let mine = messenger()
+        let me = ChatCenter(messenger: mine, root: folder("my-chat"))
+        me.send(text: "  下午三点对一下接口？ ", to: target)
+        let sent = try #require(me.conversations.first)
+        #expect(sent.id == target.deviceID && sent.last?.delivery == .sending && sent.unreadCount == 0)
+        try await settle { me.conversations.first?.last?.delivery == .sent }
+        #expect(me.conversations.first?.last?.delivery == .sent)
+
+        let received = try #require(them.conversations.first)
+        #expect(received.id == mine.identity.deviceID)
+        #expect(received.name == mine.identity.displayName)
+        #expect(received.last?.content == .text("下午三点对一下接口？"))
+        #expect(received.unreadCount == 1 && them.unreadCount == 1)
+        #expect(rang == ["下午三点对一下接口？"])
+        them.markRead(received.id)
+        #expect(them.unreadCount == 0)
+    }
+
+    @Test func aMessageThatDidNotGoThroughCanBeSentAgain() async throws {
+        let mine = messenger()
+        let me = ChatCenter(messenger: mine, root: folder("my-chat"))
+        // A colleague who has just left: nothing listens there.
+        let listener = try PeerListener(type: "_peerkit-test._tcp", advert: nil) { _ in }
+        let port = try await listener.start()
+        listener.stop()
+        let gone = PeerEndpoint(name: "李四", deviceID: UUID().uuidString, level: 2,
+                                endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!))
+        me.send(text: "在吗", to: gone)
+        // Brief trouble is tried twice more, a second and three seconds apart.
+        try await settle(seconds: 10) { me.conversations.first?.last?.delivery == .failed }
+        let failed = try #require(me.conversations.first?.last)
+        #expect(failed.delivery == .failed && failed.failure != nil)
+    }
+
+    @Test func theSameMessageTwiceIsKeptOnce() throws {
+        let center = ChatCenter(messenger: messenger(), root: folder("chat"))
+        let header = PeerHeader(kind: ChatText.kind, sender: "张三", avatar: "🦊", senderID: UUID().uuidString)
+        try center.receive(header, .text("hi"))
+        try center.receive(header, .text("hi"))
+        #expect(center.conversations.first?.messages.count == 1)
+    }
+
+    @Test func aColleagueFromBeforeDeviceIdsKeepsOneConversation() throws {
+        let center = ChatCenter(messenger: messenger(), root: folder("chat"))
+        var rang = 0
+        center.onReceive = { _, _ in rang += 1 }
+        // Moved in from an old inbox, under name and avatar: it does not ring again.
+        try center.adopt(PeerHeader(kind: ChatText.kind, sender: "张三", avatar: "🦊"), text: "旧消息",
+                         receivedAt: Date(timeIntervalSince1970: 1_800_000_000), read: false)
+        #expect(rang == 0 && center.conversations.first?.id.hasPrefix("legacy-") == true)
+        // The same colleague, now known by device, is found in it and then moved under it.
+        let device = UUID().uuidString
+        let peer = PeerEndpoint(name: "张三", deviceID: device, avatar: "🦊", level: 2,
+                                endpoint: .hostPort(host: "127.0.0.1", port: 9))
+        #expect(center.conversation(with: peer).id.hasPrefix("legacy-"))
+        try center.receive(PeerHeader(kind: ChatText.kind, sender: "张三", avatar: "🦊", senderID: device), .text("新消息"))
+        #expect(center.conversations.count == 1)
+        #expect(center.conversations.first?.id == device && center.conversations.first?.messages.count == 2)
+        #expect(rang == 1)
+    }
+
+    @Test func aMessageGoingOutWhenTheAppQuitSaysItDidNotGetThrough() throws {
+        let root = folder("chat")
+        let store = ConversationStore(root: root)
+        try store.save(Conversation(id: UUID().uuidString, name: "李四", avatar: nil, messages: [
+            ChatMessage(direction: .outgoing, content: .text("在吗"), delivery: .sending, read: true),
+        ]))
+        let center = ChatCenter(messenger: messenger(), root: root)
+        center.load()
+        #expect(center.conversations.first?.last?.delivery == .failed)
+        #expect(center.conversations.first?.last?.failure == "发送被中断")
+        #expect(store.load().first?.last?.delivery == .failed)
+    }
+
+    @Test func olderTextsAreAdoptedAsReadOrNot() throws {
+        let root = folder("chat")
+        let center = ChatCenter(messenger: messenger(), root: root)
+        let old = PeerHeader(kind: ChatText.kind, sender: "认真的水獭", avatar: "🦦")
+        let when = Date(timeIntervalSince1970: 1_796_371_530)
+        try center.adopt(old, text: "晚上聚餐", receivedAt: when, read: true)
+        let conversation = try #require(center.conversations.first)
+        #expect(conversation.id.hasPrefix("legacy-") && conversation.unreadCount == 0)
+        #expect(conversation.last?.at == when)
+        let reloaded = ChatCenter(messenger: messenger(), root: root)
+        reloaded.load()
+        #expect(reloaded.conversations == center.conversations)
+    }
+}

@@ -165,17 +165,18 @@ final class PanelController {
         return true
     }
 
-    /// ⌘1–⌘8: the pages in the sidebar's order.
+    /// ⌘1–⌘9: the pages in the sidebar's order.
     func showPage(_ number: Int) {
         switch number {
         case 1: state.showAttention(true, store)
         case 2: state.showTasks(true)
         case 3: state.showReportPage(.reviews)
         case 4: state.showReportPage(.weekly)
-        case 5: state.showToolPage(.links, store)
-        case 6: state.showToolPage(.commands, store)
-        case 7: state.showToolPage(.toolbox, store)
-        case 8: state.showToolPage(.secrets, store)
+        case 5: state.showToolPage(.messages, store)
+        case 6: state.showToolPage(.links, store)
+        case 7: state.showToolPage(.commands, store)
+        case 8: state.showToolPage(.toolbox, store)
+        case 9: state.showToolPage(.secrets, store)
         default: break
         }
     }
@@ -413,6 +414,18 @@ final class PanelController {
     /// no notification.
     func isWatchingReport(_ id: String, on page: ReportPage) -> Bool {
         NSApp.isActive && panel.isKeyWindow && state.reportPage == page && state.reportRecordID == id
+    }
+
+    /// The 消息 page on the conversation with this id.
+    func openConversation(_ id: String) {
+        if !isShown { showUnprompted() }
+        state.showMessages(conversation: id, store)
+    }
+
+    /// Whether the user is reading this conversation here, so a new message in it needs
+    /// no notification.
+    func isReadingConversation(_ id: String) -> Bool {
+        NSApp.isActive && panel.isKeyWindow && state.toolPage == .messages && state.conversationID == id
     }
 
     func reviewAssigned(_ url: String?) {
@@ -1360,6 +1373,8 @@ final class PanelController {
         case (53, _, _) where state.reportPage != nil && editingText: panel.makeFirstResponder(nil)
         case (53, _, _) where state.showsReportDetail: state.closeReportDetail()
         case (53, _, _) where state.reportPage != nil: state.showReportPage(nil)
+        // From a conversation, Esc goes back to the colleagues; what was typed waits there.
+        case (53, _, _) where state.toolPage == .messages && state.conversationID != nil: state.conversationID = nil
         case (53, _, _) where state.toolPage != nil && editingText: panel.makeFirstResponder(nil)
         case (53, _, _) where state.toolPage != nil: state.showToolPage(nil, store)
         case (53, _, _) where state.searchVisible: state.closeSearch(restorePage: true)
@@ -1395,6 +1410,10 @@ final class PanelController {
         case (_, true, ","):
             openSettings?()
             dismiss()
+        // A picture on the pasteboard goes to the open conversation's tray; words go to the field.
+        case (_, true, "v") where key.modifiers == .command && state.toolPage == .messages
+            && state.conversationID != nil && ChatPaste.hasImage(.general):
+            state.chatPasteRequest &+= 1
         case (_, true, "q"): NSApp.terminate(nil)
         default: return false
         }

@@ -1,5 +1,6 @@
 import AppKit
 import BellCore
+import PeerChat
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -40,6 +41,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.openSettings = { settings.show() }
         window.openSettings = { settings.show() }
         store.peers.openSettings = { settings.showProfile() }
+        store.peers.openConversation = { [weak store, weak panel, weak window] device in
+            guard let store, let peer = store.peers.peers.first(where: { $0.deviceID == device }) else { return }
+            (Entry.menuBar ? panel : window)?.openConversation(store.chat.conversation(with: peer).id)
+        }
         // Use the work window for normal report navigation. A detached window is optional.
         review.openTask = { [weak panel, weak window] id in (Entry.menuBar ? panel : window)?.openTask(id) }
         review.isWatchedInPanel = { [weak panel, weak window] id in
@@ -60,6 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             switch work {
             case .review: window.openReport(id, on: .reviews)
             case .incoming: window.openReport(PeerExchange.selectionPrefix + id, on: .reviews)
+            case .message: (Entry.menuBar ? panel : window).openConversation(id)
             case .assigned: window.reviewAssigned(id.isEmpty ? nil : id)
             case .weekly: window.openReport(id, on: .weekly)
             case .task:
@@ -146,7 +152,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             store?.notifier.postBackground(.incoming, id: item.id, title: title,
                                            body: body.isEmpty ? item.title : body, kind: .message)
         }
-        store.peers.start()
+        // Stickers first: tidying chat's attachments must know which files they keep.
+        store.stickers.load()
+        store.chat.load()
+        // A message lands in its conversation; it rings unless that conversation is open in front.
+        store.chat.onReceive = { [weak store, weak panel, weak window] conversation, message in
+            guard let store,
+                  ![panel, window].contains(where: { $0?.isReadingConversation(conversation.id) == true }) else { return }
+            store.notifier.postBackground(.message, id: conversation.id,
+                                          title: [conversation.avatar, conversation.name].compactMap { $0 }.joined(separator: " "),
+                                          body: message.content.preview, kind: .message)
+        }
+        store.peers.start(movingMessagesTo: store.chat)
         reviews.assigned.onNew = { [weak store] new in
             guard let store else { return }
             if new.count > 2 {

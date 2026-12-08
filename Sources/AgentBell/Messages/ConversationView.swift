@@ -1,0 +1,455 @@
+import AppKit
+import BellCore
+import PeerChat
+import PeerTransport
+import PeerWire
+import SwiftUI
+
+/// One conversation: who it is with and whether they can be reached, what was said, and
+/// a field to write in. ↩ sends, ⌥↩ starts a new line. Pictures come from the button,
+/// from ⌘V or by dragging them in, and wait above the field until sent.
+struct ConversationView: View {
+    let chat: ChatCenter
+    let stickers: StickerShelf
+    let conversation: Conversation
+    /// The colleague while they are on the network; nil, nothing can go.
+    let peer: PeerEndpoint?
+    @Binding var draft: String
+    /// Back to the list, when the two take turns.
+    let back: (() -> Void)?
+    let delete: () -> Void
+    /// Bumped when ⌘V holds a picture for this conversation.
+    let pasteRequest: Int
+
+    @FocusState private var writing: Bool
+    /// Key while its window is in front: only then is a new message seen.
+    @Environment(\.controlActiveState) private var activeState
+    /// Pictures picked and not sent yet.
+    @State private var pending: [PendingPicture] = []
+    /// Send them as they are, not made smaller.
+    @State private var original = false
+    @State private var failure: String?
+    @State private var choosingSticker = false
+    @Environment(\.presentTaskOpenPanel) private var presentOpenPanel
+
+    /// Messages further apart than this get a line with the time between them.
+    static let gap: TimeInterval = 5 * 60
+    /// Past this many characters the count shows, before the limit stops the send.
+    static let countFrom = ChatText.maxText - 200
+
+    private var trimmed: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var tooLong: Bool { draft.count > ChatText.maxText }
+    private var canSend: Bool { peer != nil && (!trimmed.isEmpty || !pending.isEmpty) && !tooLong }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            CardDivider()
+            thread
+            composer
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear {
+            chat.markRead(conversation.id)
+            writing = true
+        }
+        .onChange(of: conversation.messages.count) { _, _ in markReadIfSeen() }
+        .onChange(of: activeState) { _, _ in markReadIfSeen() }
+        .onChange(of: pasteRequest) { _, _ in add(ChatPaste.images(.general)) }
+        .dropDestination(for: URL.self) { urls, _ in
+            let pictures = ChatPaste.images(urls)
+            add(pictures)
+            return !pictures.isEmpty
+        }
+    }
+
+    /// A message arriving while the window is away stays unread, as its notification says.
+    private func markReadIfSeen() {
+        if activeState == .key && NSApp.isActive { chat.markRead(conversation.id) }
+    }
+
+    // MARK: - Header
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            if let back {
+                Button(action: back) {
+                    Image(systemName: "chevron.backward")
+                        .frame(width: BellLayout.controlHeight, height: BellLayout.controlHeight)
+                }
+                .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
+                .accessibilityLabel("返回同事列表")
+                .help("返回同事列表（Esc）")
+            }
+            PresenceAvatar(emoji: conversation.avatar, size: 28, online: peer != nil)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(conversation.name)
+                    .font(.rowTitle)
+                    .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                Text(peer == nil ? "不在局域网里" : "在线")
+                    .font(.rowMeta)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            if !conversation.messages.isEmpty {
+                Menu {
+                    Button("删除聊天记录…", role: .destructive, action: delete)
+                } label: {
+                    Label("更多", systemImage: "ellipsis")
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .labelStyle(.iconOnly)
+                .fixedSize()
+                .help("更多")
+            }
+        }
+        .padding(.horizontal, BellLayout.inset)
+        .frame(height: 52)
+    }
+
+    // MARK: - Thread
+
+    private var thread: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 4) {
+                    if conversation.messages.isEmpty {
+                        Text(peer == nil ? "还没有聊过" : "还没有聊过，写点什么吧")
+                            .font(.rowDetail)
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 40)
+                    }
+                    ForEach(Array(conversation.messages.enumerated()), id: \.element.id) { index, message in
+                        if let divider = divider(before: index) {
+                            Text(divider)
+                                .font(.rowTime)
+                                .foregroundStyle(.tertiary)
+                                .padding(.top, index == 0 ? 0 : 12)
+                                .padding(.bottom, 4)
+                        }
+                        MessageBubble(message: message, chat: chat, stickers: stickers, canRetry: peer != nil,
+                                      folded: message.direction == .incoming && !conversation.trusted,
+                                      reveal: { chat.showImages(in: conversation.id) },
+                                      retry: { chat.retry(message.id, in: conversation.id) },
+                                      delete: { chat.deleteMessage(message.id, in: conversation.id) })
+                            .id(message.id)
+                    }
+                }
+                .padding(.horizontal, BellLayout.inset)
+                .padding(.vertical, 12)
+            }
+            .defaultScrollAnchor(.bottom)
+            .onChange(of: conversation.messages.last?.id) { _, last in
+                guard let last else { return }
+                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(last, anchor: .bottom) }
+            }
+        }
+    }
+
+    private func divider(before index: Int) -> String? {
+        let message = conversation.messages[index]
+        guard index > 0 else { return ChatTime.divider(message.at) }
+        let previous = conversation.messages[index - 1]
+        return message.at.timeIntervalSince(previous.at) > Self.gap ? ChatTime.divider(message.at) : nil
+    }
+
+    // MARK: - Composer
+
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !pending.isEmpty { tray }
+            HStack(alignment: .bottom, spacing: 8) {
+                Button(action: pickPictures) {
+                    Image(systemName: "photo")
+                        .font(.system(size: 15))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 32, height: 32)
+                }
+                .buttonStyle(BellButtonStyle(radius: 16))
+                .disabled(pending.count >= ChatPaste.maxAtOnce)
+                .accessibilityLabel("添加图片")
+                .help("添加图片，也可以直接拖进来或按 ⌘V 粘贴")
+                Button { choosingSticker = true } label: {
+                    Image(systemName: "face.smiling")
+                        .font(.system(size: 15))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 32, height: 32)
+                }
+                .buttonStyle(BellButtonStyle(radius: 16))
+                .accessibilityLabel("表情")
+                .help("表情")
+                .popover(isPresented: $choosingSticker, arrowEdge: .top) {
+                    StickerPicker(shelf: stickers, chat: chat) { sticker in
+                        choosingSticker = false
+                        guard let peer else {
+                            failure = "\(conversation.name) 现在不在局域网里，上线后才能发"
+                            return
+                        }
+                        failure = nil
+                        chat.send(sticker: sticker, to: peer)
+                    }
+                }
+                TextField(peer == nil ? "对方上线后才能发" : "发给 \(conversation.name)", text: $draft, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .font(.body)
+                    .lineLimit(1...6)
+                    .focused($writing)
+                    .onSubmit(send)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(BellLayout.insetFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(writing ? BellLayout.focusRing : BellLayout.hairline, lineWidth: 1))
+                    .accessibilityLabel("消息内容")
+                Button(action: send) {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(canSend ? Color.white : Color.secondary)
+                        .frame(width: 32, height: 32)
+                        .background(canSend ? Color.bellAccent : BellLayout.controlFill, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!canSend)
+                .accessibilityLabel("发送")
+                .help(peer == nil ? "\(conversation.name) 现在不在局域网里" : "发送（↩）")
+            }
+            if let failure {
+                InlineError(failure).padding(.leading, 72)
+            } else if draft.count > Self.countFrom {
+                Text("\(draft.count) / \(ChatText.maxText)")
+                    .font(.rowTime)
+                    .foregroundStyle(tooLong ? Color.bellRed : .secondary)
+                    .padding(.leading, 84)
+            }
+        }
+        .padding(.horizontal, BellLayout.inset)
+        .padding(.top, 8)
+        .padding(.bottom, 12)
+        .overlay(alignment: .top) { CardDivider() }
+    }
+
+    /// The pictures waiting to go, each with a way to take it back, and whether they go
+    /// as they are.
+    private var tray: some View {
+        HStack(alignment: .center, spacing: 8) {
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach(pending) { picture in
+                        Image(nsImage: picture.preview)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: 56, height: 56)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(alignment: .topTrailing) {
+                                Button { pending.removeAll { $0.id == picture.id } } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .symbolRenderingMode(.palette)
+                                        .foregroundStyle(.white, .black.opacity(0.55))
+                                        .font(.system(size: 16))
+                                }
+                                .buttonStyle(.plain)
+                                .offset(x: 4, y: -4)
+                                .accessibilityLabel("不发这张")
+                            }
+                            .padding(.top, 4)
+                    }
+                }
+                .padding(.trailing, 4)
+            }
+            .scrollIndicators(.never)
+            Toggle("原图", isOn: $original)
+                .toggleStyle(.checkbox)
+                .font(.rowDetail)
+                .fixedSize()
+                .help("勾选后按原样发，不缩小；位置等信息照样去掉")
+        }
+        .padding(.leading, 72)
+    }
+
+    private func pickPictures() {
+        let picker = NSOpenPanel()
+        picker.title = "选择图片"
+        picker.prompt = "添加"
+        picker.allowedContentTypes = [.image]
+        picker.allowsMultipleSelection = true
+        presentOpenPanel(picker) { urls in add(ChatPaste.images(urls)) }
+    }
+
+    private func add(_ pictures: [Data]) {
+        guard !pictures.isEmpty else { return }
+        failure = nil
+        let room = ChatPaste.maxAtOnce - pending.count
+        pending += pictures.prefix(max(room, 0)).compactMap(PendingPicture.init)
+        if pictures.count > room { failure = "一次最多发 \(ChatPaste.maxAtOnce) 张" }
+        writing = true
+    }
+
+    private func send() {
+        guard canSend, let peer else { return }
+        failure = nil
+        let pictures = pending
+        let keepOriginal = original
+        pending = []
+        original = false
+        if !trimmed.isEmpty {
+            chat.send(text: draft, to: peer)
+            draft = ""
+        }
+        guard !pictures.isEmpty else { return }
+        Task {
+            for picture in pictures {
+                do {
+                    try await chat.send(image: picture.data, original: keepOriginal, to: peer)
+                } catch {
+                    failure = "有图片没发出去：\(error.localizedDescription)"
+                }
+            }
+        }
+    }
+}
+
+/// A picture picked to send, with a small copy to show above the field.
+struct PendingPicture: Identifiable {
+    let id = UUID()
+    let data: Data
+    let preview: NSImage
+
+    init?(_ data: Data) {
+        guard let image = NSImage(data: data) else { return nil }
+        self.data = data
+        preview = image
+    }
+}
+
+/// One message: its words on a bubble, the user's own on the right in the accent's
+/// tint, a colleague's on the left on the card surface.
+struct MessageBubble: View {
+    let message: ChatMessage
+    let chat: ChatCenter
+    let stickers: StickerShelf
+    let canRetry: Bool
+    /// A colleague's picture that waits until the user asks to see it.
+    let folded: Bool
+    let reveal: () -> Void
+    let retry: () -> Void
+    let delete: () -> Void
+
+    @Environment(\.presentToolSavePanel) private var presentSavePanel
+
+    static let maxWidth: CGFloat = 480
+
+    private var outgoing: Bool { message.direction == .outgoing }
+    private var attachment: PeerAttachment? { message.content.attachment }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if outgoing { Spacer(minLength: 48) }
+            // The status sits right beside the bubble, the pair capped as one.
+            HStack(alignment: .center, spacing: 8) {
+                if outgoing { status }
+                if let attachment {
+                    ChatPicture(attachment: attachment, file: chat.file(for: attachment), folded: folded, reveal: reveal)
+                } else {
+                    textBubble
+                }
+            }
+            .frame(maxWidth: Self.maxWidth, alignment: outgoing ? .trailing : .leading)
+            if !outgoing { Spacer(minLength: 48) }
+        }
+        .contextMenu {
+            if let attachment {
+                if !folded {
+                    Button("拷贝图片") { ChatPictureFile.copyToPasteboard(attachment, at: chat.file(for: attachment)) }
+                    Button("存储为…") { save(attachment) }
+                    if stickers.contains(attachment.sha256) {
+                        Button("已在表情里") {}.disabled(true)
+                    } else {
+                        Button("添加到表情") { addSticker(attachment) }
+                    }
+                }
+            } else {
+                Button("拷贝") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(message.content.text ?? "", forType: .string)
+                }
+            }
+            if message.delivery == .failed && canRetry {
+                Button("重新发送", action: retry)
+            }
+            Divider()
+            Button("删除", role: .destructive, action: delete)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel((outgoing ? "我：" : "") + (message.content.text ?? message.content.preview))
+        .accessibilityValue(message.delivery == .failed ? "没有送达" : message.delivery == .sending ? "正在发送" : "")
+    }
+
+    private var textBubble: some View {
+        Text(Self.attributed(message.content.text ?? ""))
+            .font(.body)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(outgoing ? BellLayout.selectionFill : BellLayout.cardFill,
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay {
+                if !outgoing {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(BellLayout.hairline.opacity(0.6), lineWidth: 0.5)
+                }
+            }
+    }
+
+    private func addSticker(_ attachment: PeerAttachment) {
+        Task {
+            do {
+                try await stickers.add(attachment)
+            } catch {
+                let alert = NSAlert()
+                alert.messageText = "没能添加到表情"
+                alert.informativeText = error.localizedDescription
+                alert.runModal()
+            }
+        }
+    }
+
+    private func save(_ attachment: PeerAttachment) {
+        guard let file = chat.file(for: attachment) else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "图片." + ChatImages.fileExtension(attachment.mime)
+        presentSavePanel(panel) { url in
+            try? FileManager.default.removeItem(at: url)
+            try? FileManager.default.copyItem(at: file, to: url)
+        }
+    }
+
+    @ViewBuilder private var status: some View {
+        switch message.delivery {
+        case .sending:
+            if let share = chat.progress[message.id] {
+                ProgressView(value: share).progressViewStyle(.circular).controlSize(.mini).accessibilityHidden(true)
+            } else {
+                ProgressView().controlSize(.mini).accessibilityHidden(true)
+            }
+        case .failed:
+            Button(action: retry) {
+                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Color.bellRed)
+            }
+            .buttonStyle(.plain)
+            .disabled(!canRetry)
+            .help("没有送达：\(message.failure ?? "")" + (canRetry ? "。点一下重新发送" : ""))
+            .accessibilityLabel("重新发送")
+        case .sent, .received:
+            EmptyView()
+        }
+    }
+
+    /// Links and inline Markdown work; line breaks stay as typed.
+    static func attributed(_ text: String) -> AttributedString {
+        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(text)
+    }
+}

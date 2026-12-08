@@ -38,6 +38,9 @@ jobs:
       # The key vault's lock rules and parsers live in their own package; its tests do not run from the root.
       - name: Run key vault package tests
         run: swift test --package-path Packages/key-vault-kit
+      # Local-network messaging: wire format, exchanges over an in-memory pipe, and loopback connections.
+      - name: Run peer messaging package tests
+        run: swift test --package-path Packages/peer-message-kit
       - name: Build and verify app bundle
         run: |
           bash scripts/build-app.sh --no-launch
