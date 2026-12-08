@@ -254,6 +254,8 @@ private struct SettingsSidebar: View {
     let peers: PeerExchange
     /// The list takes focus itself, so ↑↓ work without macOS's keyboard navigation turned on.
     @FocusState private var listFocused: Bool
+    /// The selection is filled with the accent only in the front window, as System Settings does.
+    @Environment(\.controlActiveState) private var activeState
 
     var body: some View {
         // The rows stop under the title bar instead of scrolling beneath the traffic lights.
@@ -301,22 +303,28 @@ private struct SettingsSidebar: View {
 
     private func row<Label: View>(_ pane: SettingsTab, @ViewBuilder label: () -> Label) -> some View {
         let selected = (navigation.tab ?? .general) == pane
+        let emphasized = selected && activeState != .inactive
         return Button {
             navigation.tab = pane
             listFocused = true
         } label: {
             label()
-                .foregroundStyle(.primary)
+                .foregroundStyle(emphasized ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(selected ? BellLayout.selectionFill : .clear,
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(selected ? selectionFill(emphasized) : .clear,
                             in: RoundedRectangle(cornerRadius: BellLayout.rowRadius + 2, style: .continuous))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .id(pane)
+    }
+
+    /// Accent with white text in the front window, the system's grey selection behind others.
+    private func selectionFill(_ emphasized: Bool) -> Color {
+        Color(nsColor: emphasized ? .controlAccentColor : .unemphasizedSelectedContentBackgroundColor)
     }
 
     private func step(by offset: Int) -> KeyPress.Result {
@@ -537,6 +545,19 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         }
     }
 
+    /// The colour of the pane's icon tile, as each pane of System Settings has its own.
+    var tint: Color {
+        switch self {
+        case .profile, .permissions: .blue
+        case .general, .about: .gray
+        case .notifications: .red
+        case .reminders: .orange
+        case .appearance: .indigo
+        case .workflows: .purple
+        case .transfer: .teal
+        case .diagnostics: .green
+        }
+    }
 
     /// What the pane holds, under its name in the header.
     var summary: String {
@@ -555,22 +576,23 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     }
 }
 
-/// Same neutral line icon treatment as the main sidebar.
+/// A white symbol on the pane's coloured tile, the icon System Settings gives its panes.
 struct SettingsIcon: View {
     let tab: SettingsTab
     var size: CGFloat = 20
 
     var body: some View {
         Image(systemName: tab.symbol)
-            .font(.system(size: size * 0.55, weight: .medium))
-            .foregroundStyle(.secondary)
+            .font(.system(size: size * 0.55, weight: .semibold))
+            .foregroundStyle(.white)
             .frame(width: size, height: size)
+            .background(tab.tint, in: RoundedRectangle(cornerRadius: size * 0.25, style: .continuous))
             .accessibilityHidden(true)
     }
 }
 
-/// The top of a pane: its icon, its name and what it holds, on one short row, laid out
-/// like the 关于 card so the pane's own settings start high in the window.
+/// The top of a pane: its icon, its name and what it holds, on one short row, sized as
+/// the first card of a System Settings pane so the pane's own settings start high.
 struct SettingsPaneHeader: View {
     let tab: SettingsTab
 
@@ -580,11 +602,11 @@ struct SettingsPaneHeader: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            SettingsIcon(tab: tab, size: 40)
+            SettingsIcon(tab: tab, size: 32)
             VStack(alignment: .leading, spacing: 2) {
-                Text(tab.title).font(.system(size: 17, weight: .semibold))
+                Text(tab.title).font(.headline)
                 Text(tab.summary)
-                    .font(.callout)
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
