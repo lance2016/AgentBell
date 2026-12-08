@@ -16,15 +16,18 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "sidebar.left",
-             title: "液态玻璃侧栏",
-             detail: "macOS 26 及更新的系统上，工作台侧栏改用系统的玻璃侧栏，桌面和内容会隐约透出来。"),
-        Item(symbol: "rectangle.topthird.inset.filled",
-             title: "页头浮在列表上",
-             detail: "列表往上滚时从页头下面经过，搜索框和按钮换成了玻璃胶囊。"),
-        Item(symbol: "switch.2",
-             title: "随时可以关掉",
-             detail: "设置 › 外观 › 工作台 里的「液态玻璃」开关，关掉立即回到原来平铺的样子。"),
+        Item(symbol: "bubble.left.and.bubble.right",
+             title: "消息有了自己的页面",
+             detail: "工作台新增「消息」（⌘5），和同事的对话都在这里，↩ 发送，没送到的点一下重发。"),
+        Item(symbol: "photo",
+             title: "发图片",
+             detail: "⌘V 粘贴截图或直接拖进对话，一次最多 9 张。发出前会去掉拍摄位置等信息。"),
+        Item(symbol: "face.smiling",
+             title: "表情",
+             detail: "对话里的图片右键「添加到表情」就存下来，点笑脸挑一个发出去。"),
+        Item(symbol: "keyboard",
+             title: "快捷键顺延",
+             detail: "快捷链接、常用命令、工具箱、密钥改成 ⌘6 到 ⌘9。审查页只放审查报告。"),
     ]
 }
 
