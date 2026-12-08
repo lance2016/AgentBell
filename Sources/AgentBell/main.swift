@@ -41,9 +41,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.openSettings = { settings.show() }
         window.openSettings = { settings.show() }
         store.peers.openSettings = { settings.showProfile() }
-        store.peers.openConversation = { [weak panel, weak window] device in
-            let id = Conversation.id(senderID: device, sender: "", avatar: nil)
-            (Entry.menuBar ? panel : window)?.openConversation(id)
+        store.peers.openConversation = { [weak store, weak panel, weak window] device in
+            guard let store, let peer = store.peers.peers.first(where: { $0.deviceID == device }) else { return }
+            (Entry.menuBar ? panel : window)?.openConversation(store.chat.conversation(with: peer).id)
         }
         // Use the work window for normal report navigation. A detached window is optional.
         review.openTask = { [weak panel, weak window] id in (Entry.menuBar ? panel : window)?.openTask(id) }

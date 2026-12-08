@@ -65,9 +65,12 @@ struct BlobStoreTests {
         let store = PeerBlobStore(root: scratchFolder("blobs"))
         let kept = try store.put(Data("kept".utf8))
         let dropped = try store.put(Data("dropped".utf8))
-        _ = try store.scratchFile()
-        #expect(store.collect(keeping: [kept]) == 7)
+        let scratch = try store.scratchFile()
+        // Just written: left alone, as it may be on its way into a conversation.
+        #expect(store.collect(keeping: [kept]) == 0)
+        #expect(store.collect(keeping: [kept], before: .distantFuture) == 7)
         #expect(store.contains(kept) && !store.contains(dropped))
+        #expect(!FileManager.default.fileExists(atPath: scratch.path))
     }
 }
 

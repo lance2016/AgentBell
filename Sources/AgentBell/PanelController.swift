@@ -1268,8 +1268,9 @@ final class PanelController {
         case (53, _, _) where state.reportPage != nil && editingText: panel.makeFirstResponder(nil)
         case (53, _, _) where state.showsReportDetail: state.closeReportDetail()
         case (53, _, _) where state.reportPage != nil: state.showReportPage(nil)
-        case (53, _, _) where state.toolPage != nil && editingText: panel.makeFirstResponder(nil)
+        // From a conversation, Esc goes back to the colleagues; what was typed waits there.
         case (53, _, _) where state.toolPage == .messages && state.conversationID != nil: state.conversationID = nil
+        case (53, _, _) where state.toolPage != nil && editingText: panel.makeFirstResponder(nil)
         case (53, _, _) where state.toolPage != nil: state.showToolPage(nil, store)
         case (53, _, _) where state.searchVisible: state.closeSearch(restorePage: true)
         case (53, _, _) where state.needsAttentionOnly: state.showAttention(false, store)
@@ -1304,6 +1305,10 @@ final class PanelController {
         case (_, true, ","):
             openSettings?()
             dismiss()
+        // A picture on the pasteboard goes to the open conversation's tray; words go to the field.
+        case (_, true, "v") where key.modifiers == .command && state.toolPage == .messages
+            && state.conversationID != nil && ChatPaste.hasImage(.general):
+            state.chatPasteRequest &+= 1
         case (_, true, "q"): NSApp.terminate(nil)
         default: return false
         }

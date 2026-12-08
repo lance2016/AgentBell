@@ -61,16 +61,25 @@ public struct PeerBlobStore: PeerBlobStoring {
         if let url = url(for: sha256) { try? FileManager.default.removeItem(at: url) }
     }
 
-    /// Removes every file but those in `keeping`, and anything left half written.
-    /// Returns how many bytes went.
+    /// Removes every file but those in `keeping`, and anything left half written. Only
+    /// files untouched since `before` go: one that just arrived may not be listed anywhere
+    /// yet, and one being written is still in use. Returns how many bytes went.
     @discardableResult
-    public func collect(keeping: Set<String>) -> Int64 {
+    public func collect(keeping: Set<String>, before: Date = Date().addingTimeInterval(-600)) -> Int64 {
         var freed = Int64(0)
-        for (sha256, url, size) in files() where !keeping.contains(sha256) {
+        for (sha256, url, size) in files() where !keeping.contains(sha256) && Self.modified(url) < before {
             if (try? FileManager.default.removeItem(at: url)) != nil { freed += size }
         }
-        try? FileManager.default.removeItem(at: root.appendingPathComponent(".scratch", isDirectory: true))
+        let scratch = root.appendingPathComponent(".scratch", isDirectory: true)
+        for url in (try? FileManager.default.contentsOfDirectory(at: scratch, includingPropertiesForKeys: nil)) ?? []
+        where Self.modified(url) < before {
+            try? FileManager.default.removeItem(at: url)
+        }
         return freed
+    }
+
+    private static func modified(_ url: URL) -> Date {
+        (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
     }
 
     /// Bytes held.

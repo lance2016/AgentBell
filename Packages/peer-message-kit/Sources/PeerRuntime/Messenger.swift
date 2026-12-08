@@ -137,6 +137,9 @@ public final class Messenger {
                                     level: Self.level, extras: advertised.extras)
             listener = try PeerListener(type: configuration.serviceType, advert: advert, handler: { connection in
                 guard gate.enter() else {
+                    // Read what was sent first: closing on unread data resets the line,
+                    // and the sender would see a broken connection rather than why.
+                    _ = try? await connection.readFrame()
                     let busy = PeerReply(PeerError.refused("对方正忙，请稍后再试", code: .unavailable))
                     if let data = try? busy.encoded() { try? await connection.writeFrame(data) }
                     return

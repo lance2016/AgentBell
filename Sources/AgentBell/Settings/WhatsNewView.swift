@@ -18,7 +18,7 @@ enum ReleaseNotes {
     static let items = [
         Item(symbol: "key",
              title: "密钥集中保存",
-             detail: "工具里新增「密钥」页（⌘8），API key 存在钥匙串里。进入时用触控 ID 或这台 Mac 的登录密码验证，离开就上锁。"),
+             detail: "工具里新增「密钥」页（⌘9），API key 存在钥匙串里。进入时用触控 ID 或这台 Mac 的登录密码验证，离开就上锁。"),
         Item(symbol: "square.and.arrow.down",
              title: "从配置文件导入",
              detail: "从 .env、JSON、TOML 等文件里认出 key，先列出来让你勾选。导出可以选加密备份或明文 .env，每次都要再验证。"),

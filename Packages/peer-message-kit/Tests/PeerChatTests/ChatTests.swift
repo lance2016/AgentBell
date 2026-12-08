@@ -131,6 +131,38 @@ struct ChatCenterTests {
         #expect(center.conversations.first?.messages.count == 1)
     }
 
+    @Test func aColleagueFromBeforeDeviceIdsKeepsOneConversation() throws {
+        let center = ChatCenter(messenger: messenger(), root: folder("chat"))
+        var rang = 0
+        center.onReceive = { _, _ in rang += 1 }
+        // Moved in from an old inbox, under name and avatar: it does not ring again.
+        try center.adopt(PeerHeader(kind: ChatText.kind, sender: "张三", avatar: "🦊"), text: "旧消息",
+                         receivedAt: Date(timeIntervalSince1970: 1_800_000_000), read: false)
+        #expect(rang == 0 && center.conversations.first?.id.hasPrefix("legacy-") == true)
+        // The same colleague, now known by device, is found in it and then moved under it.
+        let device = UUID().uuidString
+        let peer = PeerEndpoint(name: "张三", deviceID: device, avatar: "🦊", level: 2,
+                                endpoint: .hostPort(host: "127.0.0.1", port: 9))
+        #expect(center.conversation(with: peer).id.hasPrefix("legacy-"))
+        try center.receive(PeerHeader(kind: ChatText.kind, sender: "张三", avatar: "🦊", senderID: device), .text("新消息"))
+        #expect(center.conversations.count == 1)
+        #expect(center.conversations.first?.id == device && center.conversations.first?.messages.count == 2)
+        #expect(rang == 1)
+    }
+
+    @Test func aMessageGoingOutWhenTheAppQuitSaysItDidNotGetThrough() throws {
+        let root = folder("chat")
+        let store = ConversationStore(root: root)
+        try store.save(Conversation(id: UUID().uuidString, name: "李四", avatar: nil, messages: [
+            ChatMessage(direction: .outgoing, content: .text("在吗"), delivery: .sending, read: true),
+        ]))
+        let center = ChatCenter(messenger: messenger(), root: root)
+        center.load()
+        #expect(center.conversations.first?.last?.delivery == .failed)
+        #expect(center.conversations.first?.last?.failure == "发送被中断")
+        #expect(store.load().first?.last?.delivery == .failed)
+    }
+
     @Test func olderTextsAreAdoptedAsReadOrNot() throws {
         let root = folder("chat")
         let center = ChatCenter(messenger: messenger(), root: root)

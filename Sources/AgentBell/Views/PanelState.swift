@@ -475,6 +475,8 @@ final class PanelState {
 
     /// The conversation open on the 消息 page, by its id; nil shows the list alone.
     var conversationID: String?
+    /// Bumped when ⌘V on the 消息 page holds a picture, which the conversation takes.
+    var chatPasteRequest = 0
 
     /// The 消息 page, on one conversation when given.
     func showMessages(conversation: String?, _ store: SessionStore) {

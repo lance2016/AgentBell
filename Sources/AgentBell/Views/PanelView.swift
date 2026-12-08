@@ -656,7 +656,7 @@ struct PanelView: View {
                         SecretsPage(vault: KeyVault.shared, visit: state.secretsVisit)
                     case .messages:
                         MessagesPage(chat: store.chat, conversationID: Bindable(state).conversationID,
-                                     openSettings: store.peers.openSettings)
+                                     openSettings: store.peers.openSettings, pasteRequest: state.chatPasteRequest)
                     }
                 }
             } else if state.tasksVisible || state.canBrowse(store) || session != nil {

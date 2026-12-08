@@ -9,6 +9,8 @@ struct MessagesPage: View {
     let chat: ChatCenter
     @Binding var conversationID: String?
     let openSettings: () -> Void
+    /// Bumped when ⌘V holds a picture for the open conversation.
+    var pasteRequest = 0
 
     /// What was typed in each conversation and not sent, kept while the page is away.
     @State private var drafts: [String: String] = [:]
@@ -198,7 +200,7 @@ struct MessagesPage: View {
             ConversationView(chat: chat, conversation: open.conversation, peer: open.peer,
                              draft: Binding(get: { drafts[open.conversation.id] ?? "" },
                                             set: { drafts[open.conversation.id] = $0 }),
-                             back: back, delete: { deleting = open.conversation })
+                             back: back, delete: { deleting = open.conversation }, pasteRequest: pasteRequest)
                 .id(open.conversation.id)
         } else {
             ContentUnavailableView {
