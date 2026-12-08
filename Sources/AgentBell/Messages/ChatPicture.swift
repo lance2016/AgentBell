@@ -166,6 +166,22 @@ enum ChatPaste {
         return []
     }
 
+    /// Dropped or picked files: the pictures it can read as such, and everything else to go
+    /// as files.
+    static func split(_ urls: [URL]) -> (images: [Data], files: [URL]) {
+        var images: [Data] = []
+        var files: [URL] = []
+        for url in urls {
+            let type = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType
+            if type?.conforms(to: .image) == true, let data = try? Data(contentsOf: url), ChatImages.mime(of: data) != nil {
+                images.append(data)
+            } else {
+                files.append(url)
+            }
+        }
+        return (images, files)
+    }
+
     static func images(_ urls: [URL]) -> [Data] {
         urls.prefix(maxAtOnce).compactMap { url in
             guard let data = try? Data(contentsOf: url), ChatImages.mime(of: data) != nil else { return nil }

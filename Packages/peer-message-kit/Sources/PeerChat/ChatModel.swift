@@ -73,13 +73,20 @@ public struct ChatRevoke: PeerPayload, Equatable {
     }
 }
 
-/// A picture or a sticker: one attachment whose `role` says which. Level 2, so it goes
-/// only to copies that take attachments.
+/// A picture, a sticker or a file: one attachment whose `role` says which. A file
+/// carries its name.
 public struct ChatMedia: PeerPayload, Equatable {
     public static let kind: PeerKindName = "media"
     public static let level = 2
+    public let name: String?
 
-    public init() {}
+    public init(name: String? = nil) {
+        self.name = name
+    }
+
+    public func validate() throws {
+        guard name.map({ ChatFiles.safeName($0) == $0 }) ?? true else { throw PeerError.invalid }
+    }
 }
 
 /// What one chat message holds.
@@ -88,8 +95,12 @@ public struct ChatContent: Codable, Equatable, Sendable {
         case text
         case image
         case sticker
+        case file
         /// Taken back by its sender: nothing of what it said is kept.
         case revoked
+
+        /// The roles a `media` attachment may have.
+        public static let media: Set<Kind> = [.image, .sticker, .file]
     }
 
     public let kind: Kind
@@ -97,20 +108,26 @@ public struct ChatContent: Codable, Equatable, Sendable {
     public let attachment: PeerAttachment?
     /// The message a text answers.
     public let replyTo: ChatQuote?
+    /// A file's name, safe to save under.
+    public let fileName: String?
 
     public static func text(_ text: String, replyTo: ChatQuote? = nil) -> ChatContent {
-        ChatContent(kind: .text, text: text, attachment: nil, replyTo: replyTo)
+        ChatContent(kind: .text, text: text, attachment: nil, replyTo: replyTo, fileName: nil)
     }
 
     public static func image(_ attachment: PeerAttachment) -> ChatContent {
-        ChatContent(kind: .image, text: nil, attachment: attachment, replyTo: nil)
+        ChatContent(kind: .image, text: nil, attachment: attachment, replyTo: nil, fileName: nil)
     }
 
     public static func sticker(_ attachment: PeerAttachment) -> ChatContent {
-        ChatContent(kind: .sticker, text: nil, attachment: attachment, replyTo: nil)
+        ChatContent(kind: .sticker, text: nil, attachment: attachment, replyTo: nil, fileName: nil)
     }
 
-    public static let revoked = ChatContent(kind: .revoked, text: nil, attachment: nil, replyTo: nil)
+    public static func file(_ attachment: PeerAttachment, name: String) -> ChatContent {
+        ChatContent(kind: .file, text: nil, attachment: attachment, replyTo: nil, fileName: name)
+    }
+
+    public static let revoked = ChatContent(kind: .revoked, text: nil, attachment: nil, replyTo: nil, fileName: nil)
 
     /// One line for a list or a notification.
     public var preview: String {
@@ -120,6 +137,7 @@ public struct ChatContent: Codable, Equatable, Sendable {
             return line.trimmingCharacters(in: .whitespaces)
         case .image: return "[图片]"
         case .sticker: return "[表情]"
+        case .file: return "[文件] " + (fileName ?? "")
         case .revoked: return "撤回了一条消息"
         }
     }

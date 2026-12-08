@@ -4,6 +4,7 @@ import PeerChat
 import PeerTransport
 import PeerWire
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// One conversation: who it is with and whether they can be reached, what was said, and
 /// a field to write in. ↩ sends, ⌥↩ starts a new line. Pictures come from the button,
@@ -26,6 +27,8 @@ struct ConversationView: View {
     @Environment(\.controlActiveState) private var activeState
     /// Pictures picked and not sent yet.
     @State private var pending: [PendingPicture] = []
+    /// Other files picked and not sent yet.
+    @State private var pendingFiles: [URL] = []
     /// Send them as they are, not made smaller.
     @State private var original = false
     @State private var failure: String?
@@ -44,7 +47,9 @@ struct ConversationView: View {
     /// To a colleague away, it waits for them; only a conversation from before device ids
     /// needs them on the network.
     private var reachable: Bool { chat.canSend(in: conversation) }
-    private var canSend: Bool { reachable && (!trimmed.isEmpty || !pending.isEmpty) && !tooLong }
+    private var canSend: Bool {
+        reachable && (!trimmed.isEmpty || !pending.isEmpty || !pendingFiles.isEmpty) && !tooLong
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -62,9 +67,10 @@ struct ConversationView: View {
         .onChange(of: activeState) { _, _ in markReadIfSeen() }
         .onChange(of: pasteRequest) { _, _ in add(ChatPaste.images(.general)) }
         .dropDestination(for: URL.self) { urls, _ in
-            let pictures = ChatPaste.images(urls)
-            add(pictures)
-            return !pictures.isEmpty
+            let dropped = ChatPaste.split(urls)
+            add(dropped.images)
+            addFiles(dropped.files)
+            return !urls.isEmpty
         }
     }
 
@@ -183,6 +189,7 @@ struct ConversationView: View {
         VStack(alignment: .leading, spacing: 8) {
             if let replying { replyStrip(replying) }
             if !pending.isEmpty { tray }
+            if !pendingFiles.isEmpty { fileTray }
             HStack(alignment: .bottom, spacing: 8) {
                 Button(action: pickPictures) {
                     Image(systemName: "photo")
@@ -194,6 +201,16 @@ struct ConversationView: View {
                 .disabled(pending.count >= ChatPaste.maxAtOnce)
                 .accessibilityLabel("添加图片")
                 .help("添加图片，也可以直接拖进来或按 ⌘V 粘贴")
+                Button(action: pickFiles) {
+                    Image(systemName: "paperclip")
+                        .font(.system(size: 15))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 32, height: 32)
+                }
+                .buttonStyle(BellButtonStyle(radius: 16))
+                .disabled(pendingFiles.count >= ChatPaste.maxAtOnce)
+                .accessibilityLabel("添加文件")
+                .help("发送文件，也可以直接拖进来；单个最多 \(ByteCountFormatter.string(fromByteCount: Int64(ChatFiles.maxBytes), countStyle: .file))")
                 Button { choosingSticker = true } label: {
                     Image(systemName: "face.smiling")
                         .font(.system(size: 15))
@@ -292,6 +309,38 @@ struct ConversationView: View {
         .padding(.leading, 72)
     }
 
+    /// The files waiting to go, by name, each with a way to take it back.
+    private var fileTray: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(pendingFiles, id: \.self) { url in
+                    HStack(spacing: 6) {
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                            .resizable()
+                            .frame(width: 18, height: 18)
+                            .accessibilityHidden(true)
+                        Text(url.lastPathComponent)
+                            .font(.rowDetail)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .frame(maxWidth: 180, alignment: .leading)
+                        Button { pendingFiles.removeAll { $0 == url } } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("不发 \(url.lastPathComponent)")
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(BellLayout.insetFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+            }
+        }
+        .scrollIndicators(.never)
+        .padding(.leading, 72)
+    }
+
     /// Which message the next text answers, with a way to drop it.
     private func replyStrip(_ message: ChatMessage) -> some View {
         HStack(spacing: 8) {
@@ -348,6 +397,24 @@ struct ConversationView: View {
         presentOpenPanel(picker) { urls in add(ChatPaste.images(urls)) }
     }
 
+    private func pickFiles() {
+        let picker = NSOpenPanel()
+        picker.title = "选择文件"
+        picker.prompt = "添加"
+        picker.canChooseDirectories = false
+        picker.allowsMultipleSelection = true
+        presentOpenPanel(picker) { urls in addFiles(urls) }
+    }
+
+    private func addFiles(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        failure = nil
+        let room = ChatPaste.maxAtOnce - pendingFiles.count
+        pendingFiles += urls.filter { !pendingFiles.contains($0) }.prefix(max(room, 0))
+        if urls.count > room { failure = "一次最多发 \(ChatPaste.maxAtOnce) 个文件" }
+        writing = true
+    }
+
     private func add(_ pictures: [Data]) {
         guard !pictures.isEmpty else { return }
         failure = nil
@@ -362,21 +429,30 @@ struct ConversationView: View {
         let conversation = conversation
         failure = nil
         let pictures = pending
+        let files = pendingFiles
         let keepOriginal = original
         pending = []
+        pendingFiles = []
         original = false
         if !trimmed.isEmpty {
             chat.send(text: draft, in: conversation, replyingTo: replying)
             draft = ""
         }
         replying = nil
-        guard !pictures.isEmpty else { return }
+        guard !pictures.isEmpty || !files.isEmpty else { return }
         Task {
             for picture in pictures {
                 do {
                     try await chat.send(image: picture.data, original: keepOriginal, in: conversation)
                 } catch {
                     failure = "有图片没发出去：\(error.localizedDescription)"
+                }
+            }
+            for file in files {
+                do {
+                    try await chat.send(file: file, in: conversation)
+                } catch {
+                    failure = "\(file.lastPathComponent) 没发出去：\(error.localizedDescription)"
                 }
             }
         }
@@ -440,7 +516,10 @@ struct MessageBubble: View {
             // The status sits right beside the bubble, the pair capped as one.
             HStack(alignment: .center, spacing: 8) {
                 if outgoing { status }
-                if let attachment {
+                if let attachment, message.content.kind == .file {
+                    ChatFileCard(name: message.content.fileName ?? "文件", attachment: attachment,
+                                 kept: chat.file(for: attachment) != nil) { saveFile(attachment) }
+                } else if let attachment {
                     ChatPicture(attachment: attachment, file: chat.file(for: attachment), folded: folded, reveal: reveal)
                 } else {
                     textBubble
@@ -450,7 +529,9 @@ struct MessageBubble: View {
             if !outgoing { Spacer(minLength: 48) }
         }
         .contextMenu {
-            if let attachment {
+            if let attachment, message.content.kind == .file {
+                Button("存储为…") { saveFile(attachment) }
+            } else if let attachment {
                 if !folded {
                     Button("拷贝图片") { ChatPictureFile.copyToPasteboard(attachment, at: chat.file(for: attachment)) }
                     Button("存储为…") { save(attachment) }
@@ -530,6 +611,24 @@ struct MessageBubble: View {
         }
     }
 
+    /// Saved where the user picks, marked as downloaded so the system checks it before
+    /// it runs.
+    private func saveFile(_ attachment: PeerAttachment) {
+        guard let file = chat.file(for: attachment) else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = message.content.fileName ?? "文件"
+        presentSavePanel(panel) { url in
+            do {
+                try ChatFiles.export(file, to: url, from: AppBrand.displayName)
+            } catch {
+                let alert = NSAlert()
+                alert.messageText = "没能存储文件"
+                alert.informativeText = error.localizedDescription
+                alert.runModal()
+            }
+        }
+    }
+
     private func save(_ attachment: PeerAttachment) {
         guard let file = chat.file(for: attachment) else { return }
         let panel = NSSavePanel()
@@ -585,5 +684,44 @@ struct ConversationMenu: View {
         Button(conversation.muted ? "取消免打扰" : "消息免打扰") { chat.setMuted(conversation.id, !conversation.muted) }
         Divider()
         Button("删除聊天记录…", role: .destructive, action: delete)
+    }
+}
+
+/// A file in a conversation: its icon, name and size. A click saves it.
+struct ChatFileCard: View {
+    let name: String
+    let attachment: PeerAttachment
+    /// Its bytes are on this Mac.
+    let kept: Bool
+    let save: () -> Void
+
+    var body: some View {
+        Button(action: save) {
+            HStack(spacing: 10) {
+                Image(nsImage: NSWorkspace.shared.icon(for: UTType(filenameExtension: (name as NSString).pathExtension) ?? .data))
+                    .resizable()
+                    .frame(width: 32, height: 32)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name)
+                        .font(.rowTitle)
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                    Text(ByteCountFormatter.string(fromByteCount: Int64(attachment.size), countStyle: .file))
+                        .font(.rowMeta)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: 280, alignment: .leading)
+            .background(BellLayout.cardFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(BellLayout.hairline.opacity(0.6), lineWidth: 0.5))
+        }
+        .buttonStyle(.plain)
+        .disabled(!kept)
+        .help(kept ? "存储为…" : "文件已经不在这台 Mac 上")
+        .accessibilityLabel("文件 \(name)")
     }
 }

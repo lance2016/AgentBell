@@ -51,14 +51,20 @@ public final class ChatCenter {
         }
         messenger.register(ChatMedia.self, maxAttachments: 1) { [weak self] incoming in
             guard let attachment = incoming.attachments.first,
-                  let kind = ChatContent.Kind(rawValue: attachment.role), kind != .text,
+                  let kind = ChatContent.Kind(rawValue: attachment.role), ChatContent.Kind.media.contains(kind),
                   let file = incoming.file(for: attachment) else { throw PeerError.invalid }
-            do {
-                try ChatImages.check(file, as: attachment)
-            } catch {
-                throw PeerError.refused("图片没有通过检查：\(error.localizedDescription)", code: .invalid)
+            let content: ChatContent
+            if kind == .file {
+                guard let name = incoming.payload.name, attachment.size <= ChatFiles.maxBytes else { throw PeerError.invalid }
+                content = .file(attachment, name: name)
+            } else {
+                do {
+                    try ChatImages.check(file, as: attachment)
+                } catch {
+                    throw PeerError.refused("图片没有通过检查：\(error.localizedDescription)", code: .invalid)
+                }
+                content = kind == .sticker ? .sticker(attachment) : .image(attachment)
             }
-            let content = kind == .sticker ? ChatContent.sticker(attachment) : .image(attachment)
             try await Self.deliver(to: self) { try $0.receive(incoming.header, content) }
         }
     }
@@ -163,6 +169,14 @@ public final class ChatCenter {
         try await send(image: data, original: original, in: conversation(with: peer))
     }
 
+    /// Keeps a copy of the file and sends it as it is. Throws, before anything goes, for a
+    /// folder, an empty file or one too large.
+    public func send(file url: URL, in conversation: Conversation) async throws {
+        let blobs = messenger.blobs
+        let kept = try await Task.detached(priority: .userInitiated) { try ChatFiles.keep(url, in: blobs) }.value
+        send(.file(kept.attachment, name: kept.name), in: conversation)
+    }
+
     /// Sends a sticker from the shelf; its file is already kept.
     public func send(sticker: Sticker, in conversation: Conversation) {
         send(.sticker(sticker.attachment), in: conversation)
@@ -231,7 +245,8 @@ public final class ChatCenter {
                         try await messenger.post(ChatText(text: message.content.text ?? "", replyTo: message.content.replyTo),
                                                  to: deviceID, id: message.id)
                     } else {
-                        try await messenger.post(ChatMedia(), to: deviceID, attachments: attachments, id: message.id,
+                        try await messenger.post(ChatMedia(name: message.content.fileName), to: deviceID,
+                                                 attachments: attachments, id: message.id,
                                                  progress: onProgress)
                     }
                 case (nil, let peer?):
@@ -239,7 +254,8 @@ public final class ChatCenter {
                         try await messenger.send(ChatText(text: message.content.text ?? "", replyTo: message.content.replyTo),
                                                  to: peer, id: message.id)
                     } else {
-                        try await messenger.send(ChatMedia(), to: peer, attachments: attachments, id: message.id,
+                        try await messenger.send(ChatMedia(name: message.content.fileName), to: peer,
+                                                 attachments: attachments, id: message.id,
                                                  progress: onProgress)
                     }
                     outcome = .delivered
