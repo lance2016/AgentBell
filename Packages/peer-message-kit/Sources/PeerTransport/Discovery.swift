@@ -10,22 +10,27 @@ public struct PeerAdvert: Sendable, Equatable {
     public static let avatarKey = "avatar"
     /// The protocol level, absent from copies before `hello`, which are level 1.
     public static let levelKey = "pv"
-    static let ownKeys: Set<String> = [deviceKey, avatarKey, levelKey]
+    /// What the person is doing; absent for plain online.
+    public static let presenceKey = "st"
+    static let ownKeys: Set<String> = [deviceKey, avatarKey, levelKey, presenceKey]
 
     public let name: String
     public let deviceID: String
     public let avatar: String
     public let level: Int
+    public let presence: PeerPresence?
     /// Up to an app, such as digests that recognise a colleague. Each key and value
     /// together stay under 255 bytes.
     public let extras: [String: String]
 
-    public init(name: String, deviceID: String, avatar: String, level: Int, extras: [String: String] = [:]) {
+    public init(name: String, deviceID: String, avatar: String, level: Int, presence: PeerPresence? = nil,
+                extras: [String: String] = [:]) {
         precondition(Self.ownKeys.isDisjoint(with: extras.keys), "an extra TXT key reuses one of the package's")
         self.name = name
         self.deviceID = deviceID
         self.avatar = avatar
         self.level = level
+        self.presence = presence
         self.extras = extras
     }
 
@@ -34,6 +39,7 @@ public struct PeerAdvert: Sendable, Equatable {
         entries[Self.deviceKey] = deviceID
         entries[Self.avatarKey] = avatar
         entries[Self.levelKey] = String(level)
+        entries[Self.presenceKey] = presence?.rawValue
         return NWTXTRecord(entries)
     }
 }
@@ -46,17 +52,20 @@ public struct PeerEndpoint: Sendable, Equatable, Identifiable {
     public let avatar: String?
     /// Their protocol level: 1 when they do not say.
     public let level: Int
+    /// Nil for plain online.
+    public let presence: PeerPresence?
     /// Their app's own TXT entries.
     public let extras: [String: String]
     public let endpoint: NWEndpoint
     public var id: String { deviceID }
 
-    public init(name: String, deviceID: String, avatar: String? = nil, level: Int = 1, extras: [String: String] = [:],
-                endpoint: NWEndpoint) {
+    public init(name: String, deviceID: String, avatar: String? = nil, level: Int = 1, presence: PeerPresence? = nil,
+                extras: [String: String] = [:], endpoint: NWEndpoint) {
         self.name = name
         self.deviceID = deviceID
         self.avatar = avatar
         self.level = level
+        self.presence = presence
         self.extras = extras
         self.endpoint = endpoint
     }
@@ -116,8 +125,8 @@ public final class PeerBrowser: @unchecked Sendable {
         guard let id = txt[PeerAdvert.deviceKey], !id.isEmpty else { return nil }
         let level = txt[PeerAdvert.levelKey].flatMap(Int.init).map { max(1, $0) } ?? 1
         return PeerEndpoint(name: name, deviceID: id, avatar: txt[PeerAdvert.avatarKey].flatMap(PeerProfile.avatar),
-                            level: level, extras: txt.filter { !PeerAdvert.ownKeys.contains($0.key) },
-                            endpoint: endpoint)
+                            level: level, presence: txt[PeerAdvert.presenceKey].flatMap(PeerPresence.init(rawValue:)),
+                            extras: txt.filter { !PeerAdvert.ownKeys.contains($0.key) }, endpoint: endpoint)
     }
 }
 
@@ -130,6 +139,7 @@ public final class PeerListener: @unchecked Sendable {
     public static let idleTimeout: TimeInterval = 15
 
     private let listener: NWListener
+    private let type: String
     private let queue = DispatchQueue(label: "PeerListener")
     private let handler: Handler
     /// It failed after it was ready, such as when the network went away.
@@ -139,6 +149,7 @@ public final class PeerListener: @unchecked Sendable {
     public init(type: String, advert: PeerAdvert?, handler: @escaping Handler,
                 onFailure: @escaping @Sendable (String) -> Void = { _ in }) throws {
         listener = try NWListener(using: .tcp)
+        self.type = type
         if let advert {
             listener.service = NWListener.Service(name: advert.name, type: type, domain: nil, txtRecord: advert.txt)
         }
@@ -171,6 +182,12 @@ public final class PeerListener: @unchecked Sendable {
 
     public func stop() {
         listener.cancel()
+    }
+
+    /// Advertises `advert` from now on, on the same port: a TXT change, such as presence,
+    /// reaches the others without closing anything.
+    public func advertise(_ advert: PeerAdvert) {
+        listener.service = NWListener.Service(name: advert.name, type: type, domain: nil, txtRecord: advert.txt)
     }
 
     private func serve(_ connection: NWConnection) {

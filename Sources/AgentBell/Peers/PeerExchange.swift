@@ -27,6 +27,8 @@ final class PeerExchange {
         static let copyPrefix = "peer.copyPrefix"
         /// 戳一戳 from colleagues; defaults to on.
         static let nudgesEnabled = "peer.nudge.enabled"
+        /// Colleagues see 开会中 or 暂时离开 beside the name; defaults to on.
+        static let sharesPresence = "peer.presence.enabled"
         /// Colleagues are told how far their messages were read; defaults to on.
         static let readReceipts = "peer.chat.readReceipts"
         /// The MRs whose nudges are turned down.
@@ -69,6 +71,9 @@ final class PeerExchange {
     @ObservationIgnored private var undoExpiry: Task<Void, Never>?
     static let undoSeconds = 6
     @ObservationIgnored private let log = AppLog("peer")
+    /// The screen is locked: the user is away.
+    @ObservationIgnored private var screenLocked = false
+    @ObservationIgnored private var lockObservers: [NSObjectProtocol] = []
 
     init() {
         messenger = Messenger(.init(
@@ -83,6 +88,40 @@ final class PeerExchange {
         }
         let log = log
         messenger.log = { log.error($0) }
+        messenger.presence = { [weak self] in self?.presence }
+    }
+
+    /// What colleagues see: in a meeting, away while the screen is locked, else online.
+    private var presence: PeerPresence? {
+        guard UserDefaults.standard.object(forKey: Key.sharesPresence) as? Bool ?? true else { return nil }
+        if MeetingMode.shared.isOn { return .meeting }
+        return screenLocked ? .away : nil
+    }
+
+    /// Re-advertises when a meeting starts or ends, or the screen locks or unlocks.
+    private func followPresence() {
+        let center = DistributedNotificationCenter.default()
+        for (name, locked) in [("com.apple.screenIsLocked", true), ("com.apple.screenIsUnlocked", false)] {
+            lockObservers.append(center.addObserver(forName: Notification.Name(name), object: nil, queue: .main) {
+                [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.screenLocked = locked
+                    self?.messenger.apply()
+                }
+            })
+        }
+        followMeeting()
+    }
+
+    private func followMeeting() {
+        withObservationTracking {
+            _ = MeetingMode.shared.isOn
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.messenger.apply()
+                self?.followMeeting()
+            }
+        }
     }
 
     static var isEnabled: Bool { identity.isEnabled }
@@ -129,6 +168,7 @@ final class PeerExchange {
             }
         }
         messenger.start()
+        followPresence()
     }
 
     func item(_ id: String) -> InboxItem? { inbox.first { $0.id == id } }

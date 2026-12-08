@@ -100,6 +100,12 @@ struct TransportTests {
         #expect(PeerBrowser.endpoint(name: "a", txt: ["avatar": "🦦"], at: endpoint) == nil)
         let advert = PeerAdvert(name: "a", deviceID: "D3", avatar: "🦦", level: 2, extras: ["gitlab": "ab"])
         #expect(advert.txt.dictionary == ["id": "D3", "avatar": "🦦", "pv": "2", "gitlab": "ab"])
+        // Presence: its own key, and one that does not read is plain online.
+        let busy = PeerAdvert(name: "a", deviceID: "D4", avatar: "🦦", level: 2, presence: .meeting)
+        #expect(busy.txt.dictionary["st"] == "meeting")
+        #expect(PeerBrowser.endpoint(name: "a", txt: ["id": "D4", "st": "meeting"], at: endpoint)?.presence == .meeting)
+        #expect(PeerBrowser.endpoint(name: "a", txt: ["id": "D4", "st": "开会"], at: endpoint)?.presence == nil)
+        #expect(PeerBrowser.endpoint(name: "a", txt: ["id": "D4", "st": "x"], at: endpoint)?.extras == [:])
     }
 
     @Test func namesSharedByTwoColleaguesAreToldApart() {

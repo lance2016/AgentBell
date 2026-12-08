@@ -18,7 +18,7 @@
 1. **消息类型**：业务定义一个 `PeerPayload`（`kind`、`level`、字段、校验），注册一个收件处理函数。底层不认识的类型统一回 `unsupported_kind`。
 2. **线上格式平铺**：头字段和类型字段写在同一个 JSON 对象里。和 2.28.0 之前的格式完全一样，老版本照常能读。
 3. **拒收码开放**：`PeerRefusal` 是字符串包装，App 自己加码（AgentBell 加了 `nudges_off`、`muted`、`already_reviewed`）。
-4. **TXT 记录可追加**：包只管 `id`、`avatar`、`pv` 三个键，其余由 App 放在 `extras` 里（AgentBell 放 GitLab 用户名摘要）。
+4. **TXT 记录可追加**：包只管 `id`、`avatar`、`pv`、`st` 四个键，其余由 App 放在 `extras` 里（AgentBell 放 GitLab 用户名摘要）。`st` 是状态（`PeerPresence`，开放的短字符串，包里预置 `meeting`、`away`、`busy`），由 App 通过 `presence` 提供；调用 `apply()` 时只有状态或 `extras` 变了，就原地更新 TXT 记录，不断开连接。
 5. **附件是通用的字节**：按 SHA-256 命名，带 `mime` 和 `role`。底层不知道什么是图片，`role` 由业务决定（`image`、`sticker`，以后可以有 `file`）。
 6. **收件和状态**：每种类型的处理函数直接拿到收到的消息；状态和对端列表用 Observation 观察；发送进度通过 `send` 的回调给出。原先设想的「事件流」目前没有用处，先不做。
 7. **发送策略**：每种类型声明 `delivery`。`.retry` 在连不上、超时、对方正忙时，隔 1 秒、3 秒再试两次；`.once`（如戳一戳）只发一次。接收方按消息 id 只存一次，重试不会重复。

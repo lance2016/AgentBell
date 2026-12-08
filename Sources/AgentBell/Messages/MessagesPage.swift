@@ -1,6 +1,7 @@
 import BellCore
 import PeerChat
 import PeerTransport
+import PeerWire
 import SwiftUI
 
 /// 消息: the colleagues talked with, latest first, then those on the network not yet
@@ -59,6 +60,7 @@ struct MessagesPage: View {
         let name: String
         let avatar: String?
         let online: Bool
+        var presence: PeerPresence?
         let last: ChatMessage?
         let unread: Int
         var muted = false
@@ -67,9 +69,10 @@ struct MessagesPage: View {
 
     private var talked: [Row] {
         chat.conversations.map { conversation in
-            Row(id: conversation.id, name: conversation.name, avatar: conversation.avatar,
-                online: chat.peer(for: conversation) != nil, last: conversation.last, unread: conversation.unreadCount,
-                muted: conversation.muted, pinned: conversation.pinned)
+            let peer = chat.peer(for: conversation)
+            return Row(id: conversation.id, name: conversation.name, avatar: conversation.avatar,
+                       online: peer != nil, presence: peer?.presence, last: conversation.last,
+                       unread: conversation.unreadCount, muted: conversation.muted, pinned: conversation.pinned)
         }
     }
 
@@ -78,7 +81,7 @@ struct MessagesPage: View {
             let conversation = chat.conversation(with: peer)
             guard chat.conversation(conversation.id) == nil else { return nil }
             return Row(id: conversation.id, name: peer.title(among: chat.messenger.peers), avatar: peer.avatar,
-                       online: true, last: nil, unread: 0)
+                       online: true, presence: peer.presence, last: nil, unread: 0)
         }
     }
 
@@ -137,7 +140,7 @@ struct MessagesPage: View {
         let picked = conversationID == row.id
         return Button { conversationID = row.id } label: {
             HStack(spacing: 10) {
-                PresenceAvatar(emoji: row.avatar, size: 32, online: row.online)
+                PresenceAvatar(emoji: row.avatar, size: 32, online: row.online, presence: row.presence)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(row.name)
@@ -182,7 +185,7 @@ struct MessagesPage: View {
         }
         .buttonStyle(BellButtonStyle(radius: BellLayout.rowRadius + 2))
         .accessibilityLabel(row.name)
-        .accessibilityValue([row.online ? "在线" : "不在线", row.pinned ? "已置顶" : nil, row.muted ? "免打扰" : nil,
+        .accessibilityValue([row.online ? PresenceAvatar.label(row.presence) : "不在线", row.pinned ? "已置顶" : nil, row.muted ? "免打扰" : nil,
                              row.unread > 0 ? "\(row.unread) 条未读" : nil,
                              Self.preview(row)].compactMap { $0 }.joined(separator: "，"))
         .contextMenu {
@@ -193,7 +196,7 @@ struct MessagesPage: View {
     }
 
     private static func preview(_ row: Row) -> String {
-        guard let last = row.last else { return row.online ? "在线" : "" }
+        guard let last = row.last else { return row.online ? PresenceAvatar.label(row.presence) : "" }
         if last.delivery == .failed { return "没有送达：" + last.content.preview }
         if last.delivery == .queued { return "等对方上线：" + last.content.preview }
         if last.content.kind == .revoked { return last.direction == .outgoing ? "你撤回了一条消息" : "对方撤回了一条消息" }
@@ -232,19 +235,39 @@ struct MessagesPage: View {
     }
 }
 
-/// A colleague's emoji tile, with a green dot while they are on the network and can be
-/// written to.
+/// A colleague's emoji tile, with a dot while they are on the network: green when free,
+/// purple in a meeting, grey when away.
 struct PresenceAvatar: View {
     let emoji: String?
     var size: CGFloat = 32
     let online: Bool
+    var presence: PeerPresence?
+
+    /// What the dot means, in words.
+    static func label(_ presence: PeerPresence?) -> String {
+        switch presence {
+        case .meeting?: "开会中"
+        case .away?: "暂时离开"
+        case .busy?: "忙碌"
+        default: "在线"
+        }
+    }
+
+    private var color: Color {
+        switch presence {
+        case .meeting?: .purple
+        case .away?: .gray
+        case .busy?: .orange
+        default: .greenLamp
+        }
+    }
 
     var body: some View {
         PeerAvatar(emoji: emoji, size: size)
             .overlay(alignment: .bottomTrailing) {
                 if online {
                     Circle()
-                        .fill(Color.greenLamp)
+                        .fill(color)
                         .frame(width: size * 0.28, height: size * 0.28)
                         .overlay(Circle().strokeBorder(BellLayout.contentFill, lineWidth: 2))
                         .offset(x: 1, y: 1)

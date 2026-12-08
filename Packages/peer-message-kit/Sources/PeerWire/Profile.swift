@@ -41,3 +41,27 @@ public enum PeerProfile {
         return trimmed
     }
 }
+
+/// What a colleague is doing, as their Bonjour record says: nothing for plain online.
+/// Open, like `PeerRefusal`: an app adds its own, and one it does not know reads as online.
+public struct PeerPresence: RawRepresentable, Hashable, Sendable, CustomStringConvertible {
+    public static let maxLength = 16
+    public let rawValue: String
+
+    /// Nil unless short ASCII letters, digits and dashes.
+    public init?(rawValue: String) {
+        guard !rawValue.isEmpty, rawValue.count <= Self.maxLength,
+              rawValue.unicodeScalars.allSatisfy({ $0.isASCII && (CharacterSet.alphanumerics.contains($0) || $0 == "-") })
+        else { return nil }
+        self.rawValue = rawValue
+    }
+
+    public var description: String { rawValue }
+
+    /// In a meeting: messages wait quietly.
+    public static let meeting = PeerPresence(rawValue: "meeting")!
+    /// Away from the Mac, such as with the screen locked.
+    public static let away = PeerPresence(rawValue: "away")!
+    /// Busy, by their own choice.
+    public static let busy = PeerPresence(rawValue: "busy")!
+}

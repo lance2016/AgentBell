@@ -68,6 +68,8 @@ public final class Messenger {
     @ObservationIgnored public let blobs: PeerBlobStore
     /// The app's own TXT entries, read whenever the network side (re)starts.
     @ObservationIgnored public var extras: () -> [String: String] = { [:] }
+    /// What the person is doing, read by `apply`; nil for plain online.
+    @ObservationIgnored public var presence: () -> PeerPresence? = { nil }
     /// Something went wrong that the app may want to log.
     @ObservationIgnored public var log: (String) -> Void = { _ in }
 
@@ -91,6 +93,7 @@ public final class Messenger {
         let enabled: Bool
         let name: String
         let avatar: String
+        let presence: PeerPresence?
         let extras: [String: String]
     }
 
@@ -131,12 +134,19 @@ public final class Messenger {
         }
     }
 
-    /// Starts, stops or re-advertises to match the settings and `extras`.
+    /// Starts, stops or re-advertises to match the settings, `presence` and `extras`. Only
+    /// a new name, avatar or switch restarts the network side; the rest is advertised in place.
     public func apply() {
         let identity = configuration.identity
         let wanted = Advertised(enabled: identity.isEnabled, name: identity.displayName, avatar: identity.avatar,
-                                extras: extras())
+                                presence: presence(), extras: extras())
         guard wanted != applied else { return }
+        if let applied, let listener, wanted.enabled, applied.enabled, wanted.name == applied.name,
+           wanted.avatar == applied.avatar {
+            self.applied = wanted
+            listener.advertise(advert(wanted))
+            return
+        }
         stopNetwork()
         applied = wanted
         if wanted.enabled {
@@ -155,9 +165,7 @@ public final class Messenger {
         let gate = Gate(limit: Self.inboundLimit)
         let listener: PeerListener
         do {
-            let advert = PeerAdvert(name: advertised.name, deviceID: deviceID, avatar: advertised.avatar,
-                                    level: Self.level, extras: advertised.extras)
-            listener = try PeerListener(type: configuration.serviceType, advert: advert, handler: { connection in
+            listener = try PeerListener(type: configuration.serviceType, advert: advert(advertised), handler: { connection in
                 guard gate.enter() else {
                     // Read what was sent first: closing on unread data resets the line,
                     // and the sender would see a broken connection rather than why.
@@ -209,6 +217,11 @@ public final class Messenger {
         status = .off
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = nil
+    }
+
+    private func advert(_ advertised: Advertised) -> PeerAdvert {
+        PeerAdvert(name: advertised.name, deviceID: configuration.identity.deviceID, avatar: advertised.avatar,
+                   level: Self.level, presence: advertised.presence, extras: advertised.extras)
     }
 
     private func stopNetwork() {

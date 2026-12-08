@@ -267,6 +267,28 @@ struct MessengerTests {
         #expect(inbox.all.count == 2)
     }
 
+    @Test func presenceReachesTheOthersWithoutARestart() async throws {
+        let theirIdentity = identity()
+        let them = messenger(identity: theirIdentity)
+        _ = try await ready(them)
+        defer { them.stop() }
+        let watcher = messenger()
+        watcher.start()
+        defer { watcher.stop() }
+        try await sees(watcher, theirIdentity.deviceID)
+        #expect(watcher.peer(theirIdentity.deviceID)?.presence == nil)
+
+        let port = them.me?.endpoint
+        them.presence = { .meeting }
+        them.apply()
+        for _ in 0..<250 where watcher.peer(theirIdentity.deviceID)?.presence != .meeting {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(watcher.peer(theirIdentity.deviceID)?.presence == .meeting)
+        #expect(them.status == .ready && them.me?.endpoint == port)
+        #expect(PeerPresence(rawValue: "开会") == nil && PeerPresence(rawValue: "x y") == nil)
+    }
+
     @Test func aMessageWaitingTooLongIsGivenUp() async throws {
         let sender = messenger(lifetime: .zero)
         var settled: [String: String] = [:]

@@ -75,6 +75,7 @@ struct PeerSettings: View {
     @AppStorage(PeerExchange.Key.copyPrefix) private var copyPrefix = ""
     @AppStorage(PeerExchange.Key.nudgesEnabled) private var nudgesEnabled = true
     @AppStorage(PeerExchange.Key.readReceipts) private var readReceipts = true
+    @AppStorage(PeerExchange.Key.sharesPresence) private var sharesPresence = true
     @AppStorage(PeerExchange.Key.avatar) private var avatar = ""
     @AppStorage(PeerExchange.Key.randomName) private var randomName = ""
     @State private var choosingAvatar = false
@@ -95,6 +96,11 @@ struct PeerSettings: View {
                 Toggle(isOn: $nudgesEnabled) {
                     Text("接收戳一戳")
                     Text("同事提醒你审查 MR 时，桌面角色会跳一下。同一个 MR 半小时内只提醒一次")
+                }
+                .disabled(!enabled)
+                Toggle(isOn: $sharesPresence) {
+                    Text("让同事看到我在开会或离开")
+                    Text("会议模式打开时显示「开会中」，锁屏时显示「暂时离开」。关掉后只显示在线")
                 }
                 .disabled(!enabled)
                 Toggle(isOn: $readReceipts) {

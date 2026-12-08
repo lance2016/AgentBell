@@ -92,13 +92,13 @@ struct ConversationView: View {
                 .accessibilityLabel("返回同事列表")
                 .help("返回同事列表（Esc）")
             }
-            PresenceAvatar(emoji: conversation.avatar, size: 28, online: peer != nil)
+            PresenceAvatar(emoji: conversation.avatar, size: 28, online: peer != nil, presence: peer?.presence)
             VStack(alignment: .leading, spacing: 1) {
                 Text(conversation.name)
                     .font(.rowTitle)
                     .lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
-                Text(peer == nil ? "不在线，消息会等对方上线后送达" : "在线")
+                Text(peer.map { PresenceAvatar.label($0.presence) } ?? "不在线，消息会等对方上线后送达")
                     .font(.rowMeta)
                     .foregroundStyle(.secondary)
             }
