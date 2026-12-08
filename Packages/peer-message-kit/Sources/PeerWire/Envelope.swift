@@ -106,10 +106,13 @@ public struct PeerHeader: Sendable, Equatable, Codable {
     /// The sender's device, a UUID: the `id` its Bonjour record advertises. Nil from
     /// copies that came before it, which are matched by name instead.
     public let senderID: String?
+    /// The public half of the sender device's signing key, base64; the message's `sig`
+    /// is made with it. Nil only on messages nobody signed, which receivers turn down.
+    public let key: String?
     public let sentAt: Date
     public let attachments: [PeerAttachment]?
 
-    public init(kind: PeerKindName, sender: String, avatar: String? = nil, senderID: String? = nil,
+    public init(kind: PeerKindName, sender: String, avatar: String? = nil, senderID: String? = nil, key: String? = nil,
                 id: String = UUID().uuidString, sentAt: Date = Date(), attachments: [PeerAttachment]? = nil) {
         version = Self.protocolVersion
         self.id = id
@@ -117,6 +120,7 @@ public struct PeerHeader: Sendable, Equatable, Codable {
         self.sender = sender
         self.avatar = avatar
         self.senderID = senderID
+        self.key = key
         self.sentAt = sentAt
         self.attachments = attachments?.isEmpty == true ? nil : attachments
     }
@@ -127,6 +131,7 @@ public struct PeerHeader: Sendable, Equatable, Codable {
     func validate() throws {
         guard UUID(uuidString: id) != nil,
               senderID.map({ UUID(uuidString: $0) != nil }) ?? true,
+              key.map(PeerSigner.isPublicKey) ?? true,
               !sender.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               sender.count <= Self.maxSender,
               avatar.map({ PeerProfile.avatar($0) != nil }) ?? true,
@@ -140,24 +145,27 @@ public struct PeerHeader: Sendable, Equatable, Codable {
 /// which the kind's own fields are read.
 public struct PeerEnvelope: Sendable {
     /// Header keys; a payload may not use them.
-    public static let headerKeys: Set<String> = ["version", "id", "kind", "sender", "avatar", "senderID", "sentAt",
-                                                 "attachments"]
+    public static let headerKeys: Set<String> = ["version", "id", "kind", "sender", "avatar", "senderID", "key",
+                                                 "sentAt", "attachments", signatureKey]
+    /// The signature over the rest of the object, written as `canonical` writes it.
+    public static let signatureKey = "sig"
 
     public let header: PeerHeader
     /// The JSON object, as sent.
     public let data: Data
 
     /// `compatibility` holds fields every message carries for copies that require them,
-    /// such as an empty `report`; a payload's own field of the same name wins.
-    public static func make<P: PeerPayload>(_ payload: P, header: PeerHeader,
-                                            compatibility: [String: String] = [:]) throws -> PeerEnvelope {
+    /// such as an empty `report`; a payload's own field of the same name wins. With
+    /// `signer`, whose public key the header must carry, the message is signed.
+    public static func make<P: PeerPayload>(_ payload: P, header: PeerHeader, compatibility: [String: String] = [:],
+                                            signer: PeerSigner? = nil) throws -> PeerEnvelope {
         precondition(header.kind == P.kind, "a \(P.kind) payload under a \(header.kind) header")
-        return try make(fields: payload, header: header, compatibility: compatibility)
+        return try make(fields: payload, header: header, compatibility: compatibility, signer: signer)
     }
 
     /// For a type that carries several kinds' fields at once.
-    public static func make(fields: some Encodable, header: PeerHeader,
-                            compatibility: [String: String] = [:]) throws -> PeerEnvelope {
+    public static func make(fields: some Encodable, header: PeerHeader, compatibility: [String: String] = [:],
+                            signer: PeerSigner? = nil) throws -> PeerEnvelope {
         let encoder = PeerJSON.encoder
         guard var object = try JSONSerialization.jsonObject(with: encoder.encode(header)) as? [String: Any],
               let own = try JSONSerialization.jsonObject(with: encoder.encode(fields)) as? [String: Any]
@@ -165,8 +173,27 @@ public struct PeerEnvelope: Sendable {
         precondition(Self.headerKeys.isDisjoint(with: own.keys), "a payload reuses a header key")
         for (key, value) in compatibility where own[key] == nil { object[key] = value }
         object.merge(own) { _, payload in payload }
-        let data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
-        return PeerEnvelope(header: header, data: data)
+        if let signer {
+            precondition(header.key == signer.publicKey, "a header without the signer's key")
+            object[signatureKey] = try signer.signature(for: canonical(object))
+        }
+        return PeerEnvelope(header: header, data: try canonical(object))
+    }
+
+    /// How an object is written, both to send it and to check its signature: the same
+    /// object always gives the same bytes.
+    static func canonical(_ object: [String: Any]) throws -> Data {
+        try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
+    }
+
+    /// The header's key, once the signature is found to be made with it; throws when the
+    /// message is unsigned or the signature does not match.
+    public func verifiedKey() throws -> String {
+        guard let key = header.key, var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let signature = object.removeValue(forKey: Self.signatureKey) as? String,
+              PeerSigner.isValid(signature, of: try Self.canonical(object), by: key)
+        else { throw PeerError.refused("消息没有签名或签名不对", code: .unverified) }
+        return key
     }
 
     /// Reads the header and checks it. `knows` says whether this copy takes the kind:

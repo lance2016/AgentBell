@@ -62,8 +62,14 @@ struct Intake: PeerReceiving {
         let header = envelope.header
         if header.kind == .hello { return }
         guard let registration = registry[header.kind] else { throw PeerError.unsupportedKind }
-        if let device = header.senderID, identity.blocked.contains(device) {
+        guard let device = header.senderID else {
+            throw PeerError.refused("对方的版本太旧，请对方更新到最新版", code: .unverified)
+        }
+        if identity.blocked.contains(device) {
             throw PeerError.refused("对方不接收你的消息", code: .blocked)
+        }
+        guard identity.trust(try envelope.verifiedKey(), for: device) else {
+            throw PeerError.refused("这台设备的身份和对方之前记下的不一致", code: .unverified)
         }
         let attachments = header.attachments ?? []
         guard attachments.count <= registration.maxAttachments else { throw PeerError.invalid }
@@ -73,7 +79,7 @@ struct Intake: PeerReceiving {
         }
         try registration.check(envelope)
         let bytes = attachments.reduce(Int64(0)) { $0 + Int64($1.size) }
-        guard tally.admit(header.senderID ?? header.sender, bytes: bytes) else {
+        guard tally.admit(device, bytes: bytes) else {
             throw PeerError.refused("今天发得太多了，对方暂时不收", code: .limited)
         }
     }

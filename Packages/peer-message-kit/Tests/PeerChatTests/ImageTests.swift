@@ -101,6 +101,8 @@ struct ImageExchangeTests {
 
         let mine = messenger()
         let me = ChatCenter(messenger: mine, root: folder("my-chat"))
+        try await seeing(target, from: mine)
+        defer { mine.stop() }
         let photo = try picture(width: 900, height: 600, type: .jpeg)
         try await me.send(image: photo, to: target)
         try await settle(seconds: 5) { me.conversations.first?.last?.delivery == .sent }
@@ -117,16 +119,19 @@ struct ImageExchangeTests {
         #expect(them.conversations.first?.trusted == false)
     }
 
-    @Test func aColleagueBeforePicturesIsToldBeforeAnythingGoes() async throws {
+    @Test func aColleagueWhoTakesNoPicturesIsToldBeforeAnythingGoes() async throws {
         let theirs = messenger()
-        _ = ChatCenter(messenger: theirs, root: folder("their-chat"))
+        theirs.register(ChatText.self) { _ in }
         let target = try await ready(theirs)
         defer { theirs.stop() }
-        let older = PeerEndpoint(name: target.name, deviceID: target.deviceID, level: 1, endpoint: target.endpoint)
-        let me = ChatCenter(messenger: messenger(), root: folder("my-chat"))
-        try await me.send(image: try picture(width: 10, height: 10), to: older)
+        let mine = messenger()
+        let me = ChatCenter(messenger: mine, root: folder("my-chat"))
+        try await seeing(target, from: mine)
+        defer { mine.stop() }
+        try await me.send(image: try picture(width: 10, height: 10), to: target)
         try await settle { me.conversations.first?.last?.delivery == .failed }
         #expect(me.conversations.first?.last?.failure == PeerError.outdatedReceiver.localizedDescription)
+        #expect(mine.queued.isEmpty)
     }
 }
 

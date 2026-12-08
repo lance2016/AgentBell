@@ -13,7 +13,18 @@ func folder(_ name: String) -> URL {
 @MainActor
 func messenger() -> Messenger {
     let identity = PeerIdentity(prefix: "chat", defaults: UserDefaults(suiteName: "peerchat-\(UUID().uuidString)")!)
-    return Messenger(.init(serviceType: "_peerkit-test._tcp", identity: identity, attachments: folder("attachments")))
+    return Messenger(.init(serviceType: "_peerkit-test._tcp", identity: identity, attachments: folder("attachments"),
+                           outbox: folder("outbox")))
+}
+
+/// Started, and listing `peer` through Bonjour.
+@MainActor
+func seeing(_ peer: PeerEndpoint, from messenger: Messenger) async throws {
+    messenger.start()
+    for _ in 0..<250 where messenger.peer(peer.deviceID) == nil {
+        try await Task.sleep(for: .milliseconds(20))
+    }
+    _ = try #require(messenger.peer(peer.deviceID))
 }
 
 @MainActor
@@ -91,6 +102,8 @@ struct ChatCenterTests {
 
         let mine = messenger()
         let me = ChatCenter(messenger: mine, root: folder("my-chat"))
+        try await seeing(target, from: mine)
+        defer { mine.stop() }
         me.send(text: "  下午三点对一下接口？ ", to: target)
         let sent = try #require(me.conversations.first)
         #expect(sent.id == target.deviceID && sent.last?.delivery == .sending && sent.unreadCount == 0)
@@ -107,20 +120,33 @@ struct ChatCenterTests {
         #expect(them.unreadCount == 0)
     }
 
-    @Test func aMessageThatDidNotGoThroughCanBeSentAgain() async throws {
+    @Test func aMessageToSomeoneAwayWaitsForThem() async throws {
         let mine = messenger()
         let me = ChatCenter(messenger: mine, root: folder("my-chat"))
-        // A colleague who has just left: nothing listens there.
-        let listener = try PeerListener(type: "_peerkit-test._tcp", advert: nil) { _ in }
-        let port = try await listener.start()
-        listener.stop()
-        let gone = PeerEndpoint(name: "李四", deviceID: UUID().uuidString, level: 2,
-                                endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!))
-        me.send(text: "在吗", to: gone)
-        // Brief trouble is tried twice more, a second and three seconds apart.
-        try await settle(seconds: 10) { me.conversations.first?.last?.delivery == .failed }
-        let failed = try #require(me.conversations.first?.last)
-        #expect(failed.delivery == .failed && failed.failure != nil)
+        let away = Conversation(id: UUID().uuidString, name: "李四", avatar: "🦊")
+        #expect(me.canSend(in: away))
+        me.send(text: "在吗", in: away)
+        try await settle { me.conversations.first?.last?.delivery == .queued }
+        let waiting = try #require(me.conversations.first?.last)
+        #expect(waiting.delivery == .queued && mine.isQueued(waiting.id))
+        // Deleted, it no longer waits.
+        me.deleteMessage(waiting.id, in: away.id)
+        #expect(!mine.isQueued(waiting.id))
+        // Without a device, it can only go while they are on the network.
+        #expect(!me.canSend(in: Conversation(id: Conversation.id(senderID: nil, sender: "王五", avatar: nil),
+                                             name: "王五", avatar: nil)))
+    }
+
+    @Test func aMessageWaitingWhenTheAppQuitStillWaits() async throws {
+        let root = folder("chat")
+        let mine = messenger()
+        let me = ChatCenter(messenger: mine, root: root)
+        let away = Conversation(id: UUID().uuidString, name: "李四", avatar: nil)
+        me.send(text: "在吗", in: away)
+        try await settle { me.conversations.first?.last?.delivery == .queued }
+        let again = ChatCenter(messenger: mine, root: root)
+        again.load()
+        #expect(again.conversations.first?.last?.delivery == .queued)
     }
 
     @Test func theSameMessageTwiceIsKeptOnce() throws {

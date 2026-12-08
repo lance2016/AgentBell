@@ -26,7 +26,9 @@
 | `id` | 字符串 | 这条消息的 UUID，接收方用它命名收件箱文件。 |
 | `kind` | 字符串 | `review`、`test`、`nudge`、`message` 之一；级别 2 另有 `hello` 和 `media`（见下文）。`message` 是聊天的文字，由「消息」页收发。 |
 | `sender` | 字符串 | 显示名，不能为空，最多 100 字。 |
-| `senderID` | 字符串，可省略 | 发送方的设备 ID，和它 TXT 记录里的 `id` 相同，必须是 UUID。2.27.2 起每条都带；接收方靠它找到回复对象，没有时退回按名字和头像找。 |
+| `senderID` | 字符串 | 发送方的设备 ID，和它 TXT 记录里的 `id` 相同，必须是 UUID。2.31 起必填，没有的消息回 `unverified`。 |
+| `key` | 字符串 | 发送方设备签名公钥（Curve25519），Base64。2.31 起必填。 |
+| `sig` | 字符串 | 签名，Base64。签的是去掉 `sig` 之后的整个 JSON 对象，按键排序、带缩进写出的字节（`JSONSerialization` 的 `.prettyPrinted` 加 `.sortedKeys`）。接收方用同样的写法重新写出再验签。 |
 | `avatar` | 字符串，可省略 | 头像 emoji。 |
 | `sentAt` | 字符串 | ISO 8601 时间，UTC，例如 `2026-12-04T08:05:30Z`。 |
 | `report` | 字符串 | 审查报告，Markdown。`review` 和 `test` 必须非空，其他类型为空字符串。 |
@@ -36,7 +38,13 @@
 | `head` | 字符串，可省略 | `nudge` 时 MR 所在的提交。 |
 | `text` | 字符串，可省略 | `message` 必填：非空，最多 2000 字。 |
 
-各类型的样例：`review.json`、`test.json`、`nudge.json`、`message.json`。`message-without-sender-id.json` 是 2.27.2 之前的版本发出的样子。
+各类型的样例：`review.json`、`test.json`、`nudge.json`、`message.json`。样例里没有 `key` 和 `sig`，只用来核对字段格式。`message-without-sender-id.json` 是 2.27.2 之前的版本发出的样子，2.31 起不再接收。
+
+### 签名和设备身份
+
+每台设备第一次启动时生成一对签名密钥，私钥只留在本机。接收方第一次收到某个设备 ID 的消息时，记下它带的公钥；以后这个设备 ID 只认这把公钥，换了公钥或签名不对都回 `unverified`。这样局域网里的其他人没法冒充已经聊过的同事。
+
+签名只证明“是谁发的”，不证明“发给了谁”：有人在 Bonjour 上冒用同事的设备 ID，仍可能收到发给那位同事的消息。
 
 ## 答复
 
@@ -60,6 +68,7 @@
 | `not_saved` | 对方没能把消息存到磁盘 |
 | `blocked` | 对方不接收这台设备的消息 |
 | `limited` | 这台设备今天发得太多，对方暂时不收 |
+| `unverified` | 没有签名、签名不对，或这台设备换了公钥 |
 | `unavailable` | 对方的麦麦正在退出 |
 
 2.26 之前的版本只回 `error`，没有 `code`。读到不认识的 `code` 时，按文字原因处理。

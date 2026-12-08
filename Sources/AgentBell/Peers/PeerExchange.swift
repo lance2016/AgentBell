@@ -72,7 +72,8 @@ final class PeerExchange {
         messenger = Messenger(.init(
             serviceType: PeerBonjour.type, identity: Self.identity,
             attachments: BellPaths.supportDirectory.appendingPathComponent("Messages/Attachments", isDirectory: true),
-            compatibility: PeerMessage.compatibility, maxAttachment: ChatImages.maxImageBytes))
+            compatibility: PeerMessage.compatibility, maxAttachment: ChatImages.maxImageBytes,
+            outbox: BellPaths.supportDirectory.appendingPathComponent("Messages/Outbox", isDirectory: true)))
         // Only digests of the GitLab usernames go out.
         messenger.extras = {
             let usernames = UserDefaults.standard.stringArray(forKey: Key.gitlabUsernames) ?? []

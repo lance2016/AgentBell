@@ -179,6 +179,7 @@ struct MessagesPage: View {
     private static func preview(_ row: Row) -> String {
         guard let last = row.last else { return row.online ? "在线" : "" }
         if last.delivery == .failed { return "没有送达：" + last.content.preview }
+        if last.delivery == .queued { return "等对方上线：" + last.content.preview }
         return (last.direction == .outgoing ? "我：" : "") + last.content.preview
     }
 

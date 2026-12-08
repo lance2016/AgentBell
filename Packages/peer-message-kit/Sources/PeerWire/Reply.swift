@@ -30,6 +30,8 @@ public struct PeerRefusal: RawRepresentable, Hashable, Sendable, CustomStringCon
     public static let blocked = PeerRefusal("blocked")
     /// The sender sent more today than the receiver takes.
     public static let limited = PeerRefusal("limited")
+    /// Unsigned, signed wrongly, or signed with another key than the device's before.
+    public static let unverified = PeerRefusal("unverified")
 }
 
 /// What a copy reading `hello` says it takes, so a sender checks before it sends.

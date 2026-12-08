@@ -74,6 +74,8 @@ public struct ChatMessage: Codable, Equatable, Sendable, Identifiable {
 
     public enum Delivery: String, Codable, Sendable {
         case sending
+        /// The colleague is away: it goes once they are back.
+        case queued
         case sent
         case failed
         case received
@@ -125,6 +127,9 @@ public struct Conversation: Codable, Equatable, Sendable, Identifiable {
     }
 
     public var unreadCount: Int { messages.filter(\.isUnread).count }
+    /// Their device, which messages can wait for while they are away; nil for a
+    /// conversation from before device ids.
+    public var deviceID: String? { UUID(uuidString: id) != nil ? id : nil }
     public var lastActivity: Date { messages.last?.at ?? .distantPast }
     public var last: ChatMessage? { messages.last }
 

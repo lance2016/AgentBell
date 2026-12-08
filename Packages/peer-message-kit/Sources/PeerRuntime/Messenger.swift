@@ -28,14 +28,23 @@ public final class Messenger {
         /// The largest attachment taken; 0 takes none.
         public var maxAttachment: Int
         public var limits: PeerLimits
+        /// Where messages wait for a colleague who is away; nil keeps none, and `post`
+        /// cannot be used.
+        public var outbox: URL?
+        /// How long a message waits before it is given up.
+        public var outboxLifetime: Duration
 
-        public init(serviceType: String, identity: PeerIdentity, attachments: URL, compatibility: [String: String] = [:], maxAttachment: Int = 20 << 20, limits: PeerLimits = PeerLimits()) {
+        public init(serviceType: String, identity: PeerIdentity, attachments: URL, compatibility: [String: String] = [:],
+                    maxAttachment: Int = 20 << 20, limits: PeerLimits = PeerLimits(), outbox: URL? = nil,
+                    outboxLifetime: Duration = .seconds(7 * 86_400)) {
             self.serviceType = serviceType
             self.identity = identity
             self.attachments = attachments
             self.compatibility = compatibility
             self.maxAttachment = maxAttachment
             self.limits = limits
+            self.outbox = outbox
+            self.outboxLifetime = outboxLifetime
         }
     }
 
@@ -45,10 +54,15 @@ public final class Messenger {
     static let inboundLimit = 8
     /// Waits before each further try of a `.retry` message.
     static let retryDelays: [Duration] = [.seconds(1), .seconds(3)]
+    /// How often waiting messages are tried again while their receiver stays listed but
+    /// could not be reached.
+    static let outboxInterval: Duration = .seconds(60)
 
     public private(set) var status: Status = .off
     /// The others on the network, without this copy.
     public private(set) var peers: [PeerEndpoint] = []
+    /// Messages waiting for their receiver, oldest first.
+    public private(set) var queued: [PeerQueued] = []
 
     @ObservationIgnored public let configuration: Configuration
     @ObservationIgnored public let blobs: PeerBlobStore
@@ -66,6 +80,12 @@ public final class Messenger {
     @ObservationIgnored private var applied: Advertised?
     @ObservationIgnored private var capabilityCache: [String: PeerCapabilities] = [:]
     @ObservationIgnored private var observer: NSObjectProtocol?
+    @ObservationIgnored private let outbox: PeerOutbox?
+    @ObservationIgnored private var settled: [PeerKindName: (_ id: String, _ error: Error?) -> Void] = [:]
+    /// Waiting messages being tried now, and the devices being worked through.
+    @ObservationIgnored private var inFlight: Set<String> = []
+    @ObservationIgnored private var flushing: Set<String> = []
+    @ObservationIgnored private var outboxTimer: Task<Void, Never>?
 
     private struct Advertised: Equatable {
         let enabled: Bool
@@ -77,6 +97,8 @@ public final class Messenger {
     public init(_ configuration: Configuration) {
         self.configuration = configuration
         blobs = PeerBlobStore(root: configuration.attachments)
+        outbox = configuration.outbox.map(PeerOutbox.init(root:))
+        queued = outbox?.load() ?? []
     }
 
     public var identity: PeerIdentity { configuration.identity }
@@ -172,6 +194,12 @@ public final class Messenger {
         })
         browser.start()
         self.browser = browser
+        outboxTimer = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: Self.outboxInterval) } catch { return }
+                self?.flushAll()
+            }
+        }
     }
 
     /// Stops the network side; `start` or `apply` brings it back.
@@ -184,6 +212,8 @@ public final class Messenger {
     }
 
     private func stopNetwork() {
+        outboxTimer?.cancel()
+        outboxTimer = nil
         listener?.stop()
         browser?.stop()
         listener = nil
@@ -201,6 +231,7 @@ public final class Messenger {
         let present = Set(others.map(\.deviceID))
         capabilityCache = capabilityCache.filter { present.contains($0.key) }
         peers = others
+        flushAll()
         ownEndpoint = endpoints.first { $0.deviceID == deviceID }?.endpoint
         // Browsing waits while the network is down, as just after login; results again
         // mean it is back.
@@ -243,26 +274,142 @@ public final class Messenger {
                                      id: String = UUID().uuidString, sentAt: Date = Date(),
                                      progress: (@Sendable (_ sent: Int64, _ total: Int64) -> Void)? = nil)
         async throws -> PeerHeader {
-        guard P.level <= peer.level else { throw PeerError.outdatedReceiver }
-        if peer.level >= 2, let taken = try? await capabilities(of: peer) {
-            guard taken.kinds.contains(P.kind) else { throw PeerError.outdatedReceiver }
-            if let large = attachments.first(where: { $0.size > taken.maxAttachment }) {
-                throw PeerError.refused("附件 \(Intake.megabytes(large.size)) 太大，对方最多收 \(Intake.megabytes(taken.maxAttachment))",
-                                        code: .tooLarge)
-            }
+        try await check(P.kind, level: P.level, attachments: attachments, for: peer)
+        let envelope = try envelope(payload, attachments: attachments, id: id, sentAt: sentAt)
+        let delays = P.delivery == .retry ? Self.retryDelays : []
+        _ = try await Self.deliver(envelope, files: files(for: attachments), to: peer.endpoint, delays: delays,
+                                   progress: progress)
+        return envelope.header
+    }
+
+    /// Signed by this device.
+    private func envelope<P: PeerPayload>(_ payload: P, attachments: [PeerAttachment], id: String,
+                                          sentAt: Date) throws -> PeerEnvelope {
+        let identity = configuration.identity
+        let signer = identity.signer
+        let header = PeerHeader(kind: P.kind, sender: identity.displayName, avatar: identity.avatar,
+                                senderID: identity.deviceID, key: signer.publicKey, id: id, sentAt: sentAt,
+                                attachments: attachments)
+        return try PeerEnvelope.make(payload, header: header, compatibility: configuration.compatibility, signer: signer)
+    }
+
+    /// Throws, before anything goes, when `peer` does not take the kind or an attachment.
+    private func check(_ kind: PeerKindName, level: Int, attachments: [PeerAttachment],
+                       for peer: PeerEndpoint) async throws {
+        guard level <= peer.level else { throw PeerError.outdatedReceiver }
+        guard peer.level >= 2, let taken = try? await capabilities(of: peer) else { return }
+        guard taken.kinds.contains(kind) else { throw PeerError.outdatedReceiver }
+        if let large = attachments.first(where: { $0.size > taken.maxAttachment }) {
+            throw PeerError.refused("附件 \(Intake.megabytes(large.size)) 太大，对方最多收 \(Intake.megabytes(taken.maxAttachment))",
+                                    code: .tooLarge)
         }
+    }
+
+    private func files(for attachments: [PeerAttachment]) throws -> [String: URL] {
         var files: [String: URL] = [:]
         for attachment in attachments {
             guard let file = blobs.url(for: attachment.sha256) else { throw PeerError.invalid }
             files[attachment.sha256] = file
         }
-        let identity = configuration.identity
-        let header = PeerHeader(kind: P.kind, sender: identity.displayName, avatar: identity.avatar,
-                                senderID: identity.deviceID, id: id, sentAt: sentAt, attachments: attachments)
-        let envelope = try PeerEnvelope.make(payload, header: header, compatibility: configuration.compatibility)
-        let delays = P.delivery == .retry ? Self.retryDelays : []
-        _ = try await Self.deliver(envelope, files: files, to: peer.endpoint, delays: delays, progress: progress)
-        return header
+        return files
+    }
+
+    // MARK: - Waiting for colleagues who are away
+
+    /// Sends `payload` to the device now if it can, else keeps it on disk and sends it
+    /// when the device is back, for up to `outboxLifetime`. Throws when the receiver
+    /// turned it down; once queued, the kind's `onSettled` hears how it ended.
+    @discardableResult
+    public func post<P: PeerPayload>(_ payload: P, to deviceID: String, attachments: [PeerAttachment] = [],
+                                     id: String = UUID().uuidString,
+                                     progress: (@Sendable (_ sent: Int64, _ total: Int64) -> Void)? = nil)
+        async throws -> PeerPostOutcome {
+        guard let outbox else { preconditionFailure("post needs Configuration.outbox") }
+        guard UUID(uuidString: deviceID) != nil else { throw PeerError.invalid }
+        _ = try files(for: attachments)
+        let envelope = try envelope(payload, attachments: attachments, id: id, sentAt: Date())
+        let waiting = PeerQueued(id: id, deviceID: deviceID, kind: P.kind, level: P.level, attachments: attachments,
+                                 queuedAt: Date(), envelope: envelope.data)
+        // Kept before it is tried: a crash on the way still sends it later, and the
+        // receiver keeps a message once by its id.
+        try outbox.save(waiting)
+        queued = queued.filter { $0.id != id } + [waiting]
+        guard let peer = peer(deviceID) else { return .queued }
+        return try await attempt(waiting, to: peer, delays: Self.retryDelays, progress: progress)
+    }
+
+    /// Hears how a waiting message of `kind` ended: nil once the receiver kept it, else
+    /// why it was given up.
+    public func onSettled(_ kind: PeerKindName, _ handler: @escaping (_ id: String, _ error: Error?) -> Void) {
+        settled[kind] = handler
+    }
+
+    public func isQueued(_ id: String) -> Bool { queued.contains { $0.id == id } }
+
+    /// Stops waiting to send it, such as when the user deleted it.
+    public func cancelQueued(_ id: String) {
+        dequeue(id)
+    }
+
+    /// The attachments waiting messages still need, so tidying leaves them.
+    public var queuedAttachments: Set<String> { Set(queued.flatMap { $0.attachments.map(\.sha256) }) }
+
+    /// One try: kept, waiting still, or turned down (thrown, and no longer waiting).
+    private func attempt(_ waiting: PeerQueued, to peer: PeerEndpoint, delays: [Duration],
+                         progress: (@Sendable (Int64, Int64) -> Void)?) async throws -> PeerPostOutcome {
+        inFlight.insert(waiting.id)
+        defer { inFlight.remove(waiting.id) }
+        do {
+            try await check(waiting.kind, level: waiting.level, attachments: waiting.attachments, for: peer)
+            _ = try await Self.deliver(PeerEnvelope.read(waiting.envelope) { _ in true },
+                                       files: files(for: waiting.attachments), to: peer.endpoint, delays: delays,
+                                       progress: progress)
+            dequeue(waiting.id)
+            return .delivered
+        } catch let failure as PeerError where failure.isTransient {
+            return .queued
+        } catch {
+            dequeue(waiting.id)
+            throw error
+        }
+    }
+
+    /// Gives up what waited too long, then works through each listed device's messages.
+    func flushAll() {
+        let now = Date()
+        let lifetime = configuration.outboxLifetime
+        for waiting in queued where now.timeIntervalSince(waiting.queuedAt) > Double(lifetime.components.seconds) {
+            dequeue(waiting.id)
+            settled[waiting.kind]?(waiting.id, PeerError.unreachable("对方很久都没有上线，已不再等待"))
+        }
+        for peer in peers where queued.contains(where: { $0.deviceID == peer.deviceID }) {
+            flush(peer)
+        }
+    }
+
+    /// In the order they were written; stops at the first that still cannot get through.
+    private func flush(_ peer: PeerEndpoint) {
+        guard !flushing.contains(peer.deviceID) else { return }
+        flushing.insert(peer.deviceID)
+        Task {
+            defer { flushing.remove(peer.deviceID) }
+            for waiting in queued where waiting.deviceID == peer.deviceID {
+                guard isQueued(waiting.id), !inFlight.contains(waiting.id) else { continue }
+                do {
+                    guard try await attempt(waiting, to: peer, delays: [], progress: nil) == .delivered else { return }
+                    settled[waiting.kind]?(waiting.id, nil)
+                } catch {
+                    log("a waiting \(waiting.kind) was turned down: \(error.localizedDescription)")
+                    settled[waiting.kind]?(waiting.id, error)
+                }
+            }
+        }
+    }
+
+    private func dequeue(_ id: String) {
+        guard isQueued(id) else { return }
+        outbox?.remove(id)
+        queued.removeAll { $0.id == id }
     }
 
     /// What `peer` takes: from its record for an older copy, else by asking it once

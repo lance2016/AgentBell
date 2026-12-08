@@ -39,7 +39,10 @@ struct ConversationView: View {
 
     private var trimmed: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var tooLong: Bool { draft.count > ChatText.maxText }
-    private var canSend: Bool { peer != nil && (!trimmed.isEmpty || !pending.isEmpty) && !tooLong }
+    /// To a colleague away, it waits for them; only a conversation from before device ids
+    /// needs them on the network.
+    private var reachable: Bool { chat.canSend(in: conversation) }
+    private var canSend: Bool { reachable && (!trimmed.isEmpty || !pending.isEmpty) && !tooLong }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -87,7 +90,7 @@ struct ConversationView: View {
                     .font(.rowTitle)
                     .lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
-                Text(peer == nil ? "不在局域网里" : "在线")
+                Text(peer == nil ? "不在线，消息会等对方上线后送达" : "在线")
                     .font(.rowMeta)
                     .foregroundStyle(.secondary)
             }
@@ -116,7 +119,7 @@ struct ConversationView: View {
             ScrollView {
                 LazyVStack(spacing: 4) {
                     if conversation.messages.isEmpty {
-                        Text(peer == nil ? "还没有聊过" : "还没有聊过，写点什么吧")
+                        Text(reachable ? "还没有聊过，写点什么吧" : "还没有聊过")
                             .font(.rowDetail)
                             .foregroundStyle(.secondary)
                             .padding(.top, 40)
@@ -129,7 +132,7 @@ struct ConversationView: View {
                                 .padding(.top, index == 0 ? 0 : 12)
                                 .padding(.bottom, 4)
                         }
-                        MessageBubble(message: message, chat: chat, stickers: stickers, canRetry: peer != nil,
+                        MessageBubble(message: message, chat: chat, stickers: stickers, canRetry: reachable,
                                       folded: message.direction == .incoming && !conversation.trusted,
                                       reveal: { chat.showImages(in: conversation.id) },
                                       retry: { chat.retry(message.id, in: conversation.id) },
@@ -183,15 +186,16 @@ struct ConversationView: View {
                 .popover(isPresented: $choosingSticker, arrowEdge: .top) {
                     StickerPicker(shelf: stickers, chat: chat) { sticker in
                         choosingSticker = false
-                        guard let peer else {
+                        guard reachable else {
                             failure = "\(conversation.name) 现在不在局域网里，上线后才能发"
                             return
                         }
                         failure = nil
-                        chat.send(sticker: sticker, to: peer)
+                        chat.send(sticker: sticker, in: conversation)
                     }
                 }
-                TextField(peer == nil ? "对方上线后才能发" : "发给 \(conversation.name)", text: $draft, axis: .vertical)
+                TextField(!reachable ? "对方上线后才能发" : peer == nil ? "发给 \(conversation.name)，对方上线后送达"
+                              : "发给 \(conversation.name)", text: $draft, axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(.body)
                     .lineLimit(1...6)
@@ -213,7 +217,7 @@ struct ConversationView: View {
                 .buttonStyle(.plain)
                 .disabled(!canSend)
                 .accessibilityLabel("发送")
-                .help(peer == nil ? "\(conversation.name) 现在不在局域网里" : "发送（↩）")
+                .help(reachable ? "发送（↩）" : "\(conversation.name) 现在不在局域网里")
             }
             if let failure {
                 InlineError(failure).padding(.leading, 72)
@@ -287,21 +291,22 @@ struct ConversationView: View {
     }
 
     private func send() {
-        guard canSend, let peer else { return }
+        guard canSend else { return }
+        let conversation = conversation
         failure = nil
         let pictures = pending
         let keepOriginal = original
         pending = []
         original = false
         if !trimmed.isEmpty {
-            chat.send(text: draft, to: peer)
+            chat.send(text: draft, in: conversation)
             draft = ""
         }
         guard !pictures.isEmpty else { return }
         Task {
             for picture in pictures {
                 do {
-                    try await chat.send(image: picture.data, original: keepOriginal, to: peer)
+                    try await chat.send(image: picture.data, original: keepOriginal, in: conversation)
                 } catch {
                     failure = "有图片没发出去：\(error.localizedDescription)"
                 }
@@ -383,7 +388,8 @@ struct MessageBubble: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel((outgoing ? "我：" : "") + (message.content.text ?? message.content.preview))
-        .accessibilityValue(message.delivery == .failed ? "没有送达" : message.delivery == .sending ? "正在发送" : "")
+        .accessibilityValue(message.delivery == .failed ? "没有送达" : message.delivery == .sending ? "正在发送"
+                            : message.delivery == .queued ? "等对方上线后送达" : "")
     }
 
     private var textBubble: some View {
@@ -442,6 +448,12 @@ struct MessageBubble: View {
             .disabled(!canRetry)
             .help("没有送达：\(message.failure ?? "")" + (canRetry ? "。点一下重新发送" : ""))
             .accessibilityLabel("重新发送")
+        case .queued:
+            Image(systemName: "clock")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .help("对方不在线，上线后自动送达")
+                .accessibilityHidden(true)
         case .sent, .received:
             EmptyView()
         }

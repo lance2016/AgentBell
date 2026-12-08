@@ -95,9 +95,37 @@ struct IntakeTests {
         }
     }
 
-    private func shout(from device: String = UUID().uuidString, attachments: [PeerAttachment]? = nil) throws -> PeerEnvelope {
+    private func shout(from device: String = UUID().uuidString, attachments: [PeerAttachment]? = nil,
+                       signer: PeerSigner = PeerSigner()) throws -> PeerEnvelope {
         try PeerEnvelope.make(Shout(text: "hi"), header: PeerHeader(kind: Shout.kind, sender: "a", senderID: device,
-                                                                   attachments: attachments))
+                                                                   key: signer.publicKey, attachments: attachments),
+                              signer: signer)
+    }
+
+    @Test func onlySignedMessagesFromADevicesFirstKeyAreTaken() async throws {
+        let registry = [Shout.kind: Registration(Shout.self, maxAttachments: 0) { _ in }]
+        let me = identity()
+        let taking = intake(registry, identity: me)
+        let unsigned = try PeerEnvelope.make(Shout(text: "hi"), header: PeerHeader(kind: Shout.kind, sender: "a",
+                                                                                     senderID: UUID().uuidString))
+        await #expect(throws: PeerError.refused("消息没有签名或签名不对", code: .unverified)) {
+            try await exchange(unsigned, with: taking)
+        }
+        let anonymous = try PeerEnvelope.make(Shout(text: "hi"), header: PeerHeader(kind: Shout.kind, sender: "a"))
+        await #expect(throws: PeerError.refused("对方的版本太旧，请对方更新到最新版", code: .unverified)) {
+            try await exchange(anonymous, with: taking)
+        }
+        // The first key a device signs with is kept; someone else using its id is turned down.
+        let device = UUID().uuidString
+        let theirs = PeerSigner()
+        #expect(try await exchange(shout(from: device, signer: theirs), with: taking) == .ok)
+        #expect(try await exchange(shout(from: device, signer: theirs), with: taking) == .ok)
+        #expect(me.knownKey(of: device) == theirs.publicKey)
+        await #expect(throws: PeerError.refused("这台设备的身份和对方之前记下的不一致", code: .unverified)) {
+            try await exchange(shout(from: device), with: taking)
+        }
+        me.forgetKey(of: device)
+        #expect(try await exchange(shout(from: device), with: taking) == .ok)
     }
 
     @Test func aRegisteredKindReachesItsHandler() async throws {
@@ -120,10 +148,11 @@ struct IntakeTests {
         let registry = [Shout.kind: Registration(Shout.self, maxAttachments: 0) { _ in }]
         let limited = intake(registry, limits: PeerLimits(messagesPerDay: 2))
         let device = UUID().uuidString
-        _ = try await exchange(shout(from: device), with: limited)
-        _ = try await exchange(shout(from: device), with: limited)
+        let signer = PeerSigner()
+        _ = try await exchange(shout(from: device, signer: signer), with: limited)
+        _ = try await exchange(shout(from: device, signer: signer), with: limited)
         await #expect(throws: PeerError.refused("今天发得太多了，对方暂时不收", code: .limited)) {
-            try await exchange(shout(from: device), with: limited)
+            try await exchange(shout(from: device, signer: signer), with: limited)
         }
         // Someone else still gets through.
         #expect(try await exchange(shout(), with: limited) == .ok)
@@ -163,8 +192,18 @@ struct IntakeTests {
 /// Two messengers on this Mac, over loopback.
 @MainActor
 struct MessengerTests {
-    private func messenger() -> Messenger {
-        Messenger(.init(serviceType: "_peerkit-test._tcp", identity: identity(), attachments: scratchFolder("attachments")))
+    private func messenger(identity: PeerIdentity = identity(), outbox: URL? = scratchFolder("outbox"),
+                           lifetime: Duration = .seconds(3600)) -> Messenger {
+        Messenger(.init(serviceType: "_peerkit-test._tcp", identity: identity, attachments: scratchFolder("attachments"),
+                        outbox: outbox, outboxLifetime: lifetime))
+    }
+
+    /// Until `messenger` lists `deviceID` through Bonjour.
+    private func sees(_ messenger: Messenger, _ deviceID: String) async throws {
+        for _ in 0..<250 where messenger.peer(deviceID) == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        _ = try #require(messenger.peer(deviceID))
     }
 
     private func ready(_ messenger: Messenger) async throws -> PeerEndpoint {
@@ -193,6 +232,62 @@ struct MessengerTests {
         #expect(got.header.id == header.id && got.payload == Shout(text: "看图"))
         #expect(try got.file(for: attachment).map { try Data(contentsOf: $0) } == picture)
         #expect(header.senderID == sender.identity.deviceID)
+    }
+
+    @Test func aMessageWaitsForAColleagueWhoIsAwayAndGoesWhenTheyAreBack() async throws {
+        let theirIdentity = identity()
+        let deviceID = theirIdentity.deviceID
+        let outbox = scratchFolder("outbox")
+        let sender = messenger(outbox: outbox)
+        var settled: [String: String] = [:]
+        sender.onSettled(Shout.kind) { id, error in settled[id] = error?.localizedDescription ?? "ok" }
+        sender.start()
+        defer { sender.stop() }
+        let id = UUID().uuidString
+        #expect(try await sender.post(Shout(text: "在吗"), to: deviceID, id: id) == .queued)
+        #expect(sender.isQueued(id))
+        // Kept on disk: a new copy of the app still has it.
+        #expect(messenger(outbox: outbox).queued.map(\.id) == [id])
+
+        let receiver = messenger(identity: theirIdentity)
+        let inbox = Inbox<Shout>()
+        receiver.register(Shout.self) { inbox.add($0) }
+        _ = try await ready(receiver)
+        defer { receiver.stop() }
+        try await sees(sender, deviceID)
+        for _ in 0..<250 where settled[id] == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(settled[id] == "ok")
+        #expect(inbox.all.map(\.header.id) == [id])
+        #expect(!sender.isQueued(id) && messenger(outbox: outbox).queued.isEmpty)
+
+        // On the network now: it goes at once.
+        #expect(try await sender.post(Shout(text: "收到"), to: deviceID) == .delivered)
+        #expect(inbox.all.count == 2)
+    }
+
+    @Test func aMessageWaitingTooLongIsGivenUp() async throws {
+        let sender = messenger(lifetime: .zero)
+        var settled: [String: String] = [:]
+        sender.onSettled(Shout.kind) { id, error in settled[id] = error?.localizedDescription }
+        let id = UUID().uuidString
+        #expect(try await sender.post(Shout(text: "在吗"), to: UUID().uuidString, id: id) == .queued)
+        try await Task.sleep(for: .milliseconds(10))
+        sender.flushAll()
+        #expect(!sender.isQueued(id) && settled[id]?.contains("不再等待") == true)
+    }
+
+    @Test func aWaitingMessageCanBeCancelled() async throws {
+        let picture = Data("picture".utf8)
+        let sender = messenger()
+        let sha = try sender.blobs.put(picture)
+        let attachment = PeerAttachment(sha256: sha, size: picture.count, mime: "image/png", role: "image")
+        let id = UUID().uuidString
+        _ = try await sender.post(Shout(text: "图"), to: UUID().uuidString, attachments: [attachment], id: id)
+        #expect(sender.queuedAttachments == [sha])
+        sender.cancelQueued(id)
+        #expect(sender.queued.isEmpty && sender.queuedAttachments.isEmpty)
     }
 
     @Test func aKindTheReceiverDoesNotTakeIsFoundBeforeSending() async throws {

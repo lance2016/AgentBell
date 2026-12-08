@@ -26,9 +26,14 @@ public final class ChatCenter {
     @ObservationIgnored private let store: ConversationStore
 
     /// Registers the chat kinds on `messenger`, so make it before the messenger starts.
+    /// The messenger needs an outbox, so messages wait for colleagues who are away.
     public init(messenger: Messenger, root: URL) {
+        precondition(messenger.configuration.outbox != nil, "chat needs a messenger with an outbox")
         self.messenger = messenger
         store = ConversationStore(root: root)
+        for kind in [ChatText.kind, ChatMedia.kind] {
+            messenger.onSettled(kind) { [weak self] id, error in self?.settled(id, error) }
+        }
         messenger.register(ChatText.self) { [weak self] incoming in
             let content = ChatContent.text(incoming.payload.text)
             try await Self.deliver(to: self) { try $0.receive(incoming.header, content) }
@@ -47,19 +52,24 @@ public final class ChatCenter {
         }
     }
 
-    /// Reads what was kept. A message still going out when the app quit did not get
-    /// through: it says so, and can be sent again.
+    /// Reads what was kept. A message going out when the app quit still waits when the
+    /// outbox has it; otherwise it did not get through, says so, and can be sent again.
     public func load() {
+        let messenger = messenger
         conversations = Self.ordered(store.load().map { conversation in
-            guard conversation.messages.contains(where: { $0.delivery == .sending }) else { return conversation }
             var settled = conversation
             settled.messages = conversation.messages.map { message in
-                guard message.delivery == .sending else { return message }
-                var interrupted = message
-                interrupted.delivery = .failed
-                interrupted.failure = "发送被中断"
-                return interrupted
+                guard message.delivery == .sending || message.delivery == .queued else { return message }
+                var settled = message
+                if messenger.isQueued(message.id) {
+                    settled.delivery = .queued
+                } else {
+                    settled.delivery = .failed
+                    settled.failure = "发送被中断"
+                }
+                return settled
             }
+            guard settled != conversation else { return conversation }
             try? store.save(settled)
             return settled
         })
@@ -107,26 +117,44 @@ public final class ChatCenter {
 
     // MARK: - Sending
 
-    /// Puts the text in the conversation at once, then sends it; the message says how
-    /// that went.
-    public func send(text: String, to peer: PeerEndpoint) {
+    /// Whether a message can go into `conversation` now: its colleague is on the network,
+    /// or it can wait for their device.
+    public func canSend(in conversation: Conversation) -> Bool {
+        conversation.deviceID != nil || peer(for: conversation) != nil
+    }
+
+    /// Puts the text in the conversation at once, then sends it, or waits for the
+    /// colleague to come back; the message says how that went.
+    public func send(text: String, in conversation: Conversation) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        send(.text(trimmed), to: peer)
+        send(.text(trimmed), in: conversation)
+    }
+
+    public func send(text: String, to peer: PeerEndpoint) {
+        send(text: text, in: conversation(with: peer))
     }
 
     /// Keeps a picture and sends it: made smaller when large unless `original`, its
     /// metadata dropped. Throws, before anything goes, when it is not a picture or too large.
-    public func send(image data: Data, original: Bool = false, to peer: PeerEndpoint) async throws {
+    public func send(image data: Data, original: Bool = false, in conversation: Conversation) async throws {
         let prepared = try await Task.detached(priority: .userInitiated) {
             try ChatImages.prepare(data, original: original)
         }.value
-        send(.image(try keep(prepared, role: .image)), to: peer)
+        send(.image(try keep(prepared, role: .image)), in: conversation)
+    }
+
+    public func send(image data: Data, original: Bool = false, to peer: PeerEndpoint) async throws {
+        try await send(image: data, original: original, in: conversation(with: peer))
     }
 
     /// Sends a sticker from the shelf; its file is already kept.
+    public func send(sticker: Sticker, in conversation: Conversation) {
+        send(.sticker(sticker.attachment), in: conversation)
+    }
+
     public func send(sticker: Sticker, to peer: PeerEndpoint) {
-        send(.sticker(sticker.attachment), to: peer)
+        send(sticker: sticker, in: conversation(with: peer))
     }
 
     /// Keeps a prepared picture among the attachments and describes it.
@@ -141,45 +169,69 @@ public final class ChatCenter {
 
     /// Sends again a message that did not get through, under the same id.
     public func retry(_ messageID: String, in conversationID: String) {
-        guard let conversation = conversation(conversationID), let peer = peer(for: conversation),
+        guard let conversation = conversation(conversationID), canSend(in: conversation),
               let message = conversation.messages.first(where: { $0.id == messageID }),
               message.direction == .outgoing, message.delivery == .failed else { return }
         update(messageID, in: conversationID) {
             $0.delivery = .sending
             $0.failure = nil
         }
-        transmit(message, to: peer, conversationID: conversationID)
+        transmit(message, in: conversation)
     }
 
-    func send(_ content: ChatContent, to peer: PeerEndpoint) {
-        settleLegacy(deviceID: peer.deviceID, name: peer.name, avatar: peer.avatar)
-        var conversation = conversation(with: peer)
-        conversation.name = peer.name
-        conversation.avatar = peer.avatar
+    func send(_ content: ChatContent, in target: Conversation) {
+        let peer = peer(for: target)
+        if let peer { settleLegacy(deviceID: peer.deviceID, name: peer.name, avatar: peer.avatar) }
+        var conversation = peer.map(conversation(with:)) ?? conversation(target.id) ?? target
+        if let peer {
+            conversation.name = peer.name
+            conversation.avatar = peer.avatar
+        }
         let message = ChatMessage(direction: .outgoing, content: content, delivery: .sending, read: true)
         conversation.messages.append(message)
         put(conversation)
-        transmit(message, to: peer, conversationID: conversation.id)
+        transmit(message, in: conversation)
     }
 
-    private func transmit(_ message: ChatMessage, to peer: PeerEndpoint, conversationID: String) {
+    /// To the colleague's device, waiting for it while it is away; a conversation from
+    /// before device ids only while they are on the network.
+    private func transmit(_ message: ChatMessage, in conversation: Conversation) {
         let messenger = messenger
+        let conversationID = conversation.id
+        let deviceID = conversation.deviceID
+        let peer = peer(for: conversation)
+        let onProgress: @Sendable (Int64, Int64) -> Void = { [weak self] sent, total in
+            let share = total > 0 ? Double(sent) / Double(total) : 0
+            Task { @MainActor in self?.progress[message.id] = share }
+        }
         Task {
             do {
-                switch message.content.kind {
-                case .text:
-                    try await messenger.send(ChatText(text: message.content.text ?? ""), to: peer, id: message.id)
-                case .image, .sticker:
-                    guard let attachment = message.content.attachment else { throw PeerError.invalid }
-                    try await messenger.send(ChatMedia(), to: peer, attachments: [attachment], id: message.id) {
-                        [weak self] sent, total in
-                        let share = total > 0 ? Double(sent) / Double(total) : 0
-                        Task { @MainActor in self?.progress[message.id] = share }
+                let payload = message.content.kind == .text ? nil : message.content.attachment
+                if message.content.kind != .text, payload == nil { throw PeerError.invalid }
+                let attachments = payload.map { [$0] } ?? []
+                let outcome: PeerPostOutcome
+                switch (deviceID, peer) {
+                case (let deviceID?, _):
+                    outcome = if message.content.kind == .text {
+                        try await messenger.post(ChatText(text: message.content.text ?? ""), to: deviceID, id: message.id)
+                    } else {
+                        try await messenger.post(ChatMedia(), to: deviceID, attachments: attachments, id: message.id,
+                                                 progress: onProgress)
                     }
+                case (nil, let peer?):
+                    if message.content.kind == .text {
+                        try await messenger.send(ChatText(text: message.content.text ?? ""), to: peer, id: message.id)
+                    } else {
+                        try await messenger.send(ChatMedia(), to: peer, attachments: attachments, id: message.id,
+                                                 progress: onProgress)
+                    }
+                    outcome = .delivered
+                case (nil, nil):
+                    throw PeerError.unreachable("对方不在局域网里")
                 }
                 progress[message.id] = nil
                 update(message.id, in: conversationID) {
-                    $0.delivery = .sent
+                    $0.delivery = outcome == .delivered ? .sent : .queued
                     $0.failure = nil
                 }
             } catch {
@@ -190,6 +242,16 @@ public final class ChatCenter {
                     $0.failure = error.localizedDescription
                 }
             }
+        }
+    }
+
+    /// A waiting message went, or was given up.
+    private func settled(_ messageID: String, _ error: Error?) {
+        guard let conversation = conversations.first(where: { $0.messages.contains { $0.id == messageID } }) else { return }
+        if let error { log("a waiting chat message was given up: \(error.localizedDescription)") }
+        update(messageID, in: conversation.id) {
+            $0.delivery = error == nil ? .sent : .failed
+            $0.failure = error?.localizedDescription
         }
     }
 
@@ -252,6 +314,7 @@ public final class ChatCenter {
     }
 
     public func delete(_ conversationID: String) {
+        for message in conversation(conversationID)?.messages ?? [] { messenger.cancelQueued(message.id) }
         do {
             try store.delete(conversationID)
         } catch {
@@ -264,7 +327,7 @@ public final class ChatCenter {
 
     /// Drops attachments nothing shows any more.
     public func tidyAttachments() {
-        let keeping = attachmentsInUse.union(otherAttachmentsInUse())
+        let keeping = attachmentsInUse.union(otherAttachmentsInUse()).union(messenger.queuedAttachments)
         let blobs = messenger.blobs
         Task.detached(priority: .utility) { blobs.collect(keeping: keeping) }
     }
@@ -272,6 +335,7 @@ public final class ChatCenter {
     public func deleteMessage(_ messageID: String, in conversationID: String) {
         guard var conversation = conversation(conversationID) else { return }
         let attachment = conversation.messages.first { $0.id == messageID }?.content.attachment
+        messenger.cancelQueued(messageID)
         conversation.messages.removeAll { $0.id == messageID }
         put(conversation)
         if attachment != nil { tidyAttachments() }
