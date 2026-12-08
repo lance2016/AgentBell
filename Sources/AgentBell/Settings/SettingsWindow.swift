@@ -270,7 +270,8 @@ private struct SettingsSidebar: View {
                                     row(pane) {
                                         HStack(spacing: 8) {
                                             SettingsIcon(tab: pane)
-                                            Text(pane.title).font(.rowTitle)
+                                            // Regular weight, as System Settings sets its sidebar.
+                                            Text(pane.title).font(.body)
                                         }
                                     }
                                 }
@@ -453,7 +454,8 @@ private struct SettingsRowLabel<Content: View>: View {
                     if view.id == views.first?.id {
                         view
                     } else {
-                        view.font(.callout).foregroundStyle(.secondary)
+                        // 11 pt, the size System Settings gives a row's explanation.
+                        view.font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
             }
@@ -480,9 +482,11 @@ private struct SettingsSwitchRowStyle: ToggleStyle {
             SettingsRowLabel(content: configuration.label)
                 .accessibilityHidden(true)
             Spacer(minLength: 0)
+            // System Settings uses the small switch; the regular one is a size up from it.
             Toggle(isOn: configuration.$isOn) { configuration.label }
                 .labelsHidden()
                 .toggleStyle(.switch)
+                .controlSize(.small)
         }
     }
 }
@@ -913,7 +917,8 @@ struct NotificationSettings: View {
                     Text("数的是等你审查的 MR 和同事发来、还没处理的报告与消息。它不是未读数：打开看过不会减少，要审过 MR，或在「代码审查」页里标为已处理才会减少。关掉后只是不显示数字，页面里照样分组列出")
                 }
             }
-            Section("会议模式") {
+            // The row names itself; a header with the same words would say it twice.
+            Section {
                 MeetingModeRow()
             }
             Section {
