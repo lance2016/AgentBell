@@ -216,3 +216,100 @@ struct NetworkProbeTests {
         return port
     }
 }
+
+struct ProxyAuditTests {
+    static let local = ProxyAudit.Endpoint(host: "127.0.0.1", port: 7890)
+    static let sshDirect = "hostname github.com\nport 22\nproxycommand none\n"
+
+    static func readings(_ change: (inout ProxyAudit.Readings) -> Void) -> ProxyAudit.Readings {
+        var readings = ProxyAudit.Readings()
+        readings.sshConfig = sshDirect
+        change(&readings)
+        return readings
+    }
+
+    func row(_ rows: [ProxyAudit.Row], _ tool: String) -> ProxyAudit.Row? { rows.first { $0.tool == tool } }
+
+    @Test func readsTheSystemSettingsDictionary() {
+        let system = ProxyAudit.SystemProxy(settings: [
+            "HTTPEnable": 1, "HTTPProxy": "127.0.0.1", "HTTPPort": 7890,
+            "HTTPSEnable": 1, "HTTPSProxy": "127.0.0.1", "HTTPSPort": 7890,
+            "SOCKSEnable": 0, "SOCKSProxy": "127.0.0.1", "SOCKSPort": 7891,
+        ])
+        #expect(system.https == Self.local && system.http == Self.local && system.socks == nil)
+        #expect(system.endpoints == [Self.local])
+        #expect(!ProxyAudit.SystemProxy(settings: [:]).isOn)
+    }
+
+    @Test func readsProxyURLs() {
+        #expect(ProxyAudit.Endpoint(url: "http://127.0.0.1:7890") == Self.local)
+        #expect(ProxyAudit.Endpoint(url: "127.0.0.1:7890") == Self.local)
+        #expect(ProxyAudit.Endpoint(url: "socks5://proxy.example.com")?.port == 1080)
+        #expect(ProxyAudit.shellProxy(["http_proxy": "http://a.example.com:1", "https_proxy": "http://127.0.0.1:7890"]) == Self.local)
+    }
+
+    @Test func readsSSHAndNpm() {
+        #expect(ProxyAudit.sshProxy(Self.sshDirect) == nil)
+        #expect(ProxyAudit.sshProxy("hostname github.com\nproxycommand nc -X 5 -x 127.0.0.1:7890 %h %p\n") == "nc -X 5 -x 127.0.0.1:7890 %h %p")
+        #expect(ProxyAudit.sshProxy("proxyjump bastion.example.com\n") == "bastion.example.com")
+        #expect(ProxyAudit.npmProxy("registry=https://registry.example.com/\n; proxy=x\nproxy=http://127.0.0.1:7890\n") == "http://127.0.0.1:7890")
+        #expect(ProxyAudit.npmProxy("registry=https://registry.example.com/") == nil)
+    }
+
+    /// The case that started it: a proxy everywhere except SSH.
+    @Test func sshBypassingTheProxyIsFlaggedWithAFix() throws {
+        let rows = ProxyAudit.rows(Self.readings {
+            $0.system = .init(http: Self.local, https: Self.local)
+            $0.listening = [Self.local]
+            $0.shellVariables = ["https_proxy": "http://127.0.0.1:7890"]
+        })
+        #expect(row(rows, "系统代理")?.route == .proxied)
+        #expect(row(rows, "终端")?.route == .proxied)
+        #expect(row(rows, "git（HTTPS）")?.route == .proxied)
+        let ssh = try #require(row(rows, "git（SSH）"))
+        #expect(ssh.route == .bypasses)
+        #expect(ssh.fix == "Host github.com\n  ProxyCommand nc -X connect -x 127.0.0.1:7890 %h %p")
+        #expect(ssh.fixNote != nil)
+    }
+
+    @Test func aSocksPortIsPreferredForSSH() {
+        let socks = ProxyAudit.Endpoint(host: "127.0.0.1", port: 7891)
+        let rows = ProxyAudit.rows(Self.readings { $0.system = .init(https: Self.local, socks: socks); $0.listening = [Self.local, socks] })
+        #expect(row(rows, "git（SSH）")?.fix == "Host github.com\n  ProxyCommand nc -X 5 -x 127.0.0.1:7891 %h %p")
+    }
+
+    @Test func aProxyNobodyListensOnIsBroken() {
+        let rows = ProxyAudit.rows(Self.readings { $0.system = .init(https: Self.local) })
+        #expect(row(rows, "系统代理")?.route == .broken)
+    }
+
+    @Test func noProxyAnywhereIsJustDirect() {
+        let rows = ProxyAudit.rows(Self.readings { _ in })
+        #expect(rows.allSatisfy { $0.route == .direct })
+        #expect(rows.allSatisfy { $0.fix == nil })
+    }
+
+    @Test func terminalWithoutVariablesBypassesTheSystemProxy() {
+        let rows = ProxyAudit.rows(Self.readings { $0.system = .init(https: Self.local); $0.listening = [Self.local] })
+        #expect(row(rows, "终端")?.route == .bypasses)
+        #expect(row(rows, "终端")?.fix == "export https_proxy=http://127.0.0.1:7890 http_proxy=http://127.0.0.1:7890")
+        #expect(row(rows, "git（HTTPS）")?.fix == "git config --global http.proxy http://127.0.0.1:7890")
+    }
+
+    @Test func gitsOwnSettingWins() {
+        let rows = ProxyAudit.rows(Self.readings { $0.gitHTTPProxy = "http://proxy.example.com:8080" })
+        #expect(row(rows, "git（HTTPS）")?.route == .proxied)
+        #expect(row(rows, "git（HTTPS）")?.summary.contains("proxy.example.com:8080") == true)
+    }
+
+    @Test func speedVerdicts() {
+        let slow = DownloadSpeed.Result.measured(bytesPerSecond: 100_000, firstByteMilliseconds: 900)
+        let fast = DownloadSpeed.Result.measured(bytesPerSecond: 5_000_000, firstByteMilliseconds: 200)
+        #expect(DownloadSpeed.verdict(direct: slow, proxied: fast)?.hasPrefix("走代理快得多") == true)
+        #expect(DownloadSpeed.verdict(direct: fast, proxied: slow)?.hasPrefix("直连反而更快") == true)
+        #expect(DownloadSpeed.verdict(direct: fast, proxied: fast)?.hasPrefix("两条路速度差不多") == true)
+        #expect(DownloadSpeed.verdict(direct: .failed("x"), proxied: fast)?.hasPrefix("直连下不动") == true)
+        #expect(DownloadSpeed.verdict(direct: nil, proxied: nil) == nil)
+        #expect(DownloadSpeed.label(1_572_864) == "1.5 MB/s" && DownloadSpeed.label(348_160) == "340 KB/s")
+    }
+}

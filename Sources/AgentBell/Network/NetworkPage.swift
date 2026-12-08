@@ -7,6 +7,7 @@ struct NetworkPage: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: BellLayout.sectionGap) {
                     ConnectivityCard()
+                    ProxyCard()
                 }
                 .frame(width: width, alignment: .leading)
                 .padding(.vertical, BellLayout.inset)
