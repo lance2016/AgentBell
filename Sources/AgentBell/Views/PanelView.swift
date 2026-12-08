@@ -655,7 +655,7 @@ struct PanelView: View {
                     case .secrets:
                         SecretsPage(vault: KeyVault.shared, visit: state.secretsVisit)
                     case .messages:
-                        MessagesPage(chat: store.chat, conversationID: Bindable(state).conversationID,
+                        MessagesPage(chat: store.chat, stickers: store.stickers, conversationID: Bindable(state).conversationID,
                                      openSettings: store.peers.openSettings, pasteRequest: state.chatPasteRequest)
                     }
                 }

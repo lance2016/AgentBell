@@ -124,6 +124,11 @@ public final class ChatCenter {
         send(.image(try keep(prepared, role: .image)), to: peer)
     }
 
+    /// Sends a sticker from the shelf; its file is already kept.
+    public func send(sticker: Sticker, to peer: PeerEndpoint) {
+        send(.sticker(sticker.attachment), to: peer)
+    }
+
     /// Keeps a prepared picture among the attachments and describes it.
     public func keep(_ prepared: ChatImages.Prepared, role: ChatContent.Kind) throws -> PeerAttachment {
         let sha256 = try messenger.blobs.put(prepared.data)

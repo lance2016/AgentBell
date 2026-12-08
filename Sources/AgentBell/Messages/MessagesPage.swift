@@ -7,6 +7,7 @@ import SwiftUI
 /// talked with; beside them, or in their place when narrow, the conversation open.
 struct MessagesPage: View {
     let chat: ChatCenter
+    let stickers: StickerShelf
     @Binding var conversationID: String?
     let openSettings: () -> Void
     /// Bumped when ⌘V holds a picture for the open conversation.
@@ -197,7 +198,7 @@ struct MessagesPage: View {
 
     @ViewBuilder private func detail(back: (() -> Void)?) -> some View {
         if let open {
-            ConversationView(chat: chat, conversation: open.conversation, peer: open.peer,
+            ConversationView(chat: chat, stickers: stickers, conversation: open.conversation, peer: open.peer,
                              draft: Binding(get: { drafts[open.conversation.id] ?? "" },
                                             set: { drafts[open.conversation.id] = $0 }),
                              back: back, delete: { deleting = open.conversation }, pasteRequest: pasteRequest)

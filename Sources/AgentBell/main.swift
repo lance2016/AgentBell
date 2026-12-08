@@ -152,6 +152,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             store?.notifier.postBackground(.incoming, id: item.id, title: title,
                                            body: body.isEmpty ? item.title : body, kind: .message)
         }
+        // Stickers first: tidying chat's attachments must know which files they keep.
+        store.stickers.load()
         store.chat.load()
         // A message lands in its conversation; it rings unless that conversation is open in front.
         store.chat.onReceive = { [weak store, weak panel, weak window] conversation, message in

@@ -10,6 +10,7 @@ import SwiftUI
 /// from ⌘V or by dragging them in, and wait above the field until sent.
 struct ConversationView: View {
     let chat: ChatCenter
+    let stickers: StickerShelf
     let conversation: Conversation
     /// The colleague while they are on the network; nil, nothing can go.
     let peer: PeerEndpoint?
@@ -28,6 +29,7 @@ struct ConversationView: View {
     /// Send them as they are, not made smaller.
     @State private var original = false
     @State private var failure: String?
+    @State private var choosingSticker = false
     @Environment(\.presentTaskOpenPanel) private var presentOpenPanel
 
     /// Messages further apart than this get a line with the time between them.
@@ -127,7 +129,7 @@ struct ConversationView: View {
                                 .padding(.top, index == 0 ? 0 : 12)
                                 .padding(.bottom, 4)
                         }
-                        MessageBubble(message: message, chat: chat, canRetry: peer != nil,
+                        MessageBubble(message: message, chat: chat, stickers: stickers, canRetry: peer != nil,
                                       folded: message.direction == .incoming && !conversation.trusted,
                                       reveal: { chat.showImages(in: conversation.id) },
                                       retry: { chat.retry(message.id, in: conversation.id) },
@@ -169,6 +171,26 @@ struct ConversationView: View {
                 .disabled(pending.count >= ChatPaste.maxAtOnce)
                 .accessibilityLabel("添加图片")
                 .help("添加图片，也可以直接拖进来或按 ⌘V 粘贴")
+                Button { choosingSticker = true } label: {
+                    Image(systemName: "face.smiling")
+                        .font(.system(size: 15))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 32, height: 32)
+                }
+                .buttonStyle(BellButtonStyle(radius: 16))
+                .accessibilityLabel("表情")
+                .help("表情")
+                .popover(isPresented: $choosingSticker, arrowEdge: .top) {
+                    StickerPicker(shelf: stickers, chat: chat) { sticker in
+                        choosingSticker = false
+                        guard let peer else {
+                            failure = "\(conversation.name) 现在不在局域网里，上线后才能发"
+                            return
+                        }
+                        failure = nil
+                        chat.send(sticker: sticker, to: peer)
+                    }
+                }
                 TextField(peer == nil ? "对方上线后才能发" : "发给 \(conversation.name)", text: $draft, axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(.body)
@@ -194,12 +216,12 @@ struct ConversationView: View {
                 .help(peer == nil ? "\(conversation.name) 现在不在局域网里" : "发送（↩）")
             }
             if let failure {
-                InlineError(failure).padding(.leading, 40)
+                InlineError(failure).padding(.leading, 72)
             } else if draft.count > Self.countFrom {
                 Text("\(draft.count) / \(ChatText.maxText)")
                     .font(.rowTime)
                     .foregroundStyle(tooLong ? Color.bellRed : .secondary)
-                    .padding(.leading, 52)
+                    .padding(.leading, 84)
             }
         }
         .padding(.horizontal, BellLayout.inset)
@@ -243,7 +265,7 @@ struct ConversationView: View {
                 .fixedSize()
                 .help("勾选后按原样发，不缩小；位置等信息照样去掉")
         }
-        .padding(.leading, 40)
+        .padding(.leading, 72)
     }
 
     private func pickPictures() {
@@ -306,6 +328,7 @@ struct PendingPicture: Identifiable {
 struct MessageBubble: View {
     let message: ChatMessage
     let chat: ChatCenter
+    let stickers: StickerShelf
     let canRetry: Bool
     /// A colleague's picture that waits until the user asks to see it.
     let folded: Bool
@@ -340,6 +363,11 @@ struct MessageBubble: View {
                 if !folded {
                     Button("拷贝图片") { ChatPictureFile.copyToPasteboard(attachment, at: chat.file(for: attachment)) }
                     Button("存储为…") { save(attachment) }
+                    if stickers.contains(attachment.sha256) {
+                        Button("已在表情里") {}.disabled(true)
+                    } else {
+                        Button("添加到表情") { addSticker(attachment) }
+                    }
                 }
             } else {
                 Button("拷贝") {
@@ -373,6 +401,19 @@ struct MessageBubble: View {
                         .strokeBorder(BellLayout.hairline.opacity(0.6), lineWidth: 0.5)
                 }
             }
+    }
+
+    private func addSticker(_ attachment: PeerAttachment) {
+        Task {
+            do {
+                try await stickers.add(attachment)
+            } catch {
+                let alert = NSAlert()
+                alert.messageText = "没能添加到表情"
+                alert.informativeText = error.localizedDescription
+                alert.runModal()
+            }
+        }
     }
 
     private func save(_ attachment: PeerAttachment) {

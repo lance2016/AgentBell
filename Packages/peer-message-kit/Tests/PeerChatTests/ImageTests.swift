@@ -129,3 +129,44 @@ struct ImageExchangeTests {
         #expect(me.conversations.first?.last?.failure == PeerError.outdatedReceiver.localizedDescription)
     }
 }
+
+@MainActor
+struct StickerTests {
+    private func shelf() -> (StickerShelf, PeerBlobStore, URL) {
+        let root = folder("stickers")
+        let blobs = PeerBlobStore(root: root.appendingPathComponent("attachments"))
+        return (StickerShelf(root: root.appendingPathComponent("Stickers"), blobs: blobs), blobs, root)
+    }
+
+    @Test func aPictureBecomesAStickerOnceAndReadsBack() async throws {
+        let (shelf, blobs, root) = shelf()
+        let first = try await shelf.add(try picture(width: 900, height: 600, alpha: true))
+        #expect(first.width == 512 && first.mime == "image/png" && blobs.contains(first.sha256))
+        let second = try await shelf.add(try picture(width: 64, height: 64))
+        #expect(shelf.stickers.map(\.id) == [second.id, first.id])
+        // The same again moves to the front instead of doubling.
+        _ = try await shelf.add(try picture(width: 900, height: 600, alpha: true))
+        #expect(shelf.stickers.map(\.id) == [first.id, second.id])
+        let reloaded = StickerShelf(root: root.appendingPathComponent("Stickers"), blobs: blobs)
+        reloaded.load()
+        #expect(reloaded.stickers.map(\.attachment) == shelf.stickers.map(\.attachment))
+        #expect(reloaded.inUse == [first.sha256, second.sha256])
+        shelf.remove(first.sha256)
+        #expect(!shelf.contains(first.sha256))
+    }
+
+    @Test func aStickerFromAChatSharesItsFile() async throws {
+        let (shelf, blobs, _) = shelf()
+        let data = try picture(width: 120, height: 100)
+        let sha = try blobs.put(data)
+        let received = PeerAttachment(sha256: sha, size: data.count, mime: "image/png", role: "sticker", width: 120, height: 100)
+        let sticker = try await shelf.add(received)
+        #expect(sticker.sha256 == sha && sticker.attachment.role == "sticker")
+        // A picture is made a sticker: a new, smaller file.
+        let photo = try picture(width: 2000, height: 1000)
+        let photoSHA = try blobs.put(photo)
+        let fromPhoto = try await shelf.add(PeerAttachment(sha256: photoSHA, size: photo.count, mime: "image/png",
+                                                           role: "image", width: 2000, height: 1000))
+        #expect(fromPhoto.sha256 != photoSHA && fromPhoto.width == 512)
+    }
+}

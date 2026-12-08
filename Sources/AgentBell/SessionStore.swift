@@ -37,7 +37,16 @@ final class SessionStore {
         let chat = ChatCenter(messenger: peers.messenger,
                               root: BellPaths.supportDirectory.appendingPathComponent("Messages/Conversations", isDirectory: true))
         chat.log = { AppLog("chat").error($0) }
+        // Tidying the attachments leaves the stickers' files.
+        chat.otherAttachmentsInUse = { [weak self] in self?.stickers.inUse ?? [] }
         return chat
+    }()
+    /// The user's stickers, kept beside chat's attachments.
+    @ObservationIgnored private(set) lazy var stickers: StickerShelf = {
+        let shelf = StickerShelf(root: BellPaths.supportDirectory.appendingPathComponent("Messages/Stickers", isDirectory: true),
+                                 blobs: peers.messenger.blobs)
+        shelf.log = { AppLog("chat").error($0) }
+        return shelf
     }()
     /// China's holiday schedule, for 工作日 reminders.
     @ObservationIgnored let holidays = HolidayUpdater()
