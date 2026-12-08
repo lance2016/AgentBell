@@ -37,6 +37,23 @@ public struct ChatQuote: Codable, Equatable, Sendable {
     var isValid: Bool { UUID(uuidString: id) != nil && !preview.isEmpty && preview.count <= Self.maxPreview }
 }
 
+/// Tells the colleague how far their messages were read: up to and including `upTo`.
+/// Sent only while they are on the network; one that does not get through is dropped.
+public struct ChatRead: PeerPayload, Equatable {
+    public static let kind: PeerKindName = "read"
+    public static let level = 2
+    public static let delivery = PeerDelivery.once
+    public let upTo: String
+
+    public init(upTo: String) {
+        self.upTo = upTo
+    }
+
+    public func validate() throws {
+        guard UUID(uuidString: upTo) != nil else { throw PeerError.invalid }
+    }
+}
+
 /// Takes back a message of one's own: the receiver drops what it said. Waits for a
 /// colleague who is away, like the message did.
 public struct ChatRevoke: PeerPayload, Equatable {
@@ -170,13 +187,45 @@ public struct Conversation: Codable, Equatable, Sendable, Identifiable {
     public var messages: [ChatMessage]
     /// Pictures from them show without asking.
     public var showsImages: Bool
+    /// What arrives does not ring, nor count toward the total unread.
+    public var muted: Bool
+    /// Kept at the top of the list.
+    public var pinned: Bool
+    /// The last of the user's messages the colleague said they read.
+    public var seenUpTo: String?
 
-    public init(id: String, name: String, avatar: String?, messages: [ChatMessage] = [], showsImages: Bool = false) {
+    public init(id: String, name: String, avatar: String?, messages: [ChatMessage] = [], showsImages: Bool = false,
+                muted: Bool = false, pinned: Bool = false, seenUpTo: String? = nil) {
         self.id = id
         self.name = name
         self.avatar = avatar
         self.messages = messages
         self.showsImages = showsImages
+        self.muted = muted
+        self.pinned = pinned
+        self.seenUpTo = seenUpTo
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, avatar, messages, showsImages, muted, pinned, seenUpTo
+    }
+
+    /// Files written before a field existed read with its default.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(id: container.decode(String.self, forKey: .id), name: container.decode(String.self, forKey: .name),
+                      avatar: container.decodeIfPresent(String.self, forKey: .avatar),
+                      messages: container.decode([ChatMessage].self, forKey: .messages),
+                      showsImages: container.decodeIfPresent(Bool.self, forKey: .showsImages) ?? false,
+                      muted: container.decodeIfPresent(Bool.self, forKey: .muted) ?? false,
+                      pinned: container.decodeIfPresent(Bool.self, forKey: .pinned) ?? false,
+                      seenUpTo: container.decodeIfPresent(String.self, forKey: .seenUpTo))
+    }
+
+    /// The user's last message the colleague has read, if any.
+    public var lastSeen: ChatMessage? {
+        guard let seenUpTo, let index = messages.firstIndex(where: { $0.id == seenUpTo }) else { return nil }
+        return messages[...index].last { $0.direction == .outgoing && $0.content.kind != .revoked }
     }
 
     public var unreadCount: Int { messages.filter(\.isUnread).count }

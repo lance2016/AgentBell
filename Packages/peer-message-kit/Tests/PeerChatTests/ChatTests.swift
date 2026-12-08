@@ -179,6 +179,56 @@ struct ChatCenterTests {
         try await settle { me.conversations.first?.messages.last?.content.replyTo?.preview == "撤回了一条消息" }
     }
 
+    @Test func readingTellsTheColleagueHowFarTheirMessagesWereRead() async throws {
+        let theirs = messenger()
+        let them = ChatCenter(messenger: theirs, root: folder("their-chat"))
+        let target = try await ready(theirs)
+        defer { theirs.stop() }
+        let mine = messenger()
+        let me = ChatCenter(messenger: mine, root: folder("my-chat"))
+        try await seeing(target, from: mine)
+        defer { mine.stop() }
+        let back = try await ready(mine)
+        try await seeing(back, from: theirs)
+
+        me.send(text: "第一条", to: target)
+        me.send(text: "第二条", to: target)
+        try await settle { them.conversations.first?.messages.count == 2 }
+        #expect(me.conversations.first?.lastSeen == nil)
+        // Turned off, nothing is said.
+        them.sendsReadReceipts = { false }
+        them.markRead(try #require(them.conversations.first?.id))
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(me.conversations.first?.seenUpTo == nil)
+
+        me.send(text: "第三条", to: target)
+        try await settle { them.conversations.first?.messages.count == 3 }
+        them.sendsReadReceipts = { true }
+        them.markRead(try #require(them.conversations.first?.id))
+        try await settle { me.conversations.first?.lastSeen != nil }
+        #expect(me.conversations.first?.lastSeen?.content == .text("第三条"))
+    }
+
+    @Test func mutedConversationsDoNotCountAndPinnedOnesComeFirst() throws {
+        let center = ChatCenter(messenger: messenger(), root: folder("chat"))
+        let quiet = PeerHeader(kind: ChatText.kind, sender: "群聊机器人", senderID: UUID().uuidString,
+                               sentAt: Date(timeIntervalSince1970: 1_700_000_000))
+        try center.receive(quiet, .text("hi"), at: Date(timeIntervalSince1970: 1_700_000_000))
+        let friend = PeerHeader(kind: ChatText.kind, sender: "张三", senderID: UUID().uuidString)
+        try center.receive(friend, .text("hi"))
+        #expect(center.unreadCount == 2)
+        let quietID = try #require(quiet.senderID)
+        center.setMuted(quietID, true)
+        #expect(center.unreadCount == 1)
+        #expect(center.conversations.map(\.id) == [friend.senderID, quietID])
+        center.setPinned(quietID, true)
+        #expect(center.conversations.map(\.id) == [quietID, friend.senderID])
+        // A file from before these settings reads with them off.
+        let old = #"{"id":"\#(UUID().uuidString)","name":"a","messages":[],"showsImages":true}"#
+        let decoded = try PeerJSON.decoder.decode(Conversation.self, from: Data(old.utf8))
+        #expect(!decoded.muted && !decoded.pinned && decoded.showsImages && decoded.seenUpTo == nil)
+    }
+
     @Test func onlyRecentMessagesOfOnesOwnCanBeTakenBack() throws {
         let now = Date()
         let sent = ChatMessage(direction: .outgoing, content: .text("hi"), at: now, delivery: .sent, read: true)

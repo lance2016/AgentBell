@@ -74,6 +74,7 @@ struct PeerSettings: View {
     @AppStorage(PeerExchange.Key.displayName) private var savedName = ""
     @AppStorage(PeerExchange.Key.copyPrefix) private var copyPrefix = ""
     @AppStorage(PeerExchange.Key.nudgesEnabled) private var nudgesEnabled = true
+    @AppStorage(PeerExchange.Key.readReceipts) private var readReceipts = true
     @AppStorage(PeerExchange.Key.avatar) private var avatar = ""
     @AppStorage(PeerExchange.Key.randomName) private var randomName = ""
     @State private var choosingAvatar = false
@@ -94,6 +95,11 @@ struct PeerSettings: View {
                 Toggle(isOn: $nudgesEnabled) {
                     Text("接收戳一戳")
                     Text("同事提醒你审查 MR 时，桌面角色会跳一下。同一个 MR 半小时内只提醒一次")
+                }
+                .disabled(!enabled)
+                Toggle(isOn: $readReceipts) {
+                    Text("告诉同事消息已读")
+                    Text("看过同事的消息后，对方那边会显示「已读」。关掉后，同事发来的已读你照样能看到")
                 }
                 .disabled(!enabled)
             }

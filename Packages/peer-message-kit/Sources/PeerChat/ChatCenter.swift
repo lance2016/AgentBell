@@ -22,6 +22,8 @@ public final class ChatCenter {
     @ObservationIgnored public var log: (String) -> Void = { _ in }
     /// Attachments kept for other reasons, such as stickers, so tidying leaves them.
     @ObservationIgnored public var otherAttachmentsInUse: () -> Set<String> = { [] }
+    /// Whether colleagues are told how far their messages were read.
+    @ObservationIgnored public var sendsReadReceipts: () -> Bool = { true }
 
     @ObservationIgnored private let store: ConversationStore
 
@@ -43,6 +45,9 @@ public final class ChatCenter {
         }
         messenger.register(ChatRevoke.self) { [weak self] incoming in
             try await Self.deliver(to: self) { $0.revoked(incoming.payload.target, by: incoming.header) }
+        }
+        messenger.register(ChatRead.self) { [weak self] incoming in
+            try await Self.deliver(to: self) { $0.seen(upTo: incoming.payload.upTo, by: incoming.header) }
         }
         messenger.register(ChatMedia.self, maxAttachments: 1) { [weak self] incoming in
             guard let attachment = incoming.attachments.first,
@@ -81,7 +86,8 @@ public final class ChatCenter {
         })
     }
 
-    public var unreadCount: Int { conversations.reduce(0) { $0 + $1.unreadCount } }
+    /// Muted conversations left out.
+    public var unreadCount: Int { conversations.filter { !$0.muted }.reduce(0) { $0 + $1.unreadCount } }
 
     public func conversation(_ id: String) -> Conversation? { conversations.first { $0.id == id } }
 
@@ -101,7 +107,8 @@ public final class ChatCenter {
         let legacy = Conversation.id(senderID: nil, sender: name, avatar: avatar)
         guard id != legacy, conversation(id) == nil, let old = conversation(legacy) else { return }
         let moved = Conversation(id: id, name: old.name, avatar: old.avatar, messages: old.messages,
-                                 showsImages: old.showsImages)
+                                 showsImages: old.showsImages, muted: old.muted, pinned: old.pinned,
+                                 seenUpTo: old.seenUpTo)
         do {
             try store.save(moved)
             try store.delete(legacy)
@@ -355,6 +362,8 @@ public final class ChatCenter {
 
     // MARK: - Reading and tidying
 
+    /// Marks it read, and tells the colleague so when they are on the network and the
+    /// user lets it.
     public func markRead(_ conversationID: String) {
         guard var conversation = conversation(conversationID), conversation.unreadCount > 0 else { return }
         conversation.messages = conversation.messages.map { message in
@@ -362,6 +371,43 @@ public final class ChatCenter {
             read.read = true
             return read
         }
+        put(conversation)
+        guard sendsReadReceipts(), let last = conversation.messages.last(where: { $0.direction == .incoming }),
+              let peer = peer(for: conversation) else { return }
+        let messenger = messenger
+        let log = log
+        Task {
+            do {
+                try await messenger.send(ChatRead(upTo: last.id), to: peer)
+            } catch let failure as PeerError where failure.isFromOlderReceiver {
+                return
+            } catch {
+                log("telling a colleague what was read failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// The colleague read the user's messages up to `messageID`.
+    func seen(upTo messageID: String, by header: PeerHeader) {
+        let id = Conversation.id(senderID: header.senderID, sender: header.sender, avatar: header.avatar)
+        guard var conversation = conversation(id),
+              let index = conversation.messages.firstIndex(where: { $0.id == messageID }) else { return }
+        // Never back: a late receipt for an older message changes nothing.
+        if let current = conversation.seenUpTo,
+           let known = conversation.messages.firstIndex(where: { $0.id == current }), known >= index { return }
+        conversation.seenUpTo = messageID
+        put(conversation)
+    }
+
+    public func setMuted(_ conversationID: String, _ muted: Bool) {
+        guard var conversation = conversation(conversationID), conversation.muted != muted else { return }
+        conversation.muted = muted
+        put(conversation)
+    }
+
+    public func setPinned(_ conversationID: String, _ pinned: Bool) {
+        guard var conversation = conversation(conversationID), conversation.pinned != pinned else { return }
+        conversation.pinned = pinned
         put(conversation)
     }
 
@@ -428,7 +474,8 @@ public final class ChatCenter {
         conversations = Self.ordered(conversations.filter { $0.id != conversation.id } + [conversation])
     }
 
+    /// Pinned first, then latest activity first.
     static func ordered(_ conversations: [Conversation]) -> [Conversation] {
-        conversations.sorted { $0.lastActivity > $1.lastActivity }
+        conversations.sorted { ($0.pinned ? 1 : 0, $0.lastActivity) > ($1.pinned ? 1 : 0, $1.lastActivity) }
     }
 }

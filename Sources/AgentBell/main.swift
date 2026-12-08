@@ -157,7 +157,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.chat.load()
         // A message lands in its conversation; it rings unless that conversation is open in front.
         store.chat.onReceive = { [weak store, weak panel, weak window] conversation, message in
-            guard let store,
+            guard let store, !conversation.muted,
                   ![panel, window].contains(where: { $0?.isReadingConversation(conversation.id) == true }) else { return }
             store.notifier.postBackground(.message, id: conversation.id,
                                           title: [conversation.avatar, conversation.name].compactMap { $0 }.joined(separator: " "),

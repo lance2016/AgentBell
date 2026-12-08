@@ -99,7 +99,7 @@ struct ConversationView: View {
             Spacer(minLength: 8)
             if !conversation.messages.isEmpty {
                 Menu {
-                    Button("删除聊天记录…", role: .destructive, action: delete)
+                    ConversationMenu(chat: chat, conversation: conversation, delete: delete)
                 } label: {
                     Label("更多", systemImage: "ellipsis")
                 }
@@ -143,6 +143,12 @@ struct ConversationView: View {
                                       revoke: { revoke(message) },
                                       delete: { chat.deleteMessage(message.id, in: conversation.id) })
                             .id(message.id)
+                        if message.id == lastSeen {
+                            Text("已读")
+                                .font(.rowTime)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                        }
                     }
                 }
                 .padding(.horizontal, BellLayout.inset)
@@ -154,6 +160,14 @@ struct ConversationView: View {
                 withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(last, anchor: .bottom) }
             }
         }
+    }
+
+    /// The user's last message the colleague read, shown only while nothing of theirs
+    /// came after it.
+    private var lastSeen: String? {
+        guard let seen = conversation.lastSeen, conversation.messages.last(where: { $0.direction == .outgoing })?.id == seen.id
+        else { return nil }
+        return seen.id
     }
 
     private func divider(before index: Int) -> String? {
@@ -557,5 +571,19 @@ struct MessageBubble: View {
     static func attributed(_ text: String) -> AttributedString {
         (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(text)
+    }
+}
+
+/// What can be done with a whole conversation, the same in the list and in its header.
+struct ConversationMenu: View {
+    let chat: ChatCenter
+    let conversation: Conversation
+    let delete: () -> Void
+
+    var body: some View {
+        Button(conversation.pinned ? "取消置顶" : "置顶") { chat.setPinned(conversation.id, !conversation.pinned) }
+        Button(conversation.muted ? "取消免打扰" : "消息免打扰") { chat.setMuted(conversation.id, !conversation.muted) }
+        Divider()
+        Button("删除聊天记录…", role: .destructive, action: delete)
     }
 }

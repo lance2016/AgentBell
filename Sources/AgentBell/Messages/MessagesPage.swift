@@ -61,12 +61,15 @@ struct MessagesPage: View {
         let online: Bool
         let last: ChatMessage?
         let unread: Int
+        var muted = false
+        var pinned = false
     }
 
     private var talked: [Row] {
         chat.conversations.map { conversation in
             Row(id: conversation.id, name: conversation.name, avatar: conversation.avatar,
-                online: chat.peer(for: conversation) != nil, last: conversation.last, unread: conversation.unreadCount)
+                online: chat.peer(for: conversation) != nil, last: conversation.last, unread: conversation.unreadCount,
+                muted: conversation.muted, pinned: conversation.pinned)
         }
     }
 
@@ -140,6 +143,18 @@ struct MessagesPage: View {
                         Text(row.name)
                             .font(row.unread > 0 ? .sessionTitle : .rowTitle)
                             .lineLimit(1)
+                        if row.pinned {
+                            Image(systemName: "pin.fill")
+                                .font(.system(size: 9))
+                                .foregroundStyle(.secondary)
+                                .help("已置顶")
+                        }
+                        if row.muted {
+                            Image(systemName: "bell.slash.fill")
+                                .font(.system(size: 9))
+                                .foregroundStyle(.secondary)
+                                .help("消息免打扰")
+                        }
                         Spacer(minLength: 4)
                         if let last = row.last {
                             Text(ChatTime.short(last.at))
@@ -154,7 +169,7 @@ struct MessagesPage: View {
                             .lineLimit(1)
                         Spacer(minLength: 4)
                         if row.unread > 0 {
-                            FilledBadge(count: row.unread, color: Color(nsColor: .systemRed))
+                            FilledBadge(count: row.unread, color: row.muted ? Color.secondary : Color(nsColor: .systemRed))
                         }
                     }
                 }
@@ -167,11 +182,12 @@ struct MessagesPage: View {
         }
         .buttonStyle(BellButtonStyle(radius: BellLayout.rowRadius + 2))
         .accessibilityLabel(row.name)
-        .accessibilityValue([row.online ? "在线" : "不在线", row.unread > 0 ? "\(row.unread) 条未读" : nil,
+        .accessibilityValue([row.online ? "在线" : "不在线", row.pinned ? "已置顶" : nil, row.muted ? "免打扰" : nil,
+                             row.unread > 0 ? "\(row.unread) 条未读" : nil,
                              Self.preview(row)].compactMap { $0 }.joined(separator: "，"))
         .contextMenu {
             if let conversation = chat.conversation(row.id) {
-                Button("删除聊天记录…", role: .destructive) { deleting = conversation }
+                ConversationMenu(chat: chat, conversation: conversation) { deleting = conversation }
             }
         }
     }

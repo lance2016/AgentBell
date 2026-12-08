@@ -27,6 +27,8 @@ final class PeerExchange {
         static let copyPrefix = "peer.copyPrefix"
         /// 戳一戳 from colleagues; defaults to on.
         static let nudgesEnabled = "peer.nudge.enabled"
+        /// Colleagues are told how far their messages were read; defaults to on.
+        static let readReceipts = "peer.chat.readReceipts"
         /// The MRs whose nudges are turned down.
         static let mutedNudges = "peer.nudge.muted"
         /// The user's GitLab usernames, as 待我审查 last learned them.
