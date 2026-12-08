@@ -45,6 +45,13 @@ struct PanelView: View {
     let actions: PanelActions
     /// The standalone window and the menu-bar panel use different header heights.
     let inWindow: Bool
+    /// In the glass window each column of the system split view is its own `PanelView`.
+    var part: PanelPart = .whole
+    /// The split view's word on the sidebar's width, for both of its columns.
+    var split: SplitSidebarState?
+    /// Told by the content column whether the layout has a sidebar, so the split view
+    /// shows or hides its column.
+    var sidebarShown: ((Bool) -> Void)?
 
     @AppStorage(PanelStyle.key) private var style = PanelStyle.defaultStyle
     /// The sidebar folded to its icons, kept across launches; ⌃⌘S in the menu flips it too.
@@ -67,10 +74,32 @@ struct PanelView: View {
     /// a project's sessions, search results and a session's detail.
     private var showsSidebar: Bool { style == .sidebar && state.canBrowse(store) }
 
+    /// Glass header over the list: only in the split view's content column, beside the
+    /// sidebar. One column keeps the flat header.
+    private var glass: Bool { part == .content && showsSidebar }
+
     var body: some View {
+        if part == .sidebar {
+            // The split view draws the floating glass behind it, and the safe area keeps
+            // the first rows below the traffic lights.
+            sidebar(compact: split?.compact ?? false, canToggle: split?.canToggle ?? true)
+        } else {
+            panel
+        }
+    }
+
+    private var panel: some View {
         let detailSession = state.detailSession(store)
-        Group {
-            if showsSidebar {
+        return Group {
+            if showsSidebar && part == .content {
+                // The split view holds the sidebar; the header sits at the window's top
+                // edge beside it, below the traffic lights when it is folded under them.
+                GeometryReader { geometry in
+                    contentColumn(detail: detailSession, width: geometry.size.width,
+                                  atTopEdge: !(split?.compact ?? false))
+                }
+                .background(BellLayout.contentFill)
+            } else if showsSidebar {
                 // The sidebar runs the full height on the material; the content pane,
                 // its header included, is a solid layer beside it.
                 GeometryReader { geometry in
@@ -87,14 +116,8 @@ struct PanelView: View {
                             .frame(width: sidebarWidth)
                             .background(inWindow ? BellLayout.sidebarFill : .clear,
                                         ignoresSafeAreaEdges: foldedInWindow ? [] : .all)
-                        VStack(spacing: 0) {
-                            contentHeader(detail: detailSession, width: geometry.size.width - sidebarWidth)
-                            contentPane
-                        }
-                        // The traffic lights are over the sidebar, so the header sits at the
-                        // window's top edge instead of under an empty title bar.
-                        .ignoresSafeArea(.container, edges: inWindow && !foldedInWindow ? .top : [])
-                        .background(BellLayout.contentFill)
+                        contentColumn(detail: detailSession, width: geometry.size.width - sidebarWidth,
+                                      atTopEdge: inWindow && !foldedInWindow)
                     }
                     .background(foldedInWindow ? BellLayout.contentFill : .clear)
                 }
@@ -116,6 +139,7 @@ struct PanelView: View {
         } message: { _ in
             Text("会结束这个会话的 Claude 进程，正在进行的这一轮会中断。对话会保留，之后可以用 claude --resume 恢复。")
         }
+        .onChange(of: showsSidebar, initial: true) { _, shown in sidebarShown?(shown) }
         .onChange(of: style) { _, style in state.preserveSelection(afterSwitchTo: style, store) }
         // A field that stays in the header beside the sidebar keeps the keyboard when its
         // search ends; one that goes away takes the focus with it.
@@ -198,6 +222,20 @@ struct PanelView: View {
         pageColumnWidth.map { BellLayout.columnInset(paneWidth: paneWidth, maxWidth: $0) } ?? BellLayout.inset
     }
 
+    /// The pane beside the sidebar, its header on top. With glass the header floats and
+    /// the list scrolls under it.
+    /// - Parameter atTopEdge: the traffic lights are over the sidebar, so the header sits
+    ///   at the window's top edge instead of under an empty title bar.
+    private func contentColumn(detail: Session?, width: CGFloat, atTopEdge: Bool) -> some View {
+        contentPane
+            .floatingHeader(glass) {
+                contentHeader(detail: detail, width: width)
+                    .environment(\.glassChrome, glass)
+            }
+            .ignoresSafeArea(.container, edges: atTopEdge ? .top : [])
+            .background(BellLayout.contentFill)
+    }
+
     private func contentHeader(detail: Session?, width: CGFloat) -> some View {
         let sessionPage = state.toolPage == nil && !state.tasksVisible && state.reportPage == nil
         // Wide enough for the field beside the title; narrower, a button opens it.
@@ -251,9 +289,11 @@ struct PanelView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .glassGroup(glass)
         .padding(.leading, columnInset(paneWidth: width))
         .padding(.trailing, columnInset(paneWidth: width))
-        .modifier(PanelHeaderSurface(inWindow: inWindow))
+        // Over the list, the system's soft edge parts it from the header, not a rule.
+        .modifier(PanelHeaderSurface(inWindow: inWindow, divided: !glass))
     }
 
     private func pageTitle(_ title: String) -> some View {
@@ -436,7 +476,7 @@ struct PanelView: View {
         }
         // The page's one main action: filled with the system accent the user picked.
         .menuStyle(.button)
-        .buttonStyle(.borderedProminent)
+        .modifier(ProminentButton(glass: glass))
         .menuIndicator(.visible)
         .fixedSize()
     }
@@ -805,13 +845,21 @@ struct PanelView: View {
                 .accessibilityLabel("清除搜索")
             }
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, glass ? 10 : 8)
         .frame(height: BellLayout.controlHeight)
-        .background(BellLayout.controlFill, in: RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous))
+        .background(glass ? .clear : BellLayout.controlFill,
+                    in: RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous))
+        .controlGlass(glass, in: Capsule())
         .overlay {
-            RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous)
-                .strokeBorder(searchFocused ? BellLayout.focusRing : .clear, lineWidth: 2)
-                .allowsHitTesting(false)
+            Group {
+                if glass {
+                    Capsule().strokeBorder(searchFocused ? BellLayout.focusRing : .clear, lineWidth: 2)
+                } else {
+                    RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous)
+                        .strokeBorder(searchFocused ? BellLayout.focusRing : .clear, lineWidth: 2)
+                }
+            }
+            .allowsHitTesting(false)
         }
     }
 

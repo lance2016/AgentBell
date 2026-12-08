@@ -68,6 +68,11 @@ final class PanelController {
     private var hiddenAt: Date? = .distantPast
     /// The SwiftUI content, which holds the keyboard while nothing in it has focus.
     private weak var hostingView: NSView?
+    /// The glass window's split view, its sidebar column, and what both columns read
+    /// about the sidebar's fold.
+    private var split: NSSplitViewController?
+    private weak var sidebarItem: NSSplitViewItem?
+    private let splitSidebar = SplitSidebarState()
 
     var isShown: Bool { panel.isVisible }
     var isKeyWorkspace: Bool { panel.isKeyWindow }
@@ -222,7 +227,7 @@ final class PanelController {
             shape = PanelShapeView(arrow: false)
             panel = Self.makeWindow()
         }
-        panel.contentView = makeContent()
+        installContent()
 
         switch presentation {
         case .popover:
@@ -234,6 +239,22 @@ final class PanelController {
                 }
             }
         case .window:
+            // The glass split view keeps its sidebar to the window's width and the fold.
+            NotificationCenter.default.addObserver(
+                forName: NSWindow.didResizeNotification, object: panel, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.fitSplitSidebar() }
+            }
+            // The fold (⌃⌘S or the sidebar's button), and the glass switch in Settings.
+            NotificationCenter.default.addObserver(
+                forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if PanelGlass.isOn != (self.split != nil) { self.installContent() }
+                    self.fitSplitSidebar()
+                }
+            }
             // The close button, ⌘W and the Window menu all close it this way.
             NotificationCenter.default.addObserver(
                 forName: NSWindow.willCloseNotification, object: panel, queue: .main
@@ -469,8 +490,26 @@ final class PanelController {
 
     // MARK: - Content
 
-    private func makeContent() -> NSView {
-        let actions = PanelActions(
+    /// The panel's content: the glass split view in the window when glass is on,
+    /// otherwise one view on the panel's own material.
+    private func installContent() {
+        if presentation == .window && PanelGlass.isOn {
+            // Installing a controller would fit the window to its view: the user's size stays.
+            let frame = panel.frame
+            panel.contentViewController = makeSplit()
+            panel.setFrame(frame, display: true)
+            panel.backgroundColor = Palette.content
+        } else {
+            let frame = panel.frame
+            panel.contentViewController = nil
+            panel.contentView = makeContent()
+            if presentation == .window { panel.setFrame(frame, display: true) }
+            split = nil
+        }
+    }
+
+    private func makeActions() -> PanelActions {
+        PanelActions(
             activate: { [weak self] in self?.activate($0) },
             copyResume: { [weak self] in self?.copyResume($0, message: "已复制恢复命令") },
             closeSession: { [weak self] in self?.closeSession($0) },
@@ -548,20 +587,86 @@ final class PanelController {
                 reveal: { [weak self] in self?.revealDirectory($0) }
             )
         )
-        let root = PanelView(store: store, reviews: reviews, weekly: weekly, state: state, actions: actions, inWindow: presentation == .window)
-        let content = root
+    }
+
+    private func rootView(_ part: PanelPart, actions: PanelActions) -> some View {
+        var root = PanelView(store: store, reviews: reviews, weekly: weekly, state: state, actions: actions,
+                             inWindow: presentation == .window)
+        root.part = part
+        root.split = part == .whole ? nil : splitSidebar
+        if part == .content {
+            root.sidebarShown = { [weak self] shown in self?.showSplitSidebar(shown) }
+        }
+        return root
             .environment(\.presentTaskOpenPanel) { [weak self] picker, complete in
                 self?.presentFilePanel(picker) { complete(picker.urls) }
             }
             .environment(\.presentToolSavePanel) { [weak self] picker, complete in
                 self?.presentFilePanel(picker) { if let url = picker.url { complete(url) } }
             }
+    }
+
+    private func makeContent() -> NSView {
+        let content = rootView(.whole, actions: makeActions())
         // A window behind others only comes forward on the first click, as windows do: a
         // click on a row must not jump to a terminal or resume a session unseen.
         let hosting = presentation == .popover ? FirstClickHostingView(rootView: content) : NSHostingView(rootView: content)
         hostingView = hosting
         shape.install(hosting)
         return shape
+    }
+
+    // MARK: - Glass split view
+
+    /// A system sidebar, which floats over the window as a glass panel, beside the
+    /// content pane. Each column is its own `PanelView` on the same state.
+    private func makeSplit() -> NSSplitViewController {
+        let actions = makeActions()
+        let sidebar = NSHostingController(rootView: rootView(.sidebar, actions: actions))
+        let content = NSHostingController(rootView: rootView(.content, actions: actions))
+        // The split view sizes the columns, not their SwiftUI content.
+        sidebar.sizingOptions = []
+        content.sizingOptions = []
+        let controller = NSSplitViewController()
+        let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
+        // Folding is the app's own (to the icons, ⌃⌘S), not the system's collapse.
+        sidebarItem.canCollapse = false
+        sidebarItem.holdingPriority = .init(NSLayoutConstraint.Priority.defaultLow.rawValue + 10)
+        controller.addSplitViewItem(sidebarItem)
+        let contentItem = NSSplitViewItem(viewController: content)
+        contentItem.minimumThickness = BellLayout.minWindowWidth - BellLayout.collapsedSidebarWidth
+        // The pane runs on under the sidebar, which shows it through its glass; without
+        // this the sidebar is an opaque column beside the pane. Its rows keep to the safe area.
+        if #available(macOS 26, *) { contentItem.automaticallyAdjustsSafeAreaInsets = true }
+        controller.addSplitViewItem(contentItem)
+        split = controller
+        self.sidebarItem = sidebarItem
+        hostingView = content.view
+        fitSplitSidebar()
+        return controller
+    }
+
+    /// The sidebar's width follows the window and the fold, as the flat layout's does.
+    private func fitSplitSidebar() {
+        guard let sidebarItem else { return }
+        let windowWidth = panel.frame.width
+        let forcedCompact = windowWidth < BellLayout.expandedSidebarMinWindowWidth
+        let compact = forcedCompact || UserDefaults.standard.bool(forKey: PanelView.sidebarCollapsedKey)
+        if splitSidebar.compact != compact { splitSidebar.compact = compact }
+        if splitSidebar.canToggle == forcedCompact { splitSidebar.canToggle = !forcedCompact }
+        let width = compact ? BellLayout.collapsedSidebarWidth : BellLayout.sidebarWidth(for: windowWidth)
+        guard sidebarItem.minimumThickness != width || sidebarItem.maximumThickness != width else { return }
+        // Lower the floor first, so the pair never says min > max.
+        sidebarItem.minimumThickness = min(sidebarItem.minimumThickness, width)
+        sidebarItem.maximumThickness = width
+        sidebarItem.minimumThickness = width
+        split?.splitView.setPosition(width, ofDividerAt: 0)
+    }
+
+    /// One column (the list style, or no project yet) hides the sidebar's column.
+    private func showSplitSidebar(_ shown: Bool) {
+        guard let sidebarItem, sidebarItem.isCollapsed == shown else { return }
+        sidebarItem.isCollapsed = !shown
     }
 
     private func presentFilePanel(_ picker: NSSavePanel, complete: @escaping @MainActor () -> Void) {
@@ -1340,6 +1445,8 @@ private final class PanelShapeView: NSView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     func install(_ content: NSView) {
+        // Glass switched off and on again installs a new content view.
+        hosting?.removeFromSuperview()
         hosting = content
         addSubview(content)
     }

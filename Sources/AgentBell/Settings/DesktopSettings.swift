@@ -4,6 +4,7 @@ import SwiftUI
 /// Settings › 外观: where AgentBell shows up, how the panel is laid out, and the desktop role.
 struct DesktopSettings: View {
     @AppStorage(PanelStyle.key) private var style = PanelStyle.defaultStyle
+    @AppStorage(PanelGlass.key) private var glass = true
     @AppStorage(Entry.menuBarKey) private var menuBarIcon = true
     @AppStorage(Entry.desktopKey) private var desktopIcon = true
     @AppStorage(Entry.desktopSizeKey) private var desktopSize = Entry.defaultDesktopSize
@@ -47,6 +48,14 @@ struct DesktopSettings: View {
                 } label: {
                     Text("排列方式")
                     Text("列表按项目一列看完；侧栏左边选项目，右边看会话")
+                }
+                // macOS 26 and later only: older systems have no Liquid Glass.
+                if PanelGlass.isSupported {
+                    Toggle(isOn: $glass) {
+                        Text("液态玻璃")
+                        Text("侧栏浮在窗口上，顶栏的按钮浮在会话列表上；关掉回到平铺的样子。只影响工作台窗口")
+                    }
+                    .disabled(style != .sidebar)
                 }
             }
             // Only with the desktop icon on: the role and its guide are what it shows.

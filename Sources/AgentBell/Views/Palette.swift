@@ -337,6 +337,7 @@ struct BellButtonStyle: ButtonStyle {
         let filled: Bool
 
         @ViewState private var hovered = false
+        @Environment(\.glassChrome) private var glass
 
         private var fillOpacity: Double {
             if pressed { return 0.13 }
@@ -345,17 +346,27 @@ struct BellButtonStyle: ButtonStyle {
         }
 
         var body: some View {
-            let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-            label
-                .background(Color.primary.opacity(fillOpacity), in: shape)
-                .contentShape(shape)
-                .onHover { hovered = $0 }
+            if glass {
+                // In the floating header: a glass capsule, which lights up under the
+                // pointer and on a press by itself.
+                label
+                    .padding(.horizontal, 4)
+                    .contentShape(Capsule())
+                    .controlGlass(true, in: Capsule())
+            } else {
+                let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+                label
+                    .background(Color.primary.opacity(fillOpacity), in: shape)
+                    .contentShape(shape)
+                    .onHover { hovered = $0 }
+            }
         }
     }
 }
 
 struct PanelHeaderSurface: ViewModifier {
     let inWindow: Bool
+    var divided = true
 
     func body(content: Content) -> some View {
         content
@@ -364,7 +375,7 @@ struct PanelHeaderSurface: ViewModifier {
             // The header sits right under the transparent title bar and reads as part of
             // it, so its empty room moves the window too.
             .background { if inWindow { WindowDragArea() } }
-            .overlay(alignment: .bottom) { CardDivider() }
+            .overlay(alignment: .bottom) { if divided { CardDivider() } }
     }
 }
 

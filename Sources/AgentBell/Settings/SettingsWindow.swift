@@ -247,6 +247,9 @@ final class SettingsNavigation {
 
 /// The sidebar: the user's card first, then the panes in groups.
 private struct SettingsSidebar: View {
+    /// Where the window's close, minimize and zoom buttons end, from its top edge.
+    private static let trafficLightsBottom: CGFloat = 24
+
     @Bindable var navigation: SettingsNavigation
     let peers: PeerExchange
     /// The list takes focus itself, so ↑↓ work without macOS's keyboard navigation turned on.
@@ -281,7 +284,9 @@ private struct SettingsSidebar: View {
                     if let tab { proxy.scrollTo(tab) }
                 }
             }
-            .padding(.top, geometry.safeAreaInsets.top)
+            // The bar without a toolbar leaves almost no safe area, so the card would sit
+            // in the traffic lights' row: they end 24 pt down, the rows start below them.
+            .padding(.top, max(geometry.safeAreaInsets.top, Self.trafficLightsBottom))
         }
         .ignoresSafeArea(.container, edges: .top)
         .focusable()
