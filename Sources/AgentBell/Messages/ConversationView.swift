@@ -624,9 +624,10 @@ struct MessageBubble: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityLabel("回复：\(quote.preview)")
             }
+            // Not selectable: a selectable text takes the right click for the system's
+            // menu, and 撤回 and 回复 would hide behind it. 拷贝 takes the whole text.
             Text(Self.attributed(message.content.text ?? ""))
                 .font(.body)
-                .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         }
             .padding(.horizontal, 12)
