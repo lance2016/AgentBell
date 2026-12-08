@@ -25,6 +25,9 @@ enum ReleaseNotes {
         Item(symbol: "arrow.up.arrow.down",
              title: "导入导出只有一处",
              detail: "工具页顶部的「导入／导出」挪进了「设置 › 导入与导出」。先选范围，再勾选要导出的类型。"),
+        Item(symbol: "arrowshape.turn.up.left",
+             title: "回复不会发错人",
+             detail: "同事互传按设备找人，两位同事同名，或者对方改了名字，回复都能找对。"),
     ]
 }
 

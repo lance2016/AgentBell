@@ -32,7 +32,7 @@ public struct PeerMessage: Sendable, Equatable, Codable, Identifiable {
     public let sender: String
     public let avatar: String?
     /// The sender's device, a UUID: the `id` its Bonjour record advertises. Nil from
-    /// copies before 2.27.2, which match the sender by name instead.
+    /// copies before 2.28.0, which match the sender by name instead.
     public let senderID: String?
     public let sentAt: Date
     /// The repository's folder name on the sender's machine, such as robot-web. Its path
