@@ -1,26 +1,12 @@
 import Foundation
 import Network
+import PeerTransport
+import PeerWire
 import Testing
 @testable import BellCore
 
 struct PeerMessageTests {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
-
-    @Test func framesCarryTheirLength() throws {
-        let body = Data("hello".utf8)
-        let frame = try PeerFrame.encode(body)
-        #expect(frame.count == PeerFrame.headerSize + body.count)
-        #expect(PeerFrame.bodyLength(frame.prefix(PeerFrame.headerSize)) == body.count)
-        #expect(frame.dropFirst(PeerFrame.headerSize) == body)
-    }
-
-    @Test func framesRefuseEmptyAndOversizedBodies() {
-        #expect(throws: PeerError.tooLarge) { try PeerFrame.encode(Data()) }
-        #expect(throws: PeerError.tooLarge) { try PeerFrame.encode(Data(count: PeerFrame.maxBody + 1)) }
-        #expect(PeerFrame.bodyLength(Data([0, 0, 0, 0])) == nil)
-        #expect(PeerFrame.bodyLength(Data([0xFF, 0xFF, 0xFF, 0xFF])) == nil)
-        #expect(PeerFrame.bodyLength(Data([0, 1])) == nil)
-    }
 
     @Test func messagesRoundTrip() throws {
         let message = PeerMessage(kind: .review, sender: "张三", repository: "robot-web", report: "## Review\n- x", sentAt: now)
@@ -66,25 +52,11 @@ struct PeerMessageTests {
         #expect(throws: PeerError.unsupportedKind) { try PeerMessage.decode(data) }
     }
 
-    @Test func repliesCarryAStableCodeBesideTheirReason() throws {
+    @Test func agentBellsOwnRefusalsGoOverTheWire() throws {
         let refused = PeerReply(PeerError.refused("对方关闭了戳一戳", code: .nudgesOff))
-        #expect(refused.error == "对方关闭了戳一戳" && refused.refusal == .nudgesOff)
-        let decoded = try PeerReply.decode(refused.encoded())
-        #expect(decoded == refused)
-        #expect(PeerReply(PeerError.unsupportedKind).refusal == .unsupportedKind)
-        #expect(PeerReply(PeerError.invalid).error == PeerError.invalid.localizedDescription)
-        // An older copy sends the reason alone; a newer one may send a code this one does not know.
-        #expect(try PeerReply.decode(Data(#"{"error":"消息格式不对"}"#.utf8)).refusal == nil)
-        #expect(try PeerReply.decode(Data(#"{"error":"x","code":"future_code"}"#.utf8)).refusal == nil)
-        #expect(try PeerReply.decode(PeerReply.ok.encoded()).error == nil)
-    }
-
-    @Test func anOlderReceiverIsToldApartFromARefusal() {
-        #expect(PeerError.refused(PeerError.invalid.localizedDescription).isFromOlderReceiver)
-        #expect(PeerError.refused("x", code: .unsupportedKind).isFromOlderReceiver)
-        #expect(!PeerError.refused(PeerError.invalid.localizedDescription, code: .invalid).isFromOlderReceiver)
+        #expect(try PeerReply.decode(refused.encoded()).refusal == .nudgesOff)
+        #expect([PeerRefusal.nudgesOff, .muted, .alreadyReviewed].map(\.rawValue) == ["nudges_off", "muted", "already_reviewed"])
         #expect(!PeerError.refused("对方关闭了戳一戳", code: .nudgesOff).isFromOlderReceiver)
-        #expect(!PeerError.timeout.isFromOlderReceiver)
     }
 
     @Test func aTestMessageReadsAsAReportOnABranchOfItsOwn() throws {
@@ -160,33 +132,35 @@ struct PeerTransportTests {
 
     @Test func aSentMessageIsHandedOverAndAcknowledged() async throws {
         let received = Received()
-        let listener = try PeerListener(service: nil) { received.add($0) }
+        let listener = try PeerListener(type: PeerBonjour.type, advert: nil, handler: PeerMessage.receiving { received.add($0) })
         defer { listener.stop() }
         let port = try await listener.start()
         let message = PeerMessage(kind: .review, sender: "a", repository: "robot", report: "## Review")
-        try await PeerClient.send(message, to: local(port))
+        try await message.send(to: local(port))
         // The wire keeps whole seconds of `sentAt`.
         #expect(received.all.map(\.id) == [message.id])
         #expect(received.all.first?.report == message.report)
     }
 
     @Test func theReceiversRefusalComesBack() async throws {
-        let listener = try PeerListener(service: nil) { _ in throw PeerError.refused("磁盘满了", code: .notSaved) }
+        let listener = try PeerListener(type: PeerBonjour.type, advert: nil, handler: PeerMessage.receiving { _ in
+            throw PeerError.refused("磁盘满了", code: .notSaved)
+        })
         defer { listener.stop() }
         let port = try await listener.start()
         await #expect(throws: PeerError.refused("磁盘满了", code: .notSaved)) {
-            try await PeerClient.send(PeerMessage.test(sender: "a"), to: local(port))
+            try await PeerMessage.test(sender: "a").send(to: local(port))
         }
     }
 
     @Test func nobodyListeningIsUnreachable() async throws {
         // Take a free port, then close it.
-        let listener = try PeerListener(service: nil) { _ in }
+        let listener = try PeerListener(type: PeerBonjour.type, advert: nil, handler: PeerMessage.receiving { _ in })
         let port = try await listener.start()
         listener.stop()
         try await Task.sleep(for: .milliseconds(100))
         do {
-            try await PeerClient.send(PeerMessage.test(sender: "a"), to: local(port), timeout: 3)
+            try await PeerMessage.test(sender: "a").send(to: local(port), timeout: 3)
             Issue.record("sending to a closed port succeeded")
         } catch let error as PeerError {
             switch error {
@@ -246,23 +220,6 @@ struct PeerFollowUpTests {
         let notes = log.load()
         #expect(notes["r1"]?.map(\.name) == ["张三", "李四"])
         #expect(notes["r2"]?.map(\.name) == ["王五"])
-    }
-
-    @Test func networkFailuresAreExplainedInPlainWords() {
-        #expect(PeerError.reason(.posix(.ECONNREFUSED)).contains("没有开启接收"))
-        #expect(PeerError.reason(.posix(.EHOSTUNREACH)).contains("合上了电脑"))
-        #expect(PeerError.reason(.dns(PeerError.policyDenied)).contains("本地网络"))
-        #expect(PeerError.reason(.dns(PeerError.noSuchRecord)).contains("离线"))
-    }
-
-    @Test func colleaguesOfTheSameNameAreToldApartByTheirDevice() {
-        let endpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: 1)
-        let a = PeerEndpoint(name: "认真的水獭", deviceID: "3F7A-1", avatar: "🦦", endpoint: endpoint)
-        let b = PeerEndpoint(name: "认真的水獭", deviceID: "9C2B-2", endpoint: endpoint)
-        let c = PeerEndpoint(name: "李四", deviceID: "c", endpoint: endpoint)
-        #expect(a.title(among: [a, b, c]) == "认真的水獭（#3F7A）")
-        #expect(a.label(among: [a, b, c]) == "🦦 认真的水獭（#3F7A）")
-        #expect(c.label(among: [a, b, c]) == "李四")
     }
 
     /// Replying goes to the device that sent it, even when two colleagues share a name or
@@ -377,7 +334,8 @@ struct PeerGitLabNameTests {
     @Test func colleaguesAreFoundByTheirGitLabUsernameWhateverTheirDisplayName() {
         let endpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: 1)
         let colleague = PeerEndpoint(name: "认真的水獭", deviceID: "a",
-                                     gitlabDigests: [PeerProfile.digest(gitLabUsername: "zhangsan")], endpoint: endpoint)
+                                     extras: [PeerBonjour.gitlabKey: PeerProfile.digest(gitLabUsername: "zhangsan")],
+                                     endpoint: endpoint)
         #expect(colleague.isPerson("张三（zhangsan）"))
         #expect(colleague.isPerson("ZhangSan"))
         #expect(!colleague.isPerson("李四（lisi）"))

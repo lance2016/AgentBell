@@ -1,4 +1,5 @@
 import Foundation
+import PeerWire
 import Testing
 @testable import BellCore
 

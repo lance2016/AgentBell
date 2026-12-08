@@ -1,4 +1,6 @@
 import BellCore
+import PeerTransport
+import PeerWire
 import SwiftUI
 
 /// A person on the network: their emoji on a round tile, the same wherever a colleague

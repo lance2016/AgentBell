@@ -1,5 +1,7 @@
 import AppKit
 import BellCore
+import PeerTransport
+import PeerWire
 import SwiftUI
 
 /// The top of the settings sidebar, as the account sits in System Settings: who

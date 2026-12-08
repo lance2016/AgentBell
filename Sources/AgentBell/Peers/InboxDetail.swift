@@ -1,5 +1,7 @@
 import AppKit
 import BellCore
+import PeerTransport
+import PeerWire
 import SwiftUI
 
 /// What a colleague sent, on the 审查 page. A report can be read or copied, then hung on

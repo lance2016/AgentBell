@@ -2,6 +2,8 @@ import AppKit
 import BellCore
 import Network
 import Observation
+import PeerTransport
+import PeerWire
 
 /// 同事互传: advertises this copy on the local network, lists the colleagues who do the
 /// same, sends them review reports, and keeps what they send in the inbox until it is
@@ -183,7 +185,7 @@ final class PeerExchange {
     func send(report: String, repository: String?, to peer: PeerEndpoint, reviewID: String?) async throws {
         let message = PeerMessage(kind: .review, sender: Self.displayName, repository: repository, report: report,
                                   senderID: Self.deviceID, avatar: Self.avatar)
-        try await PeerClient.send(message, to: peer.endpoint)
+        try await message.send(to: peer.endpoint)
         log.info("sent a review to a colleague")
         guard let reviewID else { return }
         do {
@@ -206,7 +208,7 @@ final class PeerExchange {
         } else {
             throw PeerError.unreachable("同事互传还没有启动")
         }
-        try await PeerClient.send(.test(sender: Self.displayName, avatar: Self.avatar, senderID: Self.deviceID), to: endpoint)
+        try await PeerMessage.test(sender: Self.displayName, avatar: Self.avatar, senderID: Self.deviceID).send(to: endpoint)
     }
 
     // MARK: - Messages
@@ -227,7 +229,7 @@ final class PeerExchange {
     /// Sends a kind an older copy may not know; `what` names it when it does not.
     private func send(_ message: PeerMessage, to peer: PeerEndpoint, what: String) async throws {
         do {
-            try await PeerClient.send(message, to: peer.endpoint)
+            try await message.send(to: peer.endpoint)
         } catch let failure as PeerError where failure.isFromOlderReceiver {
             throw ReviewFailure("\(peer.name) 的 \(AppBrand.displayName) 版本太旧，还收不了\(what)，请对方更新到最新版")
         }
@@ -311,9 +313,11 @@ final class PeerExchange {
         let archive = archive
         let listener: PeerListener
         do {
-            listener = try PeerListener(service: (name: name, deviceID: deviceID, avatar: avatar,
-                                                  gitlab: gitlab.map { PeerProfile.digest(gitLabUsername: $0) }),
-                                        handler: { [weak self] message in
+            let advert = PeerAdvert(name: name, deviceID: deviceID, avatar: avatar, level: 1,
+                                    extras: [PeerBonjour.gitlabKey: gitlab.map { PeerProfile.digest(gitLabUsername: $0) }
+                                        .joined(separator: ",")])
+            listener = try PeerListener(type: PeerBonjour.type, advert: advert,
+                                        handler: PeerMessage.receiving { [weak self] message in
                 if message.kind == .nudge {
                     try await MainActor.run {
                         guard let self else {
@@ -351,7 +355,7 @@ final class PeerExchange {
                 failed(error.localizedDescription)
             }
         }
-        let browser = PeerBrowser(onChange: { [weak self] found in
+        let browser = PeerBrowser(type: PeerBonjour.type, onChange: { [weak self] found in
             Task { @MainActor in self?.found(found, own: deviceID) }
         }, onFailure: { [weak self] reason in
             Task { @MainActor in self?.failed(reason) }
