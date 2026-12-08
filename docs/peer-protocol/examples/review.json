@@ -1,0 +1,11 @@
+{
+  "avatar": "🦉",
+  "id": "5F0C1B7E-8E0B-4C52-9B8A-2F4E7A1D9C01",
+  "kind": "review",
+  "report": "## Review\n- 审查范围 feature/photo-retry → main\n- 源提交 d588a1c\n\n### P1-1 重试时没有复用原请求 ID\n重试会生成新的请求 ID，照片可能发两次。\n",
+  "repository": "demo-web",
+  "sender": "温和的猫头鹰",
+  "senderID": "0B6F3C52-6C1E-4E57-9A43-6D1B2A7F5E10",
+  "sentAt": "2026-12-04T07:35:00Z",
+  "version": 1
+}

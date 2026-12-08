@@ -31,6 +31,9 @@ public struct PeerMessage: Sendable, Equatable, Codable, Identifiable {
     /// The sender's display name and avatar emoji, as set in their Settings.
     public let sender: String
     public let avatar: String?
+    /// The sender's device, a UUID: the `id` its Bonjour record advertises. Nil from
+    /// copies before 2.27.2, which match the sender by name instead.
+    public let senderID: String?
     public let sentAt: Date
     /// The repository's folder name on the sender's machine, such as robot-web. Its path
     /// there means nothing on the receiver's machine.
@@ -43,7 +46,7 @@ public struct PeerMessage: Sendable, Equatable, Codable, Identifiable {
     /// A plain message's words.
     public let text: String?
 
-    public init(kind: Kind, sender: String, repository: String?, report: String,
+    public init(kind: Kind, sender: String, repository: String?, report: String, senderID: String? = nil,
                 id: String = UUID().uuidString, sentAt: Date = Date(), avatar: String? = nil,
                 mergeRequest: String? = nil, title: String? = nil, head: String? = nil, text: String? = nil) {
         version = Self.protocolVersion
@@ -51,6 +54,7 @@ public struct PeerMessage: Sendable, Equatable, Codable, Identifiable {
         self.kind = kind
         self.sender = sender
         self.avatar = avatar
+        self.senderID = senderID
         self.sentAt = sentAt
         self.repository = repository
         self.report = report
@@ -60,19 +64,21 @@ public struct PeerMessage: Sendable, Equatable, Codable, Identifiable {
         self.text = text
     }
 
-    public static func message(sender: String, avatar: String? = nil, text: String, at date: Date = Date()) -> PeerMessage {
-        PeerMessage(kind: .message, sender: sender, repository: nil, report: "", sentAt: date, avatar: avatar, text: text)
+    public static func message(sender: String, avatar: String? = nil, senderID: String? = nil, text: String,
+                               at date: Date = Date()) -> PeerMessage {
+        PeerMessage(kind: .message, sender: sender, repository: nil, report: "", senderID: senderID, sentAt: date,
+                    avatar: avatar, text: text)
     }
 
-    public static func nudge(sender: String, avatar: String? = nil, mergeRequest: String, title: String, head: String,
-                             at date: Date = Date()) -> PeerMessage {
-        PeerMessage(kind: .nudge, sender: sender, repository: nil, report: "", sentAt: date, avatar: avatar,
+    public static func nudge(sender: String, avatar: String? = nil, senderID: String? = nil, mergeRequest: String,
+                             title: String, head: String, at date: Date = Date()) -> PeerMessage {
+        PeerMessage(kind: .nudge, sender: sender, repository: nil, report: "", senderID: senderID, sentAt: date, avatar: avatar,
                     mergeRequest: mergeRequest, title: title, head: head)
     }
 
     /// A message that runs the whole path, from sending to the receiver's inbox and
     /// notification, without a review. Its header names a branch no task is on.
-    public static func test(sender: String, avatar: String? = nil, at date: Date = Date()) -> PeerMessage {
+    public static func test(sender: String, avatar: String? = nil, senderID: String? = nil, at date: Date = Date()) -> PeerMessage {
         let time = date.formatted(date: .omitted, time: .standard)
         let report = """
         ## Review
@@ -83,16 +89,25 @@ public struct PeerMessage: Sendable, Equatable, Codable, Identifiable {
 
         看到它，说明同事互传可以送达。可以直接删除；挂到任务也行，只是任务里会多一份测试报告。
         """
-        return PeerMessage(kind: .test, sender: sender, repository: nil, report: report, sentAt: date, avatar: avatar)
+        return PeerMessage(kind: .test, sender: sender, repository: nil, report: report, senderID: senderID, sentAt: date,
+                           avatar: avatar)
     }
 
     /// The sender's avatar, then their name.
     public var from: String { [avatar, sender].compactMap { $0 }.joined(separator: " ") }
 
+    /// The colleague on the network who sent it: by device when the message names one,
+    /// else, from an older copy, by name and avatar.
+    public func sender(among peers: [PeerEndpoint]) -> PeerEndpoint? {
+        if let senderID { return peers.first { $0.deviceID == senderID } }
+        let named = peers.filter { $0.name == sender }
+        return named.first { $0.avatar == avatar } ?? named.first
+    }
+
     public func encoded() throws -> Data { try PeerCoding.encoder.encode(self) }
 
-    /// Only a message this version can read, from a sender with a name, whose id is a
-    /// UUID, and with what its kind needs: a report, a GitLab MR link, or text.
+    /// Only a message this version can read, from a sender with a name, whose id (and
+    /// senderID, when present) is a UUID, and with what its kind needs: a report, a GitLab MR link, or text.
     public static func decode(_ data: Data) throws -> PeerMessage {
         struct Envelope: Decodable {
             let version: Int
@@ -105,6 +120,7 @@ public struct PeerMessage: Sendable, Equatable, Codable, Identifiable {
         guard Kind(rawValue: envelope.kind) != nil else { throw PeerError.unsupportedKind }
         guard let message = try? PeerCoding.decoder.decode(PeerMessage.self, from: data),
               UUID(uuidString: message.id) != nil,
+              message.senderID.map({ UUID(uuidString: $0) != nil }) ?? true,
               !message.sender.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               message.sender.count <= maxSender,
               (message.repository?.count ?? 0) <= maxRepository,
