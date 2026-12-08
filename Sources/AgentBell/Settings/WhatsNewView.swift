@@ -16,18 +16,15 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "key",
-             title: "密钥集中保存",
-             detail: "工具里新增「密钥」页（⌘8），API key 存在钥匙串里。进入时用触控 ID 或这台 Mac 的登录密码验证，离开就上锁。"),
-        Item(symbol: "square.and.arrow.down",
-             title: "从配置文件导入",
-             detail: "从 .env、JSON、TOML 等文件里认出 key，先列出来让你勾选。导出可以选加密备份或明文 .env，每次都要再验证。"),
-        Item(symbol: "arrow.up.arrow.down",
-             title: "导入导出只有一处",
-             detail: "工具页顶部的「导入／导出」挪进了「设置 › 导入与导出」。先选范围，再勾选要导出的类型。"),
-        Item(symbol: "arrowshape.turn.up.left",
-             title: "回复不会发错人",
-             detail: "同事互传按设备找人，两位同事同名，或者对方改了名字，回复都能找对。"),
+        Item(symbol: "sidebar.left",
+             title: "液态玻璃侧栏",
+             detail: "macOS 26 及更新的系统上，工作台侧栏改用系统的玻璃侧栏，桌面和内容会隐约透出来。"),
+        Item(symbol: "rectangle.topthird.inset.filled",
+             title: "页头浮在列表上",
+             detail: "列表往上滚时从页头下面经过，搜索框和按钮换成了玻璃胶囊。"),
+        Item(symbol: "switch.2",
+             title: "随时可以关掉",
+             detail: "设置 › 外观 › 工作台 里的「液态玻璃」开关，关掉立即回到原来平铺的样子。"),
     ]
 }
 
