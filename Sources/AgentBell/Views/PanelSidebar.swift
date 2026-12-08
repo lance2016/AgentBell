@@ -537,15 +537,8 @@ struct ProjectPinRow<Content: View>: View {
     }
 
     private func moreMenu(_ label: String) -> some View {
-        Menu { menu } label: {
-            Image(systemName: "ellipsis")
-                .frame(width: 22, height: 24)
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .foregroundStyle(.secondary)
-        .padding(.trailing, 4)
+        MoreMenu(help: label, label: label) { menu }
+            .padding(.trailing, 4)
         // Shown on hover, as a Mac sidebar shows a row's extras; the same
         // commands are in the context menu and VoiceOver's actions.
         .opacity(hovering ? 1 : 0)

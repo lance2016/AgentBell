@@ -411,10 +411,7 @@ struct TasksPage: View {
 
     private func searchField(hasResults: Bool) -> some View {
         HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
+            SearchFieldIcon()
             TextField("搜索任务", text: Bindable(state).taskQuery)
                 .textFieldStyle(.plain)
                 .focused($searchFocused)
@@ -433,24 +430,13 @@ struct TasksPage: View {
                 }
                 .accessibilityLabel("搜索任务、问题、项目或分支")
             if !state.taskQuery.isEmpty {
-                Button {
+                SearchClearButton {
                     state.taskQuery = ""
                     searchFocused = true
-                } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("清除搜索")
             }
         }
-        .padding(.horizontal, 8)
-        .frame(height: BellLayout.controlHeight)
-        .background(BellLayout.controlFill, in: RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous)
-                .strokeBorder(searchFocused ? BellLayout.focusRing : .clear, lineWidth: 2)
-                .allowsHitTesting(false)
-        }
+        .modifier(SearchFieldSurface(focused: searchFocused))
     }
 
     /// A title is all a task needs; the rest can come later.

@@ -368,11 +368,10 @@ struct PanelView: View {
         }
         return Button(action: action) {
             Label(title, systemImage: "plus")
-                .padding(.horizontal, 6)
-                .frame(height: BellLayout.controlHeight)
+                .padding(.horizontal, 10)
         }
-        .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
-        .fixedSize()
+        .buttonStyle(PrimarySegmentStyle())
+        .modifier(PrimaryActionSurface(glass: glass))
         .help(note)
     }
 
@@ -390,11 +389,10 @@ struct PanelView: View {
     private var newTaskButton: some View {
         Button { state.openTaskCreator() } label: {
             Label("新建任务", systemImage: "plus")
-                .padding(.horizontal, 6)
-                .frame(height: BellLayout.controlHeight)
+                .padding(.horizontal, 10)
         }
-        .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
-        .fixedSize()
+        .buttonStyle(PrimarySegmentStyle())
+        .modifier(PrimaryActionSurface(glass: glass))
         .help("记一条任务，只填标题也行（⌘N）")
     }
 
@@ -483,25 +481,36 @@ struct PanelView: View {
 
     /// A click starts a session in the current project; the arrow picks another one.
     /// Where no one project is shown, a click opens the list.
+    /// Built from a button and a menu side by side: a `Menu` with a primary action is
+    /// drawn by AppKit as a grey pull-down and ignores the accent fill.
     private var newSessionMenu: some View {
         let current = state.currentProject(store)
-        // macOS draws a menu's label itself and keeps only its icon and text, so
-        // the text and the indicator have to say what it does.
         let label = Label("新建会话", systemImage: "plus")
-        return Group {
+        let chevron = Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+        return HStack(spacing: 0) {
             if let current {
-                Menu { launchPlaces } label: { label } primaryAction: { actions.launchInProject(current) }
-                    .help("在 \((current as NSString).lastPathComponent) 里新建会话（⌘N），点箭头换个项目")
+                Button { actions.launchInProject(current) } label: {
+                    label.padding(.leading, 10).padding(.trailing, 8)
+                }
+                .help("在 \((current as NSString).lastPathComponent) 里新建会话（⌘N）")
+                Rectangle()
+                    .fill(.white.opacity(0.35))
+                    .frame(width: 1, height: 14)
+                    .accessibilityHidden(true)
+                Menu { launchPlaces } label: { chevron.padding(.horizontal, 8) }
+                    .help("换个项目新建会话")
+                    .accessibilityLabel("换个项目新建会话")
             } else {
-                Menu { launchPlaces } label: { label }
-                    .help("选一个项目新建 Claude 会话")
+                Menu { launchPlaces } label: {
+                    HStack(spacing: 6) { label; chevron }.padding(.horizontal, 10)
+                }
+                .help("选一个项目新建 Claude 会话")
             }
         }
-        // The page's one main action: filled with the system accent the user picked.
         .menuStyle(.button)
-        .modifier(ProminentButton(glass: glass))
-        .menuIndicator(.visible)
-        .fixedSize()
+        .menuIndicator(.hidden)
+        .buttonStyle(PrimarySegmentStyle())
+        .modifier(PrimaryActionSurface(glass: glass))
     }
 
     @ViewBuilder private var launchPlaces: some View {
@@ -518,7 +527,7 @@ struct PanelView: View {
 
     /// What else starts from the header, kept out of 新建会话 so it only makes sessions.
     private var moreMenu: some View {
-        Menu {
+        MoreMenu(size: BellLayout.controlHeight, label: "更多操作") {
             Button("带着一段文字开会话…", systemImage: "text.bubble") {
                 state.captureIssue(project: nil, startsSession: true)
             }
@@ -527,17 +536,7 @@ struct PanelView: View {
             }
             Divider()
             Button("新建代码审查…", systemImage: "text.magnifyingglass") { actions.newReview(nil) }
-        } label: {
-            Image(systemName: "ellipsis")
-                .frame(width: BellLayout.controlHeight, height: BellLayout.controlHeight)
         }
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
-        .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
-        .foregroundStyle(.secondary)
-        .fixedSize()
-        .help("更多")
-        .accessibilityLabel("更多操作")
     }
 
     private func launchProjectButtons(_ paths: [String]) -> some View {
@@ -832,10 +831,7 @@ struct PanelView: View {
     /// (`alwaysShown`): typing starts the search, emptying it or Esc ends it.
     func searchBox(alwaysShown: Bool = false) -> some View {
         HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
+            SearchFieldIcon()
             TextField(searchPrompt, text: Bindable(state).query)
                 .textFieldStyle(.plain)
                 .focused($searchFocused)
@@ -861,32 +857,13 @@ struct PanelView: View {
                     return state.enterSessionList(visible: state.selectableSessions(store)) ? .handled : .ignored
                 }
             if !state.query.isEmpty {
-                Button {
+                SearchClearButton {
                     state.query = ""
                     searchFocused = true
-                } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("清除搜索")
-            }
-        }
-        .padding(.horizontal, glass ? 10 : 8)
-        .frame(height: BellLayout.controlHeight)
-        .background(glass ? .clear : BellLayout.controlFill,
-                    in: RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous))
-        .controlGlass(glass, in: Capsule())
-        .overlay {
-            Group {
-                if glass {
-                    Capsule().strokeBorder(searchFocused ? BellLayout.focusRing : .clear, lineWidth: 2)
-                } else {
-                    RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous)
-                        .strokeBorder(searchFocused ? BellLayout.focusRing : .clear, lineWidth: 2)
                 }
             }
-            .allowsHitTesting(false)
         }
+        .modifier(SearchFieldSurface(focused: searchFocused, glass: glass))
     }
 
     var statusSummary: some View {

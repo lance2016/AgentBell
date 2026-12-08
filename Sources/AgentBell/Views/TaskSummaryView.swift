@@ -126,7 +126,7 @@ struct TaskSummaryView: View {
     }
 
     private var moreMenu: some View {
-        Menu {
+        MoreMenu(label: "小结的更多操作") {
             Button("在这里编辑", systemImage: "pencil") {
                 fold?.set(true)
                 editing = true
@@ -142,16 +142,7 @@ struct TaskSummaryView: View {
             }
             Divider()
             Button("删除小结…", systemImage: "trash", role: .destructive) { confirmingDelete = true }
-        } label: {
-            Image(systemName: "ellipsis")
         }
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
-        .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
-        .fixedSize()
-        .frame(width: BellLayout.inlineControlSize, height: BellLayout.inlineControlSize)
-        .help("更多")
-        .accessibilityLabel("小结的更多操作")
     }
 
     // MARK: - Content

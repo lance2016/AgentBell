@@ -531,8 +531,7 @@ struct ReportSearchField: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                .accessibilityHidden(true)
+            SearchFieldIcon()
             TextField(prompt, text: $text).textFieldStyle(.plain).focused($focused)
                 .onSubmit { moveDown?() }
                 .onKeyPress(.downArrow) {
@@ -543,17 +542,13 @@ struct ReportSearchField: View {
                     return .handled
                 }
             if !text.isEmpty {
-                Button("清除搜索", systemImage: "xmark.circle.fill") {
+                SearchClearButton {
                     text = ""
                     focused = true
                 }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
             }
         }
-        .padding(.horizontal, 8)
-        .frame(height: BellLayout.controlHeight)
-        .background(BellLayout.controlFill, in: RoundedRectangle(cornerRadius: BellLayout.controlRadius))
+        .modifier(SearchFieldSurface(focused: focused))
         .onChange(of: focusRequest) { _, _ in focused = true }
     }
 }

@@ -254,8 +254,6 @@ private struct SettingsSidebar: View {
     let peers: PeerExchange
     /// The list takes focus itself, so ↑↓ work without macOS's keyboard navigation turned on.
     @FocusState private var listFocused: Bool
-    /// The selection is filled with the accent only in the front window, as System Settings does.
-    @Environment(\.controlActiveState) private var activeState
 
     var body: some View {
         // The rows stop under the title bar instead of scrolling beneath the traffic lights.
@@ -303,28 +301,23 @@ private struct SettingsSidebar: View {
 
     private func row<Label: View>(_ pane: SettingsTab, @ViewBuilder label: () -> Label) -> some View {
         let selected = (navigation.tab ?? .general) == pane
-        let emphasized = selected && activeState != .inactive
         return Button {
             navigation.tab = pane
             listFocused = true
         } label: {
             label()
-                .foregroundStyle(emphasized ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                .foregroundStyle(.primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .background(selected ? selectionFill(emphasized) : .clear,
+                // The workspace sidebar's selection, so both windows pick the same way.
+                .background(selected ? BellLayout.selectionFill : .clear,
                             in: RoundedRectangle(cornerRadius: BellLayout.rowRadius + 2, style: .continuous))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .id(pane)
-    }
-
-    /// Accent with white text in the front window, the system's grey selection behind others.
-    private func selectionFill(_ emphasized: Bool) -> Color {
-        Color(nsColor: emphasized ? .controlAccentColor : .unemphasizedSelectedContentBackgroundColor)
     }
 
     private func step(by offset: Int) -> KeyPress.Result {

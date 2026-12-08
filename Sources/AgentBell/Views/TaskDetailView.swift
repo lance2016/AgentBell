@@ -330,23 +330,13 @@ struct TaskDetailView: View {
 
     /// The rare commands; the statuses are in the pop-up under the title.
     private var moreMenu: some View {
-        Menu {
+        MoreMenu(label: "更多操作") {
             if let folder = tasks.folder(of: task.id) {
                 Button("在访达中显示", systemImage: "folder") { actions.reveal(folder.path) }
                 Divider()
             }
             Button("删除任务…", systemImage: "trash", role: .destructive) { confirmingDelete = true }
-        } label: {
-            Image(systemName: "ellipsis")
-                .frame(width: BellLayout.inlineControlSize, height: BellLayout.inlineControlSize)
         }
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
-        .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
-        .foregroundStyle(.secondary)
-        .fixedSize()
-        .help("更多")
-        .accessibilityLabel("更多操作")
     }
 
     // MARK: - Tabs

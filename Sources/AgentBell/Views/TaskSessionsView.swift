@@ -281,17 +281,7 @@ struct TaskSessionsView: View {
     }
 
     private func moreMenu(label: String, @ViewBuilder _ commands: () -> some View) -> some View {
-        Menu { commands() } label: {
-            Image(systemName: "ellipsis")
-                .frame(width: BellLayout.inlineControlSize, height: BellLayout.inlineControlSize)
-        }
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
-        .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
-        .foregroundStyle(.secondary)
-        .fixedSize()
-        .help("更多")
-        .accessibilityLabel(label)
+        MoreMenu(label: label, items: commands)
     }
 
     /// Quiet: the one prominent button on the page is in the focus above.

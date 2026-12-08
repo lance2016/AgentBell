@@ -80,16 +80,3 @@ extension View {
         }
     }
 }
-
-/// The bar's one main action, in the accent: tinted glass in the floating header.
-struct ProminentButton: ViewModifier {
-    let glass: Bool
-
-    func body(content: Content) -> some View {
-        if glass, #available(macOS 26, *) {
-            content.buttonStyle(.glassProminent)
-        } else {
-            content.buttonStyle(.borderedProminent)
-        }
-    }
-}

@@ -208,17 +208,7 @@ struct SessionRowView: View {
 
     /// The row keeps one visible entry point for the rest of its actions.
     private var moreMenu: some View {
-        Menu { commands(showingKeys: false) } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 13))
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .foregroundStyle(.secondary)
-        .frame(width: BellLayout.inlineControlSize, height: BellLayout.inlineControlSize)
-        .help("更多")
-        .accessibilityLabel("更多操作：\(session.title)")
+        MoreMenu(label: "更多操作：\(session.title)") { commands(showingKeys: false) }
     }
 
     /// "等你 · 3 分钟前": the state in words beside the lamp's colour, then how long. A
