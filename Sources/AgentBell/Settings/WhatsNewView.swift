@@ -16,18 +16,15 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "keyboard",
-             title: "键盘走得通",
-             detail: "⌘1 到 ⌘7 切页面，⌃Tab 切详情里的标签，打开工作台直接用方向键选会话。常用命令都能在菜单栏里找到。"),
-        Item(symbol: "bell.badge",
-             title: "通知更好管",
-             detail: "会议模式时菜单栏图标会变。提示音可以单独关，几件事同时到时合成一条通知，气泡处理过的通知中心里也会清掉。"),
-        Item(symbol: "tray.full",
-             title: "写了的不再丢",
-             detail: "MR 表单、问题的处理结果、任务说明，按 Esc 或关掉后都还在。提交前会核对改动，和看到的不一样就先停下。"),
-        Item(symbol: "checklist",
-             title: "审查页看得清",
-             detail: "侧栏标出等你审的 MR 和同事来件。正在审的 MR 显示进度，在 GitLab 上处理过的可以标为已处理。"),
+        Item(symbol: "key",
+             title: "密钥集中保存",
+             detail: "工具里新增「密钥」页（⌘8），API key 存在钥匙串里。进入时用触控 ID 或这台 Mac 的登录密码验证，离开就上锁。"),
+        Item(symbol: "square.and.arrow.down",
+             title: "从配置文件导入",
+             detail: "从 .env、JSON、TOML 等文件里认出 key，先列出来让你勾选。导出可以选加密备份或明文 .env，每次都要再验证。"),
+        Item(symbol: "arrow.up.arrow.down",
+             title: "导入导出只有一处",
+             detail: "工具页顶部的「导入／导出」挪进了「设置 › 导入与导出」。先选范围，再勾选要导出的类型。"),
     ]
 }
 
