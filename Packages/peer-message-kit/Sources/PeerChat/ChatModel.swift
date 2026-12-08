@@ -337,7 +337,15 @@ public struct ConversationStore: Sendable {
 
     public func save(_ conversation: Conversation) throws {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        try PeerJSON.encoder.encode(conversation).write(to: try url(for: conversation.id), options: .atomic)
+        try Self.encoder.encode(conversation).write(to: try url(for: conversation.id), options: .atomic)
+    }
+
+    /// Compact: a long conversation is rewritten on every change, so no indentation.
+    private static var encoder: JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return encoder
     }
 
     public func delete(_ id: String) throws {

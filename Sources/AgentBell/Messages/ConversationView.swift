@@ -37,6 +37,10 @@ struct ConversationView: View {
     @State private var replying: ChatMessage?
     @Environment(\.presentTaskOpenPanel) private var presentOpenPanel
 
+    /// How many of the latest messages show at first, and how many more each time.
+    static let page = 200
+    @State private var shown = ConversationView.page
+
     /// Messages further apart than this get a line with the time between them.
     static let gap: TimeInterval = 5 * 60
     /// Past this many characters the count shows, before the limit stops the send.
@@ -141,7 +145,13 @@ struct ConversationView: View {
                             .foregroundStyle(.secondary)
                             .padding(.top, 40)
                     }
-                    ForEach(Array(conversation.messages.enumerated()), id: \.element.id) { index, message in
+                    if conversation.messages.count > shown {
+                        Button("显示更早的消息（还有 \(conversation.messages.count - shown) 条）") { shown += Self.page }
+                            .buttonStyle(.link)
+                            .font(.rowDetail)
+                            .padding(.bottom, 8)
+                    }
+                    ForEach(Array(conversation.messages.enumerated().suffix(shown)), id: \.element.id) { index, message in
                         if let divider = divider(before: index) {
                             Text(divider)
                                 .font(.rowTime)

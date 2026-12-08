@@ -78,6 +78,10 @@ struct ConversationTests {
                                                                delivery: .received, read: false)])
         try store.save(conversation)
         #expect(store.load() == [conversation])
+        // Written compact.
+        let written = try String(contentsOf: store.root.appendingPathComponent(conversation.id.lowercased() + ".json"),
+                                 encoding: .utf8)
+        #expect(!written.contains("\n"))
         try store.delete(conversation.id)
         #expect(store.load().isEmpty)
         #expect(throws: PeerError.invalid) { try store.delete("../x") }
