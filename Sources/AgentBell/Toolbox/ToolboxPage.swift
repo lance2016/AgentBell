@@ -23,6 +23,8 @@ struct ToolboxPage: View {
                         WorkerLogCard(environments: config.environments)
                     }
                     IDConverterCard()
+                    TimestampCard()
+                    JWTCard()
                 }
                 .frame(width: width, alignment: .leading)
                 .padding(.vertical, BellLayout.inset)

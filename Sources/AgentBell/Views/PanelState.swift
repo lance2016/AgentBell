@@ -796,7 +796,7 @@ enum ToolPage: CaseIterable {
         case .messages: "和局域网里的同事发消息"
         case .links: "常用网站和服务，按环境一键打开"
         case .commands: "填好变量就能复制的终端命令和查询"
-        case .toolbox: "ID 转换等小工具"
+        case .toolbox: "ID 转换、时间戳、JWT 解码等小工具"
         case .secrets: "API key 等密钥，验证指纹后查看"
         }
     }
