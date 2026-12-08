@@ -28,6 +28,8 @@ struct PanelActions {
     let connectHooks: () -> Void
     let explainHooks: () -> Void
     let openSettings: () -> Void
+    /// Settings › 导入与导出: where tool settings come in from and go out to files.
+    let openTransferSettings: () -> Void
     /// Starts installing the newer release, in Settings › 关于.
     let installUpdate: () -> Void
     /// A Claude session in the records folder, asked this question about past work.
@@ -55,7 +57,6 @@ struct PanelView: View {
     enum ListFocus: Hashable { case sessionList, sidebar }
     /// Whether 快捷链接 shows the team catalog, which the personal tool scope does not narrow.
     @State private var linksShowCatalog = false
-    @ViewState private var toolboxImportRequest = 0
     @FocusState var listFocus: ListFocus?
     /// The session list's own width, which decides how much a row says.
     @State private var listWidth: CGFloat = 0
@@ -156,7 +157,6 @@ struct PanelView: View {
             } else if state.toolPage != nil {
                 // One column has no sidebar: the tools switch here instead.
                 pageBar(back: { state.showToolPage(nil, store) }, iconOnly: true) { toolPicker }
-                ToolSettingsTransferMenu(project: activeToolProject, compact: true, importRequest: toolboxImportRequest)
             } else if state.searchVisible {
                 BellAppIcon(size: 28)
                 searchField
@@ -184,7 +184,7 @@ struct PanelView: View {
     private var pageColumnWidth: CGFloat? {
         if state.detailSession(store) != nil { return BellLayout.readingWidth }
         if let toolPage = state.toolPage {
-            return toolPage == .toolbox ? BellLayout.toolboxWidth : BellLayout.workspaceWidth
+            return toolPage.hasProjectScope ? BellLayout.workspaceWidth : BellLayout.toolboxWidth
         }
         if state.tasksVisible { return nil }
         if state.reportPage != nil {
@@ -245,9 +245,6 @@ struct PanelView: View {
                 }
             }
             if detail != nil { QuickLinksButton(project: state.currentProject(store)) }
-            if detail == nil && state.toolPage != nil {
-                ToolSettingsTransferMenu(project: activeToolProject, compact: width < 460, importRequest: toolboxImportRequest)
-            }
             // A narrow header gives the open field the new session's room.
             if detail == nil && state.toolPage == nil && (roomy || !(sessionPage && state.searchVisible)) {
                 headerAction
@@ -548,10 +545,6 @@ struct PanelView: View {
         .help("跨项目查看待确认和失败的会话")
     }
 
-    private var activeToolProject: String? {
-        state.toolPage == .toolbox ? nil : state.toolProject
-    }
-
     private var toolScopeBar: some View {
         let known = state.projects(store) + state.olderProjects(store)
         let stored = QuickLinksWindow.shared.store.links.compactMap(\.project)
@@ -626,15 +619,18 @@ struct PanelView: View {
         return Group {
             if let page = state.toolPage {
                 VStack(spacing: 0) {
-                    if page != .toolbox { toolScopeBar }
+                    if page.hasProjectScope { toolScopeBar }
                     switch page {
                     case .links:
                         QuickLinksPage(project: state.toolProject, searchFocusRequest: state.linksSearchFocusRequest) {
                             linksShowCatalog = $0
                         }
                     case .commands: CommandTemplatesPage(project: state.toolProject,
-                                                         searchFocusRequest: state.linksSearchFocusRequest)
-                    case .toolbox: ToolboxPage { toolboxImportRequest &+= 1 }
+                                                         searchFocusRequest: state.linksSearchFocusRequest,
+                                                         importFromFile: actions.openTransferSettings)
+                    case .toolbox: ToolboxPage(importConfig: actions.openTransferSettings)
+                    case .secrets:
+                        SecretsPage(vault: KeyVault.shared, visit: state.secretsVisit)
                     }
                 }
             } else if state.tasksVisible || state.canBrowse(store) || session != nil {

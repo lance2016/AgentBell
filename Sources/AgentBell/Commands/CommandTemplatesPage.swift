@@ -12,6 +12,8 @@ struct CommandTemplatesPage: View {
     let project: String?
     /// ⌘F on this page: moves focus to its search field.
     var searchFocusRequest = 0
+    /// Settings › 导入与导出, offered while the page is empty.
+    var importFromFile: (() -> Void)?
     var store = CommandTemplateStore.shared
 
     @State private var draft: CommandTemplate?
@@ -47,11 +49,18 @@ struct CommandTemplatesPage: View {
                     ContentUnavailableView("没有匹配的命令", systemImage: "magnifyingglass")
                         .workspaceEmptyState()
                 } else if sections.isEmpty && store.error == nil {
-                    ContentUnavailableView(project == nil ? "还没有通用命令" : "该项目还没有常用命令", systemImage: "terminal",
-                                           description: Text(project == nil
-                                             ? "用 {{name}} 标出变量，填入值后就能复制命令或查询。"
-                                             : "新建模板会保存到这个项目。也可以在上方切回「通用」。"))
-                        .workspaceEmptyState()
+                    ContentUnavailableView {
+                        Label(project == nil ? "还没有通用命令" : "该项目还没有常用命令", systemImage: "terminal")
+                    } description: {
+                        Text(project == nil
+                             ? "用 {{name}} 标出变量，填入值后就能复制命令或查询。"
+                             : "新建模板会保存到这个项目。也可以在上方切回「通用」。")
+                    } actions: {
+                        if let importFromFile {
+                            Button("从文件导入…", action: importFromFile)
+                        }
+                    }
+                    .workspaceEmptyState()
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: BellLayout.sectionGap) {

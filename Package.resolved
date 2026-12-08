@@ -1,0 +1,15 @@
+{
+  "originHash" : "962104b8fa0e9a8c385831a2190da63cb08b666582b64d7f0af3f5aa9beba00d",
+  "pins" : [
+    {
+      "identity" : "key-vault-kit",
+      "kind" : "localSourceControl",
+      "location" : "https://github.com/lance2016/key-vault-kit.git",
+      "state" : {
+        "revision" : "0e6af0b1804676f8dae5a13fbf8b83351fa6d335",
+        "version" : "0.1.2"
+      }
+    }
+  ],
+  "version" : 3
+}
