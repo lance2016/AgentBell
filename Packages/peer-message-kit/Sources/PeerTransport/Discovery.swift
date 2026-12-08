@@ -122,7 +122,9 @@ public final class PeerBrowser: @unchecked Sendable {
 
     /// Nil without a device id.
     static func endpoint(name: String, txt: [String: String], at endpoint: NWEndpoint) -> PeerEndpoint? {
-        guard let id = txt[PeerAdvert.deviceKey], !id.isEmpty else { return nil }
+        guard let raw = txt[PeerAdvert.deviceKey], !raw.isEmpty else { return nil }
+        // One way of writing a device id, as headers carry it.
+        let id = UUID(uuidString: raw)?.uuidString ?? raw
         let level = txt[PeerAdvert.levelKey].flatMap(Int.init).map { max(1, $0) } ?? 1
         return PeerEndpoint(name: name, deviceID: id, avatar: txt[PeerAdvert.avatarKey].flatMap(PeerProfile.avatar),
                             level: level, presence: txt[PeerAdvert.presenceKey].flatMap(PeerPresence.init(rawValue:)),

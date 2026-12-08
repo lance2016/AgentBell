@@ -65,6 +65,9 @@ struct Intake: PeerReceiving {
         guard let device = header.senderID else {
             throw PeerError.refused("对方的版本太旧，请对方更新到最新版", code: .unverified)
         }
+        guard header.to == identity.deviceID else {
+            throw PeerError.refused("这条消息不是发给这台设备的", code: .unverified)
+        }
         if identity.blocked.contains(device) {
             throw PeerError.refused("对方不接收你的消息", code: .blocked)
         }
@@ -79,7 +82,7 @@ struct Intake: PeerReceiving {
         }
         try registration.check(envelope)
         let bytes = attachments.reduce(Int64(0)) { $0 + Int64($1.size) }
-        guard tally.admit(device, bytes: bytes) else {
+        guard tally.allows(device, bytes: bytes) else {
             throw PeerError.refused("今天发得太多了，对方暂时不收", code: .limited)
         }
     }
@@ -88,6 +91,10 @@ struct Intake: PeerReceiving {
         if envelope.header.kind == .hello { return PeerReply(error: nil, code: nil, capabilities: capabilities) }
         guard let registration = registry[envelope.header.kind] else { throw PeerError.unsupportedKind }
         try await registration.handle(envelope, store)
+        // Counted once kept: a try that broke off on the way does not use up the day.
+        let header = envelope.header
+        tally.record(header.senderID ?? header.sender,
+                     bytes: (header.attachments ?? []).reduce(Int64(0)) { $0 + Int64($1.size) })
         return .ok
     }
 
@@ -105,6 +112,31 @@ final class Tally: @unchecked Sendable {
 
     init(limits: PeerLimits) {
         self.limits = limits
+    }
+
+    /// Whether one more of `bytes` fits within today's limits, without counting it.
+    func allows(_ sender: String, bytes: Int64, now: Date = Date()) -> Bool {
+        lock.withLock {
+            let sent = today(now)[sender] ?? (0, 0)
+            return sent.messages < limits.messagesPerDay && sent.bytes + bytes <= limits.bytesPerDay
+        }
+    }
+
+    func record(_ sender: String, bytes: Int64, now: Date = Date()) {
+        lock.withLock {
+            let sent = today(now)[sender] ?? (0, 0)
+            counts[sender] = (sent.messages + 1, sent.bytes + bytes)
+        }
+    }
+
+    /// Today's counts; a new day starts them again. Called under the lock.
+    private func today(_ now: Date) -> [String: (messages: Int, bytes: Int64)] {
+        let today = ISO8601DateFormatter.string(from: now, timeZone: .current, formatOptions: [.withFullDate])
+        if today != day {
+            day = today
+            counts = [:]
+        }
+        return counts
     }
 
     /// Counts it and says whether it fits within today's limits.

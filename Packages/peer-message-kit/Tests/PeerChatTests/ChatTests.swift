@@ -294,10 +294,18 @@ struct ChatCenterTests {
         let center = ChatCenter(messenger: messenger(), root: folder("chat"))
         let header = PeerHeader(kind: ChatText.kind, sender: "张三", senderID: UUID().uuidString)
         try center.receive(header, .text("hi"))
+        let theirs = try #require(header.senderID)
         center.revoked(header.id, by: PeerHeader(kind: ChatRevoke.kind, sender: "张三", senderID: UUID().uuidString))
-        #expect(center.conversations.first?.last?.content == .text("hi"))
+        #expect(center.conversation(theirs)?.last?.content == .text("hi"))
         center.revoked(header.id, by: PeerHeader(kind: ChatRevoke.kind, sender: "张三", senderID: header.senderID))
-        #expect(center.conversations.first?.last?.content == .revoked)
+        #expect(center.conversation(theirs)?.last?.content == .revoked)
+
+        // A take-back that lands before its message: the message is dropped when it comes.
+        let late = PeerHeader(kind: ChatText.kind, sender: "张三", senderID: header.senderID)
+        center.revoked(late.id, by: PeerHeader(kind: ChatRevoke.kind, sender: "张三", senderID: header.senderID))
+        try center.receive(late, .text("大文件"))
+        #expect(center.conversation(theirs)?.messages.filter { $0.id == late.id }.map(\.content) == [.revoked])
+        #expect(center.conversation(theirs)?.unreadCount == 0)
         #expect(throws: PeerError.invalid) { try ChatText(text: "hi", replyTo: ChatQuote(id: "x", preview: "a")).validate() }
     }
 

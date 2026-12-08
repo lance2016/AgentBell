@@ -52,6 +52,9 @@ public struct PeerBlobStore: PeerBlobStoring {
         let scratch = try scratchFile()
         try FileManager.default.removeItem(at: scratch)
         try FileManager.default.copyItem(at: file, to: scratch)
+        // A copy keeps the original's date: made new, so tidying leaves it while it is
+        // hashed and until a message names it.
+        try FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: scratch.path)
         let sha256 = try PeerDialogue.sha256(of: scratch)
         try adopt(scratch, as: sha256)
         return sha256

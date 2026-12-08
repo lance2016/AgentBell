@@ -109,11 +109,15 @@ public struct PeerHeader: Sendable, Equatable, Codable {
     /// The public half of the sender device's signing key, base64; the message's `sig`
     /// is made with it. Nil only on messages nobody signed, which receivers turn down.
     public let key: String?
+    /// The receiving device, signed with the rest, so a message caught on the network
+    /// cannot be played to someone else.
+    public let to: String?
     public let sentAt: Date
     public let attachments: [PeerAttachment]?
 
     public init(kind: PeerKindName, sender: String, avatar: String? = nil, senderID: String? = nil, key: String? = nil,
-                id: String = UUID().uuidString, sentAt: Date = Date(), attachments: [PeerAttachment]? = nil) {
+                to: String? = nil, id: String = UUID().uuidString, sentAt: Date = Date(),
+                attachments: [PeerAttachment]? = nil) {
         version = Self.protocolVersion
         self.id = id
         self.kind = kind
@@ -121,16 +125,21 @@ public struct PeerHeader: Sendable, Equatable, Codable {
         self.avatar = avatar
         self.senderID = senderID
         self.key = key
+        self.to = to
         self.sentAt = sentAt
         self.attachments = attachments?.isEmpty == true ? nil : attachments
     }
+
+    /// A UUID written the one way `UUID.uuidString` writes it, so one device has one id.
+    public static func isDeviceID(_ text: String) -> Bool { UUID(uuidString: text)?.uuidString == text }
 
     /// The avatar, then the name.
     public var from: String { [avatar, sender].compactMap { $0 }.joined(separator: " ") }
 
     func validate() throws {
         guard UUID(uuidString: id) != nil,
-              senderID.map({ UUID(uuidString: $0) != nil }) ?? true,
+              senderID.map(Self.isDeviceID) ?? true,
+              to.map(Self.isDeviceID) ?? true,
               key.map(PeerSigner.isPublicKey) ?? true,
               !sender.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               sender.count <= Self.maxSender,
@@ -145,7 +154,7 @@ public struct PeerHeader: Sendable, Equatable, Codable {
 /// which the kind's own fields are read.
 public struct PeerEnvelope: Sendable {
     /// Header keys; a payload may not use them.
-    public static let headerKeys: Set<String> = ["version", "id", "kind", "sender", "avatar", "senderID", "key",
+    public static let headerKeys: Set<String> = ["version", "id", "kind", "sender", "avatar", "senderID", "key", "to",
                                                  "sentAt", "attachments", signatureKey]
     /// The signature over the rest of the object, written as `canonical` writes it.
     public static let signatureKey = "sig"

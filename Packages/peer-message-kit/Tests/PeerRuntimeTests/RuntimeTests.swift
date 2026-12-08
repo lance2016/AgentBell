@@ -74,10 +74,24 @@ struct BlobStoreTests {
     }
 }
 
+extension BlobStoreTests {
+    @Test func aFileCopiedInIsNewSoTidyingLeavesIt() throws {
+        let store = PeerBlobStore(root: scratchFolder("blobs"))
+        let old = scratchFolder("old-file")
+        try Data("old".utf8).write(to: old)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_600_000_000)],
+                                              ofItemAtPath: old.path)
+        let sha = try store.put(contentsOf: old)
+        #expect(store.collect(keeping: []) == 0 && store.contains(sha))
+    }
+}
+
 struct IntakeTests {
-    private func intake(_ registry: [PeerKindName: Registration], identity: PeerIdentity = identity(),
+    private let me = identity()
+
+    private func intake(_ registry: [PeerKindName: Registration], identity: PeerIdentity? = nil,
                         limits: PeerLimits = PeerLimits(), maxAttachment: Int = 1 << 20) -> Intake {
-        Intake(registry: registry, store: PeerBlobStore(root: scratchFolder("intake")), identity: identity,
+        Intake(registry: registry, store: PeerBlobStore(root: scratchFolder("intake")), identity: identity ?? me,
                maxAttachment: maxAttachment, capabilities: PeerCapabilities(level: 2, kinds: Array(registry.keys), maxAttachment: maxAttachment),
                tally: Tally(limits: limits))
     }
@@ -98,16 +112,17 @@ struct IntakeTests {
     private func shout(from device: String = UUID().uuidString, attachments: [PeerAttachment]? = nil,
                        signer: PeerSigner = PeerSigner()) throws -> PeerEnvelope {
         try PeerEnvelope.make(Shout(text: "hi"), header: PeerHeader(kind: Shout.kind, sender: "a", senderID: device,
-                                                                   key: signer.publicKey, attachments: attachments),
+                                                                   key: signer.publicKey, to: me.deviceID,
+                                                                   attachments: attachments),
                               signer: signer)
     }
 
     @Test func onlySignedMessagesFromADevicesFirstKeyAreTaken() async throws {
         let registry = [Shout.kind: Registration(Shout.self, maxAttachments: 0) { _ in }]
-        let me = identity()
         let taking = intake(registry, identity: me)
         let unsigned = try PeerEnvelope.make(Shout(text: "hi"), header: PeerHeader(kind: Shout.kind, sender: "a",
-                                                                                     senderID: UUID().uuidString))
+                                                                                     senderID: UUID().uuidString,
+                                                                                     to: me.deviceID))
         await #expect(throws: PeerError.refused("消息没有签名或签名不对", code: .unverified)) {
             try await exchange(unsigned, with: taking)
         }
@@ -126,6 +141,21 @@ struct IntakeTests {
         }
         me.forgetKey(of: device)
         #expect(try await exchange(shout(from: device), with: taking) == .ok)
+        // Signed for another device: caught and played here, it is turned down.
+        let elsewhere = PeerSigner()
+        let other = try PeerEnvelope.make(Shout(text: "hi"), header: PeerHeader(
+            kind: Shout.kind, sender: "a", senderID: UUID().uuidString, key: elsewhere.publicKey,
+            to: UUID().uuidString), signer: elsewhere)
+        await #expect(throws: PeerError.refused("这条消息不是发给这台设备的", code: .unverified)) {
+            try await exchange(other, with: taking)
+        }
+        // A device id written another way is not another device.
+        let lower = try PeerEnvelope.make(Shout(text: "hi"), header: PeerHeader(
+            kind: Shout.kind, sender: "a", senderID: device.lowercased(), key: elsewhere.publicKey,
+            to: me.deviceID), signer: elsewhere)
+        await #expect(throws: PeerError.refused(PeerError.invalid.localizedDescription, code: .invalid)) {
+            try await exchange(lower, with: taking)
+        }
     }
 
     @Test func aRegisteredKindReachesItsHandler() async throws {
@@ -136,7 +166,6 @@ struct IntakeTests {
     }
 
     @Test func aBlockedDeviceIsTurnedDown() async throws {
-        let me = identity()
         me.setBlocked("0B6F3C52-6C1E-4E57-9A43-6D1B2A7F5E10", true)
         let registry = [Shout.kind: Registration(Shout.self, maxAttachments: 0) { _ in }]
         await #expect(throws: PeerError.refused("对方不接收你的消息", code: .blocked)) {

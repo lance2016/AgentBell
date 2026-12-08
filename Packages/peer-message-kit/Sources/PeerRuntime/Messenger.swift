@@ -288,7 +288,7 @@ public final class Messenger {
                                      progress: (@Sendable (_ sent: Int64, _ total: Int64) -> Void)? = nil)
         async throws -> PeerHeader {
         try await check(P.kind, level: P.level, attachments: attachments, for: peer)
-        let envelope = try envelope(payload, attachments: attachments, id: id, sentAt: sentAt)
+        let envelope = try envelope(payload, to: peer.deviceID, attachments: attachments, id: id, sentAt: sentAt)
         let delays = P.delivery == .retry ? Self.retryDelays : []
         _ = try await Self.deliver(envelope, files: files(for: attachments), to: peer.endpoint, delays: delays,
                                    progress: progress)
@@ -296,12 +296,12 @@ public final class Messenger {
     }
 
     /// Signed by this device.
-    private func envelope<P: PeerPayload>(_ payload: P, attachments: [PeerAttachment], id: String,
+    private func envelope<P: PeerPayload>(_ payload: P, to deviceID: String, attachments: [PeerAttachment], id: String,
                                           sentAt: Date) throws -> PeerEnvelope {
         let identity = configuration.identity
         let signer = identity.signer
         let header = PeerHeader(kind: P.kind, sender: identity.displayName, avatar: identity.avatar,
-                                senderID: identity.deviceID, key: signer.publicKey, id: id, sentAt: sentAt,
+                                senderID: identity.deviceID, key: signer.publicKey, to: deviceID, id: id, sentAt: sentAt,
                                 attachments: attachments)
         return try PeerEnvelope.make(payload, header: header, compatibility: configuration.compatibility, signer: signer)
     }
@@ -338,9 +338,9 @@ public final class Messenger {
                                      progress: (@Sendable (_ sent: Int64, _ total: Int64) -> Void)? = nil)
         async throws -> PeerPostOutcome {
         guard let outbox else { preconditionFailure("post needs Configuration.outbox") }
-        guard UUID(uuidString: deviceID) != nil else { throw PeerError.invalid }
+        guard PeerHeader.isDeviceID(deviceID) else { throw PeerError.invalid }
         _ = try files(for: attachments)
-        let envelope = try envelope(payload, attachments: attachments, id: id, sentAt: Date())
+        let envelope = try envelope(payload, to: deviceID, attachments: attachments, id: id, sentAt: Date())
         let waiting = PeerQueued(id: id, deviceID: deviceID, kind: P.kind, level: P.level, attachments: attachments,
                                  queuedAt: Date(), envelope: envelope.data)
         // Kept before it is tried: a crash on the way still sends it later, and the
@@ -358,6 +358,9 @@ public final class Messenger {
     }
 
     public func isQueued(_ id: String) -> Bool { queued.contains { $0.id == id } }
+
+    /// Being tried right now, so it may already have reached the receiver.
+    public func isSending(_ id: String) -> Bool { inFlight.contains(id) }
 
     /// Stops waiting to send it, such as when the user deleted it.
     public func cancelQueued(_ id: String) {

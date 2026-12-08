@@ -317,6 +317,9 @@ public final class ChatCenter {
     /// sent many in a minute; else kept like a message, then handed to the app.
     func interacted(_ header: PeerHeader, _ interaction: ChatInteraction, now: Date = Date()) throws {
         guard takesInteractions() else { throw PeerError.refused("对方关闭了戳一戳", code: .interactionsOff) }
+        let conversationID = Conversation.id(senderID: header.senderID, sender: header.sender, avatar: header.avatar)
+        // The same one twice, such as caught and played again: kept once, rung once.
+        if conversation(conversationID)?.messages.contains(where: { $0.id == header.id }) == true { return }
         let sender = header.senderID ?? header.sender
         let recent = (interactionTimes[sender] ?? []).filter { now.timeIntervalSince($0) < 60 }
         guard recent.count < ChatInteraction.perMinute else {
@@ -340,9 +343,12 @@ public final class ChatCenter {
               let message = conversation.messages.first(where: { $0.id == messageID }), message.canRevoke() else {
             throw PeerError.refused("超过 \(Int(ChatRevoke.window / 60)) 分钟的消息不能撤回", code: .invalid)
         }
-        // Not gone yet: it need not go at all. The take-back still follows, in case it was
-        // on its way.
-        messenger.cancelQueued(messageID)
+        // Still waiting and not on its way: it simply never goes.
+        if messenger.isQueued(messageID) && !messenger.isSending(messageID) {
+            messenger.cancelQueued(messageID)
+            drop(messageID, in: conversationID)
+            return
+        }
         let revoke = ChatRevoke(target: messageID)
         if let deviceID = conversation.deviceID {
             try await messenger.post(revoke, to: deviceID)
@@ -351,15 +357,24 @@ public final class ChatCenter {
         } else {
             throw PeerError.unreachable("对方不在局域网里")
         }
+        // Once the take-back is on its way: still waiting, the message need not go at all.
+        // One already on its way is dropped by the colleague when it lands after it.
+        messenger.cancelQueued(messageID)
         drop(messageID, in: conversationID)
     }
 
-    /// A colleague took back one of their messages; only the one who sent it can.
+    /// A colleague took back one of their messages; only the one who sent it can. One not
+    /// here yet is noted as taken back, so it is dropped when it lands later.
     func revoked(_ messageID: String, by header: PeerHeader) {
         let id = Conversation.id(senderID: header.senderID, sender: header.sender, avatar: header.avatar)
-        guard conversation(id)?.messages.contains(where: { $0.id == messageID && $0.direction == .incoming }) == true
-        else { return }
-        drop(messageID, in: id)
+        var conversation = conversation(id) ?? Conversation(id: id, name: header.sender, avatar: header.avatar)
+        if let message = conversation.messages.first(where: { $0.id == messageID }) {
+            if message.direction == .incoming { drop(messageID, in: id) }
+            return
+        }
+        conversation.messages.append(ChatMessage(id: messageID, direction: .incoming, content: .revoked, at: Date(),
+                                                 delivery: .received, read: true))
+        put(conversation)
     }
 
     /// Forgets what a message said, here and in the replies quoting it.
