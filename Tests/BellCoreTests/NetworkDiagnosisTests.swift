@@ -12,6 +12,7 @@ struct NetworkTargetTests {
         ("http://git.example.com:8080/x", "git.example.com", 8080),
         ("ssh://git@git.example.com", "git.example.com", 22),
         ("[2001:db8::1]:443", "2001:db8::1", 443),
+        ("https://[2001:db8::1]:8443/x", "2001:db8::1", 8443),
         ("2001:db8::1", "2001:db8::1", nil),
         ("git.example.com/path", "git.example.com", nil),
     ] as [(String, String, UInt16?)])
@@ -40,7 +41,7 @@ struct NetworkTargetTests {
         #expect(IPAddress.isPrivate("10.1.2.3") && IPAddress.isPrivate("172.20.0.1") && IPAddress.isPrivate("192.168.1.1"))
         #expect(!IPAddress.isPrivate("172.32.0.1") && !IPAddress.isPrivate("8.8.8.8"))
         #expect(IPAddress.isFakeIP("198.18.0.12") && IPAddress.isFakeIP("198.19.255.1") && !IPAddress.isFakeIP("198.20.0.1"))
-        #expect(IPAddress.sameSlash16("10.89.1.1", "10.89.200.3") && !IPAddress.sameSlash16("10.89.1.1", "10.90.1.1"))
+        #expect(IPAddress.sameSlash16("10.20.1.1", "10.20.200.3") && !IPAddress.sameSlash16("10.20.1.1", "10.21.1.1"))
     }
 }
 
@@ -189,6 +190,9 @@ struct NetworkProbeTests {
     @Test func pingsLoopback() async {
         let (_, ping) = await NetworkProbes.ping("127.0.0.1", count: 2)
         #expect(ping?.received == 2)
+        let (_, ping6) = await NetworkProbes.ping("::1", count: 2)
+        #expect(ping6?.received == 2)
+        #expect(await NetworkProbes.route(to: "::1").result?.interface == "lo0")
     }
 
     /// A socket bound to a port the system picked, listening.
@@ -245,6 +249,10 @@ struct ProxyAuditTests {
         #expect(ProxyAudit.Endpoint(url: "http://127.0.0.1:7890") == Self.local)
         #expect(ProxyAudit.Endpoint(url: "127.0.0.1:7890") == Self.local)
         #expect(ProxyAudit.Endpoint(url: "socks5://proxy.example.com")?.port == 1080)
+        #expect(ProxyAudit.Endpoint(url: "socks5://proxy.example.com")?.isSocks == true)
+        #expect(ProxyAudit.Endpoint(url: "http://[::1]:7890")?.isLocal == true)
+        #expect(ProxyAudit.Endpoint(url: "http://[::1]:7890")?.label == "[::1]:7890")
+        #expect(ProxyAudit.Endpoint.display("http://user:secret@proxy.example.com:8080") == "http://proxy.example.com:8080")
         #expect(ProxyAudit.shellProxy(["http_proxy": "http://a.example.com:1", "https_proxy": "http://127.0.0.1:7890"]) == Self.local)
     }
 
@@ -254,6 +262,7 @@ struct ProxyAuditTests {
         #expect(ProxyAudit.sshProxy("proxyjump bastion.example.com\n") == "bastion.example.com")
         #expect(ProxyAudit.npmProxy("registry=https://registry.example.com/\n; proxy=x\nproxy=http://127.0.0.1:7890\n") == "http://127.0.0.1:7890")
         #expect(ProxyAudit.npmProxy("registry=https://registry.example.com/") == nil)
+        #expect(ProxyAudit.npmProxy("proxy=http://user:secret@proxy.example.com:8080") == "http://proxy.example.com:8080")
     }
 
     /// The case that started it: a proxy everywhere except SSH.
@@ -276,6 +285,16 @@ struct ProxyAuditTests {
         let socks = ProxyAudit.Endpoint(host: "127.0.0.1", port: 7891)
         let rows = ProxyAudit.rows(Self.readings { $0.system = .init(https: Self.local, socks: socks); $0.listening = [Self.local, socks] })
         #expect(row(rows, "git（SSH）")?.fix == "Host github.com\n  ProxyCommand nc -X 5 -x 127.0.0.1:7891 %h %p")
+    }
+
+    @Test func aSocksOnlyTerminalGetsASocksSuggestion() {
+        let rows = ProxyAudit.rows(Self.readings { $0.shellVariables = ["all_proxy": "socks5://127.0.0.1:1080"] })
+        #expect(row(rows, "git（SSH）")?.fix == "Host github.com\n  ProxyCommand nc -X 5 -x 127.0.0.1:1080 %h %p")
+    }
+
+    @Test func gitProxyPasswordsAreNotShown() {
+        let rows = ProxyAudit.rows(Self.readings { $0.gitHTTPProxy = "http://user:secret@proxy.example.com:8080" })
+        #expect(row(rows, "git（HTTPS）")?.summary.contains("secret") == false)
     }
 
     @Test func aProxyNobodyListensOnIsBroken() {
@@ -310,6 +329,7 @@ struct ProxyAuditTests {
         #expect(DownloadSpeed.verdict(direct: fast, proxied: fast)?.hasPrefix("两条路速度差不多") == true)
         #expect(DownloadSpeed.verdict(direct: .failed("x"), proxied: fast)?.hasPrefix("直连下不动") == true)
         #expect(DownloadSpeed.verdict(direct: nil, proxied: nil) == nil)
+        #expect(DownloadSpeed.verdict(direct: fast, proxied: nil, autoConfig: true)?.contains("PAC") == true)
         #expect(DownloadSpeed.label(1_572_864) == "1.5 MB/s" && DownloadSpeed.label(348_160) == "340 KB/s")
     }
 }

@@ -94,7 +94,7 @@ struct ProxyCard: View {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("GitHub 下载速度").font(.rowTitle)
-                    Text("从 github.com 用 HTTPS 下载一个源码包，直连和走代理各测一次，每次最多 8 秒。git@ 开头的仓库走 SSH，不在这里测，看上面 git（SSH）那一行")
+                    Text("从 github.com 用 HTTPS 下载一个源码包，直连和走代理各测一次，每次下载最多 8 秒。git@ 开头的仓库走 SSH，不在这里测，看上面 git（SSH）那一行")
                         .font(.rowMeta)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

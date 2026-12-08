@@ -39,17 +39,16 @@ final class ProxyCheckModel {
         proxied = nil
         let system = readings?.system
         let proxy = system?.https ?? system?.http ?? readings.flatMap { ProxyAudit.shellProxy($0.shellVariables) } ?? system?.socks
-        let socks = proxy != nil && proxy == system?.socks && system?.https == nil && system?.http == nil
         comparedProxy = proxy
         Task {
             direct = await DownloadSpeed.measure(via: nil)
-            if let proxy { proxied = await DownloadSpeed.measure(via: proxy, socks: socks) }
+            if let proxy { proxied = await DownloadSpeed.measure(via: proxy) }
             isMeasuring = false
         }
     }
 
     var verdict: String? {
         guard !isMeasuring else { return nil }
-        return DownloadSpeed.verdict(direct: direct, proxied: proxied)
+        return DownloadSpeed.verdict(direct: direct, proxied: proxied, autoConfig: readings?.system.autoConfigURL != nil)
     }
 }

@@ -8,11 +8,14 @@ public enum ProxyAudit {
     public struct Endpoint: Sendable, Equatable, Hashable {
         public let host: String
         public let port: Int
-        public var label: String { "\(host):\(port)" }
+        /// A SOCKS proxy rather than an HTTP one: speed tests and SSH reach it differently.
+        public let isSocks: Bool
+        public var label: String { (host.contains(":") ? "[\(host)]" : host) + ":\(port)" }
 
-        public init(host: String, port: Int) {
+        public init(host: String, port: Int, isSocks: Bool = false) {
             self.host = host
             self.port = port
+            self.isSocks = isSocks
         }
 
         /// `http://127.0.0.1:7890`, `socks5://host:1080` or a bare `host:port`.
@@ -21,8 +24,17 @@ public enum ProxyAudit {
             guard !trimmed.isEmpty else { return nil }
             let candidate = trimmed.contains("://") ? trimmed : "http://" + trimmed
             guard let parts = URLComponents(string: candidate), let host = parts.host, !host.isEmpty else { return nil }
-            let defaultPort = parts.scheme?.lowercased().hasPrefix("socks") == true ? 1080 : 80
-            self.init(host: host, port: parts.port ?? defaultPort)
+            let socks = parts.scheme?.lowercased().hasPrefix("socks") == true
+            self.init(host: host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")),
+                      port: parts.port ?? (socks ? 1080 : 80), isSocks: socks)
+        }
+
+        /// A proxy URL as safe to show: any user name and password taken out.
+        public static func display(_ text: String) -> String {
+            guard var parts = URLComponents(string: text), parts.user != nil || parts.password != nil else { return text }
+            parts.user = nil
+            parts.password = nil
+            return parts.string ?? text
         }
 
         public var isLocal: Bool { host == "127.0.0.1" || host == "localhost" || host == "::1" }
@@ -38,7 +50,7 @@ public enum ProxyAudit {
         public init(http: Endpoint? = nil, https: Endpoint? = nil, socks: Endpoint? = nil, autoConfigURL: String? = nil) {
             self.http = http
             self.https = https
-            self.socks = socks
+            self.socks = socks.map { Endpoint(host: $0.host, port: $0.port, isSocks: true) }
             self.autoConfigURL = autoConfigURL
         }
 
@@ -52,7 +64,7 @@ public enum ProxyAudit {
             }
             http = endpoint("HTTP")
             https = endpoint("HTTPS")
-            socks = endpoint("SOCKS")
+            socks = endpoint("SOCKS").map { Endpoint(host: $0.host, port: $0.port, isSocks: true) }
             if (settings["ProxyAutoConfigEnable"] as? NSNumber)?.boolValue == true {
                 autoConfigURL = settings["ProxyAutoConfigURLString"] as? String
             }
@@ -84,7 +96,7 @@ public enum ProxyAudit {
         return nil
     }
 
-    /// `proxy` or `https-proxy` from an `.npmrc`.
+    /// `proxy` or `https-proxy` from an `.npmrc`, without any password in it.
     public static func npmProxy(_ npmrc: String) -> String? {
         var found: [String: String] = [:]
         for line in npmrc.split(whereSeparator: \.isNewline) {
@@ -94,13 +106,13 @@ public enum ProxyAudit {
             guard pair.count == 2 else { continue }
             found[pair[0].trimmingCharacters(in: .whitespaces).lowercased()] = pair[1].trimmingCharacters(in: .whitespaces)
         }
-        return found["https-proxy"] ?? found["proxy"]
+        return (found["https-proxy"] ?? found["proxy"]).map(Endpoint.display)
     }
 
     /// The lines to add to `~/.ssh/config` so SSH to `host` goes through `proxy`: SOCKS5
     /// when there is a SOCKS port, else HTTP CONNECT.
-    public static func sshSuggestion(host: String, proxy: Endpoint, socks: Bool) -> String {
-        "Host \(host)\n  ProxyCommand nc -X \(socks ? "5" : "connect") -x \(proxy.label) %h %p"
+    public static func sshSuggestion(host: String, proxy: Endpoint) -> String {
+        "Host \(host)\n  ProxyCommand nc -X \(proxy.isSocks ? "5" : "connect") -x \(proxy.label) %h %p"
     }
 
     // MARK: - The rows
@@ -190,7 +202,7 @@ public enum ProxyAudit {
         }
 
         // git over HTTPS: its own setting, else the terminal's.
-        if let configured = r.gitHTTPProxy {
+        if let configured = r.gitHTTPProxy.map(Endpoint.display) {
             let route = Endpoint(url: configured).map(state(of:)) ?? .proxied
             rows.append(Row(tool: "git（HTTPS）", route: route,
                             summary: route == .broken ? "git 配置了 \(configured)，但没人在听" : "走 \(configured)（git 自己的 http.proxy）",
@@ -212,7 +224,7 @@ public enum ProxyAudit {
                 let via = r.system.socks ?? shell ?? suggested
                 rows.append(Row(tool: "git（SSH）", route: anyProxy ? .bypasses : .direct,
                                 summary: "git@\(r.sshHost) 开头的仓库直连：SSH 不读代理环境变量，也不走系统代理",
-                                fix: via.map { sshSuggestion(host: r.sshHost, proxy: $0, socks: $0 == r.system.socks) },
+                                fix: via.map { sshSuggestion(host: r.sshHost, proxy: $0) },
                                 fixNote: "加到 ~/.ssh/config 最前面（改之前先备份）；如果已经有 Host \(r.sshHost) 一段，只把 ProxyCommand 这行加进去"))
             }
         }

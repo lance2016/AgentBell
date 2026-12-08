@@ -10,6 +10,8 @@ struct PortUsageCard: View {
     @State private var loaded = false
     @State private var loading = false
     @State private var failure: String?
+    /// A stop that failed; the list stays.
+    @State private var stopFailure: String?
     @State private var stopping: PortUsage.Listener?
 
     private var shown: [PortUsage.Listener] {
@@ -51,6 +53,9 @@ struct PortUsageCard: View {
     }
 
     @ViewBuilder private var content: some View {
+        if let stopFailure {
+            InlineError(stopFailure)
+        }
         if let failure {
             InlineError(failure)
         } else if !loaded {
@@ -105,9 +110,12 @@ struct PortUsageCard: View {
     }
 
     private func stop(_ listener: PortUsage.Listener) {
+        stopFailure = nil
         if Darwin.kill(listener.pid, SIGTERM) != 0 {
-            failure = "结束失败：" + String(cString: strerror(errno))
-            AccessibilityNotification.Announcement(failure ?? "").post()
+            let message = errno == ESRCH ? "\(listener.command) 已经退出了" : "结束失败：" + String(cString: strerror(errno))
+            stopFailure = message
+            AccessibilityNotification.Announcement(message).post()
+            Task { await load() }
             return
         }
         Task {

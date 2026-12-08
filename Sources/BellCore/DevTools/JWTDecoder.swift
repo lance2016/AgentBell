@@ -72,7 +72,7 @@ public enum JWTDecoder {
 
     /// A NumericDate claim: seconds since 1970, possibly with a fraction.
     private static func date(_ value: OrderedJSON?) -> Date? {
-        guard case .number(let text) = value, let seconds = Double(text) else { return nil }
+        guard case .number(let text) = value, let seconds = Double(text), Timestamp.isWithinRange(seconds) else { return nil }
         return Date(timeIntervalSince1970: seconds)
     }
 }

@@ -118,7 +118,7 @@ public enum NetworkCheck {
     }
 
     private static func routeStep(_ path: (output: String, result: NetworkCommandOutput.Route?), address: String) -> Step {
-        let command = "route -n get \(address)"
+        let command = "route -n get " + (address.contains(":") ? "-inet6 " : "") + address
         guard let route = path.result, let interface = route.interface else {
             return Step(layer: .route, status: .failed, summary: "系统里没有到 \(address) 的路由",
                         command: command, detail: path.output)
@@ -132,7 +132,7 @@ public enum NetworkCheck {
 
     private static func pingStep(_ pinged: (output: String, result: NetworkCommandOutput.Ping?),
                                  address: String, portGiven: Bool) -> Step {
-        let command = "ping -c 4 \(address)"
+        let command = (address.contains(":") ? "ping6" : "ping") + " -c 4 \(address)"
         guard let ping = pinged.result, ping.received > 0 else {
             return Step(layer: .ping, status: portGiven ? .warning : .failed,
                         summary: portGiven ? "不回 ping（很多服务器禁 ping，以端口结果为准）" : "ping 不通，4 个包都没有回应",

@@ -52,11 +52,18 @@ public enum Timestamp {
         guard !text.isEmpty else { return nil }
         if let number = Double(text), text.allSatisfy({ $0.isNumber || $0 == "." || $0 == "-" }) {
             let unit = unit(for: abs(number))
-            return .unix(Date(timeIntervalSince1970: number / unit.perSecond), unit)
+            let seconds = number / unit.perSecond
+            return isWithinRange(seconds) ? .unix(Date(timeIntervalSince1970: seconds), unit) : nil
         }
         if let date = isoDate(text) { return .text(date, zoneAssumed: false) }
         if let date = plainDate(text, timeZone: timeZone) { return .text(date, zoneAssumed: true) }
         return nil
+    }
+
+    /// Within ±100,000 years of 1970: every conversion below stays inside `Int64`.
+    /// Pasted numbers and a token's claims can be anything.
+    public static func isWithinRange(_ seconds: Double) -> Bool {
+        seconds.isFinite && abs(seconds) < 3e12
     }
 
     static func unit(for magnitude: Double) -> Unit {

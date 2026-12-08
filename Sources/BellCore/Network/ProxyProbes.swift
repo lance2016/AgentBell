@@ -74,12 +74,12 @@ public enum DownloadSpeed {
     }
 
     /// `proxy` nil goes straight, ignoring the system proxy.
-    public static func measure(via proxy: ProxyAudit.Endpoint?, socks: Bool = false, url: URL = sampleURL,
+    public static func measure(via proxy: ProxyAudit.Endpoint?, url: URL = sampleURL,
                                limit: Int = 8 << 20, duration: TimeInterval = 8) async -> Result {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         configuration.timeoutIntervalForRequest = 10
-        configuration.connectionProxyDictionary = proxyDictionary(proxy, socks: socks)
+        configuration.connectionProxyDictionary = proxyDictionary(proxy)
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
         let start = Date()
@@ -92,7 +92,8 @@ public enum DownloadSpeed {
             var count = 0
             for try await _ in bytes {
                 count += 1
-                if count >= limit || (count % 65_536 == 0 && Date().timeIntervalSince(firstByte) >= duration) { break }
+                // The clock is read every 4 KB: on a 2 KB/s line that overshoots by 2 s at most.
+                if count >= limit || (count % 4096 == 0 && Date().timeIntervalSince(firstByte) >= duration) { break }
             }
             let seconds = max(Date().timeIntervalSince(firstByte), 0.001)
             return .measured(bytesPerSecond: Double(count) / seconds,
@@ -102,11 +103,11 @@ public enum DownloadSpeed {
         }
     }
 
-    static func proxyDictionary(_ proxy: ProxyAudit.Endpoint?, socks: Bool) -> [AnyHashable: Any] {
+    static func proxyDictionary(_ proxy: ProxyAudit.Endpoint?) -> [AnyHashable: Any] {
         guard let proxy else {
             return ["HTTPEnable": 0, "HTTPSEnable": 0, "SOCKSEnable": 0, "ProxyAutoConfigEnable": 0]
         }
-        if socks {
+        if proxy.isSocks {
             return ["SOCKSEnable": 1, "SOCKSProxy": proxy.host, "SOCKSPort": proxy.port]
         }
         return ["HTTPEnable": 1, "HTTPProxy": proxy.host, "HTTPPort": proxy.port,
@@ -114,7 +115,9 @@ public enum DownloadSpeed {
     }
 
     /// One sentence comparing the two, nil until both are known.
-    public static func verdict(direct: Result?, proxied: Result?) -> String? {
+    /// `autoConfig` when the system proxy is a PAC file, which has no single address to
+    /// compare against.
+    public static func verdict(direct: Result?, proxied: Result?, autoConfig: Bool = false) -> String? {
         switch (direct, proxied) {
         case (.measured(let a, _)?, .measured(let b, _)?):
             if b >= a * 2 { return "走代理快得多：让 git、终端都走代理会好很多" }
@@ -127,7 +130,7 @@ public enum DownloadSpeed {
         case (.failed?, .failed?):
             return "两条路都下不动，先用上面的连通性检查查一下 github.com:443"
         case (.measured?, nil):
-            return "没有设置代理，只测了直连"
+            return autoConfig ? "系统用的是自动代理配置（PAC），没有固定的代理地址，只测了直连" : "没有设置代理，只测了直连"
         default:
             return nil
         }

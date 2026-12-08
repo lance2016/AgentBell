@@ -108,15 +108,20 @@ public enum NetworkProbes {
         return result
     }
 
-    /// `ping` towards `address`: `count` packets 0.2 s apart, each given a second.
+    /// `ping` towards `address`: `count` packets 0.2 s apart, each given a second. An
+    /// IPv6 address takes `ping6`, which has no per-reply or overall timeout options, so
+    /// the process's own timeout ends it.
     public static func ping(_ address: String, count: Int) async -> (output: String, result: NetworkCommandOutput.Ping?) {
-        let arguments = ["-c", "\(count)", "-i", "0.2", "-W", "1000", "-t", "\(count + 2)", address]
-        let output = await run("/sbin/ping", arguments, timeout: TimeInterval(count + 4))
+        let output = address.contains(":")
+            ? await run("/sbin/ping6", ["-c", "\(count)", "-i", "0.2", address], timeout: TimeInterval(count + 3))
+            : await run("/sbin/ping", ["-c", "\(count)", "-i", "0.2", "-W", "1000", "-t", "\(count + 2)", address],
+                        timeout: TimeInterval(count + 4))
         return (output, NetworkCommandOutput.ping(output))
     }
 
     public static func route(to destination: String) async -> (output: String, result: NetworkCommandOutput.Route?) {
-        let output = await run("/sbin/route", ["-n", "get", destination], timeout: 5)
+        let family = destination.contains(":") ? ["-inet6"] : []
+        let output = await run("/sbin/route", ["-n", "get"] + family + [destination], timeout: 5)
         return (output, NetworkCommandOutput.route(output))
     }
 

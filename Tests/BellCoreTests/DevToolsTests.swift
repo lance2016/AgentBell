@@ -49,7 +49,8 @@ struct TimestampTests {
         #expect(reading == .text(Date(timeIntervalSince1970: 1_765_200_605), zoneAssumed: true))
     }
 
-    @Test(arguments: ["", "  ", "hello", "2025-13-40", "12:30"])
+    @Test(arguments: ["", "  ", "hello", "2025-13-40", "12:30", "1" + String(repeating: "0", count: 25),
+                      String(repeating: "9", count: 400)])
     func otherTextIsNotATime(input: String) {
         #expect(Timestamp.read(input, timeZone: Self.beijing) == nil)
     }
@@ -90,6 +91,13 @@ struct JWTDecoderTests {
         let notYet = try JWTDecoder.decode(early).get()
         #expect(!notYet.hasSignature)
         #expect(JWTDecoder.validity(of: notYet, at: Date(timeIntervalSince1970: 1_765_200_000)) == .notYetValid)
+    }
+
+    @Test func outOfRangeTimesAreLeftOut() throws {
+        let token = Self.part(Self.header) + "." + Self.part(#"{"exp":1e999,"iat":1e17,"nbf":1765200000}"#) + "."
+        let decoded = try JWTDecoder.decode(token).get()
+        #expect(decoded.expires == nil && decoded.issuedAt == nil)
+        #expect(decoded.notBefore == Date(timeIntervalSince1970: 1_765_200_000))
     }
 
     @Test func refusesWhatIsNotAToken() {

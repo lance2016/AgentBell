@@ -20,7 +20,8 @@ public struct NetworkTarget: Sendable, Equatable {
         var port: UInt16?
         if text.contains("://") {
             guard let parts = URLComponents(string: text), let found = parts.host, !found.isEmpty else { return nil }
-            host = found
+            // URLComponents keeps the brackets of an IPv6 host.
+            host = found.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
             port = parts.port.flatMap { UInt16(exactly: $0) } ?? Self.defaultPorts[parts.scheme?.lowercased() ?? ""]
         } else if text.hasPrefix("["), let close = text.firstIndex(of: "]") {
             host = String(text[text.index(after: text.startIndex)..<close])
