@@ -35,6 +35,9 @@ jobs:
           sw_vers
           swift --version
           swift test
+      # The key vault's lock rules and parsers live in their own package; its tests do not run from the root.
+      - name: Run key vault package tests
+        run: swift test --package-path Packages/key-vault-kit
       - name: Build and verify app bundle
         run: |
           bash scripts/build-app.sh --no-launch

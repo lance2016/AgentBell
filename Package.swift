@@ -5,7 +5,8 @@ let package = Package(
     name: "AgentBell",
     platforms: [.macOS(.v14)],
     dependencies: [
-        .package(url: "https://github.com/lance2016/key-vault-kit.git", .upToNextMinor(from: "0.1.0")),
+        // In this repository, so CI and anyone cloning can build; robot-api-console points here too.
+        .package(path: "Packages/key-vault-kit"),
     ],
     targets: [
         // Pure logic: no AppKit or SwiftUI, fully unit-testable.
