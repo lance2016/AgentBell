@@ -37,6 +37,8 @@
 | `title` | 字符串，可省略 | `nudge` 的 MR 标题，最多 500 字。 |
 | `head` | 字符串，可省略 | `nudge` 时 MR 所在的提交。 |
 | `text` | 字符串，可省略 | `message` 必填：非空，最多 2000 字。 |
+| `replyTo` | 对象，可省略 | `message` 回复的那条：`id`（UUID）和 `preview`（那条消息的一行摘要，最多 120 字）。 |
+| `target` | 字符串，可省略 | `revoke` 必填：要撤回的消息 id。接收方只撤回同一台设备发来的消息，找不到就当没收到这条撤回，照常回 `{}`。 |
 
 各类型的样例：`review.json`、`test.json`、`nudge.json`、`message.json`。样例里没有 `key` 和 `sig`，只用来核对字段格式。`message-without-sender-id.json` 是 2.27.2 之前的版本发出的样子，2.31 起不再接收。
 

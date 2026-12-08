@@ -2,21 +2,57 @@ import CryptoKit
 import Foundation
 import PeerWire
 
-/// A few lines of text. The kind every copy has read since protocol level 1, so text
-/// reaches older colleagues too.
+/// A few lines of text, perhaps in reply to an earlier message.
 public struct ChatText: PeerPayload, Equatable {
     public static let kind: PeerKindName = "message"
     public static let maxText = 2000
     public let text: String
+    public let replyTo: ChatQuote?
 
-    public init(text: String) {
+    public init(text: String, replyTo: ChatQuote? = nil) {
         self.text = text
+        self.replyTo = replyTo
     }
 
     public func validate() throws {
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.count <= Self.maxText else {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.count <= Self.maxText,
+              replyTo?.isValid ?? true else {
             throw PeerError.invalid
         }
+    }
+}
+
+/// The message a reply answers: its id, and a line of it as it read, so the reply makes
+/// sense even where the original is gone.
+public struct ChatQuote: Codable, Equatable, Sendable {
+    public static let maxPreview = 120
+    public let id: String
+    public let preview: String
+
+    public init(id: String, preview: String) {
+        self.id = id
+        self.preview = String(preview.prefix(Self.maxPreview))
+    }
+
+    var isValid: Bool { UUID(uuidString: id) != nil && !preview.isEmpty && preview.count <= Self.maxPreview }
+}
+
+/// Takes back a message of one's own: the receiver drops what it said. Waits for a
+/// colleague who is away, like the message did.
+public struct ChatRevoke: PeerPayload, Equatable {
+    public static let kind: PeerKindName = "revoke"
+    public static let level = 2
+    /// How long after it was written a message can be taken back.
+    public static let window: TimeInterval = 120
+    /// The id of the message taken back.
+    public let target: String
+
+    public init(target: String) {
+        self.target = target
+    }
+
+    public func validate() throws {
+        guard UUID(uuidString: target) != nil else { throw PeerError.invalid }
     }
 }
 
@@ -35,23 +71,29 @@ public struct ChatContent: Codable, Equatable, Sendable {
         case text
         case image
         case sticker
+        /// Taken back by its sender: nothing of what it said is kept.
+        case revoked
     }
 
     public let kind: Kind
     public let text: String?
     public let attachment: PeerAttachment?
+    /// The message a text answers.
+    public let replyTo: ChatQuote?
 
-    public static func text(_ text: String) -> ChatContent {
-        ChatContent(kind: .text, text: text, attachment: nil)
+    public static func text(_ text: String, replyTo: ChatQuote? = nil) -> ChatContent {
+        ChatContent(kind: .text, text: text, attachment: nil, replyTo: replyTo)
     }
 
     public static func image(_ attachment: PeerAttachment) -> ChatContent {
-        ChatContent(kind: .image, text: nil, attachment: attachment)
+        ChatContent(kind: .image, text: nil, attachment: attachment, replyTo: nil)
     }
 
     public static func sticker(_ attachment: PeerAttachment) -> ChatContent {
-        ChatContent(kind: .sticker, text: nil, attachment: attachment)
+        ChatContent(kind: .sticker, text: nil, attachment: attachment, replyTo: nil)
     }
+
+    public static let revoked = ChatContent(kind: .revoked, text: nil, attachment: nil, replyTo: nil)
 
     /// One line for a list or a notification.
     public var preview: String {
@@ -61,6 +103,7 @@ public struct ChatContent: Codable, Equatable, Sendable {
             return line.trimmingCharacters(in: .whitespaces)
         case .image: return "[图片]"
         case .sticker: return "[表情]"
+        case .revoked: return "撤回了一条消息"
         }
     }
 }
@@ -84,7 +127,7 @@ public struct ChatMessage: Codable, Equatable, Sendable, Identifiable {
     /// The wire id: a message sent twice is kept once.
     public let id: String
     public let direction: Direction
-    public let content: ChatContent
+    public var content: ChatContent
     /// On this Mac's clock: when it was written here, or arrived here.
     public let at: Date
     public var delivery: Delivery
@@ -105,6 +148,16 @@ public struct ChatMessage: Codable, Equatable, Sendable, Identifiable {
     }
 
     public var isUnread: Bool { direction == .incoming && !read }
+
+    /// One's own message, still within `ChatRevoke.window` of being written, that went or
+    /// waits to go.
+    public func canRevoke(now: Date = Date()) -> Bool {
+        direction == .outgoing && content.kind != .revoked && (delivery == .sent || delivery == .queued)
+            && now.timeIntervalSince(at) <= ChatRevoke.window
+    }
+
+    /// What a reply to it quotes.
+    public var quote: ChatQuote { ChatQuote(id: id, preview: content.preview) }
 }
 
 /// Everything said with one colleague, oldest first.

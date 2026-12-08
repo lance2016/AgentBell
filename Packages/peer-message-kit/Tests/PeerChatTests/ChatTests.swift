@@ -149,6 +149,54 @@ struct ChatCenterTests {
         #expect(again.conversations.first?.last?.delivery == .queued)
     }
 
+    @Test func aReplyQuotesItsMessageAndATakenBackMessageIsDroppedOnBothSides() async throws {
+        let theirs = messenger()
+        let them = ChatCenter(messenger: theirs, root: folder("their-chat"))
+        let target = try await ready(theirs)
+        defer { theirs.stop() }
+        let mine = messenger()
+        let me = ChatCenter(messenger: mine, root: folder("my-chat"))
+        try await seeing(target, from: mine)
+        defer { mine.stop() }
+
+        me.send(text: "接口文档在 wiki 上", to: target)
+        try await settle { them.conversations.first?.messages.count == 1 }
+        let original = try #require(them.conversations.first?.last)
+        // They answer it; the reply carries a line of what it answers.
+        let back = try await ready(mine)
+        try await seeing(back, from: theirs)
+        them.send(text: "收到", in: try #require(them.conversations.first), replyingTo: original)
+        try await settle { me.conversations.first?.messages.count == 2 }
+        #expect(me.conversations.first?.last?.content.replyTo == ChatQuote(id: original.id, preview: "接口文档在 wiki 上"))
+
+        // Taken back: both sides forget what it said, the quote too.
+        try await me.revoke(original.id, in: target.deviceID)
+        #expect(me.conversations.first?.messages.first?.content == .revoked)
+        try await settle { them.conversations.first?.messages.first?.content == .revoked }
+        let theirSide = try #require(them.conversations.first)
+        #expect(theirSide.messages.first?.content == .revoked && theirSide.unreadCount == 0)
+        #expect(theirSide.messages.last?.content.replyTo?.preview == "撤回了一条消息")
+        try await settle { me.conversations.first?.messages.last?.content.replyTo?.preview == "撤回了一条消息" }
+    }
+
+    @Test func onlyRecentMessagesOfOnesOwnCanBeTakenBack() throws {
+        let now = Date()
+        let sent = ChatMessage(direction: .outgoing, content: .text("hi"), at: now, delivery: .sent, read: true)
+        #expect(sent.canRevoke(now: now.addingTimeInterval(60)))
+        #expect(!sent.canRevoke(now: now.addingTimeInterval(121)))
+        #expect(!ChatMessage(direction: .incoming, content: .text("hi"), delivery: .received, read: true).canRevoke())
+        #expect(!ChatMessage(direction: .outgoing, content: .text("hi"), delivery: .failed, read: true).canRevoke())
+        // Someone else cannot take back a colleague's message.
+        let center = ChatCenter(messenger: messenger(), root: folder("chat"))
+        let header = PeerHeader(kind: ChatText.kind, sender: "张三", senderID: UUID().uuidString)
+        try center.receive(header, .text("hi"))
+        center.revoked(header.id, by: PeerHeader(kind: ChatRevoke.kind, sender: "张三", senderID: UUID().uuidString))
+        #expect(center.conversations.first?.last?.content == .text("hi"))
+        center.revoked(header.id, by: PeerHeader(kind: ChatRevoke.kind, sender: "张三", senderID: header.senderID))
+        #expect(center.conversations.first?.last?.content == .revoked)
+        #expect(throws: PeerError.invalid) { try ChatText(text: "hi", replyTo: ChatQuote(id: "x", preview: "a")).validate() }
+    }
+
     @Test func theSameMessageTwiceIsKeptOnce() throws {
         let center = ChatCenter(messenger: messenger(), root: folder("chat"))
         let header = PeerHeader(kind: ChatText.kind, sender: "张三", avatar: "🦊", senderID: UUID().uuidString)

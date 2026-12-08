@@ -34,9 +34,15 @@ public final class ChatCenter {
         for kind in [ChatText.kind, ChatMedia.kind] {
             messenger.onSettled(kind) { [weak self] id, error in self?.settled(id, error) }
         }
+        messenger.onSettled(ChatRevoke.kind) { [weak self] _, error in
+            if let error { self?.log("taking a message back failed: \(error.localizedDescription)") }
+        }
         messenger.register(ChatText.self) { [weak self] incoming in
-            let content = ChatContent.text(incoming.payload.text)
+            let content = ChatContent.text(incoming.payload.text, replyTo: incoming.payload.replyTo)
             try await Self.deliver(to: self) { try $0.receive(incoming.header, content) }
+        }
+        messenger.register(ChatRevoke.self) { [weak self] incoming in
+            try await Self.deliver(to: self) { $0.revoked(incoming.payload.target, by: incoming.header) }
         }
         messenger.register(ChatMedia.self, maxAttachments: 1) { [weak self] incoming in
             guard let attachment = incoming.attachments.first,
@@ -124,11 +130,13 @@ public final class ChatCenter {
     }
 
     /// Puts the text in the conversation at once, then sends it, or waits for the
-    /// colleague to come back; the message says how that went.
-    public func send(text: String, in conversation: Conversation) {
+    /// colleague to come back; the message says how that went. `replyingTo` is a message
+    /// of the same conversation it answers.
+    public func send(text: String, in conversation: Conversation, replyingTo original: ChatMessage? = nil) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        send(.text(trimmed), in: conversation)
+        let quote = original.flatMap { $0.content.kind == .revoked ? nil : $0.quote }
+        send(.text(trimmed, replyTo: quote), in: conversation)
     }
 
     public func send(text: String, to peer: PeerEndpoint) {
@@ -213,14 +221,16 @@ public final class ChatCenter {
                 switch (deviceID, peer) {
                 case (let deviceID?, _):
                     outcome = if message.content.kind == .text {
-                        try await messenger.post(ChatText(text: message.content.text ?? ""), to: deviceID, id: message.id)
+                        try await messenger.post(ChatText(text: message.content.text ?? "", replyTo: message.content.replyTo),
+                                                 to: deviceID, id: message.id)
                     } else {
                         try await messenger.post(ChatMedia(), to: deviceID, attachments: attachments, id: message.id,
                                                  progress: onProgress)
                     }
                 case (nil, let peer?):
                     if message.content.kind == .text {
-                        try await messenger.send(ChatText(text: message.content.text ?? ""), to: peer, id: message.id)
+                        try await messenger.send(ChatText(text: message.content.text ?? "", replyTo: message.content.replyTo),
+                                                 to: peer, id: message.id)
                     } else {
                         try await messenger.send(ChatMedia(), to: peer, attachments: attachments, id: message.id,
                                                  progress: onProgress)
@@ -243,6 +253,55 @@ public final class ChatCenter {
                 }
             }
         }
+    }
+
+    /// Takes back a message of one's own within `ChatRevoke.window`: the colleague's copy
+    /// drops what it said, now or once they are back, and so does this one. Throws when
+    /// it is too late or the colleague turned it down.
+    public func revoke(_ messageID: String, in conversationID: String) async throws {
+        guard let conversation = conversation(conversationID),
+              let message = conversation.messages.first(where: { $0.id == messageID }), message.canRevoke() else {
+            throw PeerError.refused("超过 \(Int(ChatRevoke.window / 60)) 分钟的消息不能撤回", code: .invalid)
+        }
+        // Not gone yet: it need not go at all. The take-back still follows, in case it was
+        // on its way.
+        messenger.cancelQueued(messageID)
+        let revoke = ChatRevoke(target: messageID)
+        if let deviceID = conversation.deviceID {
+            try await messenger.post(revoke, to: deviceID)
+        } else if let peer = peer(for: conversation) {
+            try await messenger.send(revoke, to: peer)
+        } else {
+            throw PeerError.unreachable("对方不在局域网里")
+        }
+        drop(messageID, in: conversationID)
+    }
+
+    /// A colleague took back one of their messages; only the one who sent it can.
+    func revoked(_ messageID: String, by header: PeerHeader) {
+        let id = Conversation.id(senderID: header.senderID, sender: header.sender, avatar: header.avatar)
+        guard conversation(id)?.messages.contains(where: { $0.id == messageID && $0.direction == .incoming }) == true
+        else { return }
+        drop(messageID, in: id)
+    }
+
+    /// Forgets what a message said, here and in the replies quoting it.
+    private func drop(_ messageID: String, in conversationID: String) {
+        guard var conversation = conversation(conversationID) else { return }
+        conversation.messages = conversation.messages.map { message in
+            var changed = message
+            if message.id == messageID {
+                changed.content = .revoked
+                changed.read = true
+                changed.failure = nil
+                if message.direction == .outgoing { changed.delivery = .sent }
+            } else if message.content.replyTo?.id == messageID, let text = message.content.text {
+                changed.content = .text(text, replyTo: ChatQuote(id: messageID, preview: ChatContent.revoked.preview))
+            }
+            return changed
+        }
+        put(conversation)
+        tidyAttachments()
     }
 
     /// A waiting message went, or was given up.

@@ -30,6 +30,8 @@ struct ConversationView: View {
     @State private var original = false
     @State private var failure: String?
     @State private var choosingSticker = false
+    /// The message the next text answers.
+    @State private var replying: ChatMessage?
     @Environment(\.presentTaskOpenPanel) private var presentOpenPanel
 
     /// Messages further apart than this get a line with the time between them.
@@ -132,10 +134,13 @@ struct ConversationView: View {
                                 .padding(.top, index == 0 ? 0 : 12)
                                 .padding(.bottom, 4)
                         }
-                        MessageBubble(message: message, chat: chat, stickers: stickers, canRetry: reachable,
+                        MessageBubble(message: message, chat: chat, stickers: stickers, colleague: conversation.name,
+                                      canRetry: reachable,
                                       folded: message.direction == .incoming && !conversation.trusted,
                                       reveal: { chat.showImages(in: conversation.id) },
                                       retry: { chat.retry(message.id, in: conversation.id) },
+                                      reply: reachable ? { reply(to: message) } : nil,
+                                      revoke: { revoke(message) },
                                       delete: { chat.deleteMessage(message.id, in: conversation.id) })
                             .id(message.id)
                     }
@@ -162,6 +167,7 @@ struct ConversationView: View {
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if let replying { replyStrip(replying) }
             if !pending.isEmpty { tray }
             HStack(alignment: .bottom, spacing: 8) {
                 Button(action: pickPictures) {
@@ -272,6 +278,53 @@ struct ConversationView: View {
         .padding(.leading, 72)
     }
 
+    /// Which message the next text answers, with a way to drop it.
+    private func replyStrip(_ message: ChatMessage) -> some View {
+        HStack(spacing: 8) {
+            Rectangle()
+                .fill(Color.bellAccent)
+                .frame(width: 2, height: 28)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("回复\(message.direction == .outgoing ? "自己" : " " + conversation.name)")
+                    .font(.rowMeta)
+                    .foregroundStyle(.secondary)
+                Text(message.content.preview)
+                    .font(.rowDetail)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            Button { replying = nil } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 24, height: 24)
+            }
+            .buttonStyle(BellButtonStyle(radius: 12))
+            .accessibilityLabel("不回复这条")
+            .help("不回复这条")
+        }
+        .padding(.leading, 72)
+    }
+
+    private func reply(to message: ChatMessage) {
+        replying = message
+        writing = true
+    }
+
+    /// Takes it back; why it could not be shows under the field.
+    private func revoke(_ message: ChatMessage) {
+        failure = nil
+        if replying?.id == message.id { replying = nil }
+        Task {
+            do {
+                try await chat.revoke(message.id, in: conversation.id)
+            } catch {
+                failure = "没能撤回：\(error.localizedDescription)"
+            }
+        }
+    }
+
     private func pickPictures() {
         let picker = NSOpenPanel()
         picker.title = "选择图片"
@@ -299,9 +352,10 @@ struct ConversationView: View {
         pending = []
         original = false
         if !trimmed.isEmpty {
-            chat.send(text: draft, in: conversation)
+            chat.send(text: draft, in: conversation, replyingTo: replying)
             draft = ""
         }
+        replying = nil
         guard !pictures.isEmpty else { return }
         Task {
             for picture in pictures {
@@ -334,11 +388,16 @@ struct MessageBubble: View {
     let message: ChatMessage
     let chat: ChatCenter
     let stickers: StickerShelf
+    /// Whom the conversation is with, for a line about what they did.
+    let colleague: String
     let canRetry: Bool
     /// A colleague's picture that waits until the user asks to see it.
     let folded: Bool
     let reveal: () -> Void
     let retry: () -> Void
+    /// Nil while nothing can be sent.
+    let reply: (() -> Void)?
+    let revoke: () -> Void
     let delete: () -> Void
 
     @Environment(\.presentToolSavePanel) private var presentSavePanel
@@ -349,6 +408,19 @@ struct MessageBubble: View {
     private var attachment: PeerAttachment? { message.content.attachment }
 
     var body: some View {
+        if message.content.kind == .revoked {
+            Text(outgoing ? "你撤回了一条消息" : "\(colleague) 撤回了一条消息")
+                .font(.rowTime)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 4)
+                .contextMenu { Button("删除", role: .destructive, action: delete) }
+        } else {
+            bubble
+        }
+    }
+
+    private var bubble: some View {
         HStack(spacing: 0) {
             if outgoing { Spacer(minLength: 48) }
             // The status sits right beside the bubble, the pair capped as one.
@@ -383,6 +455,12 @@ struct MessageBubble: View {
             if message.delivery == .failed && canRetry {
                 Button("重新发送", action: retry)
             }
+            if let reply {
+                Button("回复", action: reply)
+            }
+            if message.canRevoke() {
+                Button("撤回", action: revoke)
+            }
             Divider()
             Button("删除", role: .destructive, action: delete)
         }
@@ -393,10 +471,26 @@ struct MessageBubble: View {
     }
 
     private var textBubble: some View {
-        Text(Self.attributed(message.content.text ?? ""))
-            .font(.body)
-            .textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 6) {
+            if let quote = message.content.replyTo {
+                HStack(spacing: 6) {
+                    Rectangle()
+                        .fill(Color.secondary.opacity(0.5))
+                        .frame(width: 2)
+                        .accessibilityHidden(true)
+                    Text(quote.preview)
+                        .font(.rowDetail)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel("回复：\(quote.preview)")
+            }
+            Text(Self.attributed(message.content.text ?? ""))
+                .font(.body)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .background(outgoing ? BellLayout.selectionFill : BellLayout.cardFill,
