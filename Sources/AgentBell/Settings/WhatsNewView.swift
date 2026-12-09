@@ -16,18 +16,15 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "network",
-             title: "网络页",
-             detail: "填一个地址，从本机网络、网关、DNS、路由、ping 到端口一层层检查，最后一句话说清卡在哪。按 ⌘0 打开。"),
-        Item(symbol: "arrow.triangle.branch",
-             title: "代理检查",
-             detail: "看终端、git、npm 各自走不走代理，没走的给出可复制的配置；还能比一比 GitHub 直连和走代理的下载速度。"),
-        Item(symbol: "cable.connector",
-             title: "端口占用",
-             detail: "看谁占着 8080，确认后可以直接结束那个进程。"),
-        Item(symbol: "clock",
-             title: "时间戳和 JWT 解码",
-             detail: "工具箱新增两张卡片：时间戳自动认出秒或毫秒，JWT 只在本机解码。"),
+        Item(symbol: "pause.circle",
+             title: "已搁置",
+             detail: "暂时不做的任务先放一边：不再提醒截止日期，MR 照常查询，随时「继续做」。"),
+        Item(symbol: "xmark.circle",
+             title: "已取消",
+             detail: "不做了的任务标成已取消，周报里不会当成完成的成果。"),
+        Item(symbol: "arrow.triangle.merge",
+             title: "列表显示做到哪一步",
+             detail: "进行中的任务直接显示「等待合并」「MR 已合并」，按 MR 和评审自动算。"),
     ]
 }
 
