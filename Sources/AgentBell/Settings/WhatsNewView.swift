@@ -16,15 +16,15 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "person.text.rectangle",
-             title: "飞书闲聊的人设可以改了",
-             detail: "在「设置 › 飞书机器人 › 闲聊 › 人设和上下文」里改人设、设置记住几轮，还能看到每个聊天记着什么、开了哪些工具。"),
-        Item(symbol: "folder.badge.plus",
-             title: "任务里新建会话先选项目",
-             detail: "先列置顶和最近的项目，列表里没有再选文件夹。"),
-        Item(symbol: "text.alignleft",
-             title: "任务说明折叠得更整齐",
-             detail: "折起来只显示前几段，不会再有被切掉一半的字。"),
+        Item(symbol: "text.cursor",
+             title: "飞书闲聊边想边说",
+             detail: "回答实时写进卡片，不用干等。需要在飞书开放平台开通 cardkit:card:write；没开时照旧一次性回复。"),
+        Item(symbol: "rectangle.on.rectangle",
+             title: "飞书卡片换成新版样式",
+             detail: "所有卡片换成卡片 2.0，按钮主次更清楚，说明改成灰色小字。"),
+        Item(symbol: "person.crop.circle.badge.checkmark",
+             title: "审批卡片显示申请人",
+             detail: "头像和名字由飞书自己显示。麦麦里查不到名字时写明原因，常见是通讯录权限范围没包含这个人。"),
     ]
 }
 
