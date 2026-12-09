@@ -27,9 +27,11 @@ final class FeishuChannel {
         static let people = "feishu.people"
         /// The first version's allowlist, open_ids separated by commas; read once and moved.
         static let legacyAllowlist = "feishu.allowlist"
-        /// Chats an allowed person wrote from, for 发送到.
+        /// Groups an allowed person wrote from, as JSON `[KnownChat]`. Before 2.35.2 it held
+        /// direct chats too.
         static let chats = "feishu.chats"
-        /// Where cards go: session notices and the test message.
+        /// Where cards go, session notices and the test message: `Destination.stored`.
+        /// Before 2.35.2 a bare chat_id.
         static let target = "feishu.target"
         /// When session notices are pushed: `PushMode`.
         static let push = "feishu.push"
@@ -60,15 +62,65 @@ final class FeishuChannel {
         }
     }
 
-    /// A chat the bot has heard an allowed person in: somewhere it may write to.
+    /// A group the bot has heard an allowed person in: somewhere it may write to.
     struct KnownChat: Codable, Equatable, Identifiable {
         let id: String
         let kind: RemoteMessage.ChatKind
         var lastSeen: Date
-        /// Who wrote in a direct chat, so the picker can name them; nil for groups and
-        /// for chats remembered before 2.35.1.
+        /// Who wrote in a direct chat: only in what 2.35.1 saved, read to move its target.
         var person: String? = nil
+        /// The group's name from Feishu, once looked up.
+        var name: String? = nil
     }
+
+    /// Where cards go. A person on the list gets a direct message by open_id, so a direct
+    /// chat never has to be guessed from who wrote last; a group must be one the bot has
+    /// heard an allowed person in.
+    enum Destination: Hashable {
+        case person(String)
+        case group(String)
+
+        /// As kept in defaults: `user:<open_id>` or `chat:<chat_id>`.
+        init?(stored: String) {
+            if stored.hasPrefix("user:") {
+                self = .person(String(stored.dropFirst(5)))
+            } else if stored.hasPrefix("chat:") {
+                self = .group(String(stored.dropFirst(5)))
+            } else {
+                return nil
+            }
+        }
+
+        var stored: String {
+            switch self {
+            case .person(let id): "user:\(id)"
+            case .group(let id): "chat:\(id)"
+            }
+        }
+
+        var recipient: FeishuAPI.Recipient {
+            switch self {
+            case .person(let id): .user(openID: id)
+            case .group(let id): .chat(id)
+            }
+        }
+
+        var id: String {
+            switch self {
+            case .person(let id), .group(let id): id
+            }
+        }
+
+        var chatKind: RemoteMessage.ChatKind {
+            switch self {
+            case .person: .direct
+            case .group: .group
+            }
+        }
+    }
+
+    /// Groups kept for 发到; the one longest silent goes first.
+    static let groupLimit = 10
 
     /// Someone on the allowlist. The name is Feishu's when the contact directory gave it,
     /// else what the user typed; only kept on this Mac.
@@ -107,8 +159,9 @@ final class FeishuChannel {
 
     private(set) var status: Status = .notConfigured
     private(set) var activity: [Activity] = []
-    private(set) var chats: [KnownChat] = FeishuChannel.loadChats()
     private(set) var people: [Person] = FeishuChannel.loadPeople()
+    private(set) var groups: [KnownChat]
+    private var storedTarget: Destination?
     /// What the last 发送测试消息 did, for its description line.
     private(set) var testResult: (text: String, failed: Bool)?
     private(set) var sendingTest = false
@@ -123,6 +176,12 @@ final class FeishuChannel {
         service: "\(Bundle.main.bundleIdentifier ?? "agent-bell").feishu",
         label: "\(AppBrand.displayName) · 飞书 App Secret"
     )
+
+    init() {
+        let (groups, target) = Self.loadGroupsAndTarget()
+        self.groups = groups
+        storedTarget = target
+    }
 
     var appID: String { UserDefaults.standard.string(forKey: Key.appID) ?? "" }
     var isEnabled: Bool { UserDefaults.standard.bool(forKey: Key.enabled) }
@@ -257,13 +316,37 @@ final class FeishuChannel {
 
     // MARK: Sending
 
-    var target: KnownChat? {
-        let stored = UserDefaults.standard.string(forKey: Key.target)
-        return chats.first { $0.id == stored } ?? chats.first
+    /// The people on the list, then the groups: everywhere a card may go.
+    var destinations: [Destination] {
+        people.map { .person($0.id) } + groups.map { .group($0.id) }
     }
 
-    func setTarget(_ id: String) {
-        UserDefaults.standard.set(id, forKey: Key.target)
+    /// The one picked, while it is still on offer; else the first.
+    var target: Destination? {
+        storedTarget.flatMap { destinations.contains($0) ? $0 : nil } ?? destinations.first
+    }
+
+    func setTarget(_ destination: Destination) {
+        storedTarget = destination
+        UserDefaults.standard.set(destination.stored, forKey: Key.target)
+    }
+
+    /// A person by name, a group by its Feishu name; the id's end until a name is known.
+    func title(of destination: Destination) -> String {
+        switch destination {
+        case .person(let id):
+            let name = name(of: id) ?? ""
+            return "私聊 · " + (name.isEmpty ? "…\(id.suffix(6))" : name)
+        case .group(let id):
+            let name = groups.first { $0.id == id }?.name ?? ""
+            return "群聊 · " + (name.isEmpty ? "…\(id.suffix(6))" : name)
+        }
+    }
+
+    /// A group still known only by its id.
+    func isUnnamed(_ destination: Destination) -> Bool {
+        guard case .group(let id) = destination else { return false }
+        return (groups.first { $0.id == id }?.name ?? "").isEmpty
     }
 
     /// A card to the chosen chat, to show the bot can write first.
@@ -276,13 +359,13 @@ final class FeishuChannel {
                               blocks: ["机器人可以主动发消息到这里。之后会话等你确认、做完或出错时，通知也会发到这里。"],
                               note: "发送时间 \(Date().formatted(date: .omitted, time: .standard))")
         do {
-            let id = try await client.send(.card(card), to: .chat(target.id))
-            note(.outgoing, messageID: id, chatKind: target.kind, chatID: target.id, type: "interactive", outcome: "已发送")
+            let id = try await client.send(.card(card), to: target.recipient)
+            note(.outgoing, messageID: id, chatKind: target.chatKind, chatID: target.id, type: "interactive", outcome: "已发送")
             testResult = ("已发送，去飞书里看看", false)
         } catch {
             let reason = Self.describe(error)
             log.error("test message to \(target.id) failed: \(reason)")
-            note(.outgoing, messageID: "", chatKind: target.kind, chatID: target.id, type: "interactive",
+            note(.outgoing, messageID: "", chatKind: target.chatKind, chatID: target.id, type: "interactive",
                  outcome: "发送失败：\(reason)", failed: true)
             testResult = ("发送失败：\(reason)", true)
         }
@@ -310,7 +393,7 @@ final class FeishuChannel {
                  senderID: message.senderID, type: message.type, outcome: Self.describe(verdict),
                  failed: verdict == .rateLimited, stranger: verdict == .notAllowed ? message.senderID : nil)
             guard verdict == .accept else { return }
-            rememberChat(message)
+            if message.chatKind == .group { rememberGroup(message.chatID) }
             Task { await answer(message) }
         case .fromApp(let id):
             log.debug("ignored message \(id) from an app")
@@ -389,18 +472,18 @@ final class FeishuChannel {
         }
     }
 
-    private func push(_ card: FeishuCard, about session: Session, kind: Notice.Kind, to target: KnownChat) async {
+    private func push(_ card: FeishuCard, about session: Session, kind: Notice.Kind, to target: Destination) async {
         guard let client else { return }
         do {
-            let id = try await client.send(.card(card), to: .chat(target.id))
+            let id = try await client.send(.card(card), to: target.recipient)
             remember(card: id, session: session.id)
             log.info("pushed \(kind.rawValue) notice for session \(AppLog.short(session.id)) as \(id)")
-            note(.outgoing, messageID: id, chatKind: target.kind, chatID: target.id, type: "interactive",
+            note(.outgoing, messageID: id, chatKind: target.chatKind, chatID: target.id, type: "interactive",
                  outcome: "会话提醒已发出")
         } catch {
             let reason = Self.describe(error)
             log.error("push for session \(AppLog.short(session.id)) failed: \(reason)")
-            note(.outgoing, messageID: "", chatKind: target.kind, chatID: target.id, type: "interactive",
+            note(.outgoing, messageID: "", chatKind: target.chatKind, chatID: target.id, type: "interactive",
                  outcome: "会话提醒没发出：\(reason)", failed: true)
         }
     }
@@ -446,6 +529,7 @@ final class FeishuChannel {
             status = .connected(since: since, bot: bot?.name)
             if bot == nil { Task { await loadBot() } }
             if people.contains(where: { $0.name.isEmpty }) { Task { await fillMissingNames() } }
+            if groups.contains(where: { ($0.name ?? "").isEmpty }) { Task { await fillGroupNames() } }
         }
     }
 
@@ -478,17 +562,68 @@ final class FeishuChannel {
         activity[index].failed = failed
     }
 
-    private func rememberChat(_ message: RemoteMessage) {
-        var next = chats.filter { $0.id != message.chatID }
-        next.insert(KnownChat(id: message.chatID, kind: message.chatKind, lastSeen: Date(),
-                              person: message.chatKind == .direct ? message.senderID : nil), at: 0)
-        chats = Array(next.prefix(10))
-        if let data = try? JSONEncoder().encode(chats) { UserDefaults.standard.set(data, forKey: Key.chats) }
+    private func rememberGroup(_ chatID: String) {
+        let isNew = !groups.contains { $0.id == chatID }
+        groups = Self.remembering(chatID, in: groups, at: Date())
+        saveGroups()
+        if isNew { Task { await fillGroupNames() } }
     }
 
-    private static func loadChats() -> [KnownChat] {
-        guard let data = UserDefaults.standard.data(forKey: Key.chats) else { return [] }
-        return (try? JSONDecoder().decode([KnownChat].self, from: data)) ?? []
+    /// Groups keep the order they were first heard in, so the menu does not shuffle with
+    /// every message; past `groupLimit` the one longest silent goes.
+    static func remembering(_ chatID: String, in groups: [KnownChat], at date: Date) -> [KnownChat] {
+        var next = groups
+        if let index = next.firstIndex(where: { $0.id == chatID }) {
+            next[index].lastSeen = date
+            return next
+        }
+        next.append(KnownChat(id: chatID, kind: .group, lastSeen: date))
+        if next.count > groupLimit, let oldest = next.indices.min(by: { next[$0].lastSeen < next[$1].lastSeen }) {
+            next.remove(at: oldest)
+        }
+        return next
+    }
+
+    /// Names for groups known only by id. Needs the app's 获取群组信息 permission; without
+    /// it the menu keeps the id's end.
+    private func fillGroupNames() async {
+        guard let client else { return }
+        for group in groups where (group.name ?? "").isEmpty {
+            do {
+                let name = try await client.chatName(chatID: group.id)
+                if let index = groups.firstIndex(where: { $0.id == group.id }) { groups[index].name = name }
+            } catch {
+                log.warning("no name for group \(group.id): \(Self.describe(error))")
+            }
+        }
+        saveGroups()
+    }
+
+    private func saveGroups() {
+        if let data = try? JSONEncoder().encode(groups) { UserDefaults.standard.set(data, forKey: Key.chats) }
+    }
+
+    private static func loadGroupsAndTarget() -> (groups: [KnownChat], target: Destination?) {
+        let defaults = UserDefaults.standard
+        let chats = defaults.data(forKey: Key.chats).flatMap { try? JSONDecoder().decode([KnownChat].self, from: $0) } ?? []
+        let moved = migrate(chats: chats, target: defaults.string(forKey: Key.target))
+        if let data = try? JSONEncoder().encode(moved.groups) { defaults.set(data, forKey: Key.chats) }
+        if let target = moved.target { defaults.set(target.stored, forKey: Key.target) } else { defaults.removeObject(forKey: Key.target) }
+        return moved
+    }
+
+    /// Up to 2.35.1 every chat heard in was kept, direct ones too, and the target was a bare
+    /// chat_id. Direct chats are now the people themselves; a direct target becomes its
+    /// person when 2.35.1 noted who, else falls back to the first destination.
+    static func migrate(chats: [KnownChat], target: String?) -> (groups: [KnownChat], target: Destination?) {
+        let groups = chats.filter { $0.kind == .group }
+        guard let target, !target.isEmpty else { return (groups, nil) }
+        if let destination = Destination(stored: target) { return (groups, destination) }
+        guard let chat = chats.first(where: { $0.id == target }) else { return (groups, nil) }
+        switch chat.kind {
+        case .group: return (groups, .group(chat.id))
+        case .direct: return (groups, chat.person.map(Destination.person))
+        }
     }
 
     static func describe(_ verdict: RemoteGate.Verdict) -> String {

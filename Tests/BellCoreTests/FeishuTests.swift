@@ -347,6 +347,17 @@ struct FeishuAPITests {
         let info = try FeishuAPI.parseBotInfo(Data(#"{"code":0,"msg":"ok","bot":{"app_name":"AgentBell","open_id":"ou_bot"}}"#.utf8), status: 200)
         #expect(info == .init(name: "AgentBell", openID: "ou_bot"))
     }
+
+    @Test func readsAGroupsName() throws {
+        let request = FeishuAPI.chatRequest(chatID: "oc_abc", token: "t")
+        #expect(request.url?.absoluteString == "https://open.feishu.cn/open-apis/im/v1/chats/oc_abc")
+        #expect(request.httpMethod == "GET")
+        let name = try FeishuAPI.parseChatName(Data(#"{"code":0,"msg":"ok","data":{"name":"发布群","chat_mode":"group"}}"#.utf8), status: 200)
+        #expect(name == "发布群")
+        #expect(throws: FeishuAPI.Failure.self) {
+            try FeishuAPI.parseChatName(Data(#"{"code":0,"msg":"ok","data":{}}"#.utf8), status: 200)
+        }
+    }
 }
 
 struct RemoteCommandTests {

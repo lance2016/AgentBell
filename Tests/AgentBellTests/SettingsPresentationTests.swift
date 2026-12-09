@@ -79,13 +79,46 @@ struct SettingsPresentationTests {
         #expect(SettingsTab.channels.title == "飞书机器人")
     }
 
-    @Test func directChatIsNamedForThePerson() {
+    @Test func destinationKeepsItsKindWhenStored() {
+        let person = FeishuChannel.Destination.person("ou_a")
+        let group = FeishuChannel.Destination.group("oc_b")
+        #expect(FeishuChannel.Destination(stored: person.stored) == person)
+        #expect(FeishuChannel.Destination(stored: group.stored) == group)
+        #expect(FeishuChannel.Destination(stored: "oc_b") == nil)
+        #expect(person.recipient == .user(openID: "ou_a"))
+        #expect(group.recipient == .chat("oc_b"))
+    }
+
+    /// 2.35 kept direct chats and a bare chat_id; direct chats are the people now.
+    @Test func oldChatsMoveToPeopleAndGroups() {
         let seen = Date(timeIntervalSince1970: 0)
-        let direct = FeishuChannel.KnownChat(id: "oc_direct000001", kind: .direct, lastSeen: seen, person: "ou_a")
-        #expect(ChannelSettings.chatTitle(direct, name: "李雷") == "私聊 · 李雷")
-        #expect(ChannelSettings.chatTitle(direct, name: "").hasPrefix("私聊 …000001"))
-        let group = FeishuChannel.KnownChat(id: "oc_group0000002", kind: .group, lastSeen: seen)
-        #expect(ChannelSettings.chatTitle(group, name: "李雷").hasPrefix("群聊 …000002"))
+        let chats = [
+            FeishuChannel.KnownChat(id: "oc_direct", kind: .direct, lastSeen: seen, person: "ou_a"),
+            FeishuChannel.KnownChat(id: "oc_unknown", kind: .direct, lastSeen: seen),
+            FeishuChannel.KnownChat(id: "oc_group", kind: .group, lastSeen: seen),
+        ]
+        #expect(FeishuChannel.migrate(chats: chats, target: nil).groups.map(\.id) == ["oc_group"])
+        #expect(FeishuChannel.migrate(chats: chats, target: "oc_group").target == .group("oc_group"))
+        #expect(FeishuChannel.migrate(chats: chats, target: "oc_direct").target == .person("ou_a"))
+        // A direct chat without its person falls back to the first destination.
+        #expect(FeishuChannel.migrate(chats: chats, target: "oc_unknown").target == nil)
+        #expect(FeishuChannel.migrate(chats: chats, target: "user:ou_b").target == .person("ou_b"))
+    }
+
+    /// The menu must not shuffle as people write: groups keep the order first heard in.
+    @Test func groupsKeepTheirOrderAndDropTheLongestSilent() {
+        var groups: [FeishuChannel.KnownChat] = []
+        for index in 0..<FeishuChannel.groupLimit {
+            groups = FeishuChannel.remembering("oc_\(index)", in: groups, at: Date(timeIntervalSince1970: Double(index)))
+        }
+        groups = FeishuChannel.remembering("oc_0", in: groups, at: Date(timeIntervalSince1970: 100))
+        #expect(groups.first?.id == "oc_0")
+        #expect(groups.count == FeishuChannel.groupLimit)
+        groups = FeishuChannel.remembering("oc_new", in: groups, at: Date(timeIntervalSince1970: 101))
+        #expect(groups.count == FeishuChannel.groupLimit)
+        #expect(!groups.contains { $0.id == "oc_1" })
+        #expect(groups.first?.id == "oc_0")
+        #expect(groups.last?.id == "oc_new")
     }
 
     /// Chats remembered by 2.35.0 have no person; they still load.

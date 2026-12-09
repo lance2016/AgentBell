@@ -315,6 +315,19 @@ extension FeishuAPI {
         }
         return name
     }
+
+    /// A group the bot is in. Needs the app's 获取群组信息 permission.
+    public static func chatRequest(chatID: String, token: String) -> URLRequest {
+        let id = chatID.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "_-"))) ?? chatID
+        return request("GET", "open-apis/im/v1/chats/\(id)", query: [:], token: token)
+    }
+
+    public static func parseChatName(_ data: Data, status: Int) throws -> String {
+        guard let name = try parseReply(data, status: status)["name"] as? String, !name.isEmpty else {
+            throw Failure(code: -1, message: "飞书没有返回群名", retryable: false)
+        }
+        return name
+    }
 }
 
 /// A message card in Feishu's JSON 1.0 layout: a coloured header and a few markdown blocks.

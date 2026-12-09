@@ -40,6 +40,13 @@ actor FeishuClient {
         }
     }
 
+    func chatName(chatID: String) async throws -> String {
+        try await authorized { token in
+            let (data, status) = try await self.load(FeishuAPI.chatRequest(chatID: chatID, token: token))
+            return try FeishuAPI.parseChatName(data, status: status)
+        }
+    }
+
     /// A new message. Returns its message id.
     @discardableResult
     func send(_ content: FeishuAPI.Content, to recipient: FeishuAPI.Recipient) async throws -> String {

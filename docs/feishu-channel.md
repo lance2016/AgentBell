@@ -14,6 +14,7 @@
    - `im:message.p2p_msg:readonly`：读取用户发给机器人的单聊消息
    - `im:message.group_at_msg:readonly`：读取群里 @ 机器人的消息
    - `contact:user.base:readonly`：可选，「可以控制的人」里自动显示名字
+   - `im:chat:readonly`（获取群组信息）：可选，「发到」里的群显示群名，没开时显示 chat_id 末六位
 3. 事件与回调 › 事件配置：订阅方式选「使用长连接接收事件」，添加事件 `im.message.receive_v1`（接收消息）。
    - 选长连接时，开放平台要求先有一个客户端连上才能保存。先做完下面 AgentBell 的配置并连接，再回来保存。
 4. 发布版本，等管理员审核通过。把机器人拉进要用的群。

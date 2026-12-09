@@ -8,7 +8,6 @@ struct ChannelSettings: View {
 
     @AppStorage(FeishuChannel.Key.enabled) private var enabled = false
     @AppStorage(FeishuChannel.Key.appID) private var appID = ""
-    @AppStorage(FeishuChannel.Key.target) private var storedTarget = ""
     @AppStorage(FeishuChannel.Key.push) private var push = FeishuChannel.PushMode.away
     @AppStorage(FeishuChannel.Key.showContent) private var showContent = false
     @State private var editingCredentials = false
@@ -161,17 +160,22 @@ struct ChannelSettings: View {
 
     // MARK: Test message
 
-    private var target: FeishuChannel.KnownChat? {
-        feishu.chats.first { $0.id == storedTarget } ?? feishu.chats.first
-    }
-
     private var testRow: some View {
-        LabeledContent {
+        let destinations = feishu.destinations
+        let target = feishu.target
+        return LabeledContent {
             HStack(spacing: 8) {
-                if !feishu.chats.isEmpty {
-                    Picker("发到", selection: Binding(get: { target?.id ?? "" }, set: { feishu.setTarget($0) })) {
-                        ForEach(feishu.chats) { chat in
-                            Text(Self.chatTitle(chat, name: chat.person.flatMap(feishu.name(of:)))).tag(chat.id)
+                if let target {
+                    Picker("发到", selection: Binding(get: { target }, set: { feishu.setTarget($0) })) {
+                        // People first, then groups, each in a steady order.
+                        ForEach(destinations.filter { $0.chatKind == .direct }, id: \.self) { destination in
+                            Text(feishu.title(of: destination)).tag(destination)
+                        }
+                        if destinations.contains(where: { $0.chatKind == .group }) {
+                            Divider()
+                        }
+                        ForEach(destinations.filter { $0.chatKind == .group }, id: \.self) { destination in
+                            Text(feishu.title(of: destination)).tag(destination)
                         }
                     }
                     .labelsHidden()
@@ -184,20 +188,14 @@ struct ChannelSettings: View {
             Text("发到")
             if let result = feishu.testResult {
                 Text(result.text).foregroundStyle(result.failed ? Color.bellRed : .secondary)
+            } else if target == nil {
+                Text("先在「可以控制的人」里加人")
+            } else if let target, feishu.isUnnamed(target) {
+                Text("群名要等飞书应用开了「获取群组信息」权限后，下次连接时补上")
             } else {
-                Text(feishu.chats.isEmpty
-                    ? "名单里的人私聊机器人或在群里 @ 它之后，才能选发到哪里"
-                    : "会话提醒发到这里。「测试」发一张卡片看看")
+                Text("会话提醒发到这里。「测试」发一张卡片看看")
             }
         }
-    }
-
-    /// A direct chat by the person's name when it is known; else, as Feishu ids say
-    /// nothing to a person, the kind, the id's end and when it was last heard.
-    static func chatTitle(_ chat: FeishuChannel.KnownChat, name: String?) -> String {
-        if chat.kind == .direct, let name, !name.isEmpty { return "私聊 · \(name)" }
-        let kind = chat.kind == .group ? "群聊" : "私聊"
-        return "\(kind) …\(chat.id.suffix(6))（\(chat.lastSeen.formatted(date: .omitted, time: .shortened))）"
     }
 }
 
