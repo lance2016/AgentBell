@@ -13,11 +13,14 @@ struct TaskNoteView: View {
     @ViewState private var flashing = false
     @ViewState private var expanded = false
     @ViewState private var wholeHeight: CGFloat = 0
+    @ViewState private var foldedHeight: CGFloat = 0
 
-    /// About three lines of the note's text.
-    static let foldedHeight: CGFloat = 52
+    /// Folded, the note shows its first blocks, each cut to a few lines with an ellipsis,
+    /// so no line is ever sliced through.
+    static let foldedBlocks = 3
+    static let foldedLines = 2
 
-    private var cut: Bool { wholeHeight > Self.foldedHeight + 1 }
+    private var cut: Bool { wholeHeight > foldedHeight + 1 }
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous)
     }
@@ -81,12 +84,25 @@ struct TaskNoteView: View {
                 .font(.system(size: 13))
                 .foregroundStyle(.tertiary)
         } else {
-            MarkdownReport(note, selectable: false)
-                .font(.system(size: 13))
-                .fixedSize(horizontal: false, vertical: true)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { wholeHeight = $0 }
-                .frame(maxHeight: expanded ? nil : Self.foldedHeight, alignment: .top)
-                .clipped()
+            Group {
+                if expanded {
+                    MarkdownReport(note, selectable: false)
+                } else {
+                    MarkdownReport(note, selectable: false, maxBlocks: Self.foldedBlocks)
+                        .lineLimit(Self.foldedLines)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { foldedHeight = $0 }
+                }
+            }
+            .font(.system(size: 13))
+            .fixedSize(horizontal: false, vertical: true)
+            // The whole note, measured out of sight, tells whether folding hid anything.
+            .background(alignment: .top) {
+                MarkdownReport(note, selectable: false)
+                    .font(.system(size: 13))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .hidden()
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { wholeHeight = $0 }
+            }
         }
     }
 

@@ -543,13 +543,21 @@ final class FeishuChannel {
     private func smallTalk(_ message: RemoteMessage) async {
         log.info("audit: chat from \(message.senderID) in \(message.chatID)")
         do {
-            let answer = try await chat.answer(message.text ?? "", in: message.chatID)
+            let answer = try await chat.answer(message.text ?? "", in: message.chatID, label: chatLabel(message))
             await reply(RemoteChat.card(answer), to: message.messageID, outcome: "已闲聊回复")
         } catch {
             let reason = FeishuChat.describe(error)
             log.error("chat for \(message.messageID) failed: \(reason)")
             await reply(RemoteChat.failureCard(reason), to: message.messageID, outcome: "闲聊没回答：\(reason)", failed: true)
         }
+    }
+
+    /// Where a message came from and who sent it, as Settings lists remembered chats.
+    private func chatLabel(_ message: RemoteMessage) -> String {
+        let sender = name(of: message.senderID).flatMap { $0.isEmpty ? nil : $0 } ?? "…\(message.senderID.suffix(6))"
+        guard message.chatKind == .group else { return "私聊 · \(sender)" }
+        let group = groups.first { $0.id == message.chatID }?.name ?? ""
+        return "群聊 · \(group.isEmpty ? "…\(message.chatID.suffix(6))" : group) · \(sender)"
     }
 
     /// Replies under a message, in the chat it came from, and notes the outcome on that

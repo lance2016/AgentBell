@@ -13,6 +13,7 @@ struct ChannelSettings: View {
     @AppStorage(FeishuChat.Key.enabled) private var chatEnabled = false
     @State private var editingCredentials = false
     @State private var editingChat = false
+    @State private var editingContext = false
     /// The person sheet: someone new (empty, or the sender's open_id for 加入名单), or someone
     /// on the list to change.
     @State private var editingPerson: PersonDraft?
@@ -90,6 +91,12 @@ struct ChannelSettings: View {
                     Text("模型接口")
                     Text(chatEndpointNote)
                 }
+                LabeledContent {
+                    Button("查看和修改…") { editingContext = true }
+                } label: {
+                    Text("人设和上下文")
+                    Text(chatContextNote)
+                }
             }
             Section("最近通信") {
                 if feishu.activity.isEmpty {
@@ -113,6 +120,9 @@ struct ChannelSettings: View {
         .sheet(isPresented: $editingChat) {
             ChatEndpointEditor(chat: feishu.chat)
         }
+        .sheet(isPresented: $editingContext) {
+            ChatContextEditor(chat: feishu.chat)
+        }
     }
 
     // MARK: Small talk
@@ -120,6 +130,12 @@ struct ChannelSettings: View {
     private var chatToggleNote: String {
         if chatEnabled && !feishu.chat.isConfigured { return "先填写模型接口，填好之前照旧回指令列表" }
         return "不是指令、也没有 MR 链接的话交给模型回答，原文会发到下面的接口。关着时回指令列表"
+    }
+
+    private var chatContextNote: String {
+        let chat = feishu.chat
+        let memory = chat.rounds == 0 ? "不记上下文" : "记住最近 \(chat.rounds) 轮"
+        return (chat.persona.isEmpty ? "默认人设" : "自定义人设") + " · \(memory) · 没有开启工具"
     }
 
     private var chatEndpointNote: String {

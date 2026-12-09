@@ -16,7 +16,18 @@ final class FeishuChat {
         /// The base address up to the version, such as `https://api.example.com/v1`.
         static let address = "feishu.chat.address"
         static let model = "feishu.chat.model"
+        /// Who the bot is, in the user's words; empty means the default persona.
+        static let persona = "feishu.chat.persona"
+        /// Question-and-answer pairs kept per chat.
+        static let rounds = "feishu.chat.rounds"
+        /// Minutes of silence after which a chat's context is dropped.
+        static let idleMinutes = "feishu.chat.idleMinutes"
     }
+
+    static let defaultRounds = 10
+    static let defaultIdleMinutes = 30
+    static let roundChoices = [0, 3, 5, 10, 20]
+    static let idleChoices = [10, 30, 60, 120]
 
     /// What 测试连接 found.
     struct TestResult: Equatable {
@@ -29,8 +40,11 @@ final class FeishuChat {
     private(set) var address: String
     private(set) var model: String
     private(set) var hasKey = false
+    /// What the user wrote; empty means the default persona.
+    private(set) var persona: String
 
-    @ObservationIgnored private var memory = ChatMemory()
+    /// Each chat's recent turns; Settings shows and clears them.
+    private(set) var memory: ChatMemory
     @ObservationIgnored private let log = AppLog("feishu")
     @ObservationIgnored private let keyStore = KeychainBackend(
         service: "\(Bundle.main.bundleIdentifier ?? "agent-bell").feishu.chat",
@@ -44,6 +58,38 @@ final class FeishuChat {
         api = defaults.string(forKey: Key.api).flatMap(ChatAPI.init(rawValue:)) ?? .chatCompletions
         address = defaults.string(forKey: Key.address) ?? ""
         model = defaults.string(forKey: Key.model) ?? ""
+        persona = defaults.string(forKey: Key.persona) ?? ""
+        let rounds = defaults.object(forKey: Key.rounds) as? Int ?? Self.defaultRounds
+        let idle = defaults.object(forKey: Key.idleMinutes) as? Int ?? Self.defaultIdleMinutes
+        memory = ChatMemory(rounds: rounds, idle: TimeInterval(idle * 60))
+    }
+
+    /// The whole system prompt the model gets: the persona, then the fixed rules.
+    var systemPrompt: String { RemoteChat.systemPrompt(persona: persona, name: AppBrand.displayName) }
+    var rounds: Int { memory.rounds }
+    var idleMinutes: Int { Int(memory.idle / 60) }
+
+    /// Saves the persona (empty for the default) and how much each chat remembers. A
+    /// smaller number of rounds applies to what is kept already.
+    func saveContext(persona: String, rounds: Int, idleMinutes: Int) {
+        let trimmed = persona.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isDefault = trimmed == RemoteChat.defaultPersona(name: AppBrand.displayName)
+        self.persona = isDefault ? "" : trimmed
+        memory.rounds = rounds
+        memory.idle = TimeInterval(idleMinutes * 60)
+        let defaults = UserDefaults.standard
+        defaults.set(self.persona, forKey: Key.persona)
+        defaults.set(rounds, forKey: Key.rounds)
+        defaults.set(idleMinutes, forKey: Key.idleMinutes)
+        log.info("chat context saved: \(self.persona.isEmpty ? "default" : "custom") persona, \(rounds) rounds, \(idleMinutes) min")
+    }
+
+    func forget(_ chat: String) {
+        memory.forget(chat)
+    }
+
+    func forgetAll() {
+        memory.forgetAll()
     }
 
     func start() {
@@ -71,17 +117,18 @@ final class FeishuChat {
         defaults.set(api.rawValue, forKey: Key.api)
         defaults.set(address, forKey: Key.address)
         defaults.set(model, forKey: Key.model)
-        memory = ChatMemory()
+        memory.forgetAll()
         log.info("chat endpoint saved: \(api.rawValue) \(endpoint.baseURL.host ?? "") model \(model)")
     }
 
     /// The model's answer to one message, with the chat's recent turns as context.
-    func answer(_ text: String, in chat: String) async throws -> String {
+    /// `label` says where and who, for Settings.
+    func answer(_ text: String, in chat: String, label: String) async throws -> String {
         guard let endpoint, let key = savedKey() else { throw ChatFailure("还没配置模型接口") }
         let started = Date()
-        let reply = try await send(endpoint, key: key, system: RemoteChat.systemPrompt(name: AppBrand.displayName),
+        let reply = try await send(endpoint, key: key, system: systemPrompt,
                                    turns: memory.history(for: chat) + [ChatTurn(.user, text)])
-        memory.record(question: text, answer: reply, in: chat)
+        memory.record(question: text, answer: reply, in: chat, label: label)
         log.info("chat answered in \(Int(Date().timeIntervalSince(started) * 1000)) ms, \(reply.count) characters")
         return reply
     }
@@ -95,7 +142,7 @@ final class FeishuChat {
         }
         let started = Date()
         do {
-            let reply = try await send(endpoint, key: key, system: RemoteChat.systemPrompt(name: AppBrand.displayName),
+            let reply = try await send(endpoint, key: key, system: systemPrompt,
                                        turns: [ChatTurn(.user, RemoteChat.testQuestion)])
             let seconds = Date().timeIntervalSince(started).formatted(.number.precision(.fractionLength(1)))
             let excerpt = reply.replacingOccurrences(of: "\n", with: " ")

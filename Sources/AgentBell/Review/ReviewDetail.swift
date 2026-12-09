@@ -436,8 +436,10 @@ struct MarkdownReport: View {
     /// Off where the whole text is a button, so a click opens rather than selects.
     private let selectable: Bool
 
-    init(_ source: String, selectable: Bool = true) {
-        blocks = Self.parse(source)
+    /// `maxBlocks` keeps only the first blocks, for a folded preview.
+    init(_ source: String, selectable: Bool = true, maxBlocks: Int? = nil) {
+        let all = Self.parse(source)
+        blocks = maxBlocks.map { Array(all.prefix($0)) } ?? all
         self.selectable = selectable
     }
 

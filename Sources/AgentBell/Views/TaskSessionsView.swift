@@ -19,14 +19,48 @@ struct TaskSessionsView: View {
     /// The directories whose earlier sessions are unfolded.
     @ViewState private var unfolded: Set<String> = []
 
+    /// A project first, as the header's 新建会话 offers them; a folder only when none fits.
+    private var newSessionMenu: some View {
+        let pinned = store.pinnedProjects
+        let recent = state.projects(store).map(\.id).filter { !pinned.contains($0) }
+        return Menu {
+            if !pinned.isEmpty {
+                Section("置顶项目") { projectButtons(pinned) }
+            }
+            if !recent.isEmpty {
+                Section("最近项目") { projectButtons(Array(recent.prefix(8))) }
+            }
+            Button("选择文件夹…", systemImage: "folder") { actions.startSession(task.id, nil) }
+        } label: {
+            Label("新建会话", systemImage: "plus")
+                .font(.rowDetail)
+                .padding(.horizontal, 6)
+                .frame(height: BellLayout.inlineControlSize)
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
+        .fixedSize()
+        .help("选一个项目开一个 Claude Code 会话，并加入这个任务；列表里没有时再选文件夹")
+    }
+
+    private func projectButtons(_ paths: [String]) -> some View {
+        ForEach(paths, id: \.self) { path in
+            let name = (path as NSString).lastPathComponent
+            let duplicated = paths.contains { $0 != path && ($0 as NSString).lastPathComponent == name }
+            Button(duplicated ? (path as NSString).abbreviatingWithTildeInPath : name) {
+                actions.startSession(task.id, path)
+            }
+        }
+    }
+
     var body: some View {
         TaskRecordRow(title: "工作区") {
             if !task.workspaces.isEmpty { Text(summary) }
         } actions: {
             // Somewhere to start a task that has no directory yet.
             if task.workspaces.isEmpty {
-                RecordActionButton(title: "新建会话…", symbol: "plus") { actions.startSession(task.id) }
-                    .help("选一个文件夹，在那里开一个 Claude Code 会话，并加入这个任务")
+                newSessionMenu
             }
         } content: {
             if task.workspaces.isEmpty {

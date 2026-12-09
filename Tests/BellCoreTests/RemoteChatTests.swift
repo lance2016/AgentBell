@@ -125,6 +125,38 @@ struct ChatMemoryTests {
         #expect(memory.history(for: "c", at: start).map(\.text) == ["q2", "a2", "q3", "a3"])
     }
 
+    @Test func fewerRoundsApplyAtOnce() {
+        var memory = ChatMemory(rounds: 3)
+        for index in 1...3 {
+            memory.record(question: "q\(index)", answer: "a\(index)", in: "c", at: start)
+        }
+        memory.rounds = 1
+        #expect(memory.history(for: "c", at: start).map(\.text) == ["q3", "a3"])
+        memory.rounds = 0
+        #expect(memory.history(for: "c", at: start).isEmpty)
+    }
+
+    @Test func showsWhatEachChatRemembers() {
+        var memory = ChatMemory(idle: 60)
+        memory.record(question: "q1", answer: "a1", in: "old", label: "群聊 · 测试群", at: start)
+        memory.record(question: "q2", answer: "a2", in: "new", label: "私聊 · 张三", at: start.addingTimeInterval(30))
+        let shown = memory.snapshot(at: start.addingTimeInterval(40))
+        #expect(shown.map(\.id) == ["new", "old"])
+        #expect(shown[0].label == "私聊 · 张三" && shown[0].turns.count == 2)
+        // Past the idle time a chat is no longer listed.
+        #expect(memory.snapshot(at: start.addingTimeInterval(80)).map(\.id) == ["new"])
+    }
+
+    @Test func forgetsOnRequest() {
+        var memory = ChatMemory()
+        memory.record(question: "q", answer: "a", in: "a", at: start)
+        memory.record(question: "q", answer: "a", in: "b", at: start)
+        memory.forget("a")
+        #expect(memory.snapshot(at: start).map(\.id) == ["b"])
+        memory.forgetAll()
+        #expect(memory.snapshot(at: start).isEmpty)
+    }
+
     @Test func forgetsASilentChat() {
         var memory = ChatMemory(idle: 60)
         memory.record(question: "q", answer: "a", in: "c", at: start)
@@ -155,5 +187,14 @@ struct RemoteChatTests {
         let prompt = RemoteChat.systemPrompt(name: "小助手")
         #expect(prompt.contains("小助手"))
         #expect(prompt.contains("/agent list"))
+        #expect(prompt.contains("提需求"))
+    }
+
+    @Test func aPersonaReplacesOnlyThePersona() {
+        let prompt = RemoteChat.systemPrompt(persona: "你是一只猫，说话带喵。", name: "小助手")
+        #expect(prompt.hasPrefix("你是一只猫，说话带喵。"))
+        #expect(!prompt.contains("小助手"))
+        #expect(prompt.hasSuffix(RemoteChat.rules))
+        #expect(RemoteChat.systemPrompt(persona: "  \n", name: "小助手") == RemoteChat.systemPrompt(name: "小助手"))
     }
 }

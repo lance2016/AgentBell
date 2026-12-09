@@ -598,7 +598,7 @@ final class PanelController {
                     self.state.showFeedback("已加入任务「\(title)」", for: session.id)
                 },
                 unlink: { [weak self] in self?.confirmUnlink($0, from: $1) },
-                startSession: { [weak self] in self?.startFirstSession($0) },
+                startSession: { [weak self] in self?.startFirstSession($0, project: $1) },
                 open: { [weak self] in self?.state.openTask($0) },
                 activate: { [weak self] in self?.activate($0) },
                 resume: { [weak self] in self?.resume($0) },
@@ -966,7 +966,7 @@ final class PanelController {
 
     /// A first session for a task with no workspace yet, in a folder picked for it, linked
     /// to the task as it starts.
-    private func startFirstSession(_ id: UUID) {
+    private func startFirstSession(_ id: UUID, project: String?) {
         guard launchTask == nil, let task = store.tasks.task(id) else { return }
         launchTask = Task {
             defer { launchTask = nil }
@@ -975,7 +975,21 @@ final class PanelController {
                 launchAlert("请在 \(AppBrand.displayName) 设置中选择可用的 Claude Code 可执行文件。")
                 return
             }
-            guard let workspace = chooseWorkspace(of: task, in: nil) else { return }
+            let workspace: (directory: String, branch: String?)
+            if let project {
+                let checkouts = await ProjectCheckout.list(root: project)
+                guard isShown else { return }
+                guard !checkouts.isEmpty else {
+                    launchAlert("找不到项目目录。可以从「新建会话」菜单重新选择文件夹。")
+                    return
+                }
+                let picked = checkouts.count == 1 ? checkouts[0].path : chooseCheckout(checkouts, projectRoot: project)
+                guard let picked else { return }
+                workspace = (picked, nil)
+            } else {
+                guard let chosen = chooseWorkspace(of: task, in: nil) else { return }
+                workspace = chosen
+            }
             let sessionID = UUID().uuidString.lowercased()
             guard await launchClaude(executable: executable, directory: workspace.directory,
                                      extraArguments: ["--session-id", sessionID]) else { return }

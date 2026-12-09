@@ -8,8 +8,9 @@ struct TaskActions {
     let link: (Session, UUID) -> Void
     /// Takes a session that was added by mistake off the task, once confirmed.
     let unlink: (Session, UUID) -> Void
-    /// A new session in a task with no workspace yet, in a folder picked for it.
-    let startSession: (UUID) -> Void
+    /// A new session in a task with no workspace yet: in a project (a checkout of it is
+    /// picked when it has several), or nil for a folder picked for it.
+    let startSession: (UUID, String?) -> Void
     let open: (UUID) -> Void
     /// Back to a workspace's session while it still runs.
     let activate: (Session) -> Void

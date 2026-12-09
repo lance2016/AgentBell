@@ -151,15 +151,27 @@ public enum ChatRequest {
 /// Recent exchanges of each chat, so a follow-up question keeps its context. Only in
 /// memory: a restart or a long silence starts over.
 public struct ChatMemory: Sendable {
-    /// Question-and-answer pairs kept per chat.
-    public let rounds: Int
+    /// Question-and-answer pairs kept per chat; 0 keeps none. A smaller number applies to
+    /// what is already kept.
+    public var rounds: Int
     /// A chat silent this long is forgotten.
-    public let idle: TimeInterval
+    public var idle: TimeInterval
     private var chats: [String: Entry] = [:]
 
     private struct Entry: Sendable {
         var turns: [ChatTurn]
         var at: Date
+        var label: String
+    }
+
+    /// One chat's context, as Settings shows it.
+    public struct Remembered: Equatable, Sendable, Identifiable {
+        /// The chat's id.
+        public let id: String
+        /// Where and who, such as `群聊 · 测试群 · 张三`.
+        public let label: String
+        public let turns: [ChatTurn]
+        public let at: Date
     }
 
     public init(rounds: Int = 10, idle: TimeInterval = 30 * 60) {
@@ -169,13 +181,33 @@ public struct ChatMemory: Sendable {
 
     public mutating func history(for chat: String, at now: Date = Date()) -> [ChatTurn] {
         forgetIdle(at: now)
-        return chats[chat]?.turns ?? []
+        return kept(chats[chat]?.turns ?? [])
     }
 
-    public mutating func record(question: String, answer: String, in chat: String, at now: Date = Date()) {
+    public mutating func record(question: String, answer: String, in chat: String, label: String = "", at now: Date = Date()) {
         forgetIdle(at: now)
-        let turns = (chats[chat]?.turns ?? []) + [ChatTurn(.user, question), ChatTurn(.assistant, answer)]
-        chats[chat] = Entry(turns: Array(turns.suffix(rounds * 2)), at: now)
+        let turns = kept((chats[chat]?.turns ?? []) + [ChatTurn(.user, question), ChatTurn(.assistant, answer)])
+        chats[chat] = turns.isEmpty ? nil : Entry(turns: turns, at: now, label: label)
+    }
+
+    /// The chats still remembered, the latest first.
+    public func snapshot(at now: Date = Date()) -> [Remembered] {
+        chats.filter { now.timeIntervalSince($0.value.at) < idle }
+            .map { Remembered(id: $0.key, label: $0.value.label, turns: kept($0.value.turns), at: $0.value.at) }
+            .filter { !$0.turns.isEmpty }
+            .sorted { $0.at > $1.at }
+    }
+
+    public mutating func forget(_ chat: String) {
+        chats[chat] = nil
+    }
+
+    public mutating func forgetAll() {
+        chats = [:]
+    }
+
+    private func kept(_ turns: [ChatTurn]) -> [ChatTurn] {
+        Array(turns.suffix(max(rounds, 0) * 2))
     }
 
     private mutating func forgetIdle(at now: Date) {
@@ -185,12 +217,23 @@ public struct ChatMemory: Sendable {
 
 /// What small talk says to the model and how the answer looks in Feishu.
 public enum RemoteChat {
-    public static func systemPrompt(name: String) -> String {
+    /// Who the bot is and how it talks: the part of the prompt Settings lets the user rewrite.
+    public static func defaultPersona(name: String) -> String {
+        "你是\(name)的飞书机器人，在私聊和工作群里陪同事闲聊、回答一般问题。用简体中文，回答简短直接，一般不超过五句。"
+    }
+
+    /// What the model can and cannot do, always sent after the persona: a persona must not
+    /// lead it to promise what the bot cannot do.
+    public static let rules = """
+        你没有任何工具，看不到这台 Mac 上的会话、代码和文件，也不能执行任何操作，不要答应去做这些事。\
+        有人问会话状态时，请他发 /agent list；要审查代码时，请他直接发 GitLab MR 链接；\
+        想提需求时，请他发「提需求 」加上需求内容。
         """
-        你是\(name)的飞书机器人，在私聊和工作群里陪同事闲聊、回答一般问题。用简体中文，回答简短直接，一般不超过五句。\
-        你看不到这台 Mac 上的会话、代码和文件，也不能执行任何操作。有人问会话状态时，请他发 /agent list；\
-        要审查代码时，请他直接发 GitLab MR 链接。
-        """
+
+    /// The persona, or the default one when it is blank, then the rules.
+    public static func systemPrompt(persona: String? = nil, name: String) -> String {
+        let trimmed = persona?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return (trimmed.isEmpty ? defaultPersona(name: name) : trimmed) + "\n\n" + rules
     }
 
     /// What 测试连接 asks.
