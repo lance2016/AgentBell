@@ -16,15 +16,15 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "lock.shield",
-             title: "会话只给管理员看",
-             detail: "飞书里只有管理员能查看会话和收会话提醒，别人看不到你开着哪些会话、在做什么。"),
-        Item(symbol: "bubble.left.and.bubble.right",
-             title: "会话只在私聊里出现",
-             detail: "在群里查会话，结果改为私聊发给你；会话提醒也只发私聊，「发到」里不再有群。"),
-        Item(symbol: "person.badge.shield.checkmark",
-             title: "升级后你自动是管理员",
-             detail: "还没有管理员时，原来「发到」选的那个人自动成为管理员。没选过就在成员里给自己打开「管理员」。"),
+        Item(symbol: "text.bubble",
+             title: "飞书机器人会读群消息再回答",
+             detail: "问「总结这个群今天的对话」这类问题，模型自己决定读不读、读哪段时间。要开通「读聊天记录」权限和飞书的读消息权限。"),
+        Item(symbol: "list.bullet.clipboard",
+             title: "闲聊里直接提需求",
+             detail: "说「帮我记个需求」或「把刚才讨论的整理成需求」，模型判断后建草稿卡片，不用非得写「提需求」开头。"),
+        Item(symbol: "person.badge.key",
+             title: "新权限：读聊天记录",
+             detail: "只有「开发」角色默认带上，其他人在成员里单独勾选。只能读提问所在的群或私聊。"),
     ]
 }
 
