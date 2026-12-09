@@ -15,6 +15,7 @@
    - `im:message.group_at_msg:readonly`：读取群里 @ 机器人的消息
    - `contact:user.base:readonly`：可选，「成员和权限」里自动显示名字
    - `im:chat:readonly`（获取群组信息）：可选，「发到」里的群显示群名，没开时显示 chat_id 末六位
+   - `cardkit:card:write`（创建与更新卡片）：可选，闲聊回答边生成边显示；没开时等模型答完一次回复
 3. 事件与回调 › 事件配置：订阅方式选「使用长连接接收事件」，添加事件 `im.message.receive_v1`（接收消息）。
    - 选长连接时，开放平台要求先有一个客户端连上才能保存。先做完下面 AgentBell 的配置并连接，再回来保存。
    - 同一页的「回调配置」：订阅方式也选「使用长连接接收回调」，添加回调 `card.action.trigger`（卡片回传交互）。没加的话，卡片上的「申请开通」和审批按钮点了没反应。
@@ -106,6 +107,13 @@
 | 设置页 | `Sources/AgentBell/Settings/ChannelSettings.swift`、`ChatEndpointEditor.swift` | 飞书机器人；闲聊模型接口弹窗 |
 
 没有用官方 SDK：飞书没有 Swift SDK，Rust 只有社区版。长连接协议在官方 Go SDK（`larksuite/oapi-sdk-go` 的 `ws` 目录）里是公开的，只有「HTTP 换地址 + WebSocket 上的 protobuf 帧」两步，用 `URLSession` 自己实现，帧编解码加连接管理五百行左右，不加依赖，也不用起 Node 或 Python 常驻进程。
+
+## 4.0 卡片和流式回复
+
+- 2.40 起所有卡片都是 JSON 2.0：markdown 块、按钮放在自动换行的分栏里（主按钮实心、拒绝用红色）、底部灰色小字。按钮回调和 1.0 一样走 `card.action.trigger`。
+- 闲聊回答是流式的：先建一个卡片实体（`POST /open-apis/cardkit/v1/cards`，打开 `streaming_mode`），用它回复原消息，显示「正在想…」；请求模型时带 `stream: true`，收到的全文每 0.3 秒左右写一次（`PUT …/elements/answer/content`，`sequence` 递增，新文本以旧文本开头时飞书用打字机效果补上）；答完写最后一次，再 `PATCH …/settings` 关掉流式，会话列表预览换成回答开头。
+- 兜底：建卡片失败（多半是没开 `cardkit:card:write`）时退回一次性回复，日志写 `no streaming card`。网关不按 `text/event-stream` 回、或者回错误时，按整段读，结果一次写进卡片。流式中途写失败而最后一次也没写上时，再补发一张普通回复卡片。
+- 审批卡片用 `<person id='ou_…'>` 显示申请人，头像和名字由飞书客户端画，不依赖通讯录查名字。查名字失败的原因写进日志（`no name for …`），也显示在「成员和权限」的待审批行里；常见的是 41050，应用的通讯录权限范围没包含这个人。
 
 ## 4.1 申请开通
 

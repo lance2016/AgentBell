@@ -333,7 +333,13 @@ final class FeishuChannel {
     /// once connected. A typed name is never replaced.
     private func fillMissingNames() async {
         for person in people where person.name.isEmpty {
-            guard let name = try? await lookUpName(person.id) else { continue }
+            let name: String
+            do {
+                name = try await lookUpName(person.id)
+            } catch {
+                log.warning("no name for \(person.id): \(Self.describe(error))")
+                continue
+            }
             if let index = people.firstIndex(where: { $0.id == person.id }), people[index].name.isEmpty {
                 people[index].name = name
             }
@@ -539,9 +545,39 @@ final class FeishuChannel {
     }
 
     /// Plain text to the configured model; its answer, or why there is none, goes under the
-    /// message. The log gets who and where, never the text.
+    /// message. The log gets who and where, never the text. The answer is written into a
+    /// streaming card as it arrives; without one (no `cardkit:card:write`, say) it comes
+    /// whole, as before.
     private func smallTalk(_ message: RemoteMessage) async {
         log.info("audit: chat from \(message.senderID) in \(message.chatID)")
+        guard let client = client ?? makeClient() else { return }
+        let card: StreamingCard
+        do {
+            card = try await StreamingCard.open(client: client, replyingTo: message.messageID, placeholder: "正在想…")
+        } catch {
+            log.warning("no streaming card (\(Self.describe(error))); answering in one piece")
+            await smallTalkWhole(message)
+            return
+        }
+        do {
+            let answer = try await chat.streamAnswer(message.text ?? "", in: message.chatID, label: chatLabel(message)) { text in
+                card.show(RemoteChat.cardText(text))
+            }
+            if await card.finish(RemoteChat.cardText(answer), summary: RemoteReport.clip(answer, 40)) {
+                update(message.messageID, outcome: "已闲聊回复", failed: false)
+            } else {
+                await reply(RemoteChat.card(answer), to: message.messageID, outcome: "已闲聊回复（流式卡片没写上）")
+            }
+        } catch {
+            let reason = FeishuChat.describe(error)
+            log.error("chat for \(message.messageID) failed: \(reason)")
+            _ = await card.finish(RemoteChat.failureText(reason), summary: "没能回答")
+            update(message.messageID, outcome: "闲聊没回答：\(reason)", failed: true)
+        }
+    }
+
+    /// The answer in one card once it is complete.
+    private func smallTalkWhole(_ message: RemoteMessage) async {
         do {
             let answer = try await chat.answer(message.text ?? "", in: message.chatID, label: chatLabel(message))
             await reply(RemoteChat.card(answer), to: message.messageID, outcome: "已闲聊回复")

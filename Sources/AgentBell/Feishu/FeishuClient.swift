@@ -67,6 +67,35 @@ actor FeishuClient {
         }
     }
 
+    /// A card entity, which can be sent with `.cardEntity` and updated afterwards.
+    func createCard(_ card: FeishuCard) async throws -> String {
+        try await authorized { token in
+            let (data, status) = try await self.load(FeishuAPI.createCardRequest(card, token: token))
+            return try FeishuAPI.parseCardID(data, status: status)
+        }
+    }
+
+    /// Replaces the text of one element of a card entity.
+    func updateText(card: String, element: String, content: String, sequence: Int) async throws {
+        let uuid = UUID().uuidString
+        try await authorized { token in
+            let request = FeishuAPI.elementContentRequest(card: card, element: element, content: content,
+                                                          sequence: sequence, uuid: uuid, token: token)
+            let (data, status) = try await self.load(request)
+            _ = try FeishuAPI.parseReply(data, status: status)
+        }
+    }
+
+    /// Ends a card entity's streaming mode, with the chat list's preview.
+    func stopStreaming(card: String, summary: String, sequence: Int) async throws {
+        let uuid = UUID().uuidString
+        try await authorized { token in
+            let request = FeishuAPI.stopStreamingRequest(card: card, summary: summary, sequence: sequence, uuid: uuid, token: token)
+            let (data, status) = try await self.load(request)
+            _ = try FeishuAPI.parseReply(data, status: status)
+        }
+    }
+
     /// Runs `call` with a valid token; once more with a new token if Feishu says the old
     /// one has expired. The same `uuid` makes that second send arrive only once.
     private func authorized<T: Sendable>(_ call: @Sendable (String) async throws -> T) async throws -> T {

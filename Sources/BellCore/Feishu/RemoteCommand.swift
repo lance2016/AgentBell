@@ -289,7 +289,7 @@ public struct RemoteReport: Sendable {
         return out
     }
 
-    static func clip(_ text: String, _ limit: Int) -> String {
+    public static func clip(_ text: String, _ limit: Int) -> String {
         let line = text.split(whereSeparator: \.isNewline).joined(separator: " ")
         return line.count > limit ? String(line.prefix(limit)) + "…" : line
     }

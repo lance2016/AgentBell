@@ -295,6 +295,12 @@ private struct AccessRequestRow: View {
                 Text(request.requestedAt.formatted(date: .abbreviated, time: .shortened))
                     .font(.rowDetail)
                     .foregroundStyle(.secondary)
+                if let problem = request.nameProblem {
+                    Text("没查到名字：\(problem)。飞书里的审批卡片会自己显示名字")
+                        .font(.rowDetail)
+                        .foregroundStyle(Color.bellRed)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 OpenIDText(id: request.openID)
             }
             Spacer(minLength: 8)

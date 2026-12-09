@@ -326,11 +326,13 @@ struct FeishuAPITests {
         let content = FeishuAPI.Content.card(card)
         #expect(content.messageType == "interactive")
         let object = try JSONSerialization.jsonObject(with: Data(content.serialized.utf8)) as? [String: Any]
+        #expect(object?["schema"] as? String == "2.0")
         let header = object?["header"] as? [String: Any]
         #expect(header?["template"] as? String == "blue")
-        let elements = object?["elements"] as? [[String: Any]]
+        let elements = (object?["body"] as? [String: Any])?["elements"] as? [[String: Any]]
         #expect(elements?.count == 2)
-        #expect(elements?.last?["tag"] as? String == "note")
+        #expect(elements?.first?["tag"] as? String == "markdown")
+        #expect(elements?.last?["text_size"] as? String == "notation")
     }
 
     @Test func reconnectsSoonThenBacksOff() {

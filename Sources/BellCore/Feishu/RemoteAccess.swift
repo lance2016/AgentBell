@@ -9,6 +9,8 @@ public struct AccessRequest: Codable, Equatable, Sendable, Identifiable {
     /// The card they clicked: the answer goes under it, in their chat.
     public let replyTo: String
     public let requestedAt: Date
+    /// Why Feishu gave no name, such as a missing contact permission.
+    public var nameProblem: String?
 
     public init(id: UUID = UUID(), openID: String, name: String, replyTo: String, requestedAt: Date = Date()) {
         self.id = id
@@ -75,12 +77,18 @@ public enum AccessCards {
             "**\(role.title)**：\(RemoteCapability.summary(role.capabilities))"
         }.joined(separator: "\n")
         return FeishuCard(title: "有人申请开通", tone: .orange,
-                          blocks: ["**\(RemoteReport.escape(request.displayName))** 想用机器人，\(time) 申请。点一个角色就开通，以后可以在设置里调整。",
+                          blocks: ["\(Self.person(request)) 想用机器人，\(time) 申请。点一个角色就开通，以后可以在设置里调整。",
                                    roles],
-                          note: "open_id \(request.openID)",
+                          note: (request.name.isEmpty ? "" : "\(request.name) · ") + "open_id \(request.openID)",
                           buttons: RemoteRole.allCases.map {
                               .init($0.title, style: $0 == .tester ? .primary : .default, value: AccessAction.grant(request.id, $0).value)
                           } + [.init("拒绝", style: .danger, value: AccessAction.deny(request.id).value)])
+    }
+
+    /// The applicant's avatar and name, drawn by Feishu from the open_id, so it shows even
+    /// when this Mac could not look the name up.
+    static func person(_ request: AccessRequest) -> String {
+        "<person id='\(request.openID)' show_name=true show_avatar=true style='normal'></person>"
     }
 
     /// In place of an approval card once someone answered it. `role` nil means refused.

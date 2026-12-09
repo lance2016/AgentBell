@@ -133,6 +133,50 @@ final class FeishuChat {
         return reply
     }
 
+    /// The answer streamed: `onText` gets the whole text so far each time it grows. A
+    /// gateway that answers in one piece, or with an error, is read as a whole.
+    func streamAnswer(_ text: String, in chat: String, label: String, onText: (String) -> Void) async throws -> String {
+        guard let endpoint, let key = savedKey() else { throw ChatFailure("还没配置模型接口") }
+        let started = Date()
+        let request = try ChatRequest.make(endpoint, key: key, system: systemPrompt,
+                                           turns: memory.history(for: chat) + [ChatTurn(.user, text)], stream: true)
+        let reply: String
+        var streamed = false
+        do {
+            let (bytes, response) = try await session.bytes(for: request)
+            let http = response as? HTTPURLResponse
+            let status = http?.statusCode ?? 0
+            if (200..<300).contains(status), http?.value(forHTTPHeaderField: "Content-Type")?.contains("event-stream") == true {
+                streamed = true
+                var whole = ""
+                lines: for try await line in bytes.lines {
+                    switch try ChatStream.piece(line) {
+                    case .text(let piece):
+                        whole += piece
+                        onText(whole)
+                    case .done:
+                        break lines
+                    case nil:
+                        continue
+                    }
+                }
+                reply = whole.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !reply.isEmpty else { throw ChatFailure("模型没有返回内容") }
+            } else {
+                var data = Data()
+                for try await byte in bytes { data.append(byte) }
+                reply = try ChatRequest.parseReply(data, status: status, api: endpoint.api)
+                onText(reply)
+            }
+        } catch let error as URLError {
+            throw ChatFailure(Self.describe(error))
+        }
+        memory.record(question: text, answer: reply, in: chat, label: label)
+        log.info("chat answered in \(Int(Date().timeIntervalSince(started) * 1000)) ms, \(reply.count) characters"
+            + (streamed ? ", streamed" : ", in one piece"))
+        return reply
+    }
+
     /// One short question to values the editor has not saved yet. An empty key means the
     /// saved one.
     func test(_ endpoint: ChatEndpoint, key: String) async -> TestResult {

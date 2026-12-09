@@ -35,7 +35,7 @@ public enum FeishuAPI {
         case 99_991_672, 99_991_679: "应用缺少这项权限，在飞书开放平台开通后发布新版本"
         case 230_002: "机器人不在这个群里"
         case 230_013: "对方不在应用的可用范围内"
-        case 41050: "这个人不在应用的通讯录权限范围内"
+        case 41050: "这个人不在应用的通讯录权限范围内，到开放平台「权限管理」的通讯录权限范围里加上"
         case 99_991_400: "请求太频繁，稍后再试"
         case 1_000_040_350: "这个应用的长连接数已到上限，先断开别处的连接"
         default: nil
@@ -216,15 +216,17 @@ public enum FeishuAPI {
 
     // MARK: Messages
 
-    /// What a bot can send: plain text, or a card (`msg_type` interactive).
+    /// What a bot can send: plain text, a card (`msg_type` interactive), or a card entity
+    /// made with `createCardRequest`, by its id.
     public enum Content: Equatable, Sendable {
         case text(String)
         case card(FeishuCard)
+        case cardEntity(String)
 
         public var messageType: String {
             switch self {
             case .text: "text"
-            case .card: "interactive"
+            case .card, .cardEntity: "interactive"
             }
         }
 
@@ -233,6 +235,7 @@ public enum FeishuAPI {
             switch self {
             case .text(let text): Self.json(["text": text])
             case .card(let card): Self.json(card.json)
+            case .cardEntity(let id): Self.json(["type": "card", "data": ["card_id": id]])
             }
         }
 
@@ -342,7 +345,8 @@ extension FeishuAPI {
     }
 }
 
-/// A message card in Feishu's JSON 1.0 layout: a coloured header and a few markdown blocks.
+/// A message card in Feishu's JSON 2.0 layout: a coloured header, a few markdown blocks,
+/// a row of buttons and a grey note.
 public struct FeishuCard: Equatable, Sendable {
     public enum Tone: String, Sendable {
         case blue, green, orange, red, grey
@@ -351,13 +355,16 @@ public struct FeishuCard: Equatable, Sendable {
     /// Empty means no header.
     public var title: String
     public var tone: Tone
-    /// Each a block of lark_md, Feishu's markdown subset.
+    /// Each a markdown block, Feishu's markdown subset.
     public var blocks: [String]
     /// Small grey text at the bottom.
     public var note: String?
     /// A row of buttons under the text. A click comes back as `card.action.trigger` with
     /// the button's value.
     public var buttons: [Button]
+    /// Set for a card whose first block is written as it arrives: that block gets this
+    /// element id, and the card starts in streaming mode. Only a card entity streams.
+    public var streamingElement: String?
 
     public struct Button: Equatable, Sendable {
         public enum Style: String, Sendable {
@@ -373,32 +380,100 @@ public struct FeishuCard: Equatable, Sendable {
             self.style = style
             self.value = value
         }
+
+        /// One main action filled, the rest outlined, refusals red.
+        var type: String {
+            switch style {
+            case .primary: "primary_filled"
+            case .default: "default"
+            case .danger: "danger"
+            }
+        }
     }
 
-    public init(title: String, tone: Tone, blocks: [String], note: String? = nil, buttons: [Button] = []) {
+    public init(title: String, tone: Tone, blocks: [String], note: String? = nil, buttons: [Button] = [],
+                streamingElement: String? = nil) {
         self.title = title
         self.tone = tone
         self.blocks = blocks
         self.note = note
         self.buttons = buttons
+        self.streamingElement = streamingElement
     }
 
+    /// What a chat list shows for a card while it streams.
+    public static let streamingSummary = "正在回复…"
+
     var json: [String: Any] {
-        var elements: [[String: Any]] = blocks.map { ["tag": "div", "text": ["tag": "lark_md", "content": $0]] }
+        var elements: [[String: Any]] = blocks.enumerated().map { index, block in
+            var element: [String: Any] = ["tag": "markdown", "content": block]
+            if index == 0, let streamingElement { element["element_id"] = streamingElement }
+            return element
+        }
         if !buttons.isEmpty {
-            elements.append(["tag": "action", "actions": buttons.map { button in
-                ["tag": "button", "text": ["tag": "plain_text", "content": button.text],
-                 "type": button.style.rawValue, "value": button.value] as [String: Any]
-            }])
+            // Side by side, wrapping on a narrow screen.
+            elements.append(["tag": "column_set", "flex_mode": "flow", "horizontal_spacing": "small",
+                             "columns": buttons.map { button in
+                                 ["tag": "column", "width": "auto", "elements": [[
+                                     "tag": "button", "text": ["tag": "plain_text", "content": button.text],
+                                     "type": button.type, "behaviors": [["type": "callback", "value": button.value]],
+                                 ] as [String: Any]]] as [String: Any]
+                             }])
         }
         if let note {
-            elements.append(["tag": "note", "elements": [["tag": "plain_text", "content": note]]])
+            elements.append(["tag": "markdown", "content": "<font color='grey'>\(note)</font>", "text_size": "notation"])
         }
-        var card: [String: Any] = ["config": ["wide_screen_mode": true], "elements": elements]
+        var config: [String: Any] = ["update_multi": true, "width_mode": "default"]
+        if streamingElement != nil {
+            config["streaming_mode"] = true
+            config["summary"] = ["content": Self.streamingSummary]
+            config["streaming_config"] = ["print_frequency_ms": ["default": 50], "print_step": ["default": 2],
+                                          "print_strategy": "fast"]
+        }
+        var card: [String: Any] = ["schema": "2.0", "config": config, "body": ["elements": elements]]
         // No title, no header: a small-talk answer reads as a plain reply.
         if !title.isEmpty {
             card["header"] = ["title": ["tag": "plain_text", "content": title], "template": tone.rawValue]
         }
         return card
+    }
+}
+
+extension FeishuAPI {
+    /// `POST /open-apis/cardkit/v1/cards`: a card entity, which can be updated piece by
+    /// piece after it is sent. Needs `cardkit:card:write`.
+    public static func createCardRequest(_ card: FeishuCard, token: String) -> URLRequest {
+        request("POST", "open-apis/cardkit/v1/cards", body: ["type": "card_json", "data": jsonString(card.json)], token: token)
+    }
+
+    public static func parseCardID(_ data: Data, status: Int) throws -> String {
+        guard let id = try parseReply(data, status: status)["card_id"] as? String, !id.isEmpty else {
+            throw Failure(code: -1, message: "飞书没有返回卡片 ID", retryable: false)
+        }
+        return id
+    }
+
+    /// `PUT …/cards/{card_id}/elements/{element_id}/content`: the element's whole text.
+    /// When the old text starts the new one, Feishu types out the rest.
+    public static func elementContentRequest(card: String, element: String, content: String, sequence: Int,
+                                             uuid: String, token: String) -> URLRequest {
+        request("PUT", "open-apis/cardkit/v1/cards/\(escapePath(card))/elements/\(escapePath(element))/content",
+                body: ["content": content, "sequence": sequence, "uuid": uuid], token: token)
+    }
+
+    /// `PATCH …/cards/{card_id}/settings`: streaming off, and the chat list's preview.
+    public static func stopStreamingRequest(card: String, summary: String, sequence: Int, uuid: String, token: String) -> URLRequest {
+        let settings: [String: Any] = ["config": ["streaming_mode": false, "summary": ["content": summary]]]
+        return request("PATCH", "open-apis/cardkit/v1/cards/\(escapePath(card))/settings",
+                       body: ["settings": jsonString(settings), "sequence": sequence, "uuid": uuid], token: token)
+    }
+
+    static func jsonString(_ object: [String: Any]) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return "{}" }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private static func escapePath(_ id: String) -> String {
+        id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "_-"))) ?? id
     }
 }

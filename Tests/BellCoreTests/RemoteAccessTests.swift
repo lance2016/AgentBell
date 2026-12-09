@@ -10,18 +10,22 @@ struct RemoteAccessTests {
     @Test func buttonsBecomeAnActionRow() throws {
         let card = FeishuCard(title: "t", tone: .blue, blocks: ["b"], note: "n",
                               buttons: [.init("申请开通", style: .primary, value: ["action": "apply"])])
-        let elements = try #require(card.json["elements"] as? [[String: Any]])
+        let elements = try #require((card.json["body"] as? [String: Any])?["elements"] as? [[String: Any]])
         // Text, then the buttons, then the note.
-        #expect(elements.map { $0["tag"] as? String } == ["div", "action", "note"])
-        let button = try #require((elements[1]["actions"] as? [[String: Any]])?.first)
-        #expect(button["type"] as? String == "primary")
-        #expect(button["value"] as? [String: String] == ["action": "apply"])
+        #expect(elements.map { $0["tag"] as? String } == ["markdown", "column_set", "markdown"])
+        let column = try #require((elements[1]["columns"] as? [[String: Any]])?.first)
+        let button = try #require((column["elements"] as? [[String: Any]])?.first)
+        #expect(button["type"] as? String == "primary_filled")
+        let behavior = try #require((button["behaviors"] as? [[String: Any]])?.first)
+        #expect(behavior["type"] as? String == "callback")
+        #expect(behavior["value"] as? [String: String] == ["action": "apply"])
         #expect((button["text"] as? [String: Any])?["content"] as? String == "申请开通")
     }
 
     @Test func aCardWithoutButtonsHasNoActionRow() throws {
-        let elements = try #require(FeishuCard(title: "t", tone: .blue, blocks: ["b"]).json["elements"] as? [[String: Any]])
-        #expect(!elements.contains { $0["tag"] as? String == "action" })
+        let body = try #require(FeishuCard(title: "t", tone: .blue, blocks: ["b"]).json["body"] as? [String: Any])
+        let elements = try #require(body["elements"] as? [[String: Any]])
+        #expect(!elements.contains { $0["tag"] as? String == "column_set" })
     }
 
     @Test func readsACardAction() throws {
@@ -73,7 +77,9 @@ struct RemoteAccessTests {
         let card = AccessCards.approval(Self.request)
         let actions = card.buttons.map { AccessAction.parse($0.value) }
         #expect(actions == RemoteRole.allCases.map { .grant(Self.request.id, $0) } + [.deny(Self.request.id)])
-        #expect(card.blocks.joined().contains("测试小王"))
+        #expect(card.note?.contains("测试小王") == true)
+        // Feishu draws the name and avatar itself, even when the contact lookup failed.
+        #expect(card.blocks.joined().contains("<person id='ou_stranger'"))
     }
 
     @Test(arguments: [

@@ -88,10 +88,16 @@ final class RemoteAccess {
     /// Looks up the name, then sends the approval card to every admin and tells this Mac.
     private func announce(_ request: AccessRequest, channel: FeishuChannel) async {
         var request = request
-        if request.name.isEmpty, let name = try? await channel.lookUpName(request.openID) {
-            request.name = name
+        if request.name.isEmpty {
+            do {
+                request.name = try await channel.lookUpName(request.openID)
+            } catch {
+                request.nameProblem = FeishuChannel.describe(error)
+                log.warning("no name for \(request.openID): \(request.nameProblem ?? "")")
+            }
             if let index = pending.firstIndex(where: { $0.id == request.id }) {
-                pending[index].name = name
+                pending[index].name = request.name
+                pending[index].nameProblem = request.nameProblem
                 save()
             }
         }

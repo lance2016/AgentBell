@@ -86,19 +86,23 @@ public struct ChatFailure: Error, Equatable, Sendable {
 public enum ChatRequest {
     public static let timeout: TimeInterval = 60
 
-    public static func make(_ endpoint: ChatEndpoint, key: String, system: String?, turns: [ChatTurn]) throws -> URLRequest {
-        let body: [String: Any]
+    /// `stream` asks for server-sent events, read with `ChatStream`.
+    public static func make(_ endpoint: ChatEndpoint, key: String, system: String?, turns: [ChatTurn],
+                            stream: Bool = false) throws -> URLRequest {
+        var body: [String: Any]
         switch endpoint.api {
         case .chatCompletions:
             let messages = (system.map { [["role": "system", "content": $0]] } ?? [])
                 + turns.map { ["role": $0.role.rawValue, "content": $0.text] }
             body = ["model": endpoint.model, "messages": messages]
+            if stream { body["stream"] = true }
         case .responses:
             throw ChatFailure("还不支持 Responses 接口")
         }
         var request = URLRequest(url: endpoint.url, timeoutInterval: timeout)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if stream { request.setValue("text/event-stream", forHTTPHeaderField: "Accept") }
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request
@@ -129,7 +133,7 @@ public enum ChatRequest {
         return parts.compactMap { $0["text"] as? String }.joined()
     }
 
-    private static func serverMessage(_ object: [String: Any]) -> String? {
+    static func serverMessage(_ object: [String: Any]) -> String? {
         if let error = object["error"] as? [String: Any], let message = error["message"] as? String { return message }
         if let error = object["error"] as? String { return error }
         guard let message = object["message"] as? String else { return nil }
@@ -145,6 +149,27 @@ public enum ChatRequest {
         case 500...: "服务端出错（HTTP \(status)）"
         default: "HTTP \(status)"
         }
+    }
+}
+
+/// A streamed Chat Completions answer, one server-sent event line at a time.
+public enum ChatStream {
+    public enum Piece: Equatable, Sendable {
+        case text(String)
+        case done
+    }
+
+    /// What one line carries: a piece of the answer, the end, or nil for anything else
+    /// (comments, empty lines, role-only deltas). An error the server streams throws.
+    public static func piece(_ line: String) throws -> Piece? {
+        guard line.hasPrefix("data:") else { return nil }
+        let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+        if payload == "[DONE]" { return .done }
+        guard let object = (try? JSONSerialization.jsonObject(with: Data(payload.utf8))) as? [String: Any] else { return nil }
+        if object["choices"] == nil, let message = ChatRequest.serverMessage(object) { throw ChatFailure(message) }
+        let delta = (object["choices"] as? [[String: Any]])?.first?["delta"] as? [String: Any]
+        guard let text = delta?["content"] as? String, !text.isEmpty else { return nil }
+        return .text(text)
     }
 }
 
@@ -260,5 +285,10 @@ public enum RemoteChat {
     public static func failureCard(_ reason: String) -> FeishuCard {
         FeishuCard(title: "", tone: .grey, blocks: ["没能回答：\(reason)"],
                    note: "指令照常可用，发 /agent help 查看")
+    }
+
+    /// The same, as the text of a streaming card, which has a single block.
+    public static func failureText(_ reason: String) -> String {
+        "没能回答：\(reason)\n\n<font color='grey'>指令照常可用，发 /agent help 查看</font>"
     }
 }
