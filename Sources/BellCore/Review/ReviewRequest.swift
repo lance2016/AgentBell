@@ -6,7 +6,8 @@ public enum ReviewRequest: Equatable, Sendable {
 
     public static func parse(_ message: String) throws -> Self {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        let urls = trimmed.matches(of: #/https:\/\/[^\s<>()\[\]"，。！、]+/#)
+        // URL characters only: words typed straight after a link end it.
+        let urls = trimmed.matches(of: #/https:\/\/[A-Za-z0-9\-._~:\/?#@!$&'*+,;=%]+/#)
         let requests = Set(urls.compactMap { match -> MergeRequestLink? in
             guard let components = URLComponents(string: String(match.output)),
                   let project = ReviewProject(url: components),

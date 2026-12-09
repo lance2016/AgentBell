@@ -127,7 +127,8 @@ struct FeishuEventTests {
             Issue.record("not a message")
             return
         }
-        #expect(message.text == "标题\n第一行 链接\n第二行")
+        // A link titled with other words keeps its address: an MR link may be written that way.
+        #expect(message.text == "标题\n第一行 链接 https://example.com\n第二行")
         #expect(message.mentionsBot)
     }
 
@@ -374,6 +375,17 @@ struct RemoteCommandTests {
         #expect(RemoteCommand.parse("hello") == .none)
         #expect(RemoteCommand.parse("请帮我 /agent list") == .none)
         #expect(RemoteCommand.parse("") == .none)
+    }
+
+    @Test func anMRLinkAsksForAReview() {
+        let link = "https://gitlab.example.org/group/demo/-/merge_requests/12"
+        #expect(RemoteCommand.parse(link) == .review(link))
+        #expect(RemoteCommand.parse("帮忙看下 \(link) 谢谢") == .review("帮忙看下 \(link) 谢谢"))
+        #expect(RemoteCommand.parse("/agent review \(link)") == .review(link))
+        #expect(RemoteCommand.parse("/agent review") == .review(""))
+        // Commands come first: a link after one does not start a review.
+        #expect(RemoteCommand.parse("/agent session 1a2b \(link)") == .session("1a2b"))
+        #expect(RemoteCommand.parse("https://gitlab.example.org/group/demo/-/issues/3") == .none)
     }
 }
 

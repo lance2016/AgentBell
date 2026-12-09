@@ -59,7 +59,7 @@ struct ChannelSettings: View {
                     .fixedSize()
                 } label: {
                     Text("会话提醒")
-                    Text("等你确认、出错、长回合做完时发卡片，种类和「通知」页一致。离开电脑指 5 分钟没动键盘鼠标，或已锁屏")
+                    Text("等你确认、出错、长回合做完时发卡片，种类和「通知」页一致；窗口里发起的审查做完也发。离开电脑指 5 分钟没动键盘鼠标，或已锁屏")
                 }
                 Toggle(isOn: $showContent) {
                     Text("卡片里显示具体内容")
@@ -192,8 +192,10 @@ struct ChannelSettings: View {
                 Text("先在「可以控制的人」里加人")
             } else if let target, feishu.isUnnamed(target) {
                 Text("群名要等飞书应用开了「获取群组信息」权限后，下次连接时补上")
+            } else if target?.chatKind == .group {
+                Text("群里所有人都能看到推送的卡片。在飞书里发的指令和审查，总是回复在原消息下面")
             } else {
-                Text("会话提醒发到这里。「测试」发一张卡片看看")
+                Text("会话提醒和窗口里发起的审查结果发到这里。在飞书里发的指令和审查，总是回复在原消息下面")
             }
         }
     }

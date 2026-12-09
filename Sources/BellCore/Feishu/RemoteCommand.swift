@@ -13,6 +13,9 @@ public enum RemoteCommand: Equatable, Sendable {
     /// One session; the argument is a prefix of its id. Nil means the session the replied
     /// card was about.
     case session(String?)
+    /// A code review of the MR linked in the text: `/agent review <link>`, or any message
+    /// with an MR link in it. Holds the text after `review`; only the link is used.
+    case review(String)
     /// `/agent` followed by something it does not know.
     case unknown(String)
     /// Plain text, not addressed to `/agent`.
@@ -22,7 +25,7 @@ public enum RemoteCommand: Equatable, Sendable {
         let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
         guard let first = words.first?.lowercased() else { return .none }
         if ["help", "帮助", "/help"].contains(first), words.count == 1 { return .help }
-        guard first == "/agent" else { return .none }
+        guard first == "/agent" else { return text.contains(Self.mergeRequestMarker) ? .review(text) : .none }
         guard words.count > 1 else { return .help }
         let verb = words[1].lowercased()
         let argument = words.count > 2 ? words[2] : nil
@@ -32,9 +35,13 @@ public enum RemoteCommand: Equatable, Sendable {
         case "status": return .status
         case "sessions": return .sessions
         case "session": return .session(argument)
+        case "review": return .review(words.dropFirst(2).joined(separator: " "))
         default: return .unknown(words[1])
         }
     }
+
+    /// In every GitLab MR link.
+    static let mergeRequestMarker = "/-/merge_requests/"
 }
 
 /// Builds the cards a remote channel sends: command answers and session notices. Session
@@ -63,11 +70,13 @@ public struct RemoteReport: Sendable {
     **/agent status**　各状态的会话数和进行中的任务
     **/agent sessions**　开着的会话和最近关掉的
     **/agent session <ID>**　一个会话的详情，ID 写前几位就行；回复会话提醒卡片时可以不写
+    **发一个 GitLab MR 链接**　在这台 Mac 上审查代码，做完回复在原消息下面；也可以写 `/agent review <链接>`
     """
 
     public func answer(_ command: RemoteCommand, about replied: String? = nil) -> FeishuCard {
         switch command {
-        case .help, .none:
+        // A review is answered by the review flow; asked here, it gets the list.
+        case .help, .none, .review:
             return FeishuCard(title: "AgentBell 能做什么", tone: .blue, blocks: [Self.helpText],
                               note: "只读：可以查看，不能操作会话")
         case .unknown(let word):

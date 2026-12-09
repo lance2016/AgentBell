@@ -20,6 +20,9 @@ final class ReviewStore {
         let directory: URL
         let model: ReviewModel
         let focus: String
+        /// Asked from Feishu: when a report already covers the MR's latest commit, it ends
+        /// as `alreadyReviewed` instead of running again.
+        var unlessReviewed = false
         let startedAt: Date
         var plan: ReviewPlan?
         var stage: Stage
@@ -35,6 +38,16 @@ final class ReviewStore {
     let assigned = AssignedReviewStore()
     /// A review ended: its id, and whether it failed.
     @ObservationIgnored var onFinish: ((_ id: String, _ title: String, _ body: String, _ failed: Bool) -> Void)?
+    /// How a review ended. A stopped one does not end: it is gone.
+    enum Ending {
+        case reviewed(ReviewRecord, report: String)
+        /// Started with `unlessReviewed`, and this report covers the MR's latest commit.
+        case alreadyReviewed(ReviewRecord)
+        case failed(String)
+    }
+
+    /// For the Feishu channel: each review that ends, with the job it was.
+    @ObservationIgnored var onEnd: ((_ job: Job, _ ending: Ending) -> Void)?
 
     @ObservationIgnored private let sessions: SessionStore
     @ObservationIgnored private var tasks: [String: Task<Void, Never>] = [:]
@@ -76,9 +89,10 @@ final class ReviewStore {
 
     /// Starts a review and returns its id. Several may run at once.
     @discardableResult
-    func start(_ request: ReviewRequest, message: String, directory: URL, model: ReviewModel, focus: String) -> String {
+    func start(_ request: ReviewRequest, message: String, directory: URL, model: ReviewModel, focus: String,
+               unlessReviewed: Bool = false) -> String {
         let job = Job(id: UUID().uuidString, request: request, message: message, directory: directory,
-                      model: model, focus: focus, startedAt: Date(), stage: .preparing)
+                      model: model, focus: focus, unlessReviewed: unlessReviewed, startedAt: Date(), stage: .preparing)
         jobs.insert(job, at: 0)
         run(job)
         return job.id
@@ -135,6 +149,10 @@ final class ReviewStore {
                 }
                 let plan = try await ReviewRunner.prepare(job.request, directory: job.directory, base: base)
                 try Task.checkCancellation()
+                if job.unlessReviewed, let record = self?.report(covering: job.request, head: plan.head) {
+                    self?.skip(job, coveredBy: record)
+                    return
+                }
                 if requireFreshBase && plan.behind > 0 {
                     self?.update(job.id) { $0.plan = plan }
                     throw ReviewFailure("源分支落后目标分支 \(plan.behind) 个提交。请作者更新分支后重试，或在「审查设置」关闭这项检查。")
@@ -161,8 +179,9 @@ final class ReviewStore {
         tasks[job.id] = nil
         let record = ReviewRecord(id: job.id, plan: plan, outcome: outcome, model: job.model, focus: job.focus,
                                   startedAt: job.startedAt)
+        let saved: ReviewRecord
         do {
-            _ = try archive.save(record, report: outcome.report)
+            saved = try archive.save(record, report: outcome.report)
         } catch {
             fail(job, "审查已完成，但报告无法保存到「\(archive.root.path)」：\(error.localizedDescription)")
             return
@@ -170,6 +189,20 @@ final class ReviewStore {
         jobs.removeAll { $0.id == job.id }
         reload()
         onFinish?(job.id, "审查完成", "\(job.repositoryName) · \(plan.sourceBranch) → \(plan.targetBranch)", false)
+        onEnd?(job, .reviewed(saved, report: outcome.report))
+    }
+
+    /// The newest report of this MR at this commit.
+    private func report(covering request: ReviewRequest, head: String) -> ReviewRecord? {
+        records.first { record in
+            record.head == head && record.mergeRequest.flatMap { try? ReviewRequest.parse($0) } == request
+        }
+    }
+
+    private func skip(_ job: Job, coveredBy record: ReviewRecord) {
+        tasks[job.id] = nil
+        jobs.removeAll { $0.id == job.id }
+        onEnd?(job, .alreadyReviewed(record))
     }
 
     private static let log = AppLog("review")
@@ -179,6 +212,7 @@ final class ReviewStore {
         tasks[job.id] = nil
         update(job.id) { $0.stage = .failed(message) }
         onFinish?(job.id, "审查失败", "\(job.repositoryName) · \(message)", true)
+        onEnd?(job, .failed(message))
     }
 
     private func update(_ id: String, _ change: (inout Job) -> Void) {

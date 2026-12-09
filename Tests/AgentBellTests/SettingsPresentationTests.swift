@@ -105,6 +105,20 @@ struct SettingsPresentationTests {
         #expect(FeishuChannel.migrate(chats: chats, target: "user:ou_b").target == .person("ou_b"))
     }
 
+    /// A group the bot was removed from leaves 发到, and so does choosing it.
+    @Test func aGroupTheBotLeftIsForgotten() {
+        let seen = Date(timeIntervalSince1970: 0)
+        let groups = [
+            FeishuChannel.KnownChat(id: "oc_a", kind: .group, lastSeen: seen),
+            FeishuChannel.KnownChat(id: "oc_b", kind: .group, lastSeen: seen),
+        ]
+        let chosen = FeishuChannel.forgetting("oc_a", groups: groups, target: .group("oc_a"))
+        #expect(chosen.groups.map(\.id) == ["oc_b"])
+        #expect(chosen.target == nil)
+        let other = FeishuChannel.forgetting("oc_a", groups: groups, target: .person("ou_a"))
+        #expect(other.target == .person("ou_a"))
+    }
+
     /// The menu must not shuffle as people write: groups keep the order first heard in.
     @Test func groupsKeepTheirOrderAndDropTheLongestSilent() {
         var groups: [FeishuChannel.KnownChat] = []

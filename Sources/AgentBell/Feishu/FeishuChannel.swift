@@ -150,6 +150,8 @@ final class FeishuChannel {
     /// What the channel reads of AgentBell: open and recent sessions, and the tasks. Set by
     /// the session store; the channel never changes any of it.
     @ObservationIgnored var readState: (() -> (live: [Session], recent: [Session], tasks: [DevTask]))?
+    /// A message asking for a code review, with the text after `review`: `RemoteReviews`.
+    @ObservationIgnored var onReview: ((_ message: RemoteMessage, _ text: String) -> Void)?
     /// The session each pushed card was about, by the card's message id: a reply to the
     /// card means that session, however many run side by side.
     @ObservationIgnored private var cardSessions: [String: String] = [:]
@@ -368,6 +370,7 @@ final class FeishuChannel {
             note(.outgoing, messageID: "", chatKind: target.chatKind, chatID: target.id, type: "interactive",
                  outcome: "发送失败：\(reason)", failed: true)
             testResult = ("发送失败：\(reason)", true)
+            forgetIfGone(error, target)
         }
     }
 
@@ -407,8 +410,12 @@ final class FeishuChannel {
     /// Answers a command with a card. The text is matched against fixed commands only;
     /// nothing in it is run. Every command goes into the log with who sent it and where.
     private func answer(_ message: RemoteMessage) async {
-        guard let client else { return }
         let command = RemoteCommand.parse(message.text ?? "")
+        if case .review(let text) = command {
+            log.info("audit: command review from \(message.senderID) in \(message.chatID)")
+            onReview?(message, text)
+            return
+        }
         let replied = message.repliesTo.flatMap { cardSessions[$0] }
         let card: FeishuCard
         if command == .none, replied != nil {
@@ -420,13 +427,20 @@ final class FeishuChannel {
         }
         log.info("audit: command \(Self.auditName(command)) from \(message.senderID) in \(message.chatID)"
             + (replied.map { " about session \(AppLog.short($0))" } ?? ""))
+        await reply(card, to: message.messageID, outcome: "已回复 \(Self.auditName(command))")
+    }
+
+    /// Replies under a message, in the chat it came from, and notes the outcome on that
+    /// message's 最近通信 line. A review's answers come later, but go the same way.
+    func reply(_ card: FeishuCard, to messageID: String, outcome: String) async {
+        guard let client = client ?? makeClient() else { return }
         do {
-            try await client.reply(.card(card), to: message.messageID)
-            update(message.messageID, outcome: "已回复 \(Self.auditName(command))", failed: false)
+            try await client.reply(.card(card), to: messageID)
+            update(messageID, outcome: outcome, failed: false)
         } catch {
             let reason = Self.describe(error)
-            log.error("reply to \(message.messageID) failed: \(reason)")
-            update(message.messageID, outcome: "回复失败：\(reason)", failed: true)
+            log.error("reply to \(messageID) failed: \(reason)")
+            update(messageID, outcome: "回复失败：\(reason)", failed: true)
         }
     }
 
@@ -444,6 +458,7 @@ final class FeishuChannel {
         case .sessions: "sessions"
         case .session(let id): "session \(id ?? "(replied card)")"
         case .unknown(let word): "unknown \(word.prefix(20))"
+        case .review: "review"
         case .none: "none"
         }
     }
@@ -485,7 +500,50 @@ final class FeishuChannel {
             log.error("push for session \(AppLog.short(session.id)) failed: \(reason)")
             note(.outgoing, messageID: "", chatKind: target.chatKind, chatID: target.id, type: "interactive",
                  outcome: "会话提醒没发出：\(reason)", failed: true)
+            forgetIfGone(error, target)
         }
+    }
+
+    /// The end of a review started in the window: to 发到, on the same terms as a session
+    /// notice. One asked for from Feishu is answered under its message instead.
+    func pushReview(_ card: FeishuCard) async {
+        guard connection != nil, let client, let target, PushMode.current != .off else { return }
+        guard PushMode.current == .always || Self.userAway else {
+            log.debug("held a review card: the user is at the Mac")
+            return
+        }
+        do {
+            let id = try await client.send(.card(card), to: target.recipient)
+            log.info("pushed a review card as \(id)")
+            note(.outgoing, messageID: id, chatKind: target.chatKind, chatID: target.id, type: "interactive",
+                 outcome: "审查结果已发出")
+        } catch {
+            let reason = Self.describe(error)
+            log.error("review card push failed: \(reason)")
+            note(.outgoing, messageID: "", chatKind: target.chatKind, chatID: target.id, type: "interactive",
+                 outcome: "审查结果没发出：\(reason)", failed: true)
+            forgetIfGone(error, target)
+        }
+    }
+
+    /// Feishu says the bot is no longer in the group: it leaves 发到, and so does the
+    /// choice of it, so a later @ there does not quietly make it the target again.
+    private func forgetIfGone(_ error: Error, _ target: Destination) {
+        guard case .group(let id) = target, (error as? FeishuAPI.Failure)?.code == 230_002 else { return }
+        let next = Self.forgetting(id, groups: groups, target: storedTarget)
+        groups = next.groups
+        storedTarget = next.target
+        saveGroups()
+        if let target = next.target {
+            UserDefaults.standard.set(target.stored, forKey: Key.target)
+        } else {
+            UserDefaults.standard.removeObject(forKey: Key.target)
+        }
+        log.info("the bot is no longer in group \(id): removed from the destinations")
+    }
+
+    static func forgetting(_ chatID: String, groups: [KnownChat], target: Destination?) -> (groups: [KnownChat], target: Destination?) {
+        (groups.filter { $0.id != chatID }, target == .group(chatID) ? nil : target)
     }
 
     private func remember(card: String, session: String) {

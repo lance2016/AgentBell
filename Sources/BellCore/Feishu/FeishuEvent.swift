@@ -180,7 +180,12 @@ enum MessageContent {
         for paragraph in post["content"] as? [[[String: Any]]] ?? [] {
             let line = paragraph.map { element -> String in
                 switch element["tag"] as? String {
-                case "text", "a", "code_block": return element["text"] as? String ?? ""
+                case "text", "code_block": return element["text"] as? String ?? ""
+                case "a":
+                    // Spaced off, so the address does not run into the words around it.
+                    let text = element["text"] as? String ?? ""
+                    let href = element["href"] as? String ?? ""
+                    return " " + (href.isEmpty || text.contains(href) ? text : "\(text) \(href)") + " "
                 case "at": return element["user_id"] as? String ?? ""
                 default: return ""
                 }

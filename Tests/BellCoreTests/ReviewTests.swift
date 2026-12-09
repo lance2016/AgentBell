@@ -15,6 +15,14 @@ struct ReviewTests {
         }
     }
 
+    /// Chat messages often run words straight into a link: the link ends where ASCII does.
+    @Test func aLinkEndsAtTheFirstWordAfterIt() throws {
+        let link = "https://gitlab.example.org/group/demo/-/merge_requests/12"
+        let project = ReviewProject(remote: "git@gitlab.example.org:group/demo.git")
+        #expect(try ReviewRequest.parse("看下\(link)谢谢") == .mergeRequest(project: project, iid: 12))
+        #expect(try ReviewRequest.parse("\(link)/diffs，辛苦") == .mergeRequest(project: project, iid: 12))
+    }
+
     /// A worktree of the user's own whose folder is missing for now (on a drive that is not
     /// mounted) keeps its registration; only review checkouts are cleaned, even gone ones.
     @Test func cleaningReviewsLeavesTheUsersOwnWorktrees() async throws {

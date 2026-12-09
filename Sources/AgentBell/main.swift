@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var desktop: DesktopIconController?
     private var settings: SettingsWindowController?
     private var reviews: ReviewStore?
+    private var remoteReviews: RemoteReviews?
     private var weekly: WeeklyStore?
     private var reminders: MilestoneReminders?
     private var dailyReminders: DailyReminders?
@@ -190,6 +191,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         followAssigned(reviews.assigned)
         reviews.reload()
+        // Reviews asked for in Feishu, and Feishu cards when reviews end.
+        let remoteReviews = RemoteReviews(channel: store.feishu, reviews: reviews) { [weak store] in
+            store.map { ReviewPreference.projects(in: $0).map { URL(fileURLWithPath: $0, isDirectory: true) } } ?? []
+        }
+        store.feishu.onReview = { [weak remoteReviews] message, text in remoteReviews?.handle(message, text: text) }
+        reviews.onEnd = { [weak remoteReviews] job, ending in remoteReviews?.ended(job, ending) }
+        self.remoteReviews = remoteReviews
         store.peers.hasReviewed = { [weak reviews] mergeRequest, head in
             reviews?.records.contains { record in
                 record.head == head && record.mergeRequest.map { NudgePolicy.same($0, mergeRequest) } == true
