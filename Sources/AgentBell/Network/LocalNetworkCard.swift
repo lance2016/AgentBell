@@ -84,6 +84,10 @@ struct LocalNetworkCard: View {
                 }
                 if let mac = primary.mac {
                     InfoRow(title: "MAC 地址", value: mac, copyable: true, note: Self.macNote(primary, mac: mac))
+                } else if let hardware = primary.hardwareMAC {
+                    InfoRow(title: "硬件 MAC", value: hardware, copyable: true,
+                            note: primary.macHidden ? "macOS 不让应用读取正在用的 MAC。Wi-Fi 默认用私有地址，路由器看到的是那个，"
+                                + "在「系统设置 › Wi-Fi › 详细信息」里能看到" : nil)
                 }
                 InfoRow(title: "网关", value: snapshot.gateway ?? "没有（流量可能全走了 VPN）", copyable: snapshot.gateway != nil)
                 InfoRow(title: "DNS", value: snapshot.nameServers.isEmpty ? "-" : snapshot.nameServers.joined(separator: "、"),

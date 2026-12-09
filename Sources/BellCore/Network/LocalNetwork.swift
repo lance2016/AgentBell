@@ -12,8 +12,11 @@ public enum LocalNetwork {
         public var ipv4: [String] = []
         /// Global addresses only: link-local ones say nothing about reaching the internet.
         public var ipv6: [String] = []
-        /// The MAC in use, which on Wi-Fi is often a private one made up per network.
+        /// The MAC in use, which on Wi-Fi is often a private one made up per network; nil
+        /// when the system keeps it from apps.
         public var mac: String?
+        /// The system hid the MAC in use, as it does from apps without location access.
+        public var macHidden = false
         /// The address burnt into the hardware, when the system gives one.
         public var hardwareMAC: String?
 
@@ -100,12 +103,18 @@ public enum LocalNetwork {
             let match = system.first { SCNetworkInterfaceGetBSDName($0) as String? == found.name }
             var interface = Interface(name: found.name,
                                       displayName: match.flatMap { SCNetworkInterfaceGetLocalizedDisplayName($0) as String? },
-                                      ipv4: found.ipv4, ipv6: found.ipv6, mac: macs[found.name])
+                                      ipv4: found.ipv4, ipv6: found.ipv6,
+                                      mac: macs[found.name] == hiddenMAC ? nil : macs[found.name])
+            interface.macHidden = macs[found.name] == hiddenMAC
             interface.hardwareMAC = match.flatMap { SCNetworkInterfaceGetHardwareAddressString($0) as String? }
                 .map { $0.lowercased() }
             return interface
         }
     }
+
+    /// What macOS hands most apps, ifconfig run by them included, in place of the MAC
+    /// in use.
+    static let hiddenMAC = "02:00:00:00:00:00"
 
     /// A MAC whose locally administered bit is set was made up, as macOS does for its
     /// private Wi-Fi addresses, rather than burnt into the hardware.

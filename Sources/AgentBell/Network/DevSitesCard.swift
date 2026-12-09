@@ -38,7 +38,13 @@ struct DevSitesCard: View {
                     .fixedSize()
             }
             if let verdict = model.verdict {
-                Text(verdict).font(.rowTitle).fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verdict).font(.rowTitle)
+                    if let route = sharedRoute {
+                        Text(Self.sharedLabel(route)).font(.rowMeta).foregroundStyle(.secondary)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
             }
             if model.results.isEmpty && !model.isChecking {
                 Text("用 HTTPS 访问 Claude、OpenAI、GitHub、npm、PyPI、Docker Hub，百度做国内对照。按系统代理设置走，和浏览器一样；终端里的工具看环境变量，见下面的代理卡")
@@ -52,6 +58,20 @@ struct DevSitesCard: View {
             }
         }
         .toolCard()
+    }
+
+    /// The one way every site went, said once above the rows instead of on each.
+    private var sharedRoute: SiteCheck.Route? {
+        let routes = Set(model.results.values.map(\.route))
+        return !model.isChecking && routes.count == 1 ? routes.first : nil
+    }
+
+    static func sharedLabel(_ route: SiteCheck.Route) -> String {
+        switch route {
+        case .direct: "都是直连"
+        case .proxy(let address): "都经系统代理 \(address)"
+        case .autoConfig: "都由 PAC 文件决定走向"
+        }
     }
 
     private func row(_ site: SiteCheck.Site) -> some View {
@@ -69,7 +89,7 @@ struct DevSitesCard: View {
                 .foregroundStyle(graded?.grade == .unreachable ? Color.bellRed : graded == nil ? .secondary : .primary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if let route = result?.route {
+            if sharedRoute == nil, let route = result?.route {
                 Text(route.label).font(.rowMeta).foregroundStyle(.secondary).fixedSize()
             }
         }

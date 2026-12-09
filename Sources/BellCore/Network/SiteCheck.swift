@@ -28,7 +28,7 @@ public enum SiteCheck {
         Site(name: "Docker Hub", host: "registry-1.docker.io"),
     ]
 
-    public enum Route: Sendable, Equatable {
+    public enum Route: Sendable, Hashable {
         case direct
         case proxy(String)
         /// A PAC file decides, which only running it would tell.
