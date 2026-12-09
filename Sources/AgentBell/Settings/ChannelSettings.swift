@@ -1,8 +1,8 @@
 import BellCore
 import SwiftUI
 
-/// 飞书机器人: Feishu's switch, connection, credentials, allowlist, a test message and the
-/// recent traffic. UI_DESIGN.md §6: the connection row reads as the Claude Code row does.
+/// 飞书机器人: Feishu's switch, connection, credentials, allowlist, a test message, small
+/// talk and the recent traffic. UI_DESIGN.md §6: the connection row reads as the Claude Code row does.
 struct ChannelSettings: View {
     let feishu: FeishuChannel
 
@@ -10,7 +10,9 @@ struct ChannelSettings: View {
     @AppStorage(FeishuChannel.Key.appID) private var appID = ""
     @AppStorage(FeishuChannel.Key.push) private var push = FeishuChannel.PushMode.away
     @AppStorage(FeishuChannel.Key.showContent) private var showContent = false
+    @AppStorage(FeishuChat.Key.enabled) private var chatEnabled = false
     @State private var editingCredentials = false
+    @State private var editingChat = false
     /// The open_id the add sheet starts with: empty for 添加…, the sender's for 加入名单.
     @State private var adding: PersonDraft?
 
@@ -66,6 +68,18 @@ struct ChannelSettings: View {
                     Text("会话标题、提问、回复和任务名会发到飞书的服务器。关着时只写项目、分支和状态")
                 }
             }
+            Section("闲聊") {
+                Toggle(isOn: $chatEnabled) {
+                    Text("用模型回复闲聊")
+                    Text(chatToggleNote)
+                }
+                LabeledContent {
+                    Button(feishu.chat.endpoint == nil ? "填写…" : "更改…") { editingChat = true }
+                } label: {
+                    Text("模型接口")
+                    Text(chatEndpointNote)
+                }
+            }
             Section("最近通信") {
                 if feishu.activity.isEmpty {
                     Text("还没有消息。连接后在飞书里私聊机器人，或在群里 @ 它")
@@ -85,6 +99,23 @@ struct ChannelSettings: View {
         .sheet(item: $adding) { draft in
             PersonEditor(feishu: feishu, openID: draft.openID)
         }
+        .sheet(isPresented: $editingChat) {
+            ChatEndpointEditor(chat: feishu.chat)
+        }
+    }
+
+    // MARK: Small talk
+
+    private var chatToggleNote: String {
+        if chatEnabled && !feishu.chat.isConfigured { return "先填写模型接口，填好之前照旧回指令列表" }
+        return "不是指令、也没有 MR 链接的话交给模型回答，原文会发到下面的接口。关着时回指令列表"
+    }
+
+    private var chatEndpointNote: String {
+        let chat = feishu.chat
+        guard let endpoint = chat.endpoint else { return "OpenAI 兼容的接口，填地址、模型和 API Key" }
+        let host = endpoint.baseURL.host ?? endpoint.baseURL.absoluteString
+        return "\(endpoint.model) · \(host) · " + (chat.hasKey ? "API Key 已存入钥匙串" : "还没填写 API Key")
     }
 
     private var credentialsNote: String {

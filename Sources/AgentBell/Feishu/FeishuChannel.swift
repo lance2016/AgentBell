@@ -5,8 +5,8 @@ import KeyVaultStore
 import Observation
 
 /// Feishu as a remote channel into AgentBell: settings, the connection's state for the UI,
-/// and what happens to each message. It never touches Claude Code; for now every accepted
-/// message gets a fixed answer.
+/// and what happens to each message. It never touches Claude Code; plain text goes to the
+/// small-talk model when that is switched on.
 @MainActor
 @Observable
 final class FeishuChannel {
@@ -168,6 +168,8 @@ final class FeishuChannel {
     private(set) var testResult: (text: String, failed: Bool)?
     private(set) var sendingTest = false
     private(set) var hasSecret = false
+    /// Answers plain text when switched on and configured.
+    let chat = FeishuChat()
 
     @ObservationIgnored private var connection: FeishuConnection?
     @ObservationIgnored private var client: FeishuClient?
@@ -192,6 +194,7 @@ final class FeishuChannel {
     /// At launch: connects when switched on and configured.
     func start() {
         hasSecret = (try? secretStore.load()).flatMap { $0 } != nil
+        chat.start()
         if isEnabled && isConfigured { connect() } else { refreshIdleStatus() }
     }
 
@@ -417,6 +420,10 @@ final class FeishuChannel {
             return
         }
         let replied = message.repliesTo.flatMap { cardSessions[$0] }
+        if command == .none, replied == nil, chat.isActive {
+            await smallTalk(message)
+            return
+        }
         let card: FeishuCard
         if command == .none, replied != nil {
             card = FeishuCard(title: "现在只能查看", tone: .grey, blocks: [
@@ -430,13 +437,27 @@ final class FeishuChannel {
         await reply(card, to: message.messageID, outcome: "已回复 \(Self.auditName(command))")
     }
 
+    /// Plain text to the configured model; its answer, or why there is none, goes under the
+    /// message. The log gets who and where, never the text.
+    private func smallTalk(_ message: RemoteMessage) async {
+        log.info("audit: chat from \(message.senderID) in \(message.chatID)")
+        do {
+            let answer = try await chat.answer(message.text ?? "", in: message.chatID)
+            await reply(RemoteChat.card(answer), to: message.messageID, outcome: "已闲聊回复")
+        } catch {
+            let reason = FeishuChat.describe(error)
+            log.error("chat for \(message.messageID) failed: \(reason)")
+            await reply(RemoteChat.failureCard(reason), to: message.messageID, outcome: "闲聊没回答：\(reason)", failed: true)
+        }
+    }
+
     /// Replies under a message, in the chat it came from, and notes the outcome on that
     /// message's 最近通信 line. A review's answers come later, but go the same way.
-    func reply(_ card: FeishuCard, to messageID: String, outcome: String) async {
+    func reply(_ card: FeishuCard, to messageID: String, outcome: String, failed: Bool = false) async {
         guard let client = client ?? makeClient() else { return }
         do {
             try await client.reply(.card(card), to: messageID)
-            update(messageID, outcome: outcome, failed: false)
+            update(messageID, outcome: outcome, failed: failed)
         } catch {
             let reason = Self.describe(error)
             log.error("reply to \(messageID) failed: \(reason)")

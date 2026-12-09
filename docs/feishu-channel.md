@@ -2,7 +2,7 @@
 
 飞书是 AgentBell 的一个远程入口：在飞书里私聊机器人，或在群里 @ 它，AgentBell 收到后处理并回复。AgentBell 仍是唯一管会话的地方，飞书这边不碰 Claude Code 的进程。
 
-现在做完的是：连接、收消息、主动发消息（P0），只读指令和会话提醒（P1），发 MR 链接审查代码。往会话里送话还没做，原因见文末。
+现在做完的是：连接、收消息、主动发消息（P0），只读指令和会话提醒（P1），发 MR 链接审查代码，用自己配的模型回复闲聊。往会话里送话还没做，原因见文末。
 
 ## 1. 配置
 
@@ -27,6 +27,7 @@
    - open_id 每个应用各不相同，只能从这个应用收到的消息里拿，不能用别的应用查到的。
 4. 再发 `/agent help`，机器人回一张卡片，列出能用的指令。
 5. 在群里 @ 机器人发 `/agent list`，同样会回复。之后「推送 › 发到」里就能选这个群，点「测试」发一张卡片。
+6. 想让机器人接闲聊：「闲聊 › 模型接口 › 填写…」，选接口类型，填接口地址（到版本号为止，比如 `https://api.example.com/v1`）、模型和 API Key，点「测试连接」看到「已连通」再保存，然后打开「用模型回复闲聊」。
 
 同一个应用不要在两台电脑上同时连：飞书会把每条消息随机推给其中一个连接。
 
@@ -36,8 +37,9 @@
 - 白名单默认是空的，空的时候谁的消息都不处理。
 - 群里只处理 @ 机器人的消息。别的应用和机器人发的消息一律忽略，推给别的应用的事件也忽略。
 - 同一条消息（按 message_id 和 event_id）只处理一次。每人每分钟最多 10 条，多的忽略。发出超过 2 分钟才送到的消息（断线重连后飞书补发的）只记录，不处理，免得旧指令晚了才执行。
-- 飞书消息是不可信输入：只和固定的指令表比对，不执行 Shell，不当作提示词传给 Claude。每条指令都写进日志（`audit: command …`，带发送人和会话）。
+- 飞书消息是不可信输入：只和固定的指令表比对，不执行 Shell，不当作提示词传给 Claude。闲聊是唯一的例外，见下一条。每条指令都写进日志（`audit: command …`，带发送人和会话）。
 - 审查是唯一会用到 Claude 的指令，但从消息里只取一个 MR 链接，链接前后的话一律丢掉。审查本身和在审查窗口里发起的一样：独立检出，只能读检出里的代码，检出目录自带的设置、钩子和 MCP 不加载。
+- 闲聊默认关。打开后，不是指令、也没有 MR 链接的话原样发到你配置的模型接口，同一个聊天最近 10 轮问答一起发，作为上下文。模型拿不到任何工具，也拿不到本机的会话、代码和文件，所以消息里写什么都只影响它回的那句话。上下文只在内存里，30 分钟没人说话、重启或改了接口就清掉。API Key 存在登录钥匙串单独的一项（`com.agentbell.AgentBell.feishu.chat`），和 App Secret 一样存好后不再显示。日志只记谁在哪个聊天里问了、用时和回答字数，不记问题和回答。
 - 审查结果卡片只写是哪个 MR（项目、编号、标题、作者、分支）、各级发现的条数和用时，不写发现的内容。完整报告留在本机的审查窗口里。
 - 卡片默认只写项目、分支、状态和会话 ID 前 8 位。会话标题、提问、回复和任务名是你自己写的内容，一发出去就到了飞书服务器，所以要打开「卡片里显示具体内容」才会带上。
 - 日志（`~/Library/Logs/AgentBell`，分类 `feishu`）记消息 ID、发送人 open_id、chat_id、私聊还是群聊、消息类型、发送时间和处理结果，不记消息内容。连接地址里带票据，日志只写主机名。
@@ -58,7 +60,11 @@
   - 同一个 MR 正在审，回「正在审查」；最新提交已经有报告，回「已经审过」，不重跑。分支落后目标分支、`glab` 没登录等失败，回失败原因。
   - 模型用「审查设置」里的默认模型，没有关注点。报告和在窗口里发起的一样，存进审查窗口。
   - 在审查窗口里发起的审查，做完或失败时按「推送」的规则发到「发到」：默认只在离开电脑时发。
-- 发的不是指令时回指令列表；如果是在回复一张会话提醒卡片，就说明现在只能查看、不能把话送进会话。
+- **闲聊**：打开「用模型回复闲聊」并配好接口后，不是指令、也没有 MR 链接的话交给模型，回答以不带标题的卡片回复在原消息下面。模型没回上时回一句原因，「最近通信」里标红。没打开或没配好时照旧回指令列表。
+  - 接口类型现在只有 Chat Completions：请求发到「接口地址 + `/chat/completions`」，带 `Authorization: Bearer <API Key>`。Responses 已经占好位置，选不了，以后加上时按类型换路径和格式。Claude 的接口不在计划里。
+  - 地址末尾多写的 `/`、整段粘贴的 `…/chat/completions` 会自动去掉；弹窗下方显示最终的请求地址。
+  - 回答里的 `#` 标题会变成粗体，因为飞书卡片不支持标题；超过 6000 字的部分省略。
+- 发的不是指令时（闲聊没打开）回指令列表；如果是在回复一张会话提醒卡片，就说明现在只能查看、不能把话送进会话。
 - **会话提醒**：会话等你确认、出错、长回合做完时，往「发到」选的会话发一张卡片。发到群里时，群里的人都能看到。机器人被移出群后，第一次发送失败就把这个群从「发到」里去掉。哪几种要提醒、多长算长回合，跟「设置 › 通知」走。默认只在离开电脑时发（5 分钟没动键盘鼠标，或锁屏），可以改成一直发或不发。
 - **消息和会话的关联**：每张提醒卡片记下它是哪个会话的。回复这张卡片发 `/agent session`，不写 ID 也知道是哪个，几个会话同时在跑也不会串。关联只在内存里，重启后要写 ID。
 
@@ -78,11 +84,13 @@
 | `RemoteCommand`、`RemoteReport` | `Sources/BellCore/Feishu/RemoteCommand.swift` | 指令解析；指令回复和会话提醒的卡片，决定哪些内容能出现在卡片里 |
 | `RemoteReview` | `Sources/BellCore/Feishu/RemoteReview.swift` | 从消息里认出要审的 MR；审查的开始、完成、已审过、失败卡片 |
 | `RemoteReviews` | `Sources/AgentBell/Feishu/RemoteReviews.swift` | 找本机仓库、调 `ReviewStore` 开始审查，记住每次审查是哪条消息发起的，结束时回复到那里；窗口里发起的推到「发到」 |
+| `RemoteChat` | `Sources/BellCore/Feishu/RemoteChat.swift` | 闲聊：`ChatAPI` 接口类型和路径、`ChatEndpoint` 地址整理、`ChatRequest` 请求和回答解析（OpenAI 和网关两种错误格式）、`ChatMemory` 每个聊天的上下文、卡片文字整理 |
+| `FeishuChat` | `Sources/AgentBell/Feishu/FeishuChat.swift` | 闲聊的设置和钥匙串、发请求、测试连接 |
 | `FeishuAPI`、`FeishuCard` | `Sources/BellCore/Feishu/FeishuAPI.swift` | 请求和回复的格式、错误码说明、重连间隔、卡片 JSON |
 | `FeishuClient` | `Sources/AgentBell/Feishu/FeishuClient.swift` | 所有 HTTPS 调用：换长连接地址、tenant_access_token（缓存，过期前 5 分钟或飞书说失效时重取）、发消息、回复、机器人信息 |
 | `FeishuConnection` | `Sources/AgentBell/Feishu/FeishuConnection.swift` | 一次只有一个 WebSocket；按服务端下发的间隔 ping，两个间隔没动静就重连；断线后 1–6 秒、5、15、30、60 秒再到 2 分钟重试；网络恢复或唤醒时立即重连；凭证错这类重试也没用的错误直接停下 |
 | `FeishuChannel` | `Sources/AgentBell/Feishu/FeishuChannel.swift` | 设置、钥匙串、给界面的状态、最近通信、回复指令、推送会话提醒（复用 `Notices.changes`，和系统通知同一套判断） |
-| 设置页 | `Sources/AgentBell/Settings/ChannelSettings.swift` | 飞书机器人 |
+| 设置页 | `Sources/AgentBell/Settings/ChannelSettings.swift`、`ChatEndpointEditor.swift` | 飞书机器人；闲聊模型接口弹窗 |
 
 没有用官方 SDK：飞书没有 Swift SDK，Rust 只有社区版。长连接协议在官方 Go SDK（`larksuite/oapi-sdk-go` 的 `ws` 目录）里是公开的，只有「HTTP 换地址 + WebSocket 上的 protobuf 帧」两步，用 `URLSession` 自己实现，帧编解码加连接管理五百行左右，不加依赖，也不用起 Node 或 Python 常驻进程。
 

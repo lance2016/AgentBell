@@ -336,6 +336,7 @@ public struct FeishuCard: Equatable, Sendable {
         case blue, green, orange, red, grey
     }
 
+    /// Empty means no header.
     public var title: String
     public var tone: Tone
     /// Each a block of lark_md, Feishu's markdown subset.
@@ -355,10 +356,11 @@ public struct FeishuCard: Equatable, Sendable {
         if let note {
             elements.append(["tag": "note", "elements": [["tag": "plain_text", "content": note]]])
         }
-        return [
-            "config": ["wide_screen_mode": true],
-            "header": ["title": ["tag": "plain_text", "content": title], "template": tone.rawValue],
-            "elements": elements,
-        ]
+        var card: [String: Any] = ["config": ["wide_screen_mode": true], "elements": elements]
+        // No title, no header: a small-talk answer reads as a plain reply.
+        if !title.isEmpty {
+            card["header"] = ["title": ["tag": "plain_text", "content": title], "template": tone.rawValue]
+        }
+        return card
     }
 }
