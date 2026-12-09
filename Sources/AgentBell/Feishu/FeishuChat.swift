@@ -4,8 +4,8 @@ import KeyVaultStore
 import Observation
 
 /// Small talk for the Feishu bot: a message that is neither a command nor an MR link goes
-/// to an OpenAI-compatible model the user configured. Text in, text out: the model gets no
-/// tools and nothing from this Mac besides the chat's own recent turns.
+/// to an OpenAI-compatible model the user configured. The model gets the chat's own recent
+/// turns and the tools the asker may use (`RemoteChatTool`), nothing else from this Mac.
 @MainActor
 @Observable
 final class FeishuChat {
@@ -64,8 +64,11 @@ final class FeishuChat {
         memory = ChatMemory(rounds: rounds, idle: TimeInterval(idle * 60))
     }
 
-    /// The whole system prompt the model gets: the persona, then the fixed rules.
-    var systemPrompt: String { RemoteChat.systemPrompt(persona: persona, name: AppBrand.displayName) }
+    /// The whole system prompt the model gets: the persona, then the fixed rules, then what
+    /// the tools are for and the time.
+    func systemPrompt(tools: [RemoteChatTool] = []) -> String {
+        RemoteChat.systemPrompt(persona: persona, name: AppBrand.displayName, tools: tools)
+    }
     var rounds: Int { memory.rounds }
     var idleMinutes: Int { Int(memory.idle / 60) }
 
@@ -121,60 +124,91 @@ final class FeishuChat {
         log.info("chat endpoint saved: \(api.rawValue) \(endpoint.baseURL.host ?? "") model \(model)")
     }
 
-    /// The model's answer to one message, with the chat's recent turns as context.
-    /// `label` says where and who, for Settings.
-    func answer(_ text: String, in chat: String, label: String) async throws -> String {
-        guard let endpoint, let key = savedKey() else { throw ChatFailure("还没配置模型接口") }
-        let started = Date()
-        let reply = try await send(endpoint, key: key, system: systemPrompt,
-                                   turns: memory.history(for: chat) + [ChatTurn(.user, text)])
-        memory.record(question: text, answer: reply, in: chat, label: label)
-        log.info("chat answered in \(Int(Date().timeIntervalSince(started) * 1000)) ms, \(reply.count) characters")
-        return reply
+    /// What a tool did with the model's call.
+    enum ToolResult {
+        /// Goes back to the model, which carries on.
+        case reply(String)
+        /// The tool answered the person itself, so small talk stops here. The note is
+        /// remembered as the answer, for the next question's context.
+        case done(String)
     }
 
-    /// The answer streamed: `onText` gets the whole text so far each time it grows. A
-    /// gateway that answers in one piece, or with an error, is read as a whole.
-    func streamAnswer(_ text: String, in chat: String, label: String, onText: (String) -> Void) async throws -> String {
+    enum Outcome: Equatable {
+        case answer(String)
+        /// A tool answered instead; the note says what it did.
+        case handled(String)
+    }
+
+    /// Rounds of tool calls one answer may take; then the model has to answer in words.
+    static let toolRounds = 2
+
+    /// The model's answer to one message, with the chat's recent turns as context. Each
+    /// request is streamed: `onText` gets the whole text so far each time it grows. With
+    /// tools, the model may ask for them first; `run` carries each call out.
+    func converse(_ text: String, in chat: String, label: String, tools: [RemoteChatTool],
+                  run: (ChatToolCall) async -> ToolResult, onText: (String) -> Void) async throws -> Outcome {
         guard let endpoint, let key = savedKey() else { throw ChatFailure("还没配置模型接口") }
         let started = Date()
-        let request = try ChatRequest.make(endpoint, key: key, system: systemPrompt,
-                                           turns: memory.history(for: chat) + [ChatTurn(.user, text)], stream: true)
-        let reply: String
-        var streamed = false
+        let system = systemPrompt(tools: tools)
+        var turns = memory.history(for: chat) + [ChatTurn(.user, text)]
+        var calls = 0
+        for round in 0...Self.toolRounds {
+            let offered = round < Self.toolRounds ? tools.map(\.spec) : []
+            var answer = try await stream(endpoint, key: key, system: system, turns: turns, tools: offered, onText: onText)
+            guard !offered.isEmpty, !answer.toolCalls.isEmpty else {
+                let reply = answer.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !reply.isEmpty else { throw ChatFailure("模型没有返回内容") }
+                memory.record(question: text, answer: reply, in: chat, label: label)
+                log.info("chat answered in \(Int(Date().timeIntervalSince(started) * 1000)) ms, \(reply.count) characters, \(calls) tool calls")
+                return .answer(reply)
+            }
+            // Every call needs an id for its result to point at.
+            for index in answer.toolCalls.indices where answer.toolCalls[index].id.isEmpty {
+                answer.toolCalls[index].id = "call_\(round)_\(index)"
+            }
+            turns.append(.calling(answer))
+            for call in answer.toolCalls {
+                calls += 1
+                switch await run(call) {
+                case .reply(let result):
+                    turns.append(.result(of: call, result))
+                case .done(let note):
+                    memory.record(question: text, answer: note, in: chat, label: label)
+                    log.info("chat handed to \(call.name) after \(Int(Date().timeIntervalSince(started) * 1000)) ms")
+                    return .handled(note)
+                }
+            }
+        }
+        throw ChatFailure("模型没有给出回答")
+    }
+
+    /// One request, streamed when the gateway does; a gateway that answers in one piece, or
+    /// with an error, is read as a whole.
+    private func stream(_ endpoint: ChatEndpoint, key: String, system: String, turns: [ChatTurn], tools: [ChatTool],
+                        onText: (String) -> Void) async throws -> ChatAnswer {
+        let request = try ChatRequest.make(endpoint, key: key, system: system, turns: turns, tools: tools, stream: true)
         do {
             let (bytes, response) = try await session.bytes(for: request)
             let http = response as? HTTPURLResponse
             let status = http?.statusCode ?? 0
-            if (200..<300).contains(status), http?.value(forHTTPHeaderField: "Content-Type")?.contains("event-stream") == true {
-                streamed = true
-                var whole = ""
-                lines: for try await line in bytes.lines {
-                    switch try ChatStream.piece(line) {
-                    case .text(let piece):
-                        whole += piece
-                        onText(whole)
-                    case .done:
-                        break lines
-                    case nil:
-                        continue
-                    }
-                }
-                reply = whole.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !reply.isEmpty else { throw ChatFailure("模型没有返回内容") }
-            } else {
+            guard (200..<300).contains(status), http?.value(forHTTPHeaderField: "Content-Type")?.contains("event-stream") == true else {
                 var data = Data()
                 for try await byte in bytes { data.append(byte) }
-                reply = try ChatRequest.parseReply(data, status: status, api: endpoint.api)
-                onText(reply)
+                let answer = try ChatRequest.parseAnswer(data, status: status, api: endpoint.api)
+                if !answer.text.isEmpty { onText(answer.text) }
+                return answer
             }
+            var reader = ChatStream()
+            for try await line in bytes.lines {
+                let shown = reader.answer.text
+                if try reader.read(line) { break }
+                if reader.answer.text != shown { onText(reader.answer.text) }
+            }
+            guard !reader.answer.text.isEmpty || !reader.answer.toolCalls.isEmpty else { throw ChatFailure("模型没有返回内容") }
+            return reader.answer
         } catch let error as URLError {
             throw ChatFailure(Self.describe(error))
         }
-        memory.record(question: text, answer: reply, in: chat, label: label)
-        log.info("chat answered in \(Int(Date().timeIntervalSince(started) * 1000)) ms, \(reply.count) characters"
-            + (streamed ? ", streamed" : ", in one piece"))
-        return reply
     }
 
     /// One short question to values the editor has not saved yet. An empty key means the
@@ -186,7 +220,7 @@ final class FeishuChat {
         }
         let started = Date()
         do {
-            let reply = try await send(endpoint, key: key, system: systemPrompt,
+            let reply = try await send(endpoint, key: key, system: systemPrompt(),
                                        turns: [ChatTurn(.user, RemoteChat.testQuestion)])
             let seconds = Date().timeIntervalSince(started).formatted(.number.precision(.fractionLength(1)))
             let excerpt = reply.replacingOccurrences(of: "\n", with: " ")

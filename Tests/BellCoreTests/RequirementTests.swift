@@ -219,10 +219,6 @@ struct RemoteCapabilityTests {
         ("提需求：导出 CSV", "导出 CSV"),
         ("  提需求,按月份导出", "按月份导出"),
         ("提需求", ""),
-        ("我给你提个需求：phoenix日志中，给TTS加上服务提供商", "phoenix日志中，给TTS加上服务提供商"),
-        ("帮我提一个需求 按月份导出", "按月份导出"),
-        ("我有个需求：按月份导出", "按月份导出"),
-        ("提个新需求，按月份导出", "按月份导出"),
     ])
     func requirementText(_ text: String, _ rest: String) {
         #expect(RemoteCommand.parse(text) == .requirement(rest))
@@ -233,6 +229,9 @@ struct RemoteCapabilityTests {
         "上周提的需求进度怎样",
         "我想问下有个需求的进度",
         "你们组里谁负责处理需求：比如导出这种",
+        // Asked for in other words: small talk's model decides.
+        "我给你提个需求：按月份导出",
+        "我有个需求：按月份导出",
     ])
     func talkAboutRequirementsIsNotOne(_ text: String) {
         #expect(RemoteCommand.parse(text) == .none)

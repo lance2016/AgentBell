@@ -48,24 +48,13 @@ public enum RemoteCommand: Equatable, Sendable {
 
     static let requirementWord = "提需求"
 
-    /// `我给你提个需求：…`, `我有个需求，…`, `提一个新需求 …`: a few words, then 提 or 有 and the
-    /// word, then punctuation or a space. Talk about requirements, such as `有个需求的进度`,
-    /// has no break after the word.
-    private static var requirementOpening: Regex<Substring> { /^[^\s,，.。:：!！?？]{0,8}?[提有](?:一个|一条|个|条)?新?需求(?:[:：,，.。\s]+|$)/ }
-
-    /// The text after the opening and any punctuation after it; nil when the text does not
-    /// open by asking for a requirement. `提需求` at the very start needs no break after it.
+    /// The text after `提需求` and any punctuation after it; nil when the text does not
+    /// start with the word. Other ways of asking go to small talk, whose model decides.
     static func requirementText(_ text: String) -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let rest: Substring
-        if let match = trimmed.prefixMatch(of: requirementOpening) {
-            rest = trimmed[match.range.upperBound...]
-        } else if trimmed.hasPrefix(requirementWord) {
-            rest = trimmed.dropFirst(requirementWord.count)
-        } else {
-            return nil
-        }
-        return String(rest).trimmingCharacters(in: CharacterSet(charactersIn: ":：,，。.").union(.whitespacesAndNewlines))
+        guard trimmed.hasPrefix(requirementWord) else { return nil }
+        return String(trimmed.dropFirst(requirementWord.count))
+            .trimmingCharacters(in: CharacterSet(charactersIn: ":：,，。.").union(.whitespacesAndNewlines))
     }
 
     /// The permission it needs; nil for help and what is not a command, which everyone known gets.
@@ -147,8 +136,10 @@ public struct RemoteReport: Sendable {
                 "**发一个 GitLab MR 链接**　在这台 Mac 上审查代码，做完回复在原消息下面；也可以写 `/agent review <链接>`"
             case .chat:
                 "**直接说话**　闲聊，由模型回答"
+            case .chatHistory:
+                "**问这里聊过的事**　比如「总结今天的讨论」，模型先读这个聊天的消息再回答"
             case .requirements:
-                "**提需求 <内容>**　整理成需求草稿卡片，直接在卡片上改好点「提交」；回复卡片说的话会让机器人补充进去。也可以点下面的「提需求」按钮直接填表"
+                "**提需求 <内容>**　整理成需求草稿卡片，直接在卡片上改好点「提交」；回复卡片说的话会让机器人补充进去。闲聊时直接说要提需求也行，也可以点下面的「提需求」按钮直接填表"
             }
         }.joined(separator: "\n")
     }

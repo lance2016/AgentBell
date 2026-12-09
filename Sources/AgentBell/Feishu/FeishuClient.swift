@@ -47,6 +47,39 @@ actor FeishuClient {
         }
     }
 
+    /// The latest `limit` messages of a chat sent in the query's range, oldest first.
+    /// `truncated` when there were more.
+    func messages(chatID: String, query: ChatHistory.Query) async throws -> (entries: [ChatHistory.Entry], truncated: Bool) {
+        var entries: [ChatHistory.Entry] = []
+        var page: String?
+        repeat {
+            let (batch, next) = try await authorized { [page] token in
+                let request = FeishuAPI.messagesRequest(chatID: chatID, start: query.start, end: query.end, pageToken: page, token: token)
+                let (data, status) = try await self.load(request)
+                return try FeishuAPI.parseMessages(data, status: status)
+            }
+            entries += batch
+            page = next
+        } while page != nil && entries.count < query.limit
+        return (Array(entries.prefix(query.limit).reversed()), page != nil || entries.count > query.limit)
+    }
+
+    /// Names of a group's people by open_id, at most `pages` pages of 100.
+    func memberNames(chatID: String, pages: Int = 5) async throws -> [String: String] {
+        var names: [String: String] = [:]
+        var page: String?
+        for _ in 0..<pages {
+            let (batch, next) = try await authorized { [page] token in
+                let (data, status) = try await self.load(FeishuAPI.membersRequest(chatID: chatID, pageToken: page, token: token))
+                return try FeishuAPI.parseMembers(data, status: status)
+            }
+            names.merge(batch) { first, _ in first }
+            page = next
+            if page == nil { break }
+        }
+        return names
+    }
+
     /// A new message. Returns its message id.
     @discardableResult
     func send(_ content: FeishuAPI.Content, to recipient: FeishuAPI.Recipient) async throws -> String {

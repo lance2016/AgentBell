@@ -44,16 +44,30 @@ final class RemoteRequirements {
         // Tidying takes the model a few seconds: say it was heard.
         let mark = await channel.markWorking(message.messageID)
         let result = await RequirementTidier.tidy(text, many: false, chat: channel.chat)
+        let filed = await file(result.drafts[0], from: message, original: text, failure: result.failure,
+                               event: "在飞书里提出，机器人整理成草稿")
+        await channel.settle(message.messageID, mark: mark, ok: filed.sent)
+    }
+
+    /// A draft the small-talk model wrote down while chatting: stored and answered like one
+    /// asked for with 提需求. Returns its code, for the model's memory of the chat.
+    func written(_ draft: RequirementDraft, from message: RemoteMessage) async -> String {
+        await file(draft, from: message, original: message.text ?? "", failure: nil, event: "在飞书闲聊里提出，模型整理成草稿").code
+    }
+
+    /// Stores the draft and replies with its card under the message. `sent` is false when
+    /// the card did not go out.
+    private func file(_ draft: RequirementDraft, from message: RemoteMessage, original: String, failure: String?,
+                      event: String) async -> (code: String, sent: Bool) {
         let reporter = person(message.senderID)
-        let draft = result.drafts[0]
         let requirement = store.add(draft, status: .draft, reporter: reporter, source: await source(of: message, reporter: reporter),
-                                    original: text, actor: Self.actor(reporter),
-                                    event: "在飞书里提出，机器人整理成草稿" + (result.failure.map { "（没能自动整理：\($0)）" } ?? ""))
+                                    original: original, actor: Self.actor(reporter),
+                                    event: event + (failure.map { "（没能自动整理：\($0)）" } ?? ""))
         log.info("requirement draft \(requirement.code) from \(message.senderID)"
-            + (result.failure.map { ", untidied: \($0)" } ?? ""))
-        let sent = await send(RequirementCards.draft(requirement, failure: result.failure), about: requirement.id,
+            + (failure.map { ", untidied: \($0)" } ?? ""))
+        let sent = await send(RequirementCards.draft(requirement, failure: failure), about: requirement.id,
                               to: message.messageID, outcome: "已整理成草稿 \(requirement.code)")
-        await channel.settle(message.messageID, mark: mark, ok: sent)
+        return (requirement.code, sent)
     }
 
     private func reply(_ message: RemoteMessage, text: String, card: String) async {

@@ -58,6 +58,44 @@ struct ChatRequestTests {
         ])
     }
 
+    @Test func offersToolsAndSendsBackTheirResults() throws {
+        let call = ChatToolCall(id: "call_1", name: "read_chat_messages", arguments: #"{"start_time":"2026-12-09"}"#)
+        let turns = [ChatTurn(.user, "总结一下"), .calling(ChatAnswer(reasoning: "想一想", toolCalls: [call])),
+                     .result(of: call, "没有消息")]
+        let request = try ChatRequest.make(endpoint, key: "k", system: nil, turns: turns, tools: [RemoteChatTool.readMessages.spec])
+        let body = try #require(try JSONSerialization.jsonObject(with: request.httpBody!) as? [String: Any])
+        let tools = try #require(body["tools"] as? [[String: Any]])
+        let function = try #require(tools.first?["function"] as? [String: Any])
+        #expect(tools.first?["type"] as? String == "function")
+        #expect(function["name"] as? String == "read_chat_messages")
+        #expect((function["parameters"] as? [String: Any])?["required"] as? [String] == ["start_time"])
+        let messages = try #require(body["messages"] as? [[String: Any]])
+        #expect(messages[1]["content"] is NSNull)
+        #expect(messages[1]["reasoning_content"] as? String == "想一想")
+        let sent = try #require((messages[1]["tool_calls"] as? [[String: Any]])?.first)
+        #expect(sent["id"] as? String == "call_1")
+        #expect((sent["function"] as? [String: Any])?["arguments"] as? String == call.arguments)
+        #expect(messages[2]["role"] as? String == "tool")
+        #expect(messages[2]["tool_call_id"] as? String == "call_1")
+        #expect(messages[2]["content"] as? String == "没有消息")
+        // Without tools, no tools key and plain turns stay plain.
+        let plain = try ChatRequest.make(endpoint, key: "k", system: nil, turns: [ChatTurn(.user, "hi")])
+        let plainBody = try #require(try JSONSerialization.jsonObject(with: plain.httpBody!) as? [String: Any])
+        #expect(plainBody["tools"] == nil)
+    }
+
+    @Test func readsToolCallsWithoutText() throws {
+        let data = Data(#"""
+            {"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_9","type":"function",\#
+            "function":{"name":"create_requirement","arguments":"{\"title\":\"导出\"}"}}]}}]}
+            """#.utf8)
+        let answer = try ChatRequest.parseAnswer(data, status: 200, api: .chatCompletions)
+        #expect(answer.text.isEmpty)
+        #expect(answer.toolCalls == [ChatToolCall(id: "call_9", name: "create_requirement", arguments: #"{"title":"导出"}"#)])
+        // Text is still required where only text will do.
+        #expect(throws: ChatFailure.self) { try ChatRequest.parseReply(data, status: 200, api: .chatCompletions) }
+    }
+
     @Test func responsesIsNotSentYet() throws {
         let responses = try #require(ChatEndpoint(api: .responses, address: "https://api.example.com/v1", model: "m"))
         #expect(throws: ChatFailure.self) { try ChatRequest.make(responses, key: "k", system: nil, turns: []) }
@@ -189,11 +227,34 @@ struct RemoteChatTests {
         #expect(prompt.contains("提需求"))
     }
 
+    @Test func toolsAddTheirRulesAndTheTime() throws {
+        let now = try #require(ISO8601DateFormatter().date(from: "2026-12-09T07:04:00Z"))
+        let shanghai = try #require(TimeZone(identifier: "Asia/Shanghai"))
+        let prompt = RemoteChat.systemPrompt(name: "小助手", tools: RemoteChatTool.allCases, now: now, timeZone: shanghai)
+        #expect(prompt.contains("read_chat_messages"))
+        #expect(prompt.contains("create_requirement"))
+        #expect(!prompt.contains("请对方发「提需求 」"))
+        #expect(prompt.hasSuffix("现在是 2026-12-09 星期三 15:04，时区 UTC+08:00。"))
+        let reading = RemoteChat.systemPrompt(name: "小助手", tools: [.readMessages], now: now, timeZone: shanghai)
+        #expect(!reading.contains("create_requirement"))
+        #expect(reading.contains("请对方发「提需求 」"))
+        // No tools: no clock, and the model is told it has none.
+        #expect(!RemoteChat.systemPrompt(name: "小助手").contains("现在是"))
+        #expect(RemoteChat.rules().contains("你没有任何工具"))
+    }
+
+    @Test func toolsFollowThePermissions() {
+        #expect(RemoteChatTool.offered(to: [.chat]).isEmpty)
+        #expect(RemoteChatTool.offered(to: [.chat, .requirements]) == [.createRequirement])
+        #expect(RemoteChatTool.offered(to: Set(RemoteCapability.allCases)) == [.readMessages, .createRequirement])
+        #expect(!RemoteRole.tester.capabilities.contains(.chatHistory))
+    }
+
     @Test func aPersonaReplacesOnlyThePersona() {
         let prompt = RemoteChat.systemPrompt(persona: "你是一只猫，说话带喵。", name: "小助手")
         #expect(prompt.hasPrefix("你是一只猫，说话带喵。"))
         #expect(!prompt.contains("小助手"))
-        #expect(prompt.hasSuffix(RemoteChat.rules))
+        #expect(prompt.hasSuffix(RemoteChat.rules()))
         #expect(RemoteChat.systemPrompt(persona: "  \n", name: "小助手") == RemoteChat.systemPrompt(name: "小助手"))
     }
 }

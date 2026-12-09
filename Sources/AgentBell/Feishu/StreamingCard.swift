@@ -84,3 +84,59 @@ final class StreamingCard {
         }
     }
 }
+
+/// A small-talk reply that is sent only once there is something to show: the first text
+/// opens a `StreamingCard` with it, later text updates it. A question a tool answers with
+/// its own card, such as a requirement draft, leaves no empty reply behind. Without a card
+/// (no `cardkit:card:write`, say) `finish` says so and the caller replies in one piece.
+@MainActor
+final class AnswerCard {
+    private let client: FeishuClient
+    private let messageID: String
+    private var opening: Task<StreamingCard?, Never>?
+    private var card: StreamingCard?
+    private var latest = ""
+    private var finished = false
+    private let log = AppLog("feishu")
+
+    init(client: FeishuClient, replyingTo messageID: String) {
+        self.client = client
+        self.messageID = messageID
+    }
+
+    /// Whether a card was asked for, whether or not Feishu made it.
+    var isOpen: Bool { opening != nil }
+
+    /// The whole text so far.
+    func show(_ text: String) {
+        latest = text
+        if let card {
+            card.show(text)
+            return
+        }
+        // Blank text before a tool call is nothing to show yet.
+        guard opening == nil, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let opening = Task { [client, messageID, log] () -> StreamingCard? in
+            do {
+                return try await StreamingCard.open(client: client, replyingTo: messageID, placeholder: text)
+            } catch {
+                log.warning("no streaming card (\(FeishuChannel.describe(error))); answering in one piece")
+                return nil
+            }
+        }
+        self.opening = opening
+        Task {
+            guard let card = await opening.value, !finished else { return }
+            self.card = card
+            if latest != text { card.show(latest) }
+        }
+    }
+
+    /// Writes the final text and ends streaming. False when no card got it: none was
+    /// opened, Feishu refused it, or took neither the text nor the end.
+    func finish(_ text: String, summary: String) async -> Bool {
+        finished = true
+        guard let card = await opening?.value else { return false }
+        return await card.finish(text, summary: summary)
+    }
+}

@@ -243,6 +243,35 @@ enum MessageContent {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// A message read back from a chat's history: its text, a card's title and text, or
+    /// a placeholder such as `[图片]`. Every mention stays, as `@name`.
+    static func historyText(type: String, content: String, mentions: [FeishuEvent.Mention]) -> String {
+        if let text = text(type: type, content: content, mentions: mentions, dropping: []), !text.isEmpty { return text }
+        if type == "interactive", let object = try? JSONSerialization.jsonObject(with: Data(content.utf8)) as? [String: Any],
+           let elements = object["elements"] as? [[[String: Any]]] {
+            let text = postText(["title": object["title"] ?? "", "content": elements])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty { return "[卡片] " + text }
+        }
+        return placeholder(type)
+    }
+
+    static func placeholder(_ type: String) -> String {
+        switch type {
+        case "image": "[图片]"
+        case "file": "[文件]"
+        case "audio": "[语音]"
+        case "media": "[视频]"
+        case "sticker": "[表情]"
+        case "interactive": "[卡片]"
+        case "share_chat": "[群名片]"
+        case "share_user": "[个人名片]"
+        case "merge_forward": "[合并转发的聊天记录]"
+        case "location": "[位置]"
+        default: "[\(type)]"
+        }
+    }
+
     private static func postBody(_ object: [String: Any]) -> [String: Any]? {
         if object["content"] != nil { return object }
         // `{"zh_cn":{"title":…,"content":…}}`: take the first language that has content.

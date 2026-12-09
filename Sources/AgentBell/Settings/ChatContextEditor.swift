@@ -2,7 +2,8 @@ import BellCore
 import SwiftUI
 
 /// Everything small talk puts in front of the model, in the order it is sent: the persona
-/// (editable), the fixed rules, the tools (none), the chat's recent turns and the message.
+/// (editable), the fixed rules, the tools the asker may use, the chat's recent turns and
+/// the message.
 /// Also how much each chat remembers, what it remembers now, and the prompt used for
 /// tidying requirements, which is shown but not edited: its answer has to stay JSON.
 struct ChatContextEditor: View {
@@ -43,18 +44,23 @@ struct ChatContextEditor: View {
                     note("机器人是谁、怎么说话。每次请求都放在最前面，作为 system 消息的开头")
                 }
                 Section {
-                    Text(RemoteChat.rules)
+                    Text(RemoteChat.rules(tools: RemoteChatTool.allCases))
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 } header: {
                     Text("固定说明")
                 } footer: {
-                    note("接在人设后面，不能改：它说明机器人能做什么、不能做什么，免得模型答应做不到的事")
+                    note("接在人设后面，不能改：它说明机器人能做什么、不能做什么，免得模型答应做不到的事。这里是工具全开时的样子，没有某个工具的人收不到对应那一句；有工具时还会附上当前时间")
                 }
-                Section("工具") {
-                    LabeledContent("开启的工具") { Text("无") }
-                    note("模型只收到文字，不能调用任何工具，看不到这台 Mac 上的会话、代码和文件。查会话、审查代码、提需求由机器人自己的指令处理，不经过模型")
+                Section {
+                    ForEach(RemoteChatTool.allCases, id: \.self) { tool in
+                        LabeledContent(tool.title) { Text("需要「\(tool.capability.title)」权限").foregroundStyle(.secondary) }
+                    }
+                } header: {
+                    Text("工具")
+                } footer: {
+                    note("模型只拿到提问人有权限的工具，自己决定要不要调用：读聊天记录只能读提问所在的这个群或私聊，时间范围由模型按问题定，一次最多 \(ChatHistory.maxLimit) 条；记需求草稿和发「提需求」一样，要提出人确认。看不到这台 Mac 上的会话、代码和文件")
                 }
                 Section {
                     Picker("记住最近", selection: $rounds) {

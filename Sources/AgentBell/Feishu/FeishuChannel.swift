@@ -6,7 +6,7 @@ import Observation
 
 /// Feishu as a remote channel into AgentBell: settings, the connection's state for the UI,
 /// and what happens to each message. It never touches Claude Code; plain text goes to the
-/// small-talk model when that is switched on.
+/// small-talk model when that is switched on, with the tools the sender may use.
 @MainActor
 @Observable
 final class FeishuChannel {
@@ -187,6 +187,9 @@ final class FeishuChannel {
     /// Feishu refused a reaction for good, such as without the permission: no more tries
     /// until the next connection.
     @ObservationIgnored private var reactionsRefused = false
+    /// A requirement the small-talk model wrote down: stores it as a draft, replies with its
+    /// card and returns its code. Offered as a tool only while set.
+    @ObservationIgnored var draftRequirement: ((_ message: RemoteMessage, _ draft: RequirementDraft) async -> String)?
     /// Strangers told once that they have no permission, by open_id: one notice a day each.
     @ObservationIgnored private var strangersTold: [String: Date] = [:]
     /// The session each pushed card was about, by the card's message id: a reply to the
@@ -632,48 +635,102 @@ final class FeishuChannel {
                     outcome: "不在名单，已提示对方申请开通")
     }
 
-    /// Plain text to the configured model; its answer, or why there is none, goes under the
-    /// message. The log gets who and where, never the text. The answer is written into a
-    /// streaming card as it arrives; without one (no `cardkit:card:write`, say) it comes
-    /// whole, as before.
+    /// Plain text to the configured model, with the tools the sender may use; its answer,
+    /// or why there is none, goes under the message. The log gets who and where, never the
+    /// text. The answer is written into a streaming card as it arrives; without one (no
+    /// `cardkit:card:write`, say) it comes whole.
     private func smallTalk(_ message: RemoteMessage) async {
         log.info("audit: chat from \(message.senderID) in \(message.chatID)")
         guard let client = client ?? makeClient() else { return }
-        let card: StreamingCard
+        let tools = RemoteChatTool.offered(to: capabilities(of: message.senderID))
+            .filter { $0 != .createRequirement || draftRequirement != nil }
+        let card = AnswerCard(client: client, replyingTo: message.messageID)
         do {
-            card = try await StreamingCard.open(client: client, replyingTo: message.messageID, placeholder: "正在想…")
-        } catch {
-            log.warning("no streaming card (\(Self.describe(error))); answering in one piece")
-            await smallTalkWhole(message)
-            return
-        }
-        do {
-            let answer = try await chat.streamAnswer(message.text ?? "", in: message.chatID, label: chatLabel(message)) { text in
-                card.show(RemoteChat.cardText(text))
-            }
-            if await card.finish(RemoteChat.cardText(answer), summary: RemoteReport.clip(answer, 40)) {
-                update(message.messageID, outcome: "已闲聊回复", failed: false)
-            } else {
-                await reply(RemoteChat.card(answer), to: message.messageID, outcome: "已闲聊回复（流式卡片没写上）")
+            let outcome = try await chat.converse(
+                message.text ?? "", in: message.chatID, label: chatLabel(message), tools: tools,
+                run: { call in await self.run(call, for: message, offered: tools, card: card) },
+                onText: { text in card.show(RemoteChat.cardText(text)) }
+            )
+            switch outcome {
+            case .answer(let answer):
+                if await card.finish(RemoteChat.cardText(answer), summary: RemoteReport.clip(answer, 40)) {
+                    update(message.messageID, outcome: "已闲聊回复", failed: false)
+                } else {
+                    await reply(RemoteChat.card(answer), to: message.messageID,
+                                outcome: card.isOpen ? "已闲聊回复（流式卡片没写上）" : "已闲聊回复")
+                }
+            case .handled(let note):
+                // Text shown before the tool ran ends with what the tool did.
+                _ = await card.finish(note, summary: RemoteReport.clip(note, 40))
             }
         } catch {
             let reason = FeishuChat.describe(error)
             log.error("chat for \(message.messageID) failed: \(reason)")
-            _ = await card.finish(RemoteChat.failureText(reason), summary: "没能回答")
-            update(message.messageID, outcome: "闲聊没回答：\(reason)", failed: true)
+            if await card.finish(RemoteChat.failureText(reason), summary: "没能回答") {
+                update(message.messageID, outcome: "闲聊没回答：\(reason)", failed: true)
+            } else {
+                await reply(RemoteChat.failureCard(reason), to: message.messageID, outcome: "闲聊没回答：\(reason)", failed: true)
+            }
         }
     }
 
-    /// The answer in one card once it is complete.
-    private func smallTalkWhole(_ message: RemoteMessage) async {
-        do {
-            let answer = try await chat.answer(message.text ?? "", in: message.chatID, label: chatLabel(message))
-            await reply(RemoteChat.card(answer), to: message.messageID, outcome: "已闲聊回复")
-        } catch {
-            let reason = FeishuChat.describe(error)
-            log.error("chat for \(message.messageID) failed: \(reason)")
-            await reply(RemoteChat.failureCard(reason), to: message.messageID, outcome: "闲聊没回答：\(reason)", failed: true)
+    /// One tool call of the model. Only tools offered to this sender run; what comes back
+    /// goes to the model, which never sees ids beyond this chat's.
+    private func run(_ call: ChatToolCall, for message: RemoteMessage, offered: [RemoteChatTool],
+                     card: AnswerCard) async -> FeishuChat.ToolResult {
+        guard let tool = RemoteChatTool(rawValue: call.name), offered.contains(tool) else {
+            log.warning("model asked for tool \(call.name.prefix(40)), not offered")
+            return .reply("没有这个工具：\(call.name.prefix(40))")
         }
+        switch tool {
+        case .readMessages:
+            return .reply(await readMessages(call.arguments, for: message, card: card))
+        case .createRequirement:
+            guard let draftRequirement, let draft = RequirementDraft.parse(modelAnswer: call.arguments)?.first else {
+                return .reply("参数不对：至少要有 title")
+            }
+            log.info("audit: requirement from \(message.senderID) in \(message.chatID), written down by the model")
+            let code = await draftRequirement(message, draft)
+            return .done("已整理成需求草稿 \(code)，见下面的卡片")
+        }
+    }
+
+    /// The chat's messages in the range the model asked for, as a transcript; or why they
+    /// could not be read, for the model to pass on.
+    private func readMessages(_ arguments: String, for message: RemoteMessage, card: AnswerCard) async -> String {
+        let query: ChatHistory.Query
+        do {
+            query = try ChatHistory.query(arguments: arguments)
+        } catch {
+            return "参数不对：\(FeishuChat.describe(error))"
+        }
+        guard let client = client ?? makeClient() else { return "读取失败：飞书没有配置好" }
+        card.show("正在读这里的聊天记录…")
+        log.info("audit: \(message.senderID) had the model read \(message.chatID) from \(Int(query.start.timeIntervalSince1970)) "
+            + "to \(Int(query.end.timeIntervalSince1970)), at most \(query.limit)")
+        let read: (entries: [ChatHistory.Entry], truncated: Bool)
+        do {
+            read = try await client.messages(chatID: message.chatID, query: query)
+        } catch {
+            let reason = Self.describe(error)
+            log.error("reading \(message.chatID) failed: \(reason)")
+            if let failure = error as? FeishuAPI.Failure, [99_991_672, 99_991_679].contains(failure.code) {
+                return "读取失败：机器人应用缺少读消息的权限（获取群组中所有消息 im:message.group_msg、"
+                    + "读取单聊和群组消息 im:message:readonly），请管理员在飞书开放平台开通后发布新版本"
+            }
+            return "读取失败：\(reason)"
+        }
+        var names = Dictionary(people.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        if message.chatKind == .group {
+            do {
+                names.merge(try await client.memberNames(chatID: message.chatID)) { _, member in member }
+            } catch {
+                log.warning("no member names for \(message.chatID): \(Self.describe(error))")
+            }
+        }
+        names[appID] = bot?.name ?? AppBrand.displayName
+        log.info("read \(read.entries.count) messages of \(message.chatID)" + (read.truncated ? ", more left out" : ""))
+        return ChatHistory.transcript(read.entries, query: query, truncated: read.truncated, names: names)
     }
 
     /// Where a message came from and who sent it, as Settings lists remembered chats.

@@ -71,12 +71,33 @@ struct CardStreamTests {
     }
 
     @Test func readsServerSentEvents() throws {
-        #expect(try ChatStream.piece(#"data: {"choices":[{"delta":{"content":"你"}}]}"#) == .text("你"))
-        #expect(try ChatStream.piece(#"data: {"choices":[{"delta":{"role":"assistant"}}]}"#) == nil)
-        #expect(try ChatStream.piece("data: [DONE]") == .done)
-        #expect(try ChatStream.piece(": keep-alive") == nil)
-        #expect(try ChatStream.piece("") == nil)
-        #expect(try ChatStream.piece("event: message") == nil)
-        #expect(throws: ChatFailure.self) { try ChatStream.piece(#"data: {"error":{"message":"quota"}}"#) }
+        var stream = ChatStream()
+        #expect(try stream.read(#"data: {"choices":[{"delta":{"role":"assistant"}}]}"#) == false)
+        #expect(try stream.read(#"data: {"choices":[{"delta":{"content":"你"}}]}"#) == false)
+        #expect(try stream.read(": keep-alive") == false)
+        #expect(try stream.read("") == false)
+        #expect(try stream.read("event: message") == false)
+        #expect(try stream.read(#"data: {"choices":[{"delta":{"content":"好"}}]}"#) == false)
+        #expect(try stream.read("data: [DONE]") == true)
+        #expect(stream.answer == ChatAnswer(text: "你好"))
+        #expect(throws: ChatFailure.self) { try stream.read(#"data: {"error":{"message":"quota"}}"#) }
+    }
+
+    @Test func putsStreamedToolCallsTogether() throws {
+        var stream = ChatStream()
+        let lines = [
+            #"data: {"choices":[{"delta":{"reasoning_content":"要读"}}]}"#,
+            #"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read_chat_messages","arguments":""}}]}}]}"#,
+            #"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"start_time\":"}}]}}]}"#,
+            #"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"2026-12-09T00:00:00+08:00\"}"}}]}}]}"#,
+            #"data: {"choices":[{"delta":{"tool_calls":[{"index":1,"id":"call_2","function":{"name":"create_requirement","arguments":"{}"}}]}}]}"#,
+        ]
+        for line in lines { _ = try stream.read(line) }
+        #expect(stream.answer.text.isEmpty)
+        #expect(stream.answer.reasoning == "要读")
+        #expect(stream.answer.toolCalls == [
+            ChatToolCall(id: "call_1", name: "read_chat_messages", arguments: #"{"start_time":"2026-12-09T00:00:00+08:00"}"#),
+            ChatToolCall(id: "call_2", name: "create_requirement", arguments: "{}"),
+        ])
     }
 }
