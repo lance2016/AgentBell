@@ -16,15 +16,15 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "pause.circle",
-             title: "已搁置",
-             detail: "暂时不做的任务先放一边：不再提醒截止日期，MR 照常查询，随时「继续做」。"),
-        Item(symbol: "xmark.circle",
-             title: "已取消",
-             detail: "不做了的任务标成已取消，周报里不会当成完成的成果。"),
-        Item(symbol: "arrow.triangle.merge",
-             title: "列表显示做到哪一步",
-             detail: "进行中的任务直接显示「等待合并」「MR 已合并」，按 MR 和评审自动算。"),
+        Item(symbol: "face.smiling",
+             title: "自带表情",
+             detail: "笑脸按钮里多了「表情」一页，系统 emoji 点一下插进输入框，最近用过的排在最上面。"),
+        Item(symbol: "textformat.size.larger",
+             title: "大号 emoji",
+             detail: "只发一到三个 emoji 时放大显示，不加气泡。"),
+        Item(symbol: "arrow.uturn.backward",
+             title: "右键就能撤回",
+             detail: "右键文字消息直接弹出撤回、回复，不会再被系统菜单挡住。"),
     ]
 }
 
