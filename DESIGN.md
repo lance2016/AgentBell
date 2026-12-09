@@ -132,6 +132,17 @@ Claude Code 自己报告的，返回每个会话的 `sessionId`、`pid`、`cwd`�
 
 `~/.claude/projects/<目录>/<sessionId>.jsonl` 的最后 256 KB 里有 Claude 自己起的标题（`ai-title`）、最近一次提问（`last-prompt`）和最近一条回复。只取这三样的第一行，文件修改时间没变就不重读。没有钩子时，面板靠它认出每个会话、写第二行；空闲会话的用时也从文件修改时间算起。做法来自 AI Pet。
 
+**会话记录全文：会话实际在哪个检出里干活（`WorkCheckout`）。**
+
+`claude agents` 的 `cwd` 是启动目录。AI 用 `git worktree add` 加 `cd` 进了 worktree，进程不动，启动目录还是主仓库，只有会话记录看得出它去了哪。所以按行从头读会话记录，之后每次只读新增的部分：
+
+- 某行的 `cwd` 在同一仓库的另一个检出里：会话移到那个检出。`cwd` 回到启动目录不算，因为命令一离开项目，shell 就会自己回到启动目录。
+- Write、Edit、MultiEdit、NotebookEdit 写的文件在哪个检出里：会话就在哪个检出，回到启动目录的也算。读文件不算。所以 `cwd` 只在和上一行不同时才算：shell 停在 worktree 里、用绝对路径改了主检出的文件，后面每行的 `cwd` 都还是那个 worktree，不能把会话拉回去。
+- `worktree-state` 行：Claude Code 自己把会话挪进或挪出 worktree（`claude --worktree`、EnterWorktree、ExitWorktree），这时 `claude agents` 报的目录已经跟着变了，前面推断的作废。
+- 仓库外的目录、审查和周报用的检出都不算，从审查和周报检出启动的会话不推断。推断出的 worktree 被删掉后（比如合并以后），会话回到启动目录。
+
+会话的 `project` 按这个检出算，所以行上有 Worktree 标签、分组不变、分支取这个检出的。这时会话记录里每行带的 `gitBranch` 跟不上 `cd`，不再拿来当会话的分支，会话的分支就是这个检出当前的分支。代价是：别的会话把这个 worktree 切到别的分支时，这一行不会变琥珀色、也不会提示切回。恢复会话仍在启动目录。10 MB 的会话记录第一次读约 80 毫秒，之后只读新增的行。
+
 **钩子：只有钩子知道的细节。**
 
 | 事件 | 用来做什么 |

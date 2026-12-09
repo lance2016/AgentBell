@@ -74,17 +74,20 @@ public struct SessionTracker: Sendable, Equatable {
         }
     }
 
+    /// `project` is looked up by folder; `transcript` and `checkout` by session id.
     public mutating func applyPoll(
         _ records: [AgentRecord],
         at now: Date,
         isComplete: Bool = true,
         project: (String) -> ProjectInfo,
-        transcript: (String) -> TranscriptSummary? = { _ in nil }
+        transcript: (String) -> TranscriptSummary? = { _ in nil },
+        checkout: (String) -> String? = { _ in nil }
     ) {
         var next: [String: Session] = [:]
         for record in records {
             guard let pid = record.pid, next[record.sessionId] == nil else { continue }
-            var session = updated(live[record.sessionId], from: record, pid: pid, at: now, project: project)
+            var session = updated(live[record.sessionId], from: record, pid: pid, at: now,
+                                  checkout: checkout(record.sessionId), project: project)
             if let summary = transcript(record.sessionId) { session.transcript = summary }
             if unverified.remove(record.sessionId) != nil, let round = rounds[record.sessionId],
                let active = session.transcript?.activeAt,
@@ -190,6 +193,7 @@ public struct SessionTracker: Sendable, Equatable {
         from record: AgentRecord,
         pid: Int32,
         at now: Date,
+        checkout: String?,
         project: (String) -> ProjectInfo
     ) -> Session {
         let polled: RoundState = record.isBusy ? .working : .idle
@@ -198,16 +202,18 @@ public struct SessionTracker: Sendable, Equatable {
                 id: record.sessionId,
                 pid: pid,
                 cwd: record.cwd,
-                project: project(record.cwd),
+                project: project(checkout ?? record.cwd),
                 name: record.name,
                 startedAt: record.startedAtDate ?? now,
                 state: polled,
-                stateSince: now
+                stateSince: now,
+                checkout: checkout
             )
         }
         session.pid = pid
         session.cwd = record.cwd
-        session.project = project(record.cwd)
+        session.checkout = checkout
+        session.project = project(checkout ?? record.cwd)
         session.name = record.name
         if session.polledState != polled {
             session.polledState = polled

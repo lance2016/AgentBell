@@ -531,7 +531,7 @@ final class PanelController {
             activate: { [weak self] in self?.activate($0) },
             copyResume: { [weak self] in self?.copyResume($0, message: "已复制恢复命令") },
             closeSession: { [weak self] in self?.closeSession($0) },
-            reveal: { [weak self] in self?.revealDirectory($0.project.worktree ?? $0.cwd) },
+            reveal: { [weak self] in self?.revealDirectory($0.project.worktree ?? $0.workDirectory) },
             branch: { [weak self] in await self?.branchSession($0, after: $1) },
             revealProject: { [weak self] in self?.revealDirectory($0) },
             launchInProject: { [weak self] in self?.launchClaude(project: $0) },
@@ -1110,7 +1110,7 @@ final class PanelController {
         jumpTask = Task { [weak self] in
             guard let self else { return }
             let branch = await self.store.readWorkBranch(of: session.id, cwd: session.cwd)
-            guard await self.returnToBranch(branch, in: session.cwd, sessionID: session.id) else {
+            guard await self.returnToBranch(branch, in: session.workDirectory, sessionID: session.id) else {
                 self.jumpTask = nil
                 return
             }
@@ -1137,8 +1137,12 @@ final class PanelController {
                 launchAlert("请在 \(AppBrand.displayName) 设置中选择可用的 Claude Code 可执行文件。")
                 return
             }
-            let branch = await store.readWorkBranch(of: session.id, cwd: session.cwd)
-            guard await returnToBranch(branch, in: session.cwd, sessionID: session.id) else { return }
+            // A session whose worktree was removed since, as after merging, has no branch
+            // to go back to.
+            if session.checkout == nil || Self.isDirectory(session.workDirectory) {
+                let branch = await store.readWorkBranch(of: session.id, cwd: session.cwd)
+                guard await returnToBranch(branch, in: session.workDirectory, sessionID: session.id) else { return }
+            }
             await launchClaude(executable: executable, directory: session.cwd, resumeSessionID: session.id)
         }
     }
@@ -1149,6 +1153,14 @@ final class PanelController {
     private func returnToBranch(_ branch: String?, in directory: String, sessionID: String?) async -> Bool {
         let project = ProjectInfo.lookup(cwd: directory)
         guard let branch, branch != project.branch else { return true }
+        // Checked out in another worktree: the session works there, and git would refuse
+        // to check the branch out here as well.
+        let here = Self.resolved(project.worktree ?? project.root)
+        if await ProjectCheckout.list(root: project.root).contains(where: {
+            $0.branch == branch && Self.resolved($0.path) != here
+        }) {
+            return true
+        }
         let changes = await GitSnapshot.load(cwd: directory)?.changes.count { $0.kind != .untracked } ?? 0
         let others = store.tracker.live.values
             .filter { $0.id != sessionID && $0.project.sharesCheckout(with: project) }

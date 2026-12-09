@@ -109,7 +109,7 @@ struct SessionDetailView: View {
             guard tab != .conversation else { return }
             git = .loading
             let request = workspaceRequest
-            let result = await loadWorkspace(session.cwd, request != completedWorkspaceRequest)
+            let result = await loadWorkspace(session.workDirectory, request != completedWorkspaceRequest)
             guard !Task.isCancelled else { return }
             completedWorkspaceRequest = request
             git = result.map(GitState.loaded) ?? .unavailable
@@ -123,7 +123,7 @@ struct SessionDetailView: View {
 
     private var workspaceKey: String? {
         guard tab != .conversation else { return nil }
-        return "\(session.cwd)|\(session.stateSince.timeIntervalSinceReferenceDate)|\(workspaceRequest)"
+        return "\(session.workDirectory)|\(session.stateSince.timeIntervalSinceReferenceDate)|\(workspaceRequest)"
     }
 
     private func loadConversation() async {
@@ -603,10 +603,10 @@ struct SessionDetailView: View {
     private var workspaceChanges: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
-                Text(session.cwd)
+                Text(session.workDirectory)
                     .font(.rowDetail).foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-                    .help(session.cwd)
+                    .help(session.workDirectory)
                 Spacer()
                 // No fixed cap: on a wide card the whole branch shows; narrow, it and the
                 // path share the room.

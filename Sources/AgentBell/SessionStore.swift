@@ -351,7 +351,8 @@ final class SessionStore {
                 at: Date(),
                 isComplete: snapshot.isComplete,
                 project: { files.projects[$0] ?? ProjectInfo(root: $0, branch: nil) },
-                transcript: { files.transcripts[$0]?.summary }
+                transcript: { files.transcripts[$0]?.summary },
+                checkout: { files.checkouts[$0] }
             )
             if next != tracker {
                 let before = tracker
@@ -373,14 +374,16 @@ final class SessionStore {
     }
 
     /// Reads `.git` and the end of each transcript, off the main actor. A transcript is
-    /// re-read only when its modification time changed since the last poll. `roots` adds
-    /// the folders of projects with only closed sessions, for their branch.
+    /// re-read only when its modification time changed since the last poll, and followed
+    /// for the checkout its session works in (`WorkCheckout`) from where the last poll
+    /// stopped. `roots` adds the folders of projects with only closed sessions, for their
+    /// branch.
     nonisolated private static func readFiles(
         _ records: [AgentRecord],
         roots: Set<String>,
         cache: [String: CachedTranscript]
     ) async -> (projects: [String: ProjectInfo], branches: [String: String],
-                transcripts: [String: CachedTranscript]) {
+                transcripts: [String: CachedTranscript], checkouts: [String: String]) {
         var projects: [String: ProjectInfo] = [:]
         for cwd in Set(records.map(\.cwd)) {
             projects[cwd] = ProjectInfo.lookup(cwd: cwd)
@@ -390,6 +393,7 @@ final class SessionStore {
             branches[root] = ProjectInfo.lookup(cwd: root).branch
         }
         var transcripts = cache
+        var checkouts: [String: String] = [:]
         for record in records where record.pid != nil {
             let cached = cache[record.sessionId]
             guard let url = cached.flatMap({ FileManager.default.fileExists(atPath: $0.url.path) ? $0.url : nil })
@@ -399,14 +403,29 @@ final class SessionStore {
             if let cached, cached.url == url, cached.summary.modifiedAt == modified {
                 transcripts[record.sessionId] = cached
             } else if let summary = Transcript.read(url) {
-                transcripts[record.sessionId] = CachedTranscript(url: url, summary: summary)
+                let launch = projects[record.cwd] ?? ProjectInfo.lookup(cwd: record.cwd)
+                let previous = cached?.url == url ? cached?.scan : nil
+                let scan = WorkCheckout.scan(url, launch: launch, after: previous) ?? previous
+                transcripts[record.sessionId] = CachedTranscript(url: url, summary: summary, scan: scan)
+            }
+            // A worktree removed since, as after merging, no longer holds the session.
+            if let checkout = transcripts[record.sessionId]?.scan?.checkout, isDirectory(checkout) {
+                checkouts[record.sessionId] = checkout
+                if projects[checkout] == nil { projects[checkout] = ProjectInfo.lookup(cwd: checkout) }
             }
         }
-        return (projects, branches, transcripts)
+        return (projects, branches, transcripts, checkouts)
+    }
+
+    nonisolated private static func isDirectory(_ path: String) -> Bool {
+        var directory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &directory) && directory.boolValue
     }
 }
 
 struct CachedTranscript: Sendable {
     let url: URL
     let summary: TranscriptSummary
+    /// How far the transcript was followed for its session's checkout.
+    let scan: WorkCheckout.Scan?
 }

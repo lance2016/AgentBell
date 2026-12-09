@@ -9,7 +9,12 @@ public enum RoundState: String, Sendable, Equatable, Codable {
 public struct Session: Sendable, Equatable, Identifiable, Codable {
     public let id: String
     public var pid: Int32
+    /// Where the session was launched, as `claude agents` lists it; it resumes here.
     public var cwd: String
+    /// The checkout the session moved its work to without moving itself (`WorkCheckout`),
+    /// such as a worktree its agent made and `cd`ed into; nil while it works where it was
+    /// launched. `project` describes this checkout when there is one.
+    public var checkout: String?
     public var project: ProjectInfo
     public var name: String?
     /// A name given in AgentBell; it is AgentBell's alone and never reaches Claude Code.
@@ -43,11 +48,13 @@ public struct Session: Sendable, Equatable, Identifiable, Codable {
         stateSince: Date,
         detail: String? = nil,
         endedAt: Date? = nil,
-        transcript: TranscriptSummary? = nil
+        transcript: TranscriptSummary? = nil,
+        checkout: String? = nil
     ) {
         self.id = id
         self.pid = pid
         self.cwd = cwd
+        self.checkout = checkout
         self.project = project
         self.name = name
         self.startedAt = startedAt
@@ -64,7 +71,12 @@ public struct Session: Sendable, Equatable, Identifiable, Codable {
 
     /// The branch the session last worked on, which another session sharing its checkout
     /// may since have switched away from; `project.branch` is what is checked out now.
-    public var workBranch: String? { transcript?.branch }
+    /// In a checkout the session moved to, the transcript's branch stamps lag behind its
+    /// `cd`s and can name either checkout, so the checkout's own branch is the session's.
+    public var workBranch: String? { checkout == nil ? transcript?.branch : project.branch }
+
+    /// The folder the session works in: the checkout it moved to, else where it was launched.
+    public var workDirectory: String { checkout ?? cwd }
 
     /// A name given in AgentBell, else one given with /rename (from `claude agents` while
     /// open, from the transcript once closed), else what a review or a report covers, else Claude's
