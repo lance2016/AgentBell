@@ -16,12 +16,12 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "checkmark.bubble",
-             title: "在飞书里发 MR 链接审查代码",
-             detail: "群里 @ 机器人贴一个 GitLab MR 链接，或私聊直接贴，就在这台 Mac 上开始审查。做完回复在原消息下面，写清是哪个 MR、各级发现几条。"),
-        Item(symbol: "paperplane",
-             title: "窗口里的审查做完也推到飞书",
-             detail: "离开电脑时，审查窗口里发起的审查做完或失败，按「推送」的规则发到「发到」。机器人被移出的群会自动从「发到」里去掉。"),
+        Item(symbol: "text.bubble",
+             title: "飞书机器人能闲聊了",
+             detail: "不是指令、也没有 MR 链接的话，交给你配置的 OpenAI 兼容接口回答，回复在原消息下面，同一个聊天记得最近 10 轮。默认关，在「设置 › 飞书机器人 › 闲聊」里打开。"),
+        Item(symbol: "network",
+             title: "保存前先测试连接",
+             detail: "填好接口类型、地址、模型和 API Key，点「测试连接」发一句话，显示用时和回复。弹窗下方显示最终的请求地址，API Key 只存在本机钥匙串。"),
     ]
 }
 
