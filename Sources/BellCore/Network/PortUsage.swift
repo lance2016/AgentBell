@@ -12,15 +12,90 @@ public enum PortUsage {
         public let port: UInt16
 
         public var id: String { "\(pid)-\(host)-\(port)" }
+    }
 
-        /// Where it can be reached from, in words.
-        public var reach: String {
-            switch host {
-            case "*", "0.0.0.0", "[::]": "所有网卡，局域网能访问"
-            case "127.0.0.1", "[::1]", "localhost": "仅本机"
-            default: host
-            }
+    /// One process and every port it listens on, so an app with five ports is one row.
+    public struct Process: Sendable, Equatable, Identifiable {
+        public let pid: Int32
+        public let command: String
+        public let ports: [UInt16]
+        /// Some port is open to other machines, not only to this Mac.
+        public let isExposed: Bool
+        public let isDevelopment: Bool
+
+        public var id: Int32 { pid }
+
+        public func matches(_ term: String) -> Bool {
+            ports.contains { String($0).hasPrefix(term) } || command.localizedCaseInsensitiveContains(term)
         }
+    }
+
+    /// Groups listeners by process, ordered by each one's lowest port.
+    public static func processes(_ listeners: [Listener], name: (Listener) -> String = \.command) -> [Process] {
+        var order: [Int32] = []
+        var byPID: [Int32: [Listener]] = [:]
+        for listener in listeners {
+            if byPID[listener.pid] == nil { order.append(listener.pid) }
+            byPID[listener.pid, default: []].append(listener)
+        }
+        return order.compactMap { pid -> Process? in
+            guard let own = byPID[pid], let first = own.first else { return nil }
+            let command = name(first)
+            let ports = Array(Set(own.map(\.port))).sorted()
+            return Process(pid: pid, command: command, ports: ports,
+                           isExposed: own.contains { !isLoopback($0.host) },
+                           isDevelopment: isDevelopment(command: command, ports: ports))
+        }
+        .sorted { ($0.ports.first ?? 0, $0.pid) < ($1.ports.first ?? 0, $1.pid) }
+    }
+
+    static func isLoopback(_ host: String) -> Bool {
+        host == "127.0.0.1" || host == "[::1]" || host == "localhost"
+    }
+
+    /// Servers, runtimes and databases a developer starts, by name.
+    static let developmentCommands = [
+        "node", "deno", "bun", "python", "ruby", "java", "go", "php", "dotnet", "beam.smp", "erl",
+        "uvicorn", "gunicorn", "rails", "puma", "vite", "esbuild", "cargo", "docker", "com.docker",
+        "colima", "qemu", "kubectl", "postgres", "mysqld", "mariadbd", "redis-server", "mongod",
+        "nginx", "httpd", "caddy", "ollama",
+    ]
+
+    /// Ports dev servers and local databases usually take.
+    static let developmentPorts: [ClosedRange<UInt16>] = [
+        3000...3999, 4000...4000, 4173...4173, 4200...4200, 4321...4321, 5173...5199, 5432...5432,
+        6379...6379, 8000...8999, 9000...9999, 27017...27017,
+    ]
+
+    /// Ports the system hands out when a program asks for any free one. Nobody types
+    /// them in, so a process that only has these is not a server someone looks for.
+    static let ephemeralPorts: ClosedRange<UInt16> = 49152...65535
+
+    /// A guess: a process named like a dev tool, or one on a port dev servers use, with
+    /// at least one port someone chose. The rest stays one click away, so a wrong guess
+    /// hides nothing for good.
+    public static func isDevelopment(command: String, ports: [UInt16]) -> Bool {
+        guard ports.contains(where: { !ephemeralPorts.contains($0) }) else { return false }
+        let name = command.lowercased()
+        if developmentCommands.contains(where: { name == $0 || name.hasPrefix($0 + "-") || name.hasPrefix($0 + ".") || name.hasPrefix($0 + "3") }) {
+            return true
+        }
+        return ports.contains { port in developmentPorts.contains { $0.contains(port) } }
+    }
+
+    /// The name to show: lsof gives the executable's file name, which for tools installed
+    /// as versioned binaries, like `~/.local/share/claude/versions/2.1.339`, is a version
+    /// number. Then the nearest folder that names the tool says more.
+    public static func displayName(command: String, path: String?) -> String {
+        guard isVersion(command), let path else { return command }
+        let folders = path.split(separator: "/").dropLast().reversed()
+        let skipped: Set<String> = ["versions", "version", "bin", "libexec", "current"]
+        return folders.first { !isVersion(String($0)) && !skipped.contains($0.lowercased()) }.map(String.init) ?? command
+    }
+
+    static func isVersion(_ text: String) -> Bool {
+        text.split(separator: ".", omittingEmptySubsequences: false).count > 1
+            && text.split(separator: ".", omittingEmptySubsequences: false).allSatisfy { !$0.isEmpty && $0.allSatisfy(\.isNumber) }
     }
 
     public static let command = "lsof -nP -iTCP -sTCP:LISTEN"

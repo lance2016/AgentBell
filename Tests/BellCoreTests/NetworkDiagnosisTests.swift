@@ -402,10 +402,46 @@ struct PortUsageTests {
         #expect(listeners[2].host == "127.0.0.1" && listeners[3].host == "[::1]")
     }
 
-    @Test func saysWhereAListenerIsReachable() {
-        let listeners = PortUsage.parse(Self.output)
-        #expect(listeners[0].reach == "所有网卡，局域网能访问")
-        #expect(listeners[2].reach == "仅本机")
+    @Test func groupsPortsByProcess() {
+        let more = Self.output + """
+
+        p1424
+        cWeChat
+        Lzhangsan
+        f30
+        n127.0.0.1:14016
+        f31
+        n127.0.0.1:14013
+        """
+        let processes = PortUsage.processes(PortUsage.parse(more))
+        #expect(processes.map(\.command) == ["node", "ControlCenter", "python3", "WeChat"])
+        let wechat = processes[3]
+        #expect(wechat.ports == [14013, 14016] && !wechat.isExposed && !wechat.isDevelopment)
+        #expect(processes[2].ports == [8080] && !processes[2].isExposed)
+        #expect(processes[0].isExposed && processes[1].isExposed)
+        #expect(wechat.matches("1401") && wechat.matches("wech") && !wechat.matches("8080"))
+    }
+
+    @Test func guessesWhichProcessesAreForDevelopment() {
+        #expect(PortUsage.isDevelopment(command: "node", ports: [19876]))
+        #expect(PortUsage.isDevelopment(command: "python3.12", ports: [1234]))
+        #expect(PortUsage.isDevelopment(command: "redis-server", ports: [6380, 50123]))
+        // Only ports the system picked: a helper, not a server someone looks for.
+        #expect(!PortUsage.isDevelopment(command: "node", ports: [50123]))
+        #expect(!PortUsage.isDevelopment(command: "claude", ports: [50274]))
+        #expect(!PortUsage.isDevelopment(command: "wpscloudsvr", ports: [4709]))
+        #expect(PortUsage.isDevelopment(command: "SomeApp", ports: [8080]))
+        #expect(!PortUsage.isDevelopment(command: "ControlCenter", ports: [5000, 7000]))
+        #expect(!PortUsage.isDevelopment(command: "goodnotes", ports: [1234]))
+        #expect(!PortUsage.isDevelopment(command: "WeChat", ports: [14013]))
+    }
+
+    @Test func aVersionNamedBinaryIsNamedByItsFolder() {
+        #expect(PortUsage.displayName(command: "2.1.339", path: "/Users/zhangsan/.local/share/claude/versions/2.1.339") == "claude")
+        #expect(PortUsage.displayName(command: "2.1.339", path: nil) == "2.1.339")
+        #expect(PortUsage.displayName(command: "node", path: "/opt/homebrew/bin/node") == "node")
+        #expect(PortUsage.displayName(command: "v8", path: "/a/tool/v8") == "v8")
+        #expect(PortUsage.displayName(command: "18.20.1", path: "/opt/node/18.20.1/bin/18.20.1") == "node")
     }
 
     @Test func emptyOutputIsNoListeners() {
