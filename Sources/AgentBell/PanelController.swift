@@ -1337,7 +1337,7 @@ final class PanelController {
         // A one-line field, or a multi-line box such as the one for a new issue.
         let editingText = editor?.isFieldEditor == true || editor?.isEditable == true
         if key.keyCode == 53 && (!key.modifiers.isEmpty || editor?.hasMarkedText() == true) { return false }
-        // A task's next step or note being edited: ⌘↩ confirms, ↩ starts a line, Esc leaves
+        // A task's next step being edited: ⌘↩ confirms, ↩ starts a line, Esc leaves
         // the field with the edit still waiting, as the page's other fields keep theirs;
         // only ✗ drops it. Not while the input method is composing: ↩ then picks the candidate.
         if let draft = state.focusedDraft, editingText, editor?.hasMarkedText() != true {

@@ -73,9 +73,6 @@ struct PeerSettings: View {
     @State private var confirmingPeer: PeerEndpoint?
     @AppStorage(PeerExchange.Key.displayName) private var savedName = ""
     @AppStorage(PeerExchange.Key.copyPrefix) private var copyPrefix = ""
-    @AppStorage(PeerExchange.Key.nudgesEnabled) private var nudgesEnabled = true
-    @AppStorage(PeerExchange.Key.readReceipts) private var readReceipts = true
-    @AppStorage(PeerExchange.Key.sharesPresence) private var sharesPresence = true
     @AppStorage(PeerExchange.Key.avatar) private var avatar = ""
     @AppStorage(PeerExchange.Key.randomName) private var randomName = ""
     @State private var choosingAvatar = false
@@ -91,23 +88,9 @@ struct PeerSettings: View {
             Section("接收") {
                 Toggle(isOn: $enabled) {
                     Text("接收同事发来的报告和消息")
-                    Text("同一局域网里装了 \(AppBrand.displayName) 的同事可以直接发给你。报告在「审查」›「同事发来」，消息在「消息」页")
+                    Text("同一局域网里装了 \(AppBrand.displayName) 的同事可以直接发给你。报告在「审查」›「同事发来」，消息在「消息」页。"
+                         + "发送方式、已读、戳一戳在「设置」›「消息」")
                 }
-                Toggle(isOn: $nudgesEnabled) {
-                    Text("接收戳一戳")
-                    Text("同事在聊天里戳你，或提醒你审查 MR 时，桌面角色会动一下。同一个 MR 半小时内只提醒一次")
-                }
-                .disabled(!enabled)
-                Toggle(isOn: $sharesPresence) {
-                    Text("让同事看到我在开会或离开")
-                    Text("会议模式打开时显示「开会中」，锁屏时显示「暂时离开」。关掉后只显示在线")
-                }
-                .disabled(!enabled)
-                Toggle(isOn: $readReceipts) {
-                    Text("告诉同事消息已读")
-                    Text("看过同事的消息后，对方那边会显示「已读」。关掉后，同事发来的已读你照样能看到")
-                }
-                .disabled(!enabled)
             }
             if enabled { colleagues }
             Section("复制同事的报告时") {

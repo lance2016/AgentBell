@@ -130,6 +130,10 @@ final class SettingsWindowController {
         present(tab: .profile)
     }
 
+    func showMessages() {
+        present(tab: .messages)
+    }
+
     func showNotificationSettings() {
         present(tab: .notifications)
     }
@@ -382,6 +386,7 @@ private struct SettingsPage: View {
     @ViewBuilder private var pane: some View {
         switch tab {
             case .profile: PeerSettings(peers: store.peers)
+            case .messages: MessageSettings(openNotifications: openNotifications)
             case .general: GeneralSettings(model: model, store: store)
             case .notifications: NotificationSettings(store: store, openAppearance: openAppearance)
             case .reminders: ReminderSettings(holidays: store.holidays, notifier: store.notifier)
@@ -496,14 +501,14 @@ private struct SettingsSwitchRowStyle: ToggleStyle {
 enum SettingsTab: String, CaseIterable, Identifiable {
     /// 同事互传: the user's card on top of the sidebar.
     case profile
-    case general, notifications, reminders, appearance, permissions, workflows, tools, transfer, diagnostics, about
+    case general, messages, notifications, reminders, appearance, permissions, workflows, tools, transfer, diagnostics, about
 
     var id: Self { self }
 
     /// The panes under the card, in groups set apart as System Settings sets its own.
     static let groups: [[SettingsTab]] = [
         [.general, .appearance],
-        [.notifications, .reminders],
+        [.messages, .notifications, .reminders],
         [.workflows, .tools, .transfer],
         [.permissions, .diagnostics],
         [.about],
@@ -513,6 +518,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .profile: "同事互传"
         case .general: "通用"
+        case .messages: "消息"
         case .notifications: "通知"
         case .reminders: "定时提醒"
         case .appearance: "外观"
@@ -529,6 +535,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .profile: "person.crop.circle"
         case .general: "gearshape"
+        case .messages: "bubble.left.and.bubble.right"
         case .notifications: "bell"
         case .reminders: "alarm"
         case .appearance: "menubar.dock.rectangle"
@@ -552,7 +559,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .workflows: .purple
         case .tools: .brown
         case .transfer: .teal
-        case .diagnostics: .green
+        case .messages, .diagnostics: .green
         }
     }
 
@@ -561,6 +568,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .profile: "同事在局域网里看到的你"
         case .general: "开机启动、Claude Code 连接、终端和快捷键"
+        case .messages: "怎样发消息，同事能看到你的什么，以及戳一戳和通知"
         case .notifications: "会话需要你时，用哪种方式、在什么时候通知你"
         case .reminders: "到点提醒你的事，以及按哪些工作日提醒"
         case .appearance: "菜单栏图标、面板样式和桌面角色"

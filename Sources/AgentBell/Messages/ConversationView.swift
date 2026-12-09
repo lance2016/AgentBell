@@ -7,7 +7,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// One conversation: who it is with and whether they can be reached, what was said, and
-/// a field to write in. ↩ sends, ⌥↩ starts a new line. Pictures come from the button,
+/// a field to write in. ↩ sends and ⇧↩ starts a new line, or the other way round with
+/// ⌘↩ as Settings › 消息 says. Pictures come from the button,
 /// from ⌘V or by dragging them in, and wait above the field until sent.
 struct ConversationView: View {
     let chat: ChatCenter
@@ -29,8 +30,9 @@ struct ConversationView: View {
     @State private var pending: [PendingPicture] = []
     /// Other files picked and not sent yet.
     @State private var pendingFiles: [URL] = []
-    /// Send them as they are, not made smaller.
-    @State private var original = false
+    /// Send them as they are, not made smaller; starts as Settings › 消息 says.
+    @State private var original = ChatPrefs.sendsOriginalByDefault
+    @AppStorage(ChatPrefs.sendKey) private var sendKey = ChatSendKey.default
     @State private var failure: String?
     @State private var choosingSticker = false
     /// The message the next text answers.
@@ -257,7 +259,7 @@ struct ConversationView: View {
                     .font(.body)
                     .lineLimit(1...6)
                     .focused($writing)
-                    .onSubmit(send)
+                    .onKeyPress(keys: [.return], phases: .down) { press in handleReturn(press.modifiers) }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .background(BellLayout.insetFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -274,7 +276,7 @@ struct ConversationView: View {
                 .buttonStyle(.plain)
                 .disabled(!canSend)
                 .accessibilityLabel("发送")
-                .help(reachable ? "发送（↩）" : "\(conversation.name) 现在不在局域网里")
+                .help(reachable ? sendKey.sendHelp : "\(conversation.name) 现在不在局域网里")
             }
             if let failure {
                 InlineError(failure).padding(.leading, 72)
@@ -455,6 +457,19 @@ struct ConversationView: View {
         writing = true
     }
 
+    /// Return in the field sends or starts a line, as Settings › 消息 says. While an input
+    /// method is composing, Return picks its candidate and is left alone.
+    private func handleReturn(_ modifiers: EventModifiers) -> KeyPress.Result {
+        let editor = NSApp.keyWindow?.firstResponder as? NSTextView
+        guard editor?.hasMarkedText() != true, let action = sendKey.action(for: modifiers) else { return .ignored }
+        switch action {
+        case .send: send()
+        // At the cursor, which the binding alone cannot reach.
+        case .newline: editor?.insertNewlineIgnoringFieldEditor(nil)
+        }
+        return .handled
+    }
+
     private func send() {
         guard canSend else { return }
         let conversation = conversation
@@ -464,7 +479,7 @@ struct ConversationView: View {
         let keepOriginal = original
         pending = []
         pendingFiles = []
-        original = false
+        original = ChatPrefs.sendsOriginalByDefault
         if !trimmed.isEmpty {
             chat.send(text: draft, in: conversation, replyingTo: replying)
             draft = ""

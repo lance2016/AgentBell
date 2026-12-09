@@ -115,8 +115,16 @@ struct TaskDetailView: View {
                 moreMenu
             }
             facts
-            ConfirmableField(key: draftKey(.note), text: task.note, placeholder: "添加任务说明…",
-                             font: .system(size: 13), state: state, tasks: tasks, lines: 2)
+            TaskNoteView(note: task.note, key: draftKey(.note), state: state)
+        }
+        .sheet(isPresented: Binding(get: { state.taskDrafts[draftKey(.note)] != nil },
+                                    set: { if !$0 { state.cancelDraft(draftKey(.note)) } })) {
+            let key = draftKey(.note)
+            TaskNoteSheet(text: Binding(get: { state.taskDrafts[key] ?? "" },
+                                        set: { if state.taskDrafts[key] != nil { state.taskDrafts[key] = $0 } }),
+                          saved: task.note,
+                          save: { state.commitDraft(key, to: tasks) },
+                          cancel: { state.cancelDraft(key) })
         }
     }
 

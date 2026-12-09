@@ -433,9 +433,12 @@ struct MarkdownReport: View {
     }
 
     private let blocks: [Block]
+    /// Off where the whole text is a button, so a click opens rather than selects.
+    private let selectable: Bool
 
-    init(_ source: String) {
+    init(_ source: String, selectable: Bool = true) {
         blocks = Self.parse(source)
+        self.selectable = selectable
     }
 
     var body: some View {
@@ -480,8 +483,16 @@ struct MarkdownReport: View {
                 }
             }
         }
-        .textSelection(.enabled)
+        .modifier(Selectable(enabled: selectable))
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private struct Selectable: ViewModifier {
+        let enabled: Bool
+
+        func body(content: Content) -> some View {
+            if enabled { content.textSelection(.enabled) } else { content.textSelection(.disabled) }
+        }
     }
 
     /// Cells in proportional type, so Chinese columns line up; the header row bold and
