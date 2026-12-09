@@ -16,6 +16,9 @@ struct PortUsageCard: View {
     @State private var stopping: PortUsage.Process?
     @State private var showOthers = false
     @State private var hovered: Int32?
+    /// Each process's executable when the list was read, so a stop can tell whether the
+    /// PID still belongs to it.
+    @State private var paths: [Int32: String] = [:]
 
     private var term: String { filter.trimmingCharacters(in: .whitespaces) }
 
@@ -123,7 +126,8 @@ struct PortUsageCard: View {
 
     private func row(_ process: PortUsage.Process) -> some View {
         let canStop = process.pid != getpid()
-        let ports = term.isEmpty ? process.ports : process.ports.filter { String($0).hasPrefix(term) } + process.ports.filter { !String($0).hasPrefix(term) }
+        let ports = term.isEmpty ? process.ports
+            : process.ports.filter { PortUsage.port($0, startsWith: term) } + process.ports.filter { !PortUsage.port($0, startsWith: term) }
         return HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(verbatim: Self.portList(ports, limit: 2))
                 .font(.toolCode)
@@ -150,11 +154,12 @@ struct PortUsageCard: View {
             Spacer(minLength: 0)
             if canStop {
                 // Shown on hover: a stop is rare, and a column of them reads as noise.
-                Button("结束") { stopping = process }
+                Button("结束") { ask(process) }
                     .buttonStyle(.borderless)
                     .font(.rowDetail)
                     .opacity(hovered == process.pid ? 1 : 0)
                     .allowsHitTesting(hovered == process.pid)
+                    .focusable(hovered == process.pid)
                     .accessibilityHidden(true)
                     .help("结束这个进程，释放它占用的端口")
             }
@@ -166,16 +171,22 @@ struct PortUsageCard: View {
         }
         .contextMenu {
             if canStop {
-                Button("结束 \(process.command)…") { stopping = process }
+                Button("结束 \(process.command)…") { ask(process) }
             }
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("端口 \(Self.portList(process.ports, limit: .max))，\(process.command)，PID \(process.pid)\(process.isExposed ? "，局域网可访问" : "")")
         .accessibilityActions {
             if canStop {
-                Button("结束 \(process.command)") { stopping = process }
+                Button("结束 \(process.command)") { ask(process) }
             }
         }
+    }
+
+    /// The dialog takes the pointer, so the row would never hear it leave.
+    private func ask(_ process: PortUsage.Process) {
+        hovered = nil
+        stopping = process
     }
 
     private func note(_ text: String) -> some View {
@@ -193,7 +204,10 @@ struct PortUsageCard: View {
         defer { loading = false }
         switch await PortUsage.list() {
         case .success(let found):
-            processes = PortUsage.processes(found) { PortUsage.displayName(command: $0.command, path: Self.path(of: $0.pid)) }
+            var read: [Int32: String] = [:]
+            for pid in Set(found.map(\.pid)) { read[pid] = Self.path(of: pid) }
+            paths = read
+            processes = PortUsage.processes(found) { PortUsage.displayName(command: $0.command, path: read[$0.pid]) }
             failure = nil
         case .failure(.timedOut):
             failure = "lsof 10 秒没有返回"
@@ -211,6 +225,12 @@ struct PortUsageCard: View {
 
     private func stop(_ process: PortUsage.Process) {
         stopFailure = nil
+        // The list may be old: if the PID now runs another program, the one listed is gone.
+        if Self.path(of: process.pid) != paths[process.pid] {
+            stopFailure = "\(process.command) 已经退出了"
+            Task { await load() }
+            return
+        }
         if Darwin.kill(process.pid, SIGTERM) != 0 {
             let message = errno == ESRCH ? "\(process.command) 已经退出了" : "结束失败：" + String(cString: strerror(errno))
             stopFailure = message

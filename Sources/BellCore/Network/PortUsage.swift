@@ -25,8 +25,9 @@ public enum PortUsage {
 
         public var id: Int32 { pid }
 
+        /// A port starting with the digits typed, or a name containing the text.
         public func matches(_ term: String) -> Bool {
-            ports.contains { String($0).hasPrefix(term) } || command.localizedCaseInsensitiveContains(term)
+            ports.contains { PortUsage.port($0, startsWith: term) } || command.localizedCaseInsensitiveContains(term)
         }
     }
 
@@ -49,8 +50,13 @@ public enum PortUsage {
         .sorted { ($0.ports.first ?? 0, $0.pid) < ($1.ports.first ?? 0, $1.pid) }
     }
 
+    /// `08080` is typed as 8080, so the typed digits are read as a number first.
+    public static func port(_ port: UInt16, startsWith term: String) -> Bool {
+        String(port).hasPrefix(UInt16(term).map(String.init) ?? term)
+    }
+
     static func isLoopback(_ host: String) -> Bool {
-        host == "127.0.0.1" || host == "[::1]" || host == "localhost"
+        host.hasPrefix("127.") || host == "[::1]" || host == "localhost"
     }
 
     /// Servers, runtimes and databases a developer starts, by name.

@@ -164,16 +164,15 @@ public enum ProxyAudit {
 
     /// The card in one line: which tools need a look, else that all is as it should be.
     public static func summary(_ rows: [Row]) -> String {
-        let bypassing = rows.filter { $0.route == .bypasses }.map(\.tool)
-        let broken = rows.filter { $0.route == .broken }.map(\.tool)
+        func tools(_ route: Row.Route) -> String { rows.filter { $0.route == route }.map(\.tool).joined(separator: "、") }
+        let proxied = rows.contains { $0.route == .proxied }
         var parts: [String] = []
-        if !broken.isEmpty { parts.append("\(broken.joined(separator: "、")) 的代理连不上") }
-        if !bypassing.isEmpty { parts.append("\(bypassing.joined(separator: "、")) 没走代理") }
-        if !parts.isEmpty {
-            let fine = rows.count - broken.count - bypassing.count
-            return parts.joined(separator: "，") + (fine > 0 && broken.isEmpty ? "，其他都走代理" : "")
-        }
-        return rows.contains { $0.route == .proxied } ? "都走代理" : "没开代理，都直连"
+        if !tools(.broken).isEmpty { parts.append("\(tools(.broken)) 的代理连不上") }
+        if !tools(.bypasses).isEmpty { parts.append("\(tools(.bypasses)) 没走代理") }
+        // Direct is only worth naming next to tools that do use a proxy.
+        if proxied, !tools(.direct).isEmpty { parts.append("\(tools(.direct)) 直连") }
+        if parts.isEmpty { return proxied ? "都走代理" : "没开代理，都直连" }
+        return parts.joined(separator: "，") + (proxied ? "，其他走代理" : "")
     }
 
     public static func rows(_ r: Readings) -> [Row] {

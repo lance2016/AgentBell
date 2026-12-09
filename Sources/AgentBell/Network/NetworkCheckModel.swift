@@ -13,6 +13,8 @@ final class NetworkCheckModel {
     /// The target the steps are about, as checked.
     private(set) var checked: NetworkTarget?
     private(set) var isRunning = false
+    /// The last run was stopped before it finished.
+    private(set) var wasStopped = false
     private var task: Task<Void, Never>?
     /// Reports from a stopped run are dropped: each run has its own number.
     private var run = 0
@@ -29,6 +31,7 @@ final class NetworkCheckModel {
         conclusion = nil
         checked = target
         isRunning = true
+        wasStopped = false
         task = Task {
             let findings = await NetworkCheck.run(target) { [weak self] step in
                 guard let self, self.run == current else { return }
@@ -47,6 +50,7 @@ final class NetworkCheckModel {
         task?.cancel()
         run += 1
         isRunning = false
+        wasStopped = true
         steps = steps.map { step in
             guard step.status == .running || step.status == .pending else { return step }
             var stopped = step

@@ -303,7 +303,7 @@ struct ProxyAuditTests {
             $0.listening = [Self.local]
             $0.shellVariables = ["https_proxy": "http://127.0.0.1:7890"]
         })
-        #expect(ProxyAudit.summary(ssh) == "git（SSH） 没走代理，其他都走代理")
+        #expect(ProxyAudit.summary(ssh) == "git（SSH） 没走代理，其他走代理")
         let down = ProxyAudit.rows(Self.readings {
             $0.system = .init(https: Self.local)
             $0.shellVariables = ["https_proxy": "http://127.0.0.1:7890"]
@@ -317,6 +317,16 @@ struct ProxyAuditTests {
             $0.sshConfig = "proxycommand nc -X 5 -x 127.0.0.1:7890 %h %p\n"
         })
         #expect(ProxyAudit.summary(all) == "都走代理")
+        // A proxy in the terminal only: the system proxy row is direct, not proxied.
+        let shellOnly = ProxyAudit.rows(Self.readings {
+            $0.listening = [Self.local]
+            $0.shellVariables = ["https_proxy": "http://127.0.0.1:7890"]
+            $0.sshConfig = "proxycommand nc -X 5 -x 127.0.0.1:7890 %h %p\n"
+        })
+        #expect(ProxyAudit.summary(shellOnly) == "系统代理 直连，其他走代理")
+        // Only npm has one: the rest are named as direct.
+        let npmOnly = ProxyAudit.rows(Self.readings { $0.npmrc = "proxy=http://127.0.0.1:7890\n" })
+        #expect(ProxyAudit.summary(npmOnly) == "系统代理、终端、git（HTTPS）、git（SSH） 直连，其他走代理")
     }
 
     @Test func aSocksPortIsPreferredForSSH() {
@@ -413,13 +423,23 @@ struct PortUsageTests {
         f31
         n127.0.0.1:14013
         """
-        let processes = PortUsage.processes(PortUsage.parse(more))
-        #expect(processes.map(\.command) == ["node", "ControlCenter", "python3", "WeChat"])
+        var processes = PortUsage.processes(PortUsage.parse(more + """
+
+        p950
+        cdnsmasq
+        Lzhangsan
+        f5
+        n127.0.0.2:53
+        """))
+        #expect(processes.map(\.command) == ["dnsmasq", "node", "ControlCenter", "python3", "WeChat"])
+        #expect(!processes[0].isExposed)
+        processes.removeFirst()
         let wechat = processes[3]
         #expect(wechat.ports == [14013, 14016] && !wechat.isExposed && !wechat.isDevelopment)
         #expect(processes[2].ports == [8080] && !processes[2].isExposed)
         #expect(processes[0].isExposed && processes[1].isExposed)
         #expect(wechat.matches("1401") && wechat.matches("wech") && !wechat.matches("8080"))
+        #expect(processes[2].matches("08080"))
     }
 
     @Test func guessesWhichProcessesAreForDevelopment() {

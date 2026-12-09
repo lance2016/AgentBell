@@ -59,10 +59,13 @@ struct ConnectivityCard: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// The worst layer decides the lamp next to the conclusion.
+    /// The worst layer decides the lamp next to the conclusion. A port that answers means
+    /// the target is reached, whatever ping said; a stopped run decides nothing.
     private var overall: NetworkDiagnosis.Status {
+        if model.wasStopped { return .skipped }
         let statuses = model.steps.map(\.status)
         if statuses.contains(.failed) { return .failed }
+        if model.steps.contains(where: { $0.layer == .port && $0.status == .passed }) { return .passed }
         if statuses.contains(.warning) { return .warning }
         return statuses.contains(.passed) ? .passed : .skipped
     }
