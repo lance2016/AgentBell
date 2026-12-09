@@ -10,21 +10,27 @@ extension BellLayout {
 struct ToolboxPage: View {
     let importConfig: () -> Void
     private let config = ToolboxConfigStore.shared
+    private let visibility = ToolVisibility.shared
 
     var body: some View {
         WorkspacePage(maxWidth: BellLayout.toolboxWidth) { width in
             ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: BellLayout.toolCardMinWidth),
-                                             spacing: BellLayout.sectionGap, alignment: .top)],
-                          alignment: .leading, spacing: BellLayout.sectionGap) {
-                    if config.environments.isEmpty {
-                        WorkerLogSetupCard(importConfig: importConfig)
-                    } else {
-                        WorkerLogCard(environments: config.environments)
+                VStack(spacing: 0) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: BellLayout.toolCardMinWidth),
+                                                 spacing: BellLayout.sectionGap, alignment: .top)],
+                              alignment: .leading, spacing: BellLayout.sectionGap) {
+                        if visibility.isShown(.workerLog) {
+                            if config.environments.isEmpty {
+                                WorkerLogSetupCard(importConfig: importConfig)
+                            } else {
+                                WorkerLogCard(environments: config.environments)
+                            }
+                        }
+                        if visibility.isShown(.idConverter) { IDConverterCard() }
+                        if visibility.isShown(.timestamp) { TimestampCard() }
+                        if visibility.isShown(.jwt) { JWTCard() }
                     }
-                    IDConverterCard()
-                    TimestampCard()
-                    JWTCard()
+                    if !ToolCard.on(.toolbox).contains(where: visibility.isShown) { AllCardsOff() }
                 }
                 .frame(width: width, alignment: .leading)
                 .padding(.vertical, BellLayout.inset)
@@ -47,5 +53,16 @@ private struct WorkerLogSetupCard: View {
                 .buttonStyle(.bordered)
         }
         .toolCard()
+    }
+}
+
+/// A tool page whose cards are all turned off says where they went.
+struct AllCardsOff: View {
+    var body: some View {
+        Text("这一页的卡片都关掉了，可以在「设置 › 工具」里打开")
+            .font(.rowDetail)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 40)
     }
 }

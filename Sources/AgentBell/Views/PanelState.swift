@@ -763,7 +763,7 @@ final class PanelState {
 
 /// The pages beside the sessions that are the same in every project: 消息, then the
 /// tools. 消息 is no tool, but it comes and goes the way they do.
-enum ToolPage: CaseIterable {
+enum ToolPage: String, CaseIterable {
     case messages
     case links
     case commands
@@ -801,7 +801,7 @@ enum ToolPage: CaseIterable {
         case .commands: "填好变量就能复制的终端命令和查询"
         case .toolbox: "ID 转换、时间戳、JWT 解码等小工具"
         case .secrets: "API key 等密钥，验证指纹后查看"
-        case .network: "连不上或很慢时，一层层查出卡在哪"
+        case .network: "本机和出口 IP、连通性、DNS、测速，连不上时查出卡在哪"
         }
     }
 

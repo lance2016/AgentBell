@@ -172,14 +172,18 @@ final class PanelController {
         case 2: state.showTasks(true)
         case 3: state.showReportPage(.reviews)
         case 4: state.showReportPage(.weekly)
-        case 5: state.showToolPage(.messages, store)
-        case 6: state.showToolPage(.links, store)
-        case 7: state.showToolPage(.commands, store)
-        case 8: state.showToolPage(.toolbox, store)
-        case 9: state.showToolPage(.secrets, store)
-        case 10: state.showToolPage(.network, store)
+        case 5...: if let page = Self.toolPage(forShortcut: number) { state.showToolPage(page, store) }
         default: break
         }
+    }
+
+    /// The tool page ⌘5 onwards opens; nil past the last page or for one turned off in
+    /// Settings › 工具. The numbers stay put when a page is turned off.
+    static func toolPage(forShortcut number: Int) -> ToolPage? {
+        let index = number - 5
+        guard ToolPage.allCases.indices.contains(index) else { return nil }
+        let page = ToolPage.allCases[index]
+        return ToolVisibility.shared.isShown(page) ? page : nil
     }
 
     /// ⌃⌘S folds the sidebar only where there is one.

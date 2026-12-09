@@ -506,7 +506,11 @@ extension AppDelegate: NSMenuItemValidation {
             menuItem.title = workspace?.newItemTitle ?? "新建会话"
             return workspace?.canCreateOnCurrentPage == true
         case #selector(captureWorkspaceIssue): return workspace?.canCaptureIssue == true
-        case #selector(showWorkspacePage(_:)): return workspace != nil
+        case #selector(showWorkspacePage(_:)):
+            // A tool page turned off in Settings › 工具 leaves the menu; the others keep their keys.
+            let turnedOff = menuItem.tag >= 5 && PanelController.toolPage(forShortcut: menuItem.tag) == nil
+            menuItem.isHidden = turnedOff
+            return workspace != nil && !turnedOff
         case #selector(showNextDetailTab), #selector(showPreviousDetailTab):
             return workspace?.canCycleDetailTab == true
         case #selector(toggleWorkspaceSidebar):

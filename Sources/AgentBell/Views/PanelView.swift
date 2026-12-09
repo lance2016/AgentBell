@@ -85,6 +85,10 @@ struct PanelView: View {
             sidebar(compact: split?.compact ?? false, canToggle: split?.canToggle ?? true)
         } else {
             panel
+                // A tool page turned off in Settings while open goes back to the sessions.
+                .onChange(of: ToolVisibility.shared.hiddenPages) {
+                    if let page = state.toolPage, !ToolVisibility.shared.isShown(page) { state.showToolPage(nil, store) }
+                }
         }
     }
 
@@ -334,7 +338,7 @@ struct PanelView: View {
     private var toolPicker: some View {
         Picker("工具", selection: Binding(get: { state.toolPage ?? state.lastToolPage },
                                           set: { state.showToolPage($0, store) })) {
-            ForEach(ToolPage.tools, id: \.self) { page in
+            ForEach(ToolVisibility.shared.visibleTools, id: \.self) { page in
                 Text(page.title).tag(page)
             }
         }
@@ -1356,13 +1360,22 @@ struct PanelView: View {
             reportButton(.reviews, compact: compact)
             reportButton(.weekly, compact: compact)
             messagesButton(compact: compact)
+            // One way into the tools; their header switches between them. Gone when every
+            // tool is turned off in Settings › 工具.
+            if let reopen = ToolVisibility.shared.reopenable(state.lastToolPage) {
+                toolsButton(reopen, onTool: onTool, compact: compact)
+            }
+        }
+    }
+
+    private func toolsButton(_ page: ToolPage, onTool: Bool, compact: Bool) -> some View {
+        HStack(spacing: 4) {
             Rectangle()
                 .fill(BellLayout.hairline)
                 .frame(width: 1, height: 14)
                 .padding(.horizontal, 3)
                 .accessibilityHidden(true)
-            // One way into the tools; their header switches between them.
-            Button { state.showToolPage(state.lastToolPage, store) } label: {
+            Button { state.showToolPage(page, store) } label: {
                 Label("工具", systemImage: "wrench.and.screwdriver")
                     .labelStyle(TightLabelStyle())
                     .fixedSize()

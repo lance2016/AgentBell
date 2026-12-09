@@ -1,14 +1,27 @@
 import SwiftUI
 
-/// Where a connection stops, and the network tools that go with that question.
+/// This Mac's network, where a connection stops, and the network tools that go with
+/// those questions, in the order the cards are listed in Settings › 工具.
 struct NetworkPage: View {
+    private let visibility = ToolVisibility.shared
+
     var body: some View {
         WorkspacePage(maxWidth: BellLayout.toolboxWidth) { width in
             ScrollView {
                 VStack(alignment: .leading, spacing: BellLayout.sectionGap) {
-                    ConnectivityCard()
-                    ProxyCard()
-                    PortUsageCard()
+                    ForEach(ToolCard.on(.network).filter(visibility.isShown)) { card in
+                        switch card {
+                        case .localNetwork: LocalNetworkCard()
+                        case .connectivity: ConnectivityCard()
+                        case .dnsCompare: DNSCompareCard()
+                        case .devSites: DevSitesCard()
+                        case .proxy: ProxyCard()
+                        case .speedTest: SpeedTestCard()
+                        case .ports: PortUsageCard()
+                        default: EmptyView()
+                        }
+                    }
+                    if !ToolCard.on(.network).contains(where: visibility.isShown) { AllCardsOff() }
                 }
                 .frame(width: width, alignment: .leading)
                 .padding(.vertical, BellLayout.inset)

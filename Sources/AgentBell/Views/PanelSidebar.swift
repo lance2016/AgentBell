@@ -35,9 +35,10 @@ extension PanelView {
                     VStack(alignment: .leading, spacing: 0) {
                         // The tools apart from the pages about work, then the projects,
                         // each under its own heading.
-                        sidebarHeading("工具", compact: compact)
+                        let tools = ToolVisibility.shared.visibleTools
+                        if !tools.isEmpty { sidebarHeading("工具", compact: compact) }
                         VStack(spacing: 2) {
-                            ForEach(ToolPage.tools, id: \.self) { page in
+                            ForEach(tools, id: \.self) { page in
                                 sidebarPage(page.title, symbol: page.symbol, count: 0, picked: state.toolPage == page,
                                             compact: compact, note: page.note) {
                                     state.showToolPage(page, store)

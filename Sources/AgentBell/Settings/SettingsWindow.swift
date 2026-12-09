@@ -388,6 +388,7 @@ private struct SettingsPage: View {
             case .appearance: DesktopSettings()
             case .permissions: PermissionSettings(model: model, store: store)
             case .workflows: WorkflowSettings(store: store, navigation: workflowNavigation)
+            case .tools: ToolSettings()
             case .transfer: ToolSettingsTransferPane()
             case .diagnostics: ConnectionDiagnostics(model: model, store: store, openNotifications: openNotifications,
                                                      openPermissions: openPermissions)
@@ -495,7 +496,7 @@ private struct SettingsSwitchRowStyle: ToggleStyle {
 enum SettingsTab: String, CaseIterable, Identifiable {
     /// 同事互传: the user's card on top of the sidebar.
     case profile
-    case general, notifications, reminders, appearance, permissions, workflows, transfer, diagnostics, about
+    case general, notifications, reminders, appearance, permissions, workflows, tools, transfer, diagnostics, about
 
     var id: Self { self }
 
@@ -503,7 +504,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     static let groups: [[SettingsTab]] = [
         [.general, .appearance],
         [.notifications, .reminders],
-        [.workflows, .transfer],
+        [.workflows, .tools, .transfer],
         [.permissions, .diagnostics],
         [.about],
     ]
@@ -517,6 +518,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .appearance: "外观"
         case .permissions: "权限"
         case .workflows: "工作流"
+        case .tools: "工具"
         case .transfer: "导入与导出"
         case .diagnostics: "连接诊断"
         case .about: "关于"
@@ -532,6 +534,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .appearance: "menubar.dock.rectangle"
         case .permissions: "hand.raised"
         case .workflows: "flowchart"
+        case .tools: "wrench.and.screwdriver"
         case .transfer: "arrow.up.arrow.down"
         case .diagnostics: "stethoscope"
         case .about: "info.circle"
@@ -547,6 +550,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .reminders: .orange
         case .appearance: .indigo
         case .workflows: .purple
+        case .tools: .brown
         case .transfer: .teal
         case .diagnostics: .green
         }
@@ -562,6 +566,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .appearance: "菜单栏图标、面板样式和桌面角色"
         case .permissions: "\(AppBrand.displayName) 用到的 macOS 权限，以及没开时会少什么"
         case .workflows: "后台任务的代理，以及开发任务、代码审查和周报的做法"
+        case .tools: "侧栏里放哪些工具，工具箱和网络页显示哪些卡片"
         case .transfer: "把快捷链接、常用命令和工具箱配置存成文件，换电脑或发给同事"
         case .diagnostics: "检查 Claude Code、会话事件、终端定位和权限。测试只在点按钮后运行"
         case .about: "版本、更新和数据"
