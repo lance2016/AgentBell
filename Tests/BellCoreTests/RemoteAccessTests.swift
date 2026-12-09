@@ -105,3 +105,34 @@ struct RemoteAccessTests {
         #expect(try JSONDecoder().decode([AccessRequest].self, from: data) == [Self.request])
     }
 }
+
+struct PrivateSessionsTests {
+    @Test func onlyAdminsSeeSessions() {
+        let all = Set(RemoteCapability.allCases)
+        #expect(!RemoteCapability.effective(all, isAdmin: false).contains(.sessions))
+        #expect(RemoteCapability.effective([.chat], isAdmin: true) == [.chat, .sessions])
+        #expect(RemoteCapability.effective([], isAdmin: false).isEmpty)
+    }
+
+    @Test func noRoleOrGrantIncludesSessions() {
+        #expect(!RemoteCapability.grantable.contains(.sessions))
+        #expect(RemoteRole.allCases.allSatisfy { !$0.capabilities.contains(.sessions) })
+        #expect(!RemoteCapability.legacy.contains(.sessions))
+    }
+
+    @Test func groupHelpLeavesSessionsOut() {
+        let admin = RemoteCapability.effective([.chat, .requirements], isAdmin: true)
+        let direct = RemoteReport.helpCard(for: admin)
+        #expect(direct.blocks.joined().contains("/agent list"))
+        #expect(direct.buttons.compactMap { MenuCommand.parse($0.value) }.contains(.list))
+        let group = RemoteReport.helpCard(for: admin, inGroup: true)
+        #expect(!group.blocks.joined().contains("/agent list"))
+        #expect(group.buttons.compactMap { MenuCommand.parse($0.value) } == [.requirement])
+        #expect(group.note?.contains("私聊") == true)
+    }
+
+    @Test func theModelIsToldNotToTalkAboutSessions() {
+        #expect(!RemoteChat.rules.contains("/agent list"))
+        #expect(RemoteChat.rules.contains("不透露"))
+    }
+}

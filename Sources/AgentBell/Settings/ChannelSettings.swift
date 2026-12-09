@@ -253,15 +253,9 @@ struct ChannelSettings: View {
         return LabeledContent {
             HStack(spacing: 8) {
                 if let target {
+                    // Admins only, each in a direct chat: sessions are private.
                     Picker("发到", selection: Binding(get: { target }, set: { feishu.setTarget($0) })) {
-                        // People first, then groups, each in a steady order.
-                        ForEach(destinations.filter { $0.chatKind == .direct }, id: \.self) { destination in
-                            Text(feishu.title(of: destination)).tag(destination)
-                        }
-                        if destinations.contains(where: { $0.chatKind == .group }) {
-                            Divider()
-                        }
-                        ForEach(destinations.filter { $0.chatKind == .group }, id: \.self) { destination in
+                        ForEach(destinations, id: \.self) { destination in
                             Text(feishu.title(of: destination)).tag(destination)
                         }
                     }
@@ -276,13 +270,9 @@ struct ChannelSettings: View {
             if let result = feishu.testResult {
                 Text(result.text).foregroundStyle(result.failed ? Color.bellRed : .secondary)
             } else if target == nil {
-                Text("先在「成员和权限」里加一个能查看会话的人")
-            } else if let target, feishu.isUnnamed(target) {
-                Text("群名要等飞书应用开了「获取群组信息」权限后，下次连接时补上")
-            } else if target?.chatKind == .group {
-                Text("群里所有人都能看到推送的卡片。在飞书里发的指令和审查，总是回复在原消息下面")
+                Text("先在成员的「编辑…」里打开「管理员」。会话提醒只私聊发给管理员")
             } else {
-                Text("会话提醒和窗口里发起的审查结果发到这里。在飞书里发的指令和审查，总是回复在原消息下面")
+                Text("会话提醒和窗口里发起的审查结果私聊发给这位管理员，不发到群里。在飞书里发的指令和审查，回复在原消息下面")
             }
         }
     }
@@ -302,10 +292,10 @@ private struct PersonRow: View {
                 } else {
                     Text(person.name).help(person.id)
                 }
-                Text((person.isAdmin ? "管理员 · " : "") + PersonEditor.permissionSummary(person.capabilities))
+                Text((person.isAdmin ? "管理员，可看会话 · " : "") + PersonEditor.permissionSummary(person.capabilities))
                     .font(.rowDetail)
-                    .foregroundStyle(person.capabilities.isEmpty ? Color.bellRed : .secondary)
-                    .help(RemoteCapability.summary(person.capabilities))
+                    .foregroundStyle(person.effective.isEmpty ? Color.bellRed : .secondary)
+                    .help(RemoteCapability.summary(person.effective))
             }
             Spacer(minLength: 8)
             Button(action: edit) {
@@ -455,9 +445,9 @@ private struct PersonEditor: View {
         _isAdmin = State(initialValue: person?.isAdmin ?? false)
     }
 
-    /// `开发` when a role matches exactly, else the list: `查看会话 · 闲聊`. The sheet shows the boxes.
+    /// `开发` when a role matches exactly, else the list: `审查代码 · 闲聊`. The sheet shows the boxes.
     static func permissionSummary(_ capabilities: Set<RemoteCapability>) -> String {
-        guard !capabilities.isEmpty else { return "没有任何权限，发来的消息不处理" }
+        guard !capabilities.isEmpty else { return "没有勾选其他权限" }
         return RemoteRole.matching(capabilities)?.title ?? RemoteCapability.summary(capabilities)
     }
 
@@ -487,7 +477,7 @@ private struct PersonEditor: View {
                             Text(role.title).tag(RemoteRole?.some(role))
                         }
                     }
-                    ForEach(RemoteCapability.allCases, id: \.self) { capability in
+                    ForEach(RemoteCapability.grantable, id: \.self) { capability in
                         Toggle(isOn: binding(for: capability)) {
                             Text(capability.title)
                             Text(note(for: capability))
@@ -504,8 +494,13 @@ private struct PersonEditor: View {
                 Section {
                     Toggle(isOn: $isAdmin) {
                         Text("管理员")
-                        Text("有人申请开通时，飞书私聊收到审批卡片，点角色按钮就开通")
+                        Text("能在私聊里查看会话和任务状态、收会话提醒，也负责审批别人的申请开通")
                     }
+                } footer: {
+                    Text("会话是私密的：只有管理员能看，而且只在私聊里出现，群里发指令也会改为私聊回复")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .formStyle(.grouped)
@@ -529,8 +524,8 @@ private struct PersonEditor: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
-                .disabled(trimmedID.isEmpty || capabilities.isEmpty)
-                .help(capabilities.isEmpty ? "至少勾选一项权限" : "")
+                .disabled(trimmedID.isEmpty || (capabilities.isEmpty && !isAdmin))
+                .help(capabilities.isEmpty && !isAdmin ? "至少勾选一项权限，或设为管理员" : "")
             }
             .padding(16)
         }

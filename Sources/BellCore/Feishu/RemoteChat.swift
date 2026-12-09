@@ -251,8 +251,8 @@ public enum RemoteChat {
     /// lead it to promise what the bot cannot do.
     public static let rules = """
         你没有任何工具，看不到这台 Mac 上的会话、代码和文件，也不能执行任何操作，不要答应去做这些事。\
-        有人问会话状态时，请他发 /agent list；要审查代码时，请他直接发 GitLab MR 链接；\
-        想提需求时，请他发「提需求 」加上需求内容。
+        这台 Mac 上有哪些会话、在做什么，你不知道，也不透露、不猜测，有人问就说这是私密信息。\
+        要审查代码时，请他直接发 GitLab MR 链接；想提需求时，请他发「提需求 」加上需求内容。
         """
 
     /// The persona, or the default one when it is blank, then the rules.

@@ -144,9 +144,14 @@ final class FeishuChannel {
             id = try container.decode(String.self, forKey: .id)
             name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
             let raw = try container.decodeIfPresent([String].self, forKey: .capabilities)
-            capabilities = raw.map { Set($0.compactMap(RemoteCapability.init(rawValue:))) } ?? RemoteCapability.legacy
+            // Sessions ticked before 2.42 are dropped: only admins see them now.
+            capabilities = (raw.map { Set($0.compactMap(RemoteCapability.init(rawValue:))) } ?? RemoteCapability.legacy)
+                .subtracting([.sessions])
             isAdmin = try container.decodeIfPresent(Bool.self, forKey: .isAdmin) ?? false
         }
+
+        /// What they may really do: sessions only for an admin.
+        var effective: Set<RemoteCapability> { RemoteCapability.effective(capabilities, isAdmin: isAdmin) }
     }
 
     /// One line of 最近通信. Holds ids and outcomes, never the message's text.
@@ -220,6 +225,18 @@ final class FeishuChannel {
         self.groups = groups
         storedTarget = target
         access.channel = self
+        makeTargetAdminIfNone()
+    }
+
+    /// Up to 2.41 anyone with 查看会话 saw sessions. Now only admins do: when there is none
+    /// yet, the person session notices went to, the Mac's own user, becomes one, so the
+    /// upgrade does not lock them out.
+    private func makeTargetAdminIfNone() {
+        guard !people.contains(where: \.isAdmin), case .person(let id)? = storedTarget,
+              let index = people.firstIndex(where: { $0.id == id }) else { return }
+        people[index].isAdmin = true
+        savePeople()
+        log.info("made \(id), the notice target, an admin: sessions are admins' only")
     }
 
     var appID: String { UserDefaults.standard.string(forKey: Key.appID) ?? "" }
@@ -295,7 +312,7 @@ final class FeishuChannel {
 
     /// What someone may do; nothing for a stranger.
     func capabilities(of openID: String) -> Set<RemoteCapability> {
-        people.first { $0.id == openID }?.capabilities ?? []
+        people.first { $0.id == openID }?.effective ?? []
     }
 
     /// Adds someone, or changes their name and permissions when already there. `isAdmin`
@@ -304,6 +321,7 @@ final class FeishuChannel {
         let id = openID.trimmingCharacters(in: .whitespacesAndNewlines)
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !id.isEmpty else { return }
+        let capabilities = capabilities.subtracting([.sessions])
         if let index = people.firstIndex(where: { $0.id == id }) {
             people[index].name = name
             people[index].capabilities = capabilities
@@ -371,20 +389,17 @@ final class FeishuChannel {
 
     // MARK: Sending
 
-    /// The people who may see sessions, then the groups: everywhere a card may go. Session
-    /// notices say what runs on this Mac, so someone without 查看会话 never gets them.
+    /// Where session notices may go: the admins, each in a direct chat. Never a group:
+    /// what runs on this Mac is not for everyone there.
     var destinations: [Destination] {
-        people.filter { $0.capabilities.contains(.sessions) }.map { .person($0.id) } + groups.map { .group($0.id) }
+        people.filter(\.isAdmin).map { .person($0.id) }
     }
 
-    /// The one picked, while it is still on offer; else the first.
-    /// The one picked, while it is still on offer. When it is gone, such as a person who
-    /// lost 查看会话, the first person instead: never a group nobody picked, where others
-    /// would read the cards.
+    /// The one picked, while it is still an admin; else the first admin.
     var target: Destination? {
         let destinations = destinations
         if let storedTarget, destinations.contains(storedTarget) { return storedTarget }
-        return storedTarget == nil ? destinations.first : destinations.first { $0.chatKind == .direct }
+        return destinations.first
     }
 
     func setTarget(_ destination: Destination) {
@@ -453,7 +468,7 @@ final class FeishuChannel {
             if let command = MenuCommand.parse(click.value) { return menu(command, click) }
             return nil
         case .message(let message, let eventID):
-            gate.allowed = Set(people.filter { !$0.capabilities.isEmpty }.map(\.id))
+            gate.allowed = Set(people.filter { !$0.effective.isEmpty }.map(\.id))
             let verdict = gate.check(message, eventID: eventID)
             log.info("message \(message.messageID) from \(message.senderID) in \(message.chatID) "
                 + "(\(message.chatKind.rawValue), \(message.type), sent \(Int(message.sentAt.timeIntervalSince1970))): \(verdict.rawValue)")
@@ -530,16 +545,27 @@ final class FeishuChannel {
                 "AgentBell 对 Claude Code 是只读的，还不能把文字送进会话。回复这张卡片发 `/agent session` 可以看这个会话的详情。",
             ])
         case .help, .none:
-            card = RemoteReport.helpCard(for: granted)
+            card = RemoteReport.helpCard(for: granted, inGroup: message.chatKind == .group)
         case .unknown(let word):
-            card = RemoteReport.helpCard(for: granted, unknownWord: word)
+            card = RemoteReport.helpCard(for: granted, unknownWord: word, inGroup: message.chatKind == .group)
         default:
             card = report().answer(command, about: replied)
         }
         log.info("audit: command \(Self.auditName(command)) from \(message.senderID) in \(message.chatID)"
             + (replied.map { " about session \(AppLog.short($0))" } ?? ""))
+        // Sessions are for the admin's eyes: asked in a group, they go to a direct chat.
+        if needed == .sessions, message.chatKind == .group {
+            let sent = await send(card, to: .person(message.senderID), outcome: "会话信息已私聊发出") != nil
+            await reply(sent ? Self.sentPrivately : Self.notSentPrivately, to: message.messageID,
+                        outcome: sent ? "会话信息改为私聊发送" : "会话信息没能私聊发出")
+            return
+        }
         await reply(card, to: message.messageID, outcome: "已回复 \(Self.auditName(command))")
     }
+
+    static let sentPrivately = FeishuCard(title: "", tone: .grey, blocks: ["会话信息只在私聊里看，已经私聊发给你了。"])
+    static let notSentPrivately = FeishuCard(title: "", tone: .grey,
+                                             blocks: ["会话信息只在私聊里看。私聊没发出去，直接私聊机器人发同样的指令。"])
 
     /// A help card button: the command runs as if typed, answered under the help card.
     /// The click's own answer is only a toast when it is refused.
@@ -549,13 +575,16 @@ final class FeishuChannel {
             return FeishuAPI.cardAnswer(toast: "你还没有「\(command.capability.title)」的权限", kind: .error, card: nil)
         }
         log.info("audit: menu \(command.rawValue) from \(click.operatorID) in \(click.chatID)")
-        let card: FeishuCard = switch command {
-        case .list: report().answer(.list)
-        case .status: report().answer(.status)
-        case .requirement: RequirementCards.blankForm
+        switch command {
+        case .list, .status:
+            // Sessions go to the admin's direct chat, wherever the help card was.
+            let card = report().answer(command == .list ? .list : .status)
+            Task { await send(card, to: .person(click.operatorID), outcome: "已私聊回复菜单 \(command.rawValue)") }
+            return FeishuAPI.cardAnswer(toast: "已私聊发给你", kind: .info, card: nil)
+        case .requirement:
+            Task { await reply(RequirementCards.blankForm, to: click.messageID, outcome: "已回复菜单 \(command.rawValue)") }
+            return nil
         }
-        Task { await reply(card, to: click.messageID, outcome: "已回复菜单 \(command.rawValue)") }
-        return nil
     }
 
     /// Marks a message as being worked on, for work that takes a while. Returns the mark,

@@ -4,6 +4,7 @@ import Foundation
 /// switched on where it has a switch (闲聊 in Settings).
 public enum RemoteCapability: String, CaseIterable, Codable, Sendable, Comparable {
     /// `/agent list`, `status`, `sessions`, `session`, and replies to session notices.
+    /// Never granted on its own: admins have it, and only in a direct chat.
     case sessions
     /// An MR link or `/agent review`: checks code out on this Mac and runs Claude.
     case review
@@ -24,15 +25,25 @@ public enum RemoteCapability: String, CaseIterable, Codable, Sendable, Comparabl
     /// What granting it lets the person do, in Settings.
     public var note: String {
         switch self {
-        case .sessions: "查看这台 Mac 上的会话和任务状态，收会话提醒"
+        case .sessions: "只有管理员有：在私聊里查看这台 Mac 上的会话和任务状态，收会话提醒"
         case .review: "发 MR 链接，在这台 Mac 上检出代码并调用 Claude 审查"
         case .chat: "普通的话交给闲聊模型回答"
         case .requirements: "发「提需求 …」或用表单，整理成需求草稿，提交后进麦麦"
         }
     }
 
-    /// Before permissions existed, everyone on the list could do these.
-    public static let legacy: Set<RemoteCapability> = [.sessions, .review, .chat]
+    /// Before permissions existed, everyone on the list could do these, sessions aside:
+    /// those are the admins' now.
+    public static let legacy: Set<RemoteCapability> = [.review, .chat]
+
+    /// What can be ticked for a person. Sessions are not among them: what runs on this Mac
+    /// is private to its admins.
+    public static let grantable: [RemoteCapability] = allCases.filter { $0 != .sessions }
+
+    /// What someone may really do: their ticks, with sessions for admins and nobody else.
+    public static func effective(_ capabilities: Set<RemoteCapability>, isAdmin: Bool) -> Set<RemoteCapability> {
+        isAdmin ? capabilities.union([.sessions]) : capabilities.subtracting([.sessions])
+    }
 
     public static func < (left: RemoteCapability, right: RemoteCapability) -> Bool {
         allCases.firstIndex(of: left)! < allCases.firstIndex(of: right)!
@@ -63,7 +74,7 @@ public enum RemoteRole: String, CaseIterable, Sendable, Identifiable {
 
     public var capabilities: Set<RemoteCapability> {
         switch self {
-        case .developer: Set(RemoteCapability.allCases)
+        case .developer: Set(RemoteCapability.grantable)
         case .tester: [.requirements, .chat]
         case .chatOnly: [.chat]
         }

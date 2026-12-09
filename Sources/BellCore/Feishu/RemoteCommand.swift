@@ -153,16 +153,25 @@ public struct RemoteReport: Sendable {
         }.joined(separator: "\n")
     }
 
-    /// The help card for one person: only what they may use. Read-only stays true while
-    /// sessions can only be looked at.
-    public static func helpCard(for capabilities: Set<RemoteCapability>, unknownWord: String? = nil) -> FeishuCard {
+    /// The help card for one person: only what they may use. In a group the sessions are
+    /// left out, since everyone there reads the card; an admin is told where to look.
+    public static func helpCard(for granted: Set<RemoteCapability>, unknownWord: String? = nil,
+                                inGroup: Bool = false) -> FeishuCard {
+        let capabilities = inGroup ? granted.subtracting([.sessions]) : granted
+        let note: String? = if inGroup, granted.contains(.sessions) {
+            "会话只在私聊里看：私聊机器人发 /agent help"
+        } else if capabilities.contains(.sessions) {
+            "会话只能查看，不能操作"
+        } else {
+            nil
+        }
         let text = helpText(for: capabilities)
         var blocks = unknownWord.map { ["没有 `\(escape($0))` 这条指令。"] } ?? []
         blocks.append(text.isEmpty ? "你还没有可以用的功能，找机器人的管理员开通。" : text)
         let menu = MenuCommand.allCases.filter { capabilities.contains($0.capability) }
         return FeishuCard(title: unknownWord == nil ? "AgentBell 能做什么" : "不认识这条指令",
                           tone: unknownWord == nil ? .blue : .grey, blocks: blocks,
-                          note: capabilities.contains(.sessions) ? "会话只能查看，不能操作" : nil,
+                          note: note,
                           buttons: menu.enumerated().map { index, command in
                               .init(command.title, style: index == 0 ? .primary : .default, value: command.value)
                           })

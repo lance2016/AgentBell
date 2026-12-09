@@ -262,11 +262,12 @@ struct RemoteCapabilityTests {
     }
 
     @Test func rolesAreJustSets() {
-        #expect(RemoteRole.developer.capabilities == Set(RemoteCapability.allCases))
+        // Sessions are the admins' alone: no role grants them.
+        #expect(RemoteRole.developer.capabilities == Set(RemoteCapability.grantable))
         #expect(RemoteRole.matching([.chat, .requirements]) == .tester)
         #expect(RemoteRole.matching([.chat, .review]) == nil)
         #expect(RemoteRole.initial.isEmpty)
-        #expect(RemoteCapability.legacy == [.sessions, .review, .chat])
+        #expect(RemoteCapability.legacy == [.review, .chat])
         #expect(RemoteCapability.summary([.requirements, .sessions]) == "查看会话 · 提需求")
     }
 }

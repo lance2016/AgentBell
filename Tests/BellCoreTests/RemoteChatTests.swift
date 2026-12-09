@@ -186,7 +186,6 @@ struct RemoteChatTests {
     @Test func promptNamesTheBotAndTheCommands() {
         let prompt = RemoteChat.systemPrompt(name: "小助手")
         #expect(prompt.contains("小助手"))
-        #expect(prompt.contains("/agent list"))
         #expect(prompt.contains("提需求"))
     }
 
