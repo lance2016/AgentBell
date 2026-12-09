@@ -16,15 +16,15 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "face.smiling",
-             title: "自带表情",
-             detail: "笑脸按钮里多了「表情」一页，系统 emoji 点一下插进输入框，最近用过的排在最上面。"),
-        Item(symbol: "textformat.size.larger",
-             title: "大号 emoji",
-             detail: "只发一到三个 emoji 时放大显示，不加气泡。"),
-        Item(symbol: "arrow.uturn.backward",
-             title: "右键就能撤回",
-             detail: "右键文字消息直接弹出撤回、回复，不会再被系统菜单挡住。"),
+        Item(symbol: "paperplane",
+             title: "飞书机器人",
+             detail: "在飞书里发 /agent 查看会话，离开电脑时会话提醒推到飞书。只听名单里的人，不执行任何命令。"),
+        Item(symbol: "network",
+             title: "网络页四张新卡片",
+             detail: "本机网络和出口 IP、DNS 对比、开发站点、测速。不用的页面和卡片在「设置 › 工具」里关掉。"),
+        Item(symbol: "doc.richtext",
+             title: "任务说明支持 Markdown",
+             detail: "在弹窗里写说明，有格式按钮和预览。消息里 ⇧↩ 换行，「设置 › 消息」可以改发送方式。"),
     ]
 }
 
