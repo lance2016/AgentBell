@@ -16,6 +16,9 @@ enum ReleaseNotes {
     }
 
     static let items = [
+        Item(symbol: "hand.raised",
+             title: "飞书里点按钮申请开通",
+             detail: "不在名单的人点「申请开通」，管理员在飞书审批卡片上点角色就开通，也可以在「成员和权限」里处理。需要在飞书开放平台加回调 card.action.trigger。"),
         Item(symbol: "list.bullet.clipboard",
              title: "新的「需求」页",
              detail: "手动填写、粘贴文字或导入文件记下需求，每条都写清是谁、从哪、什么时候提的，原话也留着。可以转成开发任务，或关联到已有任务。"),
