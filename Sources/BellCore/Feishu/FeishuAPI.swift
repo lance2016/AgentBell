@@ -365,10 +365,95 @@ public struct FeishuCard: Equatable, Sendable {
     /// Set for a card whose first block is written as it arrives: that block gets this
     /// element id, and the card starts in streaming mode. Only a card entity streams.
     public var streamingElement: String?
+    /// Fields filled in on the card and sent back together by one of its buttons.
+    public var form: Form?
+
+    /// A form: its fields, then its buttons. A click on a button comes back with the
+    /// button's name and every field's value, by field name.
+    public struct Form: Equatable, Sendable {
+        public enum Field: Equatable, Sendable {
+            case text(name: String, label: String, value: String, placeholder: String = "", multiline: Bool = false,
+                      required: Bool = false)
+            case choice(name: String, label: String, options: [Option], selected: String?)
+        }
+
+        public struct Option: Equatable, Sendable {
+            public let value: String
+            public let title: String
+
+            public init(value: String, title: String) {
+                self.value = value
+                self.title = title
+            }
+        }
+
+        public struct Submit: Equatable, Sendable {
+            public let name: String
+            public let text: String
+            public let style: Button.Style
+
+            public init(name: String, text: String, style: Button.Style = .default) {
+                self.name = name
+                self.text = text
+                self.style = style
+            }
+        }
+
+        public var fields: [Field]
+        public var buttons: [Submit]
+
+        public init(fields: [Field], buttons: [Submit]) {
+            self.fields = fields
+            self.buttons = buttons
+        }
+
+        var json: [String: Any] {
+            var elements: [[String: Any]] = fields.flatMap { field -> [[String: Any]] in
+                switch field {
+                case .text(let name, let label, let value, let placeholder, let multiline, let required):
+                    var input: [String: Any] = ["tag": "input", "name": name, "default_value": value, "width": "fill",
+                                                "label": ["tag": "plain_text", "content": label], "label_position": "top",
+                                                "max_length": 1000, "required": required]
+                    if !placeholder.isEmpty { input["placeholder"] = ["tag": "plain_text", "content": placeholder] }
+                    if multiline {
+                        input["input_type"] = "multiline_text"
+                        input["rows"] = 2
+                        input["auto_resize"] = true
+                        input["max_rows"] = 8
+                    }
+                    return [input]
+                case .choice(let name, let label, let options, let selected):
+                    var select: [String: Any] = ["tag": "select_static", "name": name,
+                                                 "options": options.map { ["text": ["tag": "plain_text", "content": $0.title],
+                                                                           "value": $0.value] }]
+                    if let selected { select["initial_option"] = selected }
+                    // A select has no label of its own.
+                    return [["tag": "markdown", "content": label, "text_size": "notation"], select]
+                }
+            }
+            elements.append(["tag": "column_set", "flex_mode": "flow", "horizontal_spacing": "small",
+                             "columns": buttons.map { button in
+                                 ["tag": "column", "width": "auto", "elements": [[
+                                     "tag": "button", "name": button.name, "form_action_type": "submit",
+                                     "text": ["tag": "plain_text", "content": button.text], "type": button.style.type,
+                                 ] as [String: Any]]] as [String: Any]
+                             }])
+            return ["tag": "form", "name": "form", "elements": elements]
+        }
+    }
 
     public struct Button: Equatable, Sendable {
         public enum Style: String, Sendable {
             case primary, `default`, danger
+
+            /// One main action filled, the rest outlined, refusals red.
+            var type: String {
+                switch self {
+                case .primary: "primary_filled"
+                case .default: "default"
+                case .danger: "danger"
+                }
+            }
         }
 
         public let text: String
@@ -380,25 +465,17 @@ public struct FeishuCard: Equatable, Sendable {
             self.style = style
             self.value = value
         }
-
-        /// One main action filled, the rest outlined, refusals red.
-        var type: String {
-            switch style {
-            case .primary: "primary_filled"
-            case .default: "default"
-            case .danger: "danger"
-            }
-        }
     }
 
     public init(title: String, tone: Tone, blocks: [String], note: String? = nil, buttons: [Button] = [],
-                streamingElement: String? = nil) {
+                streamingElement: String? = nil, form: Form? = nil) {
         self.title = title
         self.tone = tone
         self.blocks = blocks
         self.note = note
         self.buttons = buttons
         self.streamingElement = streamingElement
+        self.form = form
     }
 
     /// What a chat list shows for a card while it streams.
@@ -410,13 +487,14 @@ public struct FeishuCard: Equatable, Sendable {
             if index == 0, let streamingElement { element["element_id"] = streamingElement }
             return element
         }
+        if let form { elements.append(form.json) }
         if !buttons.isEmpty {
             // Side by side, wrapping on a narrow screen.
             elements.append(["tag": "column_set", "flex_mode": "flow", "horizontal_spacing": "small",
                              "columns": buttons.map { button in
                                  ["tag": "column", "width": "auto", "elements": [[
                                      "tag": "button", "text": ["tag": "plain_text", "content": button.text],
-                                     "type": button.type, "behaviors": [["type": "callback", "value": button.value]],
+                                     "type": button.style.type, "behaviors": [["type": "callback", "value": button.value]],
                                  ] as [String: Any]]] as [String: Any]
                              }])
         }
@@ -440,6 +518,24 @@ public struct FeishuCard: Equatable, Sendable {
 }
 
 extension FeishuAPI {
+    /// `POST /open-apis/im/v1/messages/{message_id}/reactions`: an emoji on a message, such
+    /// as `OnIt`. Needs `im:message.reactions:write_only`.
+    public static func addReactionRequest(to messageID: String, emoji: String, token: String) -> URLRequest {
+        request("POST", "open-apis/im/v1/messages/\(escapePath(messageID))/reactions",
+                body: ["reaction_type": ["emoji_type": emoji]], token: token)
+    }
+
+    public static func parseReactionID(_ data: Data, status: Int) throws -> String {
+        guard let id = try parseReply(data, status: status)["reaction_id"] as? String, !id.isEmpty else {
+            throw Failure(code: -1, message: "飞书没有返回表情 ID", retryable: false)
+        }
+        return id
+    }
+
+    public static func removeReactionRequest(from messageID: String, reaction: String, token: String) -> URLRequest {
+        request("DELETE", "open-apis/im/v1/messages/\(escapePath(messageID))/reactions/\(escapePath(reaction))", token: token)
+    }
+
     /// `POST /open-apis/cardkit/v1/cards`: a card entity, which can be updated piece by
     /// piece after it is sent. Needs `cardkit:card:write`.
     public static func createCardRequest(_ card: FeishuCard, token: String) -> URLRequest {

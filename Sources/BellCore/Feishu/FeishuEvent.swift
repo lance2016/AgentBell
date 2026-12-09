@@ -54,18 +54,25 @@ public enum FeishuEvent: Equatable, Sendable {
         public let reason: String
     }
 
-    /// A button click. Whoever clicked, which card, and the value the button was sent with.
+    /// A button click. Whoever clicked, which card, and the value the button was sent with;
+    /// for a button in a form, its name and the form's fields instead.
     public struct CardAction: Equatable, Sendable {
         public let operatorID: String
         public let messageID: String
         public let chatID: String
         public let value: [String: String]
+        public let name: String
+        /// Each field by name; a multiple choice joined with commas.
+        public let formValue: [String: String]
 
-        public init(operatorID: String, messageID: String, chatID: String, value: [String: String]) {
+        public init(operatorID: String, messageID: String, chatID: String, value: [String: String],
+                    name: String = "", formValue: [String: String] = [:]) {
             self.operatorID = operatorID
             self.messageID = messageID
             self.chatID = chatID
             self.value = value
+            self.name = name
+            self.formValue = formValue
         }
     }
 
@@ -87,7 +94,8 @@ public enum FeishuEvent: Equatable, Sendable {
                 throw ParseError(reason: "card action without an operator or a card")
             }
             return .cardAction(CardAction(operatorID: operatorID, messageID: messageID, chatID: event.context?.open_chat_id ?? "",
-                                          value: event.action?.value ?? [:]),
+                                          value: event.action?.value ?? [:], name: event.action?.name ?? "",
+                                          formValue: event.action?.formValue ?? [:]),
                                eventID: header.event_id ?? messageID)
         }
         guard header.event_type == "im.message.receive_v1" else {
@@ -140,14 +148,35 @@ public enum FeishuEvent: Equatable, Sendable {
 
     private struct Action: Decodable {
         let value: [String: String]?
+        let name: String?
+        let formValue: [String: String]
 
         /// A value that is not all strings was not sent by AgentBell: read as empty.
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             value = try? container.decodeIfPresent([String: String].self, forKey: .value)
+            name = try? container.decodeIfPresent(String.self, forKey: .name)
+            let fields = (try? container.decodeIfPresent([String: FormField].self, forKey: .form_value)) ?? [:]
+            formValue = fields.compactMapValues(\.text)
         }
 
-        enum CodingKeys: String, CodingKey { case value }
+        enum CodingKeys: String, CodingKey { case value, name, form_value }
+    }
+
+    /// A text, a choice, or several choices.
+    private struct FormField: Decodable {
+        let text: String?
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            if let text = try? container.decode(String.self) {
+                self.text = text
+            } else if let list = try? container.decode([String].self) {
+                text = list.joined(separator: ",")
+            } else {
+                text = nil
+            }
+        }
     }
 
     private struct Context: Decodable {

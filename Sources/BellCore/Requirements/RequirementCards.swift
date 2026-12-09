@@ -1,5 +1,71 @@
 import Foundation
 
+/// The fields of a requirement form, and its buttons, by name.
+public enum RequirementForm {
+    public static let submit = "req_submit"
+    public static let cancel = "req_cancel"
+    /// The blank form's 提交: a new requirement.
+    public static let create = "req_create"
+    static let title = "title"
+    static let priority = "priority"
+
+    public enum Action: Equatable, Sendable {
+        case submit, cancel, create
+
+        public init?(name: String) {
+            switch name {
+            case RequirementForm.submit: self = .submit
+            case RequirementForm.cancel: self = .cancel
+            case RequirementForm.create: self = .create
+            default: return nil
+            }
+        }
+    }
+
+    static func key(_ field: RequirementBody.Field) -> String {
+        switch field {
+        case .background: "background"
+        case .expectation: "expectation"
+        case .acceptance: "acceptance"
+        case .notes: "notes"
+        }
+    }
+
+    static func placeholder(_ field: RequirementBody.Field) -> String {
+        switch field {
+        case .background: "现在是什么情况，为什么要做"
+        case .expectation: "希望变成什么样"
+        case .acceptance: "怎样算做完"
+        case .notes: "截图说明、相关链接、其他"
+        }
+    }
+
+    static func fields(title: String, body: RequirementBody, priority: DevTask.Priority?) -> [FeishuCard.Form.Field] {
+        [.text(name: Self.title, label: "标题", value: title, placeholder: "一句话说清要什么", required: true)]
+            + RequirementBody.Field.allCases.map { field in
+                .text(name: key(field), label: field.rawValue, value: body[field], placeholder: placeholder(field), multiline: true)
+            }
+            + [.choice(name: Self.priority, label: "优先级",
+                       options: DevTask.Priority.allCases.map { .init(value: $0.rawValue, title: $0.title) },
+                       selected: (priority ?? .p2).rawValue)]
+    }
+
+    /// A submitted form as text, kept as the requirement's original.
+    public static func text(of draft: RequirementDraft) -> String {
+        ([draft.title] + RequirementBody.Field.allCases.compactMap { field in
+            draft.body[field].isEmpty ? nil : "\(field.rawValue)：\(draft.body[field])"
+        }).joined(separator: "\n")
+    }
+
+    /// What was submitted, trimmed. Not tidied: the reporter wrote it as they want it.
+    public static func draft(from value: [String: String]) -> RequirementDraft {
+        let read = { (key: String) in (value[key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+        var body = RequirementBody()
+        for field in RequirementBody.Field.allCases { body[field] = read(key(field)) }
+        return RequirementDraft(title: read(title), body: body, priority: DevTask.Priority(rawValue: read(priority)))
+    }
+}
+
 /// The cards the Feishu bot sends about requirements. A draft's text is the asking
 /// person's own words, sent back into the chat they came from.
 public enum RequirementCards {
@@ -25,23 +91,36 @@ public enum RequirementCards {
         return .supplement(trimmed)
     }
 
+    /// The draft as a form filled with what the model made of it: the reporter corrects it
+    /// in place and submits, or cancels. Replying to the card still adds to it.
     public static func draft(_ requirement: Requirement, failure: String?) -> FeishuCard {
-        var blocks = ["**\(escape(requirement.title))**"]
-        for field in RequirementBody.Field.allCases {
-            let text = requirement.body[field].trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { continue }
-            blocks.append("**\(field.rawValue)**\n\(escape(String(text.prefix(800))))")
-        }
+        var lines: [String] = []
         let missing = requirement.body.missing
         if !missing.isEmpty {
-            blocks.append("还缺：\(missing.map(\.rawValue).joined(separator: "、"))。回复这张卡片补上会更清楚，也可以直接确认")
+            lines.append("还缺：\(missing.map(\.rawValue).joined(separator: "、"))。直接在下面补上，或者回复这张卡片说给机器人整理。")
         }
         if let failure {
-            blocks.append("没能自动整理（\(escape(failure))），先按原话记下，确认后由开发整理")
+            lines.append("没能自动整理（\(escape(failure))），先按原话填好了，改完再提交。")
         }
-        return FeishuCard(title: "需求草稿 \(requirement.code)", tone: .blue, blocks: blocks,
-                          note: "提出人回复这张卡片：发「确认」提交，发「取消」放弃，发别的话补充内容")
+        if lines.isEmpty { lines.append("看看下面整理得对不对，改完点「提交」。") }
+        return FeishuCard(title: "需求草稿 \(requirement.code)", tone: .blue, blocks: [lines.joined(separator: "\n")],
+                          note: "只有提出人能提交或取消。回复这张卡片发「确认」「取消」也行",
+                          form: FeishuCard.Form(
+                              fields: RequirementForm.fields(title: requirement.title, body: requirement.body,
+                                                             priority: requirement.priority),
+                              buttons: [.init(name: RequirementForm.submit, text: "提交", style: .primary),
+                                        .init(name: RequirementForm.cancel, text: "取消")]))
     }
+
+    /// An empty form from the menu's 提需求: whoever submits it is the reporter.
+    public static let blankForm = FeishuCard(
+        title: "提需求", tone: .blue, blocks: ["写清楚现在是什么情况、想要什么、怎样算做完。标题必填，其余能填多少填多少。"],
+        note: "提交后进麦麦的需求页，开发会在那里评估",
+        form: FeishuCard.Form(fields: RequirementForm.fields(title: "", body: RequirementBody(), priority: nil),
+                              buttons: [.init(name: RequirementForm.create, text: "提交", style: .primary)]))
+
+    /// A submitted form that left the title empty.
+    public static let missingTitle = "标题不能为空"
 
     public static func submitted(_ requirement: Requirement) -> FeishuCard {
         FeishuCard(title: "已提交 \(requirement.code)", tone: .green,

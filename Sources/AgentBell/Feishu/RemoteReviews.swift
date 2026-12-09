@@ -8,8 +8,9 @@ import Foundation
 final class RemoteReviews {
     private struct Origin {
         let messageID: String
-        /// The 开始审查 reply: the review's end is sent after it, never before.
-        let started: Task<Void, Never>
+        /// The 开始审查 reply: the review's end is sent after it, never before. It also
+        /// puts the working mark on the message, returned for the end to swap.
+        let started: Task<String?, Never>
     }
 
     private let channel: FeishuChannel
@@ -63,7 +64,10 @@ final class RemoteReviews {
             let id = reviews.start(request, message: text, directory: directory, model: model, focus: "", unlessReviewed: true)
             log.info("review \(AppLog.short(id)) started for message \(message.messageID)")
             let messageID = message.messageID
-            let started = Task { _ = await channel.reply(RemoteReview.started(request), to: messageID, outcome: "开始审查") }
+            let started = Task { () -> String? in
+                _ = await channel.reply(RemoteReview.started(request), to: messageID, outcome: "开始审查")
+                return await channel.markWorking(messageID)
+            }
             origins[id] = Origin(messageID: messageID, started: started)
         }
     }
@@ -71,6 +75,7 @@ final class RemoteReviews {
     func ended(_ job: ReviewStore.Job, _ ending: ReviewStore.Ending) {
         let card: FeishuCard
         let outcome: String
+        var ok = true
         switch ending {
         case .reviewed(let record, let report):
             card = RemoteReview.finished(record, report: report)
@@ -81,14 +86,16 @@ final class RemoteReviews {
         case .failed(let message):
             card = RemoteReview.failed(job.request, repository: job.repositoryName, message: message)
             outcome = "审查没做完"
+            ok = false
         }
         guard let origin = origins.removeValue(forKey: job.id) else {
             Task { await channel.pushReview(card) }
             return
         }
         Task {
-            await origin.started.value
+            let mark = await origin.started.value
             await channel.reply(card, to: origin.messageID, outcome: outcome)
+            await channel.settle(origin.messageID, mark: mark, ok: ok)
         }
     }
 }

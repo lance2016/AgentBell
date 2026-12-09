@@ -213,6 +213,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             remoteRequirements?.handle(message, text: text, card: card)
         }
         store.feishu.isRequirementCard = { [weak remoteRequirements] id in remoteRequirements?.isCard(id) ?? false }
+        store.feishu.onRequirementCard = { [weak remoteRequirements] click in remoteRequirements?.handleCard(click) }
         // 申请开通 from Feishu waits in Settings; the bubble says so.
         store.feishu.access.onRequest = { [weak store] request in
             store?.notifier.postBackground(.access, id: request.id.uuidString,

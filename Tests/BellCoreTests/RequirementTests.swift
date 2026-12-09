@@ -286,7 +286,9 @@ struct RequirementCardTests {
         let card = RequirementCards.draft(requirement, failure: nil)
         let text = card.blocks.joined(separator: "\n")
         #expect(card.title == "需求草稿 R-0003")
-        #expect(text.contains("导出 &lt;CSV&gt;"))
+        // The title is the form's text, plain, not markdown.
+        #expect(card.form?.fields.first == .text(name: "title", label: "标题", value: "导出 <CSV>",
+                                                 placeholder: "一句话说清要什么", required: true))
         #expect(text.contains("还缺：期望、验收标准"))
         #expect(card.note?.contains("确认") == true)
         #expect(RequirementCards.draft(requirement, failure: "超时").blocks.last?.contains("超时") == true)

@@ -27,7 +27,7 @@ public enum RemoteCapability: String, CaseIterable, Codable, Sendable, Comparabl
         case .sessions: "查看这台 Mac 上的会话和任务状态，收会话提醒"
         case .review: "发 MR 链接，在这台 Mac 上检出代码并调用 Claude 审查"
         case .chat: "普通的话交给闲聊模型回答"
-        case .requirements: "发「提需求 …」，整理成需求草稿，确认后进麦麦"
+        case .requirements: "发「提需求 …」或用表单，整理成需求草稿，提交后进麦麦"
         }
     }
 

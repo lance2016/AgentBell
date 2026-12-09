@@ -41,6 +41,8 @@ final class RemoteRequirements {
             await channel.reply(RequirementCards.missingText, to: message.messageID, outcome: "提需求没写内容")
             return
         }
+        // Tidying takes the model a few seconds: say it was heard.
+        let mark = await channel.markWorking(message.messageID)
         let result = await RequirementTidier.tidy(text, many: false, chat: channel.chat)
         let reporter = person(message.senderID)
         let draft = result.drafts[0]
@@ -49,8 +51,9 @@ final class RemoteRequirements {
                                     event: "在飞书里提出，机器人整理成草稿" + (result.failure.map { "（没能自动整理：\($0)）" } ?? ""))
         log.info("requirement draft \(requirement.code) from \(message.senderID)"
             + (result.failure.map { ", untidied: \($0)" } ?? ""))
-        await send(RequirementCards.draft(requirement, failure: result.failure), about: requirement.id,
-                   to: message.messageID, outcome: "已整理成草稿 \(requirement.code)")
+        let sent = await send(RequirementCards.draft(requirement, failure: result.failure), about: requirement.id,
+                              to: message.messageID, outcome: "已整理成草稿 \(requirement.code)")
+        await channel.settle(message.messageID, mark: mark, ok: sent)
     }
 
     private func reply(_ message: RemoteMessage, text: String, card: String) async {
@@ -88,11 +91,13 @@ final class RemoteRequirements {
             }
             busy.insert(requirement.id)
             defer { busy.remove(requirement.id) }
+            let mark = await channel.markWorking(message.messageID)
             let current = RequirementDraft(title: requirement.title, body: requirement.body, priority: requirement.priority)
             let result = await RequirementTidier.supplement(current, with: addition, chat: channel.chat)
             let merged = result.drafts[0]
             // Confirmed, cancelled or deleted while the model worked: leave it as it is.
             guard let fresh = store.requirement(requirement.id), fresh.status == .draft else {
+                await channel.settle(message.messageID, mark: mark, ok: false)
                 if let fresh = store.requirement(requirement.id) {
                     await channel.reply(RequirementCards.closed(fresh), to: message.messageID,
                                         outcome: "\(requirement.code) 已经处理过")
@@ -108,19 +113,94 @@ final class RemoteRequirements {
                 return next.noting("补充：\(addition.prefix(200))", by: actor)
             }
             guard let updated = store.requirement(requirement.id) else { return }
-            await send(RequirementCards.draft(updated, failure: result.failure), about: requirement.id,
-                       to: message.messageID, outcome: "\(requirement.code) 已补充")
+            let sent = await send(RequirementCards.draft(updated, failure: result.failure), about: requirement.id,
+                                  to: message.messageID, outcome: "\(requirement.code) 已补充")
+            await channel.settle(message.messageID, mark: mark, ok: sent)
         }
     }
 
     /// Replies, and remembers the card so a reply to it finds the requirement again.
-    private func send(_ card: FeishuCard, about id: UUID, to messageID: String, outcome: String) async {
-        guard let cardID = await channel.reply(card, to: messageID, outcome: outcome) else { return }
+    /// False when it could not be sent.
+    @discardableResult
+    private func send(_ card: FeishuCard, about id: UUID, to messageID: String, outcome: String) async -> Bool {
+        guard let cardID = await channel.reply(card, to: messageID, outcome: outcome) else { return false }
         store.update(id) { requirement in
             var next = requirement
             next.cardMessageIDs.append(cardID)
             return next
         }
+        return true
+    }
+
+    // MARK: Forms
+
+    /// A button on a requirement form. The answer goes back with the click, so nothing here
+    /// waits on the network or the model: the fields are taken as written. Nil when the
+    /// button is not a requirement form's.
+    func handleCard(_ click: FeishuEvent.CardAction) -> Data? {
+        guard let action = RequirementForm.Action(name: click.name) else { return nil }
+        let who = click.operatorID
+        guard channel.capabilities(of: who).contains(.requirements) else {
+            log.info("audit: denied a requirement form to \(who)")
+            return FeishuAPI.cardAnswer(toast: "你还没有「提需求」的权限", kind: .error, card: nil)
+        }
+        let draft = RequirementForm.draft(from: click.formValue)
+        if action != .cancel, draft.title.isEmpty {
+            return FeishuAPI.cardAnswer(toast: RequirementCards.missingTitle, kind: .warning, card: nil)
+        }
+        if action == .create { return create(draft, click) }
+        guard let requirement = store.requirement(card: click.messageID) else {
+            return FeishuAPI.cardAnswer(toast: "这条需求已经删掉了", kind: .warning, card: RequirementCards.unknownCard)
+        }
+        guard requirement.reporter?.feishuOpenID == who else {
+            return FeishuAPI.cardAnswer(toast: RequirementCards.notReporter(requirement).title, kind: .warning, card: nil)
+        }
+        guard requirement.status == .draft else {
+            return FeishuAPI.cardAnswer(toast: "已经处理过了", kind: .info, card: RequirementCards.closed(requirement))
+        }
+        let actor = Self.actor(requirement.reporter)
+        log.info("audit: requirement form \(action) for \(requirement.code) from \(who)")
+        if action == .cancel {
+            store.setStatus(.withdrawn, of: requirement.id, by: actor)
+            return FeishuAPI.cardAnswer(toast: "已取消", kind: .info, card: RequirementCards.withdrawn(requirement))
+        }
+        store.update(requirement.id) { stored in
+            var next = stored
+            next.title = draft.title
+            next.body = draft.body
+            next.priority = draft.priority ?? stored.priority
+            // The reporter wrote it as they want it.
+            next.needsTidying = false
+            return next == stored ? next : next.noting("在飞书卡片里改过", by: actor)
+        }
+        store.setStatus(.new, of: requirement.id, by: actor)
+        guard let submitted = store.requirement(requirement.id) else { return nil }
+        notify(submitted)
+        return FeishuAPI.cardAnswer(toast: "已提交 \(submitted.code)", kind: .success, card: RequirementCards.submitted(submitted))
+    }
+
+    /// The blank form from the menu: a requirement straight to 待评估.
+    private func create(_ draft: RequirementDraft, _ click: FeishuEvent.CardAction) -> Data {
+        // A second click before the card changed: the first one made it.
+        if let made = store.requirement(card: click.messageID) {
+            return FeishuAPI.cardAnswer(toast: "已经提交过了", kind: .info, card: RequirementCards.submitted(made))
+        }
+        let reporter = person(click.operatorID)
+        let actor = Self.actor(reporter)
+        let place = channel.knownGroupName(click.chatID) ?? "飞书"
+        let source = RequirementSource(kind: .feishuMessage, capturedAt: Date(), capturedBy: RequirementStore.bot,
+                                       reporter: reporter, title: place,
+                                       details: ["chatID": click.chatID, "messageID": click.messageID, "via": "form"])
+        let requirement = store.add(draft, status: .new, reporter: reporter, source: source,
+                                    original: RequirementForm.text(of: draft), actor: actor, event: "在飞书表单里提出")
+        store.update(requirement.id) { stored in
+            var next = stored
+            next.cardMessageIDs.append(click.messageID)
+            return next
+        }
+        log.info("audit: requirement \(requirement.code) created from a form by \(click.operatorID)")
+        notify(requirement)
+        return FeishuAPI.cardAnswer(toast: "已提交 \(requirement.code)", kind: .success, card: RequirementCards.submitted(requirement))
     }
 
     private func person(_ openID: String) -> RequirementPerson {

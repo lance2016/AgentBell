@@ -67,6 +67,21 @@ actor FeishuClient {
         }
     }
 
+    /// An emoji on a message. Returns the reaction's id, to take it off again.
+    func addReaction(to messageID: String, emoji: String) async throws -> String {
+        try await authorized { token in
+            let (data, status) = try await self.load(FeishuAPI.addReactionRequest(to: messageID, emoji: emoji, token: token))
+            return try FeishuAPI.parseReactionID(data, status: status)
+        }
+    }
+
+    func removeReaction(from messageID: String, reaction: String) async throws {
+        try await authorized { token in
+            let (data, status) = try await self.load(FeishuAPI.removeReactionRequest(from: messageID, reaction: reaction, token: token))
+            _ = try FeishuAPI.parseReply(data, status: status)
+        }
+    }
+
     /// A card entity, which can be sent with `.cardEntity` and updated afterwards.
     func createCard(_ card: FeishuCard) async throws -> String {
         try await authorized { token in

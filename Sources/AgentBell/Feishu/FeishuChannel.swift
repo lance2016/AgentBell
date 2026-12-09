@@ -177,6 +177,11 @@ final class FeishuChannel {
     @ObservationIgnored var onRequirement: ((_ message: RemoteMessage, _ text: String, _ card: String?) -> Void)?
     /// Whether a message id is a requirement card, so a reply to it goes to `onRequirement`.
     @ObservationIgnored var isRequirementCard: ((String) -> Bool)?
+    /// A button on a requirement form: `RemoteRequirements`. Nil when it is not one.
+    @ObservationIgnored var onRequirementCard: ((FeishuEvent.CardAction) -> Data?)?
+    /// Feishu refused a reaction for good, such as without the permission: no more tries
+    /// until the next connection.
+    @ObservationIgnored private var reactionsRefused = false
     /// Strangers told once that they have no permission, by open_id: one notice a day each.
     @ObservationIgnored private var strangersTold: [String: Date] = [:]
     /// The session each pushed card was about, by the card's message id: a reply to the
@@ -443,7 +448,10 @@ final class FeishuChannel {
         switch event {
         case .cardAction(let click, let eventID):
             log.info("card action \(eventID) from \(click.operatorID) on \(click.messageID)")
-            return access.handle(click)
+            if let answer = access.handle(click) { return answer }
+            if let answer = onRequirementCard?(click) { return answer }
+            if let command = MenuCommand.parse(click.value) { return menu(command, click) }
+            return nil
         case .message(let message, let eventID):
             gate.allowed = Set(people.filter { !$0.capabilities.isEmpty }.map(\.id))
             let verdict = gate.check(message, eventID: eventID)
@@ -531,6 +539,57 @@ final class FeishuChannel {
         log.info("audit: command \(Self.auditName(command)) from \(message.senderID) in \(message.chatID)"
             + (replied.map { " about session \(AppLog.short($0))" } ?? ""))
         await reply(card, to: message.messageID, outcome: "已回复 \(Self.auditName(command))")
+    }
+
+    /// A help card button: the command runs as if typed, answered under the help card.
+    /// The click's own answer is only a toast when it is refused.
+    private func menu(_ command: MenuCommand, _ click: FeishuEvent.CardAction) -> Data? {
+        guard capabilities(of: click.operatorID).contains(command.capability) else {
+            log.info("audit: denied menu \(command.rawValue) to \(click.operatorID)")
+            return FeishuAPI.cardAnswer(toast: "你还没有「\(command.capability.title)」的权限", kind: .error, card: nil)
+        }
+        log.info("audit: menu \(command.rawValue) from \(click.operatorID) in \(click.chatID)")
+        let card: FeishuCard = switch command {
+        case .list: report().answer(.list)
+        case .status: report().answer(.status)
+        case .requirement: RequirementCards.blankForm
+        }
+        Task { await reply(card, to: click.messageID, outcome: "已回复菜单 \(command.rawValue)") }
+        return nil
+    }
+
+    /// Marks a message as being worked on, for work that takes a while. Returns the mark,
+    /// for `settle`; nil when Feishu would not take it.
+    func markWorking(_ messageID: String) async -> String? {
+        guard !reactionsRefused, let client = client ?? makeClient() else { return nil }
+        do {
+            return try await client.addReaction(to: messageID, emoji: Self.workingEmoji)
+        } catch {
+            noteReactionFailure(error)
+            return nil
+        }
+    }
+
+    /// Swaps the working mark for done or failed.
+    func settle(_ messageID: String, mark: String?, ok: Bool) async {
+        guard let mark, !reactionsRefused, let client = client ?? makeClient() else { return }
+        do {
+            try await client.removeReaction(from: messageID, reaction: mark)
+            _ = try await client.addReaction(to: messageID, emoji: ok ? Self.doneEmoji : Self.failedEmoji)
+        } catch {
+            noteReactionFailure(error)
+        }
+    }
+
+    static let workingEmoji = "OnIt"
+    static let doneEmoji = "DONE"
+    static let failedEmoji = "CrossMark"
+
+    private func noteReactionFailure(_ error: Error) {
+        let failure = error as? FeishuAPI.Failure
+        log.warning("reaction failed: \(Self.describe(error))")
+        // Missing the permission: every later try would fail the same way.
+        if let code = failure?.code, [99_991_672, 99_991_679].contains(code) { reactionsRefused = true }
     }
 
     /// Someone not on the list @-ed the bot or wrote to it: tell them once a day, so a
@@ -631,6 +690,12 @@ final class FeishuChannel {
                  outcome: "没发出：\(reason)", failed: true)
             return nil
         }
+    }
+
+    /// A group's name when it is already known here; nil for a direct chat or a group
+    /// never named.
+    func knownGroupName(_ chatID: String) -> String? {
+        groups.first { $0.id == chatID }?.name.flatMap { $0.isEmpty ? nil : $0 }
     }
 
     /// A group's name: the one kept for 发到, else asked from Feishu (needs 获取群组信息).
@@ -782,6 +847,7 @@ final class FeishuChannel {
             client = nil
         case .connected(let since):
             status = .connected(since: since, bot: bot?.name)
+            reactionsRefused = false
             if bot == nil { Task { await loadBot() } }
             if people.contains(where: { $0.name.isEmpty }) { Task { await fillMissingNames() } }
             if groups.contains(where: { ($0.name ?? "").isEmpty }) { Task { await fillGroupNames() } }

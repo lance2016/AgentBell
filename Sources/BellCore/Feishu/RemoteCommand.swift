@@ -79,6 +79,36 @@ public enum RemoteCommand: Equatable, Sendable {
     }
 }
 
+/// A button on the help card: a command without typing it.
+public enum MenuCommand: String, CaseIterable, Sendable {
+    case list
+    case status
+    /// A blank requirement form.
+    case requirement
+
+    public var title: String {
+        switch self {
+        case .list: "现在的会话"
+        case .status: "状态"
+        case .requirement: "提需求"
+        }
+    }
+
+    public var capability: RemoteCapability {
+        switch self {
+        case .list, .status: .sessions
+        case .requirement: .requirements
+        }
+    }
+
+    var value: [String: String] { ["action": "menu", "command": rawValue] }
+
+    public static func parse(_ value: [String: String]) -> MenuCommand? {
+        guard value["action"] == "menu" else { return nil }
+        return value["command"].flatMap(MenuCommand.init(rawValue:))
+    }
+}
+
 /// Builds the cards a remote channel sends: command answers and session notices. Session
 /// titles, prompts, replies and task names are the user's own writing; they appear only
 /// with `showContent`, since a card leaves this Mac for Feishu's servers.
@@ -118,7 +148,7 @@ public struct RemoteReport: Sendable {
             case .chat:
                 "**直接说话**　闲聊，由模型回答"
             case .requirements:
-                "**提需求 <内容>**　整理成需求草稿；回复草稿卡片发「确认」提交、「取消」放弃，发别的话补充内容"
+                "**提需求 <内容>**　整理成需求草稿卡片，直接在卡片上改好点「提交」；回复卡片说的话会让机器人补充进去。也可以点下面的「提需求」按钮直接填表"
             }
         }.joined(separator: "\n")
     }
@@ -129,9 +159,13 @@ public struct RemoteReport: Sendable {
         let text = helpText(for: capabilities)
         var blocks = unknownWord.map { ["没有 `\(escape($0))` 这条指令。"] } ?? []
         blocks.append(text.isEmpty ? "你还没有可以用的功能，找机器人的管理员开通。" : text)
+        let menu = MenuCommand.allCases.filter { capabilities.contains($0.capability) }
         return FeishuCard(title: unknownWord == nil ? "AgentBell 能做什么" : "不认识这条指令",
                           tone: unknownWord == nil ? .blue : .grey, blocks: blocks,
-                          note: capabilities.contains(.sessions) ? "会话只能查看，不能操作" : nil)
+                          note: capabilities.contains(.sessions) ? "会话只能查看，不能操作" : nil,
+                          buttons: menu.enumerated().map { index, command in
+                              .init(command.title, style: index == 0 ? .primary : .default, value: command.value)
+                          })
     }
 
     /// A person asked for something they have no permission for.
