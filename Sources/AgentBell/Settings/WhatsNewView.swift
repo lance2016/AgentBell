@@ -16,18 +16,18 @@ enum ReleaseNotes {
     }
 
     static let items = [
+        Item(symbol: "network",
+             title: "网络页",
+             detail: "填一个地址，从本机网络、网关、DNS、路由、ping 到端口一层层检查，最后一句话说清卡在哪。按 ⌘0 打开。"),
+        Item(symbol: "arrow.triangle.branch",
+             title: "代理检查",
+             detail: "看终端、git、npm 各自走不走代理，没走的给出可复制的配置；还能比一比 GitHub 直连和走代理的下载速度。"),
+        Item(symbol: "cable.connector",
+             title: "端口占用",
+             detail: "看谁占着 8080，确认后可以直接结束那个进程。"),
         Item(symbol: "clock",
-             title: "同事不在线也能发",
-             detail: "消息先存在这台 Mac 上，对方一上线就自动送达。每条消息都带签名，别人冒充不了。"),
-        Item(symbol: "arrowshape.turn.up.left",
-             title: "回复和撤回",
-             detail: "右键一条消息可以回复，2 分钟内发的还能撤回。对方看过后显示「已读」。"),
-        Item(symbol: "paperclip",
-             title: "发文件",
-             detail: "点回形针或直接拖进对话，单个最多 100 MB。"),
-        Item(symbol: "hand.point.up.left",
-             title: "戳一戳",
-             detail: "对话右上角戳一下，对方的桌面角色会摇一摇。同事开会时头像旁显示「开会中」。"),
+             title: "时间戳和 JWT 解码",
+             detail: "工具箱新增两张卡片：时间戳自动认出秒或毫秒，JWT 只在本机解码。"),
     ]
 }
 
