@@ -509,8 +509,10 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     /// The panes under the card, in groups set apart as System Settings sets its own.
     static let groups: [[SettingsTab]] = [
         [.general, .appearance],
-        [.messages, .notifications, .reminders],
-        [.workflows, .tools, .channels, .transfer],
+        [.notifications, .reminders],
+        // Both reach people: colleagues on the network, and the user on Feishu.
+        [.messages, .channels],
+        [.workflows, .tools, .transfer],
         [.permissions, .diagnostics],
         [.about],
     ]
@@ -526,7 +528,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .permissions: "权限"
         case .workflows: "工作流"
         case .tools: "工具"
-        case .channels: "消息渠道"
+        case .channels: "飞书机器人"
         case .transfer: "导入与导出"
         case .diagnostics: "连接诊断"
         case .about: "关于"
@@ -572,14 +574,14 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .profile: "同事在局域网里看到的你"
         case .general: "开机启动、Claude Code 连接、终端和快捷键"
-        case .messages: "怎样发消息，同事能看到你的什么，以及戳一戳和通知"
+        case .messages: "和同事聊天：怎样发送、同事能看到什么，以及戳一戳和通知"
         case .notifications: "会话需要你时，用哪种方式、在什么时候通知你"
         case .reminders: "到点提醒你的事，以及按哪些工作日提醒"
         case .appearance: "菜单栏图标、面板样式和桌面角色"
         case .permissions: "\(AppBrand.displayName) 用到的 macOS 权限，以及没开时会少什么"
         case .workflows: "后台任务的代理，以及开发任务、代码审查和周报的做法"
         case .tools: "侧栏里放哪些工具，工具箱和网络页显示哪些卡片"
-        case .channels: "用飞书机器人远程收发消息，只处理白名单里的人"
+        case .channels: "在飞书里查看会话、收会话提醒，只听名单里的人"
         case .transfer: "把快捷链接、常用命令和工具箱配置存成文件，换电脑或发给同事"
         case .diagnostics: "检查 Claude Code、会话事件、终端定位和权限。测试只在点按钮后运行"
         case .about: "版本、更新和数据"

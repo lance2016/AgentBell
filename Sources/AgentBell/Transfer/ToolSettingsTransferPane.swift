@@ -75,6 +75,7 @@ struct ToolSettingsTransferPane: View {
 
     var body: some View {
         Form {
+            Section { SettingsPaneHeader(.transfer) }
             Section {
                 scopePicker("范围", selection: $exportScope)
                 Toggle(isOn: $includeLinks) {

@@ -63,6 +63,38 @@ struct SettingsPresentationTests {
         #expect(SettingsTab.notifications.title == "通知")
     }
 
+    @Test func sidebarListsEveryPaneOnce() {
+        let listed = SettingsTab.groups.flatMap { $0 }
+        #expect(Set(listed).count == listed.count)
+        #expect(Set(listed + [.profile]) == Set(SettingsTab.allCases))
+    }
+
+    /// 消息 and the Feishu pane once read as one thing (消息 and 消息渠道); no pane's name
+    /// may hold another's.
+    @Test func noPaneNameHoldsAnother() {
+        let titles = SettingsTab.allCases.map(\.title)
+        for title in titles {
+            #expect(titles.filter { $0 != title && $0.contains(title) }.isEmpty, "\(title)")
+        }
+        #expect(SettingsTab.channels.title == "飞书机器人")
+    }
+
+    @Test func directChatIsNamedForThePerson() {
+        let seen = Date(timeIntervalSince1970: 0)
+        let direct = FeishuChannel.KnownChat(id: "oc_direct000001", kind: .direct, lastSeen: seen, person: "ou_a")
+        #expect(ChannelSettings.chatTitle(direct, name: "李雷") == "私聊 · 李雷")
+        #expect(ChannelSettings.chatTitle(direct, name: "").hasPrefix("私聊 …000001"))
+        let group = FeishuChannel.KnownChat(id: "oc_group0000002", kind: .group, lastSeen: seen)
+        #expect(ChannelSettings.chatTitle(group, name: "李雷").hasPrefix("群聊 …000002"))
+    }
+
+    /// Chats remembered by 2.35.0 have no person; they still load.
+    @Test func chatsSavedWithoutAPersonStillDecode() throws {
+        let old = #"[{"id":"oc_x","kind":"direct","lastSeen":0}]"#
+        let chats = try JSONDecoder().decode([FeishuChannel.KnownChat].self, from: Data(old.utf8))
+        #expect(chats.first?.person == nil)
+    }
+
     @Test func reviewTargetBranchMustBeABranchName() {
         #expect(ReviewPreference.validBranch(" main ") == "main")
         #expect(ReviewPreference.validBranch("release/2.26") == "release/2.26")

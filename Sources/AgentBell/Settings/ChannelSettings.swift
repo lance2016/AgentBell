@@ -1,7 +1,7 @@
 import BellCore
 import SwiftUI
 
-/// 消息渠道: Feishu's switch, connection, credentials, allowlist, a test message and the
+/// 飞书机器人: Feishu's switch, connection, credentials, allowlist, a test message and the
 /// recent traffic. UI_DESIGN.md §6: the connection row reads as the Claude Code row does.
 struct ChannelSettings: View {
     let feishu: FeishuChannel
@@ -21,9 +21,9 @@ struct ChannelSettings: View {
     var body: some View {
         Form {
             Section { SettingsPaneHeader(.channels) }
-            Section("飞书") {
+            Section("连接") {
                 Toggle(isOn: Binding(get: { enabled }, set: { feishu.setEnabled($0) })) {
-                    Text("启用飞书")
+                    Text("启用飞书机器人")
                     Text("开着时随\(AppBrand.displayName)启动自动连接，不需要公网地址")
                 }
                 statusRow
@@ -32,23 +32,6 @@ struct ChannelSettings: View {
                 } label: {
                     Text("应用凭证")
                     Text(credentialsNote)
-                }
-            }
-            Section("推送") {
-                testRow
-                LabeledContent {
-                    Picker("会话提醒", selection: $push) {
-                        ForEach(FeishuChannel.PushMode.allCases) { Text($0.title).tag($0) }
-                    }
-                    .labelsHidden()
-                    .fixedSize()
-                } label: {
-                    Text("会话提醒")
-                    Text("等你确认、出错、长回合做完时发一张卡片，哪几种要提醒跟「通知」页走。离开电脑指 5 分钟没动键盘鼠标或锁了屏")
-                }
-                Toggle(isOn: $showContent) {
-                    Text("卡片里显示具体内容")
-                    Text("会话标题、提问、回复和任务名会发到飞书的服务器。关着时只写项目、分支和状态")
                 }
             }
             Section("可以控制的人") {
@@ -65,6 +48,23 @@ struct ChannelSettings: View {
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button("添加…") { adding = PersonDraft(openID: "") }
+                }
+            }
+            Section("推送") {
+                testRow
+                LabeledContent {
+                    Picker("会话提醒", selection: $push) {
+                        ForEach(FeishuChannel.PushMode.allCases) { Text($0.title).tag($0) }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                } label: {
+                    Text("会话提醒")
+                    Text("等你确认、出错、长回合做完时发卡片，种类和「通知」页一致。离开电脑指 5 分钟没动键盘鼠标，或已锁屏")
+                }
+                Toggle(isOn: $showContent) {
+                    Text("卡片里显示具体内容")
+                    Text("会话标题、提问、回复和任务名会发到飞书的服务器。关着时只写项目、分支和状态")
                 }
             }
             Section("最近通信") {
@@ -171,7 +171,7 @@ struct ChannelSettings: View {
                 if !feishu.chats.isEmpty {
                     Picker("发到", selection: Binding(get: { target?.id ?? "" }, set: { feishu.setTarget($0) })) {
                         ForEach(feishu.chats) { chat in
-                            Text(Self.chatTitle(chat)).tag(chat.id)
+                            Text(Self.chatTitle(chat, name: chat.person.flatMap(feishu.name(of:)))).tag(chat.id)
                         }
                     }
                     .labelsHidden()
@@ -192,8 +192,10 @@ struct ChannelSettings: View {
         }
     }
 
-    /// Feishu ids say nothing to a person: the kind, the id's end and when it was last heard.
-    static func chatTitle(_ chat: FeishuChannel.KnownChat) -> String {
+    /// A direct chat by the person's name when it is known; else, as Feishu ids say
+    /// nothing to a person, the kind, the id's end and when it was last heard.
+    static func chatTitle(_ chat: FeishuChannel.KnownChat, name: String?) -> String {
+        if chat.kind == .direct, let name, !name.isEmpty { return "私聊 · \(name)" }
         let kind = chat.kind == .group ? "群聊" : "私聊"
         return "\(kind) …\(chat.id.suffix(6))（\(chat.lastSeen.formatted(date: .omitted, time: .shortened))）"
     }

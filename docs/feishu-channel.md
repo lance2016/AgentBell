@@ -20,7 +20,7 @@
 
 ### AgentBell
 
-1. 设置 › 消息渠道 › 应用凭证 › 填写…，填 App ID 和 App Secret（在开放平台应用页「凭证与基础信息」）。
+1. 设置 › 飞书机器人 › 应用凭证 › 填写…，填 App ID 和 App Secret（在开放平台应用页「凭证与基础信息」）。
 2. 打开「启用飞书」，状态变成「已连接」。
 3. 在飞书里私聊机器人发一句话。「最近通信」里会出现一行「不在白名单，已忽略」和你的 open_id，点「加入名单…」。弹窗会去飞书通讯录查名字（需要权限 `contact:user.base:readonly`，没开通就自己填）。
    - open_id 每个应用各不相同，只能从这个应用收到的消息里拿，不能用别的应用查到的。
@@ -71,7 +71,7 @@
 | `FeishuClient` | `Sources/AgentBell/Feishu/FeishuClient.swift` | 所有 HTTPS 调用：换长连接地址、tenant_access_token（缓存，过期前 5 分钟或飞书说失效时重取）、发消息、回复、机器人信息 |
 | `FeishuConnection` | `Sources/AgentBell/Feishu/FeishuConnection.swift` | 一次只有一个 WebSocket；按服务端下发的间隔 ping，两个间隔没动静就重连；断线后 1–6 秒、5、15、30、60 秒再到 2 分钟重试；网络恢复或唤醒时立即重连；凭证错这类重试也没用的错误直接停下 |
 | `FeishuChannel` | `Sources/AgentBell/Feishu/FeishuChannel.swift` | 设置、钥匙串、给界面的状态、最近通信、回复指令、推送会话提醒（复用 `Notices.changes`，和系统通知同一套判断） |
-| 设置页 | `Sources/AgentBell/Settings/ChannelSettings.swift` | 消息渠道 |
+| 设置页 | `Sources/AgentBell/Settings/ChannelSettings.swift` | 飞书机器人 |
 
 没有用官方 SDK：飞书没有 Swift SDK，Rust 只有社区版。长连接协议在官方 Go SDK（`larksuite/oapi-sdk-go` 的 `ws` 目录）里是公开的，只有「HTTP 换地址 + WebSocket 上的 protobuf 帧」两步，用 `URLSession` 自己实现，帧编解码加连接管理五百行左右，不加依赖，也不用起 Node 或 Python 常驻进程。
 

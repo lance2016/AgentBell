@@ -26,8 +26,8 @@ enum ChatSendKey: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .returnKey: "按 ↩ 发送，⇧↩ 换行"
-        case .commandReturn: "按 ⌘↩ 发送，↩ 换行"
+        case .returnKey: "↩ 发送，⇧↩ 换行"
+        case .commandReturn: "⌘↩ 发送，↩ 换行"
         }
     }
 
@@ -67,15 +67,24 @@ struct MessageSettings: View {
 
     var body: some View {
         Form {
+            Section { SettingsPaneHeader(.messages) }
             Section("发送") {
-                Picker("发送消息", selection: $sendKey) {
-                    ForEach(ChatSendKey.allCases, id: \.self) { Text($0.title).tag($0) }
+                // A menu, as every other choice in these panes: radio buttons pushed to the
+                // row's end read as two loose lines.
+                LabeledContent {
+                    Picker("回车键", selection: $sendKey) {
+                        ForEach(ChatSendKey.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                } label: {
+                    Text("回车键")
+                    Text("⌥↩ 也能换行。输入法选字时按回车照常选字")
                 }
-                .pickerStyle(.radioGroup)
                 Toggle(isOn: $sendsOriginal) {
                     Text("图片默认发原图")
-                    Text("不勾时，长边超过 \(ChatImages.reducedEdge) 像素或大于 \(Self.reducedSize) 的图片会先缩小。"
-                         + "每次发图前还能在输入框上方改，拍摄地点等信息总会去掉")
+                    Text("关着时，长边超过 \(ChatImages.reducedEdge) 像素或大于 \(Self.reducedSize) 的图片先缩小再发，"
+                         + "发之前还能改。拍摄地点等信息总会去掉")
                 }
             }
             Section {
@@ -95,14 +104,14 @@ struct MessageSettings: View {
                 }
             }
             .disabled(!receiving)
-            Section("提醒") {
+            Section("收到消息时") {
                 Toggle(isOn: $nudgesEnabled) {
                     Text("接收戳一戳")
                     Text("同事在聊天里戳你，或提醒你审查 MR 时，桌面角色会动一下。同一个 MR 半小时内只提醒一次")
                 }
                 .disabled(!receiving)
                 LabeledContent {
-                    Button("通知设置…", action: openNotifications)
+                    Button(SettingsAction.showNotifications, action: openNotifications)
                 } label: {
                     Text("新消息通知")
                     Text(notifyPeers ? "已开启，在「通知」里和其他通知一起管理" : "已关闭，同事发来消息时不会通知你")

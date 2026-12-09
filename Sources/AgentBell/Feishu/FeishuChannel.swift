@@ -65,6 +65,9 @@ final class FeishuChannel {
         let id: String
         let kind: RemoteMessage.ChatKind
         var lastSeen: Date
+        /// Who wrote in a direct chat, so the picker can name them; nil for groups and
+        /// for chats remembered before 2.35.1.
+        var person: String? = nil
     }
 
     /// Someone on the allowlist. The name is Feishu's when the contact directory gave it,
@@ -477,7 +480,8 @@ final class FeishuChannel {
 
     private func rememberChat(_ message: RemoteMessage) {
         var next = chats.filter { $0.id != message.chatID }
-        next.insert(KnownChat(id: message.chatID, kind: message.chatKind, lastSeen: Date()), at: 0)
+        next.insert(KnownChat(id: message.chatID, kind: message.chatKind, lastSeen: Date(),
+                              person: message.chatKind == .direct ? message.senderID : nil), at: 0)
         chats = Array(next.prefix(10))
         if let data = try? JSONEncoder().encode(chats) { UserDefaults.standard.set(data, forKey: Key.chats) }
     }
