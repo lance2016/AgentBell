@@ -16,15 +16,15 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "text.bubble",
-             title: "飞书机器人会读群消息再回答",
-             detail: "问「总结这个群今天的对话」这类问题，模型自己决定读不读、读哪段时间。要开通「读聊天记录」权限和飞书的读消息权限。"),
-        Item(symbol: "list.bullet.clipboard",
-             title: "闲聊里直接提需求",
-             detail: "说「帮我记个需求」或「把刚才讨论的整理成需求」，模型判断后建草稿卡片，不用非得写「提需求」开头。"),
-        Item(symbol: "person.badge.key",
-             title: "新权限：读聊天记录",
-             detail: "只有「开发」角色默认带上，其他人在成员里单独勾选。只能读提问所在的群或私聊。"),
+        Item(symbol: "doc.text.magnifyingglass",
+             title: "飞书机器人会读文档",
+             detail: "在闲聊里发飞书文档链接，模型读了再总结、回答，或直接整理成需求草稿。文档要先分享给机器人。"),
+        Item(symbol: "doc.richtext",
+             title: "从文档来的需求记清来源",
+             detail: "读完文档建的草稿，来源是「飞书文档」，带标题、链接和版本号。新权限「读飞书文档」只有「开发」角色默认带上。"),
+        Item(symbol: "slider.horizontal.3",
+             title: "提示词都能改",
+             detail: "人设、规则、每个工具的说明和参数、整理需求的提示词，都在「提示词和上下文」里改，随时恢复默认。"),
     ]
 }
 
