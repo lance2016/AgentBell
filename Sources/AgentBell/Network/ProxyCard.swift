@@ -11,21 +11,17 @@ struct ProxyCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                WorkspaceSectionTitle(title: "代理", symbol: "arrow.left.arrow.right")
+            NetworkCardHeader(title: "代理", symbol: "arrow.left.arrow.right") {
                 Button(model.isReading ? "检查中…" : "重新检查", action: model.read)
                     .buttonStyle(.bordered)
                     .disabled(model.isReading)
                     .fixedSize()
             }
-            Text("每个工具各读各的代理设置：浏览器看系统代理，终端看环境变量，git 走 SSH 时只看 ~/.ssh/config")
-                .font(.rowDetail)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            CardDivider()
             if model.rows.isEmpty {
                 Text("正在读取代理设置…").font(.rowDetail).foregroundStyle(.secondary)
             } else {
+                summary
+                CardDivider()
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(model.rows) { row in rowView(row) }
                 }
@@ -35,6 +31,24 @@ struct ProxyCard: View {
         }
         .toolCard()
         .onAppear(perform: model.readIfNeeded)
+    }
+
+    /// Which tools need a look, so the one row that matters is named before the list.
+    private var summary: some View {
+        let worst: ProxyAudit.Row.Route = model.rows.contains { $0.route == .broken } ? .broken
+            : model.rows.contains { $0.route == .bypasses } ? .bypasses : .proxied
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            LampView(kind: worst == .proxied ? .completed : worst.lamp)
+                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(ProxyAudit.summary(model.rows)).font(.rowTitle)
+                Text("每个工具各读各的设置：浏览器看系统代理，终端看环境变量，git 走 SSH 时只看 ~/.ssh/config")
+                    .font(.rowDetail)
+                    .foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private func rowView(_ row: ProxyAudit.Row) -> some View {
@@ -58,6 +72,7 @@ struct ProxyCard: View {
                     }
                     .buttonStyle(.borderless)
                     .font(.rowDetail)
+                    .foregroundStyle(.tint)
                     .fixedSize()
                 }
             }
@@ -94,7 +109,7 @@ struct ProxyCard: View {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("GitHub 下载速度").font(.rowTitle)
-                    Text("从 github.com 用 HTTPS 下载一个源码包，直连和走代理各测一次，每次下载最多 8 秒。git@ 开头的仓库走 SSH，不在这里测，看上面 git（SSH）那一行")
+                    Text("用 HTTPS 从 github.com 下载一个源码包，直连和走代理各测一次，每次最多 8 秒")
                         .font(.rowMeta)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -136,10 +151,10 @@ struct ProxyCard: View {
 }
 
 extension ProxyAudit.Row.Route {
+    /// Only a row that needs a look is coloured; the summary above carries the all-clear.
     var lamp: LampKind {
         switch self {
-        case .proxied: .completed
-        case .direct: .faint
+        case .proxied, .direct: .faint
         case .bypasses: .waiting
         case .broken: .failed
         }

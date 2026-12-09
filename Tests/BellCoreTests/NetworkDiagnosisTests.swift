@@ -291,6 +291,34 @@ struct ProxyAuditTests {
         #expect(ssh.fixNote != nil)
     }
 
+    @Test func aMixedPortIsNamedOnce() {
+        let mixed = ProxyAudit.Endpoint(host: "127.0.0.1", port: 7890, isSocks: true)
+        let rows = ProxyAudit.rows(Self.readings { $0.system = .init(https: Self.local, socks: mixed); $0.listening = [Self.local, mixed] })
+        #expect(row(rows, "系统代理")?.summary == "浏览器和大部分 app 走 127.0.0.1:7890")
+    }
+
+    @Test func theSummaryNamesTheToolsToLookAt() {
+        let ssh = ProxyAudit.rows(Self.readings {
+            $0.system = .init(http: Self.local, https: Self.local)
+            $0.listening = [Self.local]
+            $0.shellVariables = ["https_proxy": "http://127.0.0.1:7890"]
+        })
+        #expect(ProxyAudit.summary(ssh) == "git（SSH） 没走代理，其他都走代理")
+        let down = ProxyAudit.rows(Self.readings {
+            $0.system = .init(https: Self.local)
+            $0.shellVariables = ["https_proxy": "http://127.0.0.1:7890"]
+        })
+        #expect(ProxyAudit.summary(down).hasPrefix("系统代理、终端、git（HTTPS）、npm 的代理连不上"))
+        #expect(ProxyAudit.summary(ProxyAudit.rows(Self.readings { _ in })) == "没开代理，都直连")
+        let all = ProxyAudit.rows(Self.readings {
+            $0.system = .init(https: Self.local)
+            $0.listening = [Self.local]
+            $0.shellVariables = ["https_proxy": "http://127.0.0.1:7890"]
+            $0.sshConfig = "proxycommand nc -X 5 -x 127.0.0.1:7890 %h %p\n"
+        })
+        #expect(ProxyAudit.summary(all) == "都走代理")
+    }
+
     @Test func aSocksPortIsPreferredForSSH() {
         let socks = ProxyAudit.Endpoint(host: "127.0.0.1", port: 7891)
         let rows = ProxyAudit.rows(Self.readings { $0.system = .init(https: Self.local, socks: socks); $0.listening = [Self.local, socks] })

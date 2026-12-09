@@ -162,6 +162,20 @@ public enum ProxyAudit {
         public init() {}
     }
 
+    /// The card in one line: which tools need a look, else that all is as it should be.
+    public static func summary(_ rows: [Row]) -> String {
+        let bypassing = rows.filter { $0.route == .bypasses }.map(\.tool)
+        let broken = rows.filter { $0.route == .broken }.map(\.tool)
+        var parts: [String] = []
+        if !broken.isEmpty { parts.append("\(broken.joined(separator: "、")) 的代理连不上") }
+        if !bypassing.isEmpty { parts.append("\(bypassing.joined(separator: "、")) 没走代理") }
+        if !parts.isEmpty {
+            let fine = rows.count - broken.count - bypassing.count
+            return parts.joined(separator: "，") + (fine > 0 && broken.isEmpty ? "，其他都走代理" : "")
+        }
+        return rows.contains { $0.route == .proxied } ? "都走代理" : "没开代理，都直连"
+    }
+
     public static func rows(_ r: Readings) -> [Row] {
         let shell = shellProxy(r.shellVariables)
         let anyProxy = r.system.isOn || shell != nil
@@ -173,7 +187,9 @@ public enum ProxyAudit {
         // The system proxy: browsers and most apps.
         if let first = r.system.endpoints.first {
             let route = state(of: first)
-            let all = r.system.endpoints.map(\.label).joined(separator: "、")
+            // A mixed port is listed as both HTTP and SOCKS: name it once.
+            let all = r.system.endpoints.map(\.label).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+                .joined(separator: "、")
             rows.append(Row(tool: "系统代理", route: route,
                             summary: route == .broken
                                 ? "设成了 \(all)，但这个端口没人在听：代理软件可能没开，浏览器和大部分 app 会连不上"
