@@ -45,8 +45,9 @@ struct WorkerLogPathTests {
 
     @Test func readsRoomsAsTheApiNamesThem() {
         #expect(WorkerLogPath.Room(" 53516160-6dxsa53YwgLc3Nw9LG1EJl\n")?.device == "53516160")
-        for text in ["", "53516160-", "6dxsa53YwgLc3Nw9LG1EJl", "5351616-6dxsa53YwgLc3Nw9LG1EJl",
-                     "535161600-6dxsa53YwgLc3Nw9LG1EJl", "53516160-6dxsa53YwgLc3Nw9LG1EJ",
+        #expect(WorkerLogPath.Room("1234567-0aBcDeFgHiJkLmNoPqRsTu")?.device == "1234567")
+        for text in ["", "53516160-", "6dxsa53YwgLc3Nw9LG1EJl", "-6dxsa53YwgLc3Nw9LG1EJl",
+                     "5351616a-6dxsa53YwgLc3Nw9LG1EJl", "53516160-6dxsa53YwgLc3Nw9LG1EJ",
                      "53516160-6dxsa53YwgLc3Nw9LG1EJlx", "53516160-6dxsa53YwgLc3Nw9LG1EJ_",
                      "53516160_6dxsa53YwgLc3Nw9LG1EJl", "assistant-room-53516160-1733212345678901",
                      "53516160-6dxsa53YwgLc3Nw9LG1EJl/"] {

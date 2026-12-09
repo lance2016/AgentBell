@@ -32,14 +32,15 @@ public enum WorkerLogPath {
 
     /// A room as api's `_cloud_channel_for` names it: the device id, a hyphen and the
     /// session's 22-character base62 id, such as `53516160-6dxsa53YwgLc3Nw9LG1EJl`.
+    /// Device ids are numbers of no fixed length: most have 8 digits, some 7.
     public struct Room: Equatable, Sendable {
         public let device: String
         public let name: String
 
-        /// Nil unless `text` is an 8-digit device id, `-` and a 22-character base62 id.
+        /// Nil unless `text` is a numeric device id, `-` and a 22-character base62 id.
         public init?(_ text: String) {
             let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let match = text.wholeMatch(of: /([0-9]{8})-[0-9A-Za-z]{22}/) else { return nil }
+            guard let match = text.wholeMatch(of: /([0-9]+)-[0-9A-Za-z]{22}/) else { return nil }
             device = String(match.1)
             name = text
         }

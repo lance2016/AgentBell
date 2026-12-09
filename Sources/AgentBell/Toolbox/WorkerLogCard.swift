@@ -115,7 +115,7 @@ struct WorkerLogCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         } else {
-            InlineError("房间名应该是 8 位设备号、-、22 位会话 ID，比如 53516160-6dxsa53YwgLc3Nw9LG1EJl")
+            InlineError("房间名应该是数字设备号、-、22 位会话 ID，比如 53516160-6dxsa53YwgLc3Nw9LG1EJl")
         }
     }
 
