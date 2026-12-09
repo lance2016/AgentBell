@@ -16,15 +16,15 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "text.cursor",
-             title: "飞书闲聊边想边说",
-             detail: "回答实时写进卡片，不用干等。需要在飞书开放平台开通 cardkit:card:write；没开时照旧一次性回复。"),
-        Item(symbol: "rectangle.on.rectangle",
-             title: "飞书卡片换成新版样式",
-             detail: "所有卡片换成卡片 2.0，按钮主次更清楚，说明改成灰色小字。"),
-        Item(symbol: "person.crop.circle.badge.checkmark",
-             title: "审批卡片显示申请人",
-             detail: "头像和名字由飞书自己显示。麦麦里查不到名字时写明原因，常见是通讯录权限范围没包含这个人。"),
+        Item(symbol: "list.bullet.rectangle",
+             title: "需求草稿直接在卡片上改",
+             detail: "飞书里的需求草稿变成表单，标题、背景、期望、验收标准和优先级当场改，点「提交」就进需求页。"),
+        Item(symbol: "square.grid.2x2",
+             title: "帮助卡片变成按钮菜单",
+             detail: "按权限显示「现在的会话」「状态」「提需求」，点一下就行；「提需求」给一张空白表单。"),
+        Item(symbol: "face.smiling",
+             title: "处理中有表情",
+             detail: "整理需求、审查代码时先在原消息上打「处理中」，做完换成「完成」。需要开通 im:message.reactions:write_only。"),
     ]
 }
 
