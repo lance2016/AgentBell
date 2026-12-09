@@ -418,7 +418,7 @@ final class Notifier: NSObject {
             default: true
             }
         case .assigned: isOn(Key.assigned)
-        case .incoming, .message: isOn(Key.peers)
+        case .incoming, .message, .requirement: isOn(Key.peers)
         case .reminder, .update: true
         }
     }
@@ -541,6 +541,8 @@ enum BackgroundWork: String, CaseIterable, Sendable {
     /// An MR naming the user as a reviewer, by its link, or empty for several: a click
     /// readies a review of it, or shows 待我审查.
     case assigned
+    /// A requirement someone confirmed in Feishu, by its id: a click opens it.
+    case requirement
 
     /// What clicking its bubble does.
     var openTitle: String {
@@ -553,6 +555,7 @@ enum BackgroundWork: String, CaseIterable, Sendable {
         case .incoming: "查看"
         case .message: "回复"
         case .assigned: "去审查"
+        case .requirement: "查看需求"
         }
     }
 
@@ -579,6 +582,7 @@ private extension BackgroundWork {
         case .incoming: "有同事发来报告"
         case .message: "有同事发来消息"
         case .assigned: "有 MR 等你审查"
+        case .requirement: "有新的需求"
         }
     }
 }

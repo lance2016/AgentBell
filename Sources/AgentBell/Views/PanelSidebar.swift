@@ -22,6 +22,7 @@ extension PanelView {
             VStack(spacing: 2) {
                 sidebarAttention(picked: attentionPicked, compact: compact)
                 sidebarTasks(picked: tasksPicked, compact: compact)
+                sidebarRequirements(picked: state.toolPage == .requirements, compact: compact)
                 sidebarReport(.reviews, picked: reportPicked == .reviews, compact: compact)
                 sidebarReport(.weekly, picked: reportPicked == .weekly, compact: compact)
                 sidebarMessages(picked: state.toolPage == .messages, compact: compact)
@@ -229,6 +230,17 @@ extension PanelView {
             state.showTasks(true)
         }
         .accessibilityValue("\(count) 个待开始或进行中的任务")
+    }
+
+    /// The count is what waits to be looked at: it asks for the user, so it is red.
+    private func sidebarRequirements(picked: Bool, compact: Bool) -> some View {
+        let page = ToolPage.requirements
+        let count = store.requirements.newCount
+        return sidebarPage(page.title, symbol: page.symbol, count: count, picked: picked, compact: compact,
+                           asksForYou: count > 0, note: page.note) {
+            state.showToolPage(.requirements, store)
+        }
+        .accessibilityValue(count > 0 ? "\(count) 条待评估" : "")
     }
 
     /// The count is what still runs; a failed one waits on the page, not as a badge. What

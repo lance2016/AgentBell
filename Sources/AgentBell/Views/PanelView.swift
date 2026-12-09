@@ -182,8 +182,8 @@ struct PanelView: View {
                 pageBar("开发任务") { state.showTasks(false) }
             } else if let page = state.reportPage {
                 pageBar(page.title) { state.showReportPage(nil) }
-            } else if state.toolPage == .messages {
-                pageBar(ToolPage.messages.title) { state.showToolPage(nil, store) }
+            } else if let page = state.toolPage, !page.isTool {
+                pageBar(page.title) { state.showToolPage(nil, store) }
             } else if state.toolPage != nil {
                 // One column has no sidebar: the tools switch here instead.
                 pageBar(back: { state.showToolPage(nil, store) }, iconOnly: true) { toolPicker }
@@ -214,6 +214,8 @@ struct PanelView: View {
     private var pageColumnWidth: CGFloat? {
         if state.detailSession(store) != nil { return BellLayout.readingWidth }
         if let toolPage = state.toolPage {
+            // The list beside its detail fills the pane, as the tasks page does.
+            if toolPage == .requirements { return nil }
             return toolPage.hasProjectScope ? BellLayout.workspaceWidth : BellLayout.toolboxWidth
         }
         if state.tasksVisible { return nil }
@@ -459,22 +461,32 @@ struct PanelView: View {
     /// 消息 in the one-column footer, with the unread count in red.
     private func messagesButton(compact: Bool) -> some View {
         let unread = store.chat.unreadCount
-        return Button { state.showToolPage(.messages, store) } label: {
+        return pageButton(.messages, count: unread, value: unread > 0 ? "\(unread) 条未读" : "", compact: compact)
+    }
+
+    private func requirementsButton(compact: Bool) -> some View {
+        let count = store.requirements.newCount
+        return pageButton(.requirements, count: count, value: count > 0 ? "\(count) 条待评估" : "", compact: compact)
+    }
+
+    /// 消息 or 需求 in the footer, with a red count of what waits on the user.
+    private func pageButton(_ page: ToolPage, count: Int, value: String, compact: Bool) -> some View {
+        Button { state.showToolPage(page, store) } label: {
             HStack(spacing: 4) {
-                Label(ToolPage.messages.title, systemImage: ToolPage.messages.symbol).labelStyle(TightLabelStyle())
-                if unread > 0 { FilledBadge(count: unread, color: Color(nsColor: .systemRed)) }
+                Label(page.title, systemImage: page.symbol).labelStyle(TightLabelStyle())
+                if count > 0 { FilledBadge(count: count, color: Color(nsColor: .systemRed)) }
             }
             .font(.rowDetail)
             .fixedSize()
             .padding(.horizontal, compact ? 4 : 8)
             .frame(height: BellLayout.controlHeight)
-            .background(state.toolPage == .messages ? BellLayout.selectionFill : .clear,
+            .background(state.toolPage == page ? BellLayout.selectionFill : .clear,
                         in: RoundedRectangle(cornerRadius: BellLayout.controlRadius))
         }
         .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
-        .accessibilityLabel(ToolPage.messages.title)
-        .accessibilityValue(unread > 0 ? "\(unread) 条未读" : "")
-        .help(ToolPage.messages.note)
+        .accessibilityLabel(page.title)
+        .accessibilityValue(value)
+        .help(page.note)
     }
 
     /// What a report page's button reads out: what waits, then what runs.
@@ -698,6 +710,10 @@ struct PanelView: View {
                     case .secrets:
                         SecretsPage(vault: KeyVault.shared, visit: state.secretsVisit)
                     case .network: NetworkPage()
+                    case .requirements:
+                        RequirementsPage(requirements: store.requirements, tasks: store.tasks, chat: store.feishu.chat,
+                                         selection: Bindable(state).requirementID,
+                                         openTask: { state.openTask($0) })
                     case .messages:
                         MessagesPage(chat: store.chat, stickers: store.stickers, conversationID: Bindable(state).conversationID,
                                      openSettings: store.peers.openSettings, pasteRequest: state.chatPasteRequest)
@@ -1348,7 +1364,7 @@ struct PanelView: View {
     }
 
     private func footerItems(compact: Bool) -> some View {
-        let onTool = state.toolPage != nil && state.toolPage != .messages
+        let onTool = state.toolPage?.isTool == true
         return HStack(spacing: 4) {
             if compact {
                 toolButton("设置", symbol: "gearshape", note: "打开设置（⌘,）", action: actions.openSettings)
@@ -1357,6 +1373,7 @@ struct PanelView: View {
             }
             Spacer(minLength: 4)
             tasksButton(compact: compact)
+            requirementsButton(compact: compact)
             reportButton(.reviews, compact: compact)
             reportButton(.weekly, compact: compact)
             messagesButton(compact: compact)

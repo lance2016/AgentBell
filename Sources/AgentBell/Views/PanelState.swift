@@ -470,7 +470,7 @@ final class PanelState {
             toolProject = currentProject(store)
             showTasks(false)
         }
-        if let page, page != .messages { lastToolPage = page }
+        if let page, page.isTool { lastToolPage = page }
         toolPage = page
     }
 
@@ -478,6 +478,14 @@ final class PanelState {
     var conversationID: String?
     /// Bumped when ⌘V on the 消息 page holds a picture, which the conversation takes.
     var chatPasteRequest = 0
+
+    /// The requirement open on the 需求 page; nil shows the list alone.
+    var requirementID: UUID?
+
+    func openRequirement(_ id: UUID, _ store: SessionStore) {
+        showToolPage(.requirements, store)
+        requirementID = id
+    }
 
     /// The 消息 page, on one conversation when given.
     func showMessages(conversation: String?, _ store: SessionStore) {
@@ -762,10 +770,11 @@ final class PanelState {
     }
 }
 
-/// The pages beside the sessions that are the same in every project: 消息, then the
-/// tools. 消息 is no tool, but it comes and goes the way they do.
+/// The pages beside the sessions that are the same in every project: 消息 and 需求, then
+/// the tools. Neither of the first two is a tool, but they come and go the way tools do.
 enum ToolPage: String, CaseIterable {
     case messages
+    case requirements
     case links
     case commands
     case toolbox
@@ -775,6 +784,7 @@ enum ToolPage: String, CaseIterable {
     var title: String {
         switch self {
         case .messages: "消息"
+        case .requirements: "需求"
         case .links: "快捷链接"
         case .commands: "常用命令"
         case .toolbox: "工具箱"
@@ -786,6 +796,7 @@ enum ToolPage: String, CaseIterable {
     var symbol: String {
         switch self {
         case .messages: "bubble.left.and.bubble.right"
+        case .requirements: "list.bullet.clipboard"
         case .links: "link"
         case .commands: "terminal"
         case .toolbox: "briefcase"
@@ -798,6 +809,7 @@ enum ToolPage: String, CaseIterable {
     var note: String {
         switch self {
         case .messages: "和局域网里的同事发消息"
+        case .requirements: "手工录入、文件导入和飞书里提来的需求，记清来源，转成开发任务"
         case .links: "常用网站和服务，按环境一键打开"
         case .commands: "填好变量就能复制的终端命令和查询"
         case .toolbox: "ID 转换、时间戳、JWT 解码等小工具"
@@ -809,8 +821,11 @@ enum ToolPage: String, CaseIterable {
     /// Links and commands can belong to a project; the other pages are the same everywhere.
     var hasProjectScope: Bool { self == .links || self == .commands }
 
+    /// 消息 and 需求 are pages of their own; the rest are tools.
+    var isTool: Bool { self != .messages && self != .requirements }
+
     /// The tools, under their own heading and behind the narrow panel's 工具 button.
-    static var tools: [ToolPage] { allCases.filter { $0 != .messages } }
+    static var tools: [ToolPage] { allCases.filter(\.isTool) }
 }
 
 /// The pages listing what AgentBell ran in the background; reading one is in its window.

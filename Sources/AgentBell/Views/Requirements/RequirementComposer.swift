@@ -1,0 +1,151 @@
+import BellCore
+import SwiftUI
+
+/// 手动填写: a requirement typed in, its parts and who asked.
+struct ManualRequirementSheet: View {
+    let save: (RequirementDraft, RequirementPerson?) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var title = ""
+    @State private var parts = RequirementBody()
+    @State private var reporter = ""
+    @State private var priority = DevTask.Priority.p2
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text("新建需求").font(.headline).padding(.top, 16)
+            Form {
+                Section {
+                    TextField("标题", text: $title, prompt: Text("一句话说清要什么"))
+                    TextField("提出人", text: $reporter, prompt: Text("谁提的，可以不填"))
+                    Picker("优先级", selection: $priority) {
+                        ForEach(DevTask.Priority.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                }
+                Section {
+                    ForEach(RequirementBody.Field.allCases, id: \.self) { field in
+                        TextField(field.rawValue, text: Binding(get: { parts[field] }, set: { parts[field] = $0 }),
+                                  axis: .vertical)
+                            .lineLimit(2...6)
+                    }
+                } footer: {
+                    Text("都可以先空着，之后在详情里补")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .formStyle(.grouped)
+            .scrollDisabled(true)
+            .fixedSize(horizontal: false, vertical: true)
+            Divider()
+            HStack {
+                Spacer()
+                Button("取消", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("添加") {
+                    let name = reporter.trimmingCharacters(in: .whitespaces)
+                    save(RequirementDraft(title: title.trimmingCharacters(in: .whitespacesAndNewlines), body: parts,
+                                          priority: priority),
+                         name.isEmpty ? nil : RequirementPerson(name: name))
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .padding(16)
+        }
+        .frame(width: 520)
+    }
+}
+
+/// 粘贴一段文字: a chat log, an email, a list of asks. The model may split it into several
+/// requirements; without it, or when it fails, the text goes in as one, kept as it was.
+struct PasteRequirementSheet: View {
+    let chat: FeishuChat
+    /// The drafts, the pasted text, who asked, and whether the model tidied them.
+    let save: ([RequirementDraft], String, RequirementPerson?, Bool) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+    @State private var reporter = ""
+    @State private var useModel = true
+    @State private var working = false
+    @State private var failure: String?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text("粘贴文字导入需求").font(.headline).padding(.top, 16).padding(.bottom, 12)
+            TextEditor(text: $text)
+                .font(.body)
+                .scrollContentBackground(.hidden)
+                .padding(8)
+                .frame(height: 220)
+                .background(BellLayout.insetFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(alignment: .topLeading) {
+                    if text.isEmpty {
+                        Text("粘贴聊天记录、邮件或一段需求说明")
+                            .foregroundStyle(.tertiary)
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 8)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .padding(.horizontal, 16)
+            Form {
+                TextField("提出人", text: $reporter, prompt: Text("谁提的，可以不填"))
+                // Shown off while there is no model, so it never looks on and greyed out.
+                Toggle(isOn: Binding(get: { useModel && chat.isConfigured }, set: { useModel = $0 })) {
+                    Text("用模型整理")
+                    Text(chat.isConfigured ? "分成背景、期望、验收标准；一段文字里有几条就拆成几条。原文会保留在来源里"
+                                           : "在「设置 › 飞书机器人 › 闲聊」里配置模型接口后可用")
+                }
+                .disabled(!chat.isConfigured)
+                if let failure {
+                    InlineError(failure)
+                }
+            }
+            .formStyle(.grouped)
+            .scrollDisabled(true)
+            .fixedSize(horizontal: false, vertical: true)
+            Divider()
+            HStack {
+                if working {
+                    ProgressView().controlSize(.small)
+                    Text("正在整理…").font(.rowDetail).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("取消", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("导入") { Task { await importText() } }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(working || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .padding(16)
+        }
+        .frame(width: 560)
+    }
+
+    private func importText() async {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = reporter.trimmingCharacters(in: .whitespaces)
+        let person = name.isEmpty ? nil : RequirementPerson(name: name)
+        guard useModel, chat.isConfigured else {
+            save([.untidied(trimmed)], trimmed, person, false)
+            dismiss()
+            return
+        }
+        working = true
+        failure = nil
+        let result = await RequirementTidier.tidy(trimmed, many: true, chat: chat)
+        working = false
+        if let reason = result.failure {
+            // Kept open: the user decides between trying again and importing as it is.
+            failure = "没能整理：\(reason)。关掉「用模型整理」可以按原文导入"
+            return
+        }
+        save(result.drafts, trimmed, person, true)
+        dismiss()
+    }
+}

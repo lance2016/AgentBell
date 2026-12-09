@@ -79,7 +79,8 @@ final class FeishuChat {
     func answer(_ text: String, in chat: String) async throws -> String {
         guard let endpoint, let key = savedKey() else { throw ChatFailure("还没配置模型接口") }
         let started = Date()
-        let reply = try await send(endpoint, key: key, turns: memory.history(for: chat) + [ChatTurn(.user, text)])
+        let reply = try await send(endpoint, key: key, system: RemoteChat.systemPrompt(name: AppBrand.displayName),
+                                   turns: memory.history(for: chat) + [ChatTurn(.user, text)])
         memory.record(question: text, answer: reply, in: chat)
         log.info("chat answered in \(Int(Date().timeIntervalSince(started) * 1000)) ms, \(reply.count) characters")
         return reply
@@ -94,7 +95,8 @@ final class FeishuChat {
         }
         let started = Date()
         do {
-            let reply = try await send(endpoint, key: key, turns: [ChatTurn(.user, RemoteChat.testQuestion)])
+            let reply = try await send(endpoint, key: key, system: RemoteChat.systemPrompt(name: AppBrand.displayName),
+                                       turns: [ChatTurn(.user, RemoteChat.testQuestion)])
             let seconds = Date().timeIntervalSince(started).formatted(.number.precision(.fractionLength(1)))
             let excerpt = reply.replacingOccurrences(of: "\n", with: " ")
             return TestResult(ok: true, title: "已连通 · \(seconds) 秒",
@@ -104,13 +106,19 @@ final class FeishuChat {
         }
     }
 
+    /// One question with its own instructions and no chat context, such as tidying a
+    /// requirement. Works whether small talk is switched on or not, once configured.
+    func complete(system: String, question: String) async throws -> String {
+        guard isConfigured, let endpoint, let key = savedKey() else { throw ChatFailure("还没配置模型接口") }
+        return try await send(endpoint, key: key, system: system, turns: [ChatTurn(.user, question)])
+    }
+
     private func savedKey() -> String? {
         (try? keyStore.load()).flatMap { $0 }.flatMap { String(data: $0, encoding: .utf8) }
     }
 
-    private func send(_ endpoint: ChatEndpoint, key: String, turns: [ChatTurn]) async throws -> String {
-        let request = try ChatRequest.make(endpoint, key: key, system: RemoteChat.systemPrompt(name: AppBrand.displayName),
-                                           turns: turns)
+    private func send(_ endpoint: ChatEndpoint, key: String, system: String, turns: [ChatTurn]) async throws -> String {
+        let request = try ChatRequest.make(endpoint, key: key, system: system, turns: turns)
         do {
             let (data, response) = try await session.data(for: request)
             return try ChatRequest.parseReply(data, status: (response as? HTTPURLResponse)?.statusCode ?? 0, api: endpoint.api)

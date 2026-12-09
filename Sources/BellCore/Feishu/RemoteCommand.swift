@@ -16,6 +16,8 @@ public enum RemoteCommand: Equatable, Sendable {
     /// A code review of the MR linked in the text: `/agent review <link>`, or any message
     /// with an MR link in it. Holds the text after `review`; only the link is used.
     case review(String)
+    /// `提需求 …`: the text after the word, tidied into a requirement draft.
+    case requirement(String)
     /// `/agent` followed by something it does not know.
     case unknown(String)
     /// Plain text, not addressed to `/agent`.
@@ -24,6 +26,7 @@ public enum RemoteCommand: Equatable, Sendable {
     public static func parse(_ text: String) -> RemoteCommand {
         let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
         guard let first = words.first?.lowercased() else { return .none }
+        if let rest = requirementText(text) { return .requirement(rest) }
         if ["help", "帮助", "/help"].contains(first), words.count == 1 { return .help }
         guard first == "/agent" else { return text.contains(Self.mergeRequestMarker) ? .review(text) : .none }
         guard words.count > 1 else { return .help }
@@ -42,6 +45,27 @@ public enum RemoteCommand: Equatable, Sendable {
 
     /// In every GitLab MR link.
     static let mergeRequestMarker = "/-/merge_requests/"
+
+    static let requirementWord = "提需求"
+
+    /// The text after 提需求 and any punctuation after it; nil when the text does not start
+    /// with the word.
+    static func requirementText(_ text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix(requirementWord) else { return nil }
+        return String(trimmed.dropFirst(requirementWord.count))
+            .trimmingCharacters(in: CharacterSet(charactersIn: ":：,，。.").union(.whitespacesAndNewlines))
+    }
+
+    /// The permission it needs; nil for help and what is not a command, which everyone known gets.
+    public var capability: RemoteCapability? {
+        switch self {
+        case .list, .status, .sessions, .session: .sessions
+        case .review: .review
+        case .requirement: .requirements
+        case .help, .unknown, .none: nil
+        }
+    }
 }
 
 /// Builds the cards a remote channel sends: command answers and session notices. Session
@@ -65,18 +89,50 @@ public struct RemoteReport: Sendable {
     /// How many sessions a list shows before saying how many more there are.
     static let listLimit = 10
 
-    public static let helpText = """
-    **/agent list**　现在开着的会话
-    **/agent status**　各状态的会话数和进行中的任务
-    **/agent sessions**　开着的会话和最近关掉的
-    **/agent session <ID>**　一个会话的详情，ID 写前几位就行；回复会话提醒卡片时可以不写
-    **发一个 GitLab MR 链接**　在这台 Mac 上审查代码，做完回复在原消息下面；也可以写 `/agent review <链接>`
-    """
+    public static let helpText = helpText(for: Set(RemoteCapability.allCases))
+
+    /// The lines for what this person may do, in the order of `RemoteCapability`.
+    public static func helpText(for capabilities: Set<RemoteCapability>) -> String {
+        capabilities.sorted().map { capability in
+            switch capability {
+            case .sessions:
+                """
+                **/agent list**　现在开着的会话
+                **/agent status**　各状态的会话数和进行中的任务
+                **/agent sessions**　开着的会话和最近关掉的
+                **/agent session <ID>**　一个会话的详情，ID 写前几位就行；回复会话提醒卡片时可以不写
+                """
+            case .review:
+                "**发一个 GitLab MR 链接**　在这台 Mac 上审查代码，做完回复在原消息下面；也可以写 `/agent review <链接>`"
+            case .chat:
+                "**直接说话**　闲聊，由模型回答"
+            case .requirements:
+                "**提需求 <内容>**　整理成需求草稿；回复草稿卡片发「确认」提交、「取消」放弃，发别的话补充内容"
+            }
+        }.joined(separator: "\n")
+    }
+
+    /// The help card for one person: only what they may use. Read-only stays true while
+    /// sessions can only be looked at.
+    public static func helpCard(for capabilities: Set<RemoteCapability>, unknownWord: String? = nil) -> FeishuCard {
+        let text = helpText(for: capabilities)
+        var blocks = unknownWord.map { ["没有 `\(escape($0))` 这条指令。"] } ?? []
+        blocks.append(text.isEmpty ? "你还没有可以用的功能，找机器人的管理员开通。" : text)
+        return FeishuCard(title: unknownWord == nil ? "AgentBell 能做什么" : "不认识这条指令",
+                          tone: unknownWord == nil ? .blue : .grey, blocks: blocks,
+                          note: capabilities.contains(.sessions) ? "会话只能查看，不能操作" : nil)
+    }
+
+    /// A person asked for something they have no permission for.
+    public static func deniedCard(_ capability: RemoteCapability) -> FeishuCard {
+        FeishuCard(title: "没有权限", tone: .grey,
+                   blocks: ["你还没有「\(capability.title)」的权限，找机器人的管理员在麦麦里开通。", "发 `/agent help` 看你能用什么。"])
+    }
 
     public func answer(_ command: RemoteCommand, about replied: String? = nil) -> FeishuCard {
         switch command {
         // A review is answered by the review flow; asked here, it gets the list.
-        case .help, .none, .review:
+        case .help, .none, .review, .requirement:
             return FeishuCard(title: "AgentBell 能做什么", tone: .blue, blocks: [Self.helpText],
                               note: "只读：可以查看，不能操作会话")
         case .unknown(let word):

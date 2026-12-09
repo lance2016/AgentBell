@@ -68,8 +68,8 @@ final class ToolVisibility {
         hiddenCards = Set(defaults.stringArray(forKey: Self.cardsKey) ?? [])
     }
 
-    /// 消息 is no tool and is always shown.
-    func isShown(_ page: ToolPage) -> Bool { page == .messages || !hiddenPages.contains(page.rawValue) }
+    /// 消息 and 需求 are no tools and are always shown.
+    func isShown(_ page: ToolPage) -> Bool { !page.isTool || !hiddenPages.contains(page.rawValue) }
 
     func isShown(_ card: ToolCard) -> Bool { !hiddenCards.contains(card.rawValue) }
 

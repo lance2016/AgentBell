@@ -170,19 +170,25 @@ final class PanelController {
         switch number {
         case 1: state.showAttention(true, store)
         case 2: state.showTasks(true)
-        case 3: state.showReportPage(.reviews)
-        case 4: state.showReportPage(.weekly)
-        case 5...: if let page = Self.toolPage(forShortcut: number) { state.showToolPage(page, store) }
+        case 3: state.showToolPage(.requirements, store)
+        case 4: state.showReportPage(.reviews)
+        case 5: state.showReportPage(.weekly)
+        case Self.firstToolShortcut...: if let page = Self.toolPage(forShortcut: number) { state.showToolPage(page, store) }
         default: break
         }
     }
 
-    /// The tool page ⌘5 onwards opens; nil past the last page or for one turned off in
+    /// The pages ⌘6 onwards open: 消息, then the tools. 需求 has ⌘3, beside 开发任务.
+    static let shortcutPages = ToolPage.allCases.filter { $0 != .requirements }
+    /// The number of the first of `shortcutPages`; below it are the work pages, always shown.
+    static let firstToolShortcut = 6
+
+    /// The tool page ⌘6 onwards opens; nil past the last page or for one turned off in
     /// Settings › 工具. The numbers stay put when a page is turned off.
     static func toolPage(forShortcut number: Int) -> ToolPage? {
-        let index = number - 5
-        guard ToolPage.allCases.indices.contains(index) else { return nil }
-        let page = ToolPage.allCases[index]
+        let index = number - firstToolShortcut
+        guard shortcutPages.indices.contains(index) else { return nil }
+        let page = shortcutPages[index]
         return ToolVisibility.shared.isShown(page) ? page : nil
     }
 
@@ -405,6 +411,11 @@ final class PanelController {
     }
 
     /// A notification about a task was clicked: the panel opens on it.
+    func openRequirement(_ id: UUID) {
+        if !isShown { showUnprompted() }
+        state.openRequirement(id, store)
+    }
+
     func openTask(_ id: UUID) {
         if !isShown { showUnprompted() }
         state.openTask(id)
@@ -1393,6 +1404,8 @@ final class PanelController {
         // From a conversation, Esc goes back to the colleagues; what was typed waits there.
         case (53, _, _) where state.toolPage == .messages && state.conversationID != nil: state.conversationID = nil
         case (53, _, _) where state.toolPage != nil && editingText: panel.makeFirstResponder(nil)
+        // From a requirement, Esc goes back to the list.
+        case (53, _, _) where state.toolPage == .requirements && state.requirementID != nil: state.requirementID = nil
         case (53, _, _) where state.toolPage != nil: state.showToolPage(nil, store)
         case (53, _, _) where state.searchVisible: state.closeSearch(restorePage: true)
         case (53, _, _) where state.needsAttentionOnly: state.showAttention(false, store)

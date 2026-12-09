@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settings: SettingsWindowController?
     private var reviews: ReviewStore?
     private var remoteReviews: RemoteReviews?
+    private var remoteRequirements: RemoteRequirements?
     private var weekly: WeeklyStore?
     private var reminders: MilestoneReminders?
     private var dailyReminders: DailyReminders?
@@ -71,6 +72,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .weekly: window.openReport(id, on: .weekly)
             case .task:
                 if let task = UUID(uuidString: id) { (Entry.menuBar ? panel : window).openTask(task) }
+            case .requirement:
+                if let requirement = UUID(uuidString: id) { (Entry.menuBar ? panel : window).openRequirement(requirement) }
             case .reminder:
                 break
             case .update:
@@ -198,6 +201,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.feishu.onReview = { [weak remoteReviews] message, text in remoteReviews?.handle(message, text: text) }
         reviews.onEnd = { [weak remoteReviews] job, ending in remoteReviews?.ended(job, ending) }
         self.remoteReviews = remoteReviews
+        // Requirements asked for in Feishu.
+        let remoteRequirements = RemoteRequirements(channel: store.feishu, store: store.requirements) { [weak store] requirement in
+            let who = requirement.reporter?.name.isEmpty == false ? requirement.reporter!.name : "飞书里有人"
+            store?.notifier.postBackground(.requirement, id: requirement.id.uuidString,
+                                           title: "\(who) 提了需求 \(requirement.code)", body: requirement.title, kind: .message)
+        }
+        store.feishu.onRequirement = { [weak remoteRequirements] message, text, card in
+            remoteRequirements?.handle(message, text: text, card: card)
+        }
+        store.feishu.isRequirementCard = { [weak remoteRequirements] id in remoteRequirements?.isCard(id) ?? false }
+        self.remoteRequirements = remoteRequirements
         store.peers.hasReviewed = { [weak reviews] mergeRequest, head in
             reviews?.records.contains { record in
                 record.head == head && record.mergeRequest.map { NudgePolicy.same($0, mergeRequest) } == true
@@ -403,8 +417,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // The workspace's pages in the sidebar's order, the detail's tabs and the sidebar.
         let view = NSMenu(title: "显示")
-        let pages = ["待处理", "开发任务", ReportPage.reviews.title, ReportPage.weekly.title]
-            + ToolPage.allCases.map(\.title)
+        let pages = ["待处理", "开发任务", ToolPage.requirements.title, ReportPage.reviews.title, ReportPage.weekly.title]
+            + PanelController.shortcutPages.map(\.title)
         for (index, title) in pages.enumerated() {
             // ⌘1–⌘9, then ⌘0 for the tenth; any later page has no shortcut.
             let key = index < 9 ? "\(index + 1)" : index == 9 ? "0" : ""
@@ -518,7 +532,8 @@ extension AppDelegate: NSMenuItemValidation {
         case #selector(captureWorkspaceIssue): return workspace?.canCaptureIssue == true
         case #selector(showWorkspacePage(_:)):
             // A tool page turned off in Settings › 工具 leaves the menu; the others keep their keys.
-            let turnedOff = menuItem.tag >= 5 && PanelController.toolPage(forShortcut: menuItem.tag) == nil
+            let turnedOff = menuItem.tag >= PanelController.firstToolShortcut
+                && PanelController.toolPage(forShortcut: menuItem.tag) == nil
             menuItem.isHidden = turnedOff
             return workspace != nil && !turnedOff
         case #selector(showNextDetailTab), #selector(showPreviousDetailTab):

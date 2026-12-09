@@ -1,0 +1,247 @@
+import BellCore
+import Foundation
+import Observation
+
+/// The requirements, one folder each (see `RequirementArchive`). Edits land at once and are
+/// written a moment later, so typing in a field saves once; quitting writes what is left.
+/// Changes made to the folders outside the app are read back, except to a requirement with
+/// edits not yet written, which the app's version wins.
+@MainActor
+@Observable
+final class RequirementStore {
+    private(set) var requirements: [Requirement] = []
+    /// Why the last write failed, shown on the page; nil once everything is written.
+    private(set) var saveFailure: String?
+
+    @ObservationIgnored private let archive: RequirementArchive
+    @ObservationIgnored private var stored: [UUID: StoredRequirement] = [:]
+    @ObservationIgnored private var unsaved: Set<UUID> = []
+    @ObservationIgnored private var highestNumber = 0
+    @ObservationIgnored private var pendingSave: Task<Void, Never>?
+    @ObservationIgnored private var watcher: FolderWatcher?
+    @ObservationIgnored private let log = AppLog("requirements")
+    private static let saveDelay: Duration = .milliseconds(500)
+    /// A draft nobody confirmed for this long is withdrawn.
+    static let draftLifetime: TimeInterval = 7 * 24 * 3600
+
+    /// 我 in a requirement's history.
+    static let me = "我"
+    /// 机器人 in a requirement's history and as a source's `capturedBy`.
+    static let bot = "机器人"
+
+    init(root: URL = RequirementArchive.defaultRoot) {
+        archive = RequirementArchive(root: root)
+    }
+
+    /// Reads the folders, and with `watching` follows changes made outside the app. The
+    /// watcher lives as long as the app; a store let go of earlier must not watch.
+    func load(watching: Bool = true) {
+        reload()
+        withdrawStaleDrafts()
+        guard watching else { return }
+        try? FileManager.default.createDirectory(at: archive.root, withIntermediateDirectories: true)
+        watcher = FolderWatcher(folder: archive.root) { [weak self] in self?.reload() }
+    }
+
+    func requirement(_ id: UUID) -> Requirement? {
+        requirements.first { $0.id == id }
+    }
+
+    func requirement(number: Int) -> Requirement? {
+        requirements.first { $0.number == number }
+    }
+
+    /// The requirement a Feishu card was about.
+    func requirement(card messageID: String) -> Requirement? {
+        requirements.first { $0.cardMessageIDs.contains(messageID) }
+    }
+
+    func requirements(linkedTo taskID: UUID) -> [Requirement] {
+        requirements.filter { $0.taskIDs.contains(taskID) }
+    }
+
+    /// How many wait to be looked at, for the sidebar.
+    var newCount: Int { requirements.count { $0.status == .new } }
+
+    var folder: URL { archive.root }
+
+    func folder(of id: UUID) -> URL? { stored[id]?.folder }
+
+    // MARK: Adding
+
+    /// A new requirement from a draft, with its source and the original words kept beside it.
+    @discardableResult
+    func add(_ draft: RequirementDraft, status: Requirement.Status = .new, reporter: RequirementPerson?,
+             source: RequirementSource, original: String?, actor: String, event: String) -> Requirement {
+        withdrawStaleDrafts()
+        do {
+            highestNumber = try archive.takeNumber(after: highestNumber)
+        } catch {
+            log.error("keeping the requirement counter failed: \(String(describing: error))")
+            highestNumber += 1
+        }
+        let now = Date()
+        var requirement = Requirement(number: highestNumber, title: draft.title, body: draft.body, status: status,
+                                      priority: draft.priority ?? .p2, reporter: reporter,
+                                      needsTidying: draft.needsTidying, createdAt: now)
+        requirement.sources = [keeping(original, for: source, of: requirement.number, index: 1)]
+        requirement = requirement.noting(event, by: actor, at: now)
+        requirements.append(requirement)
+        markUnsaved(requirement.id)
+        return requirement
+    }
+
+    /// One more place the same requirement came from.
+    func addSource(_ source: RequirementSource, original: String?, to id: UUID, actor: String) {
+        guard let current = requirement(id) else { return }
+        let kept = keeping(original, for: source, of: current.number, index: current.sources.count + 1)
+        update(id) { requirement in
+            var next = requirement
+            next.sources.append(kept)
+            return next.noting("加了来源：\(kept.summary)", by: actor)
+        }
+    }
+
+    private func keeping(_ original: String?, for source: RequirementSource, of number: Int, index: Int) -> RequirementSource {
+        guard let original, !original.isEmpty else { return source }
+        var next = source
+        do {
+            next.snapshot = try archive.writeSnapshot(original, of: number, index: index, kind: source.kind)
+        } catch {
+            log.error("keeping the original of \(Requirement.code(number)) failed: \(String(describing: error))")
+        }
+        return next
+    }
+
+    func original(of source: RequirementSource, in requirement: Requirement) -> String? {
+        source.snapshot.flatMap { archive.snapshot($0, of: requirement.number) }
+    }
+
+    // MARK: Changing
+
+    func update(_ id: UUID, _ change: (Requirement) -> Requirement) {
+        guard let index = requirements.firstIndex(where: { $0.id == id }) else { return }
+        var next = change(requirements[index])
+        guard next != requirements[index] else { return }
+        next.updatedAt = Date()
+        requirements[index] = next
+        markUnsaved(id)
+    }
+
+    func setStatus(_ status: Requirement.Status, of id: UUID, by actor: String = me, reason: String = "") {
+        update(id) { requirement in
+            guard requirement.status != status else { return requirement }
+            var next = requirement
+            next.status = status
+            next.rejectReason = status == .rejected ? reason : ""
+            let why = status == .rejected && !reason.isEmpty ? "：\(reason)" : ""
+            return next.noting("状态改为「\(status.title)」\(why)", by: actor)
+        }
+    }
+
+    func link(task taskID: UUID, title: String, to id: UUID, made: Bool) {
+        update(id) { requirement in
+            guard !requirement.taskIDs.contains(taskID) else { return requirement }
+            var next = requirement
+            next.taskIDs.append(taskID)
+            if next.status == .new { next.status = .accepted }
+            return next.noting(made ? "转成开发任务「\(title)」" : "关联到开发任务「\(title)」", by: Self.me)
+        }
+    }
+
+    func unlink(task taskID: UUID, title: String, from id: UUID) {
+        update(id) { requirement in
+            var next = requirement
+            next.taskIDs.removeAll { $0 == taskID }
+            return next.noting("取消关联开发任务「\(title)」", by: Self.me)
+        }
+    }
+
+    func remove(_ id: UUID) {
+        requirements.removeAll { $0.id == id }
+        unsaved.remove(id)
+        guard let previous = stored.removeValue(forKey: id) else { return }
+        do {
+            try archive.remove(previous)
+        } catch {
+            log.error("removing \(previous.requirement.code) failed: \(String(describing: error))")
+            saveFailure = "没能把 \(previous.requirement.code) 移到废纸篓"
+        }
+    }
+
+    // MARK: Saving
+
+    private func markUnsaved(_ id: UUID) {
+        unsaved.insert(id)
+        pendingSave?.cancel()
+        pendingSave = Task { [weak self] in
+            try? await Task.sleep(for: Self.saveDelay)
+            guard !Task.isCancelled else { return }
+            self?.saveNow()
+        }
+    }
+
+    func saveNow() {
+        pendingSave?.cancel()
+        pendingSave = nil
+        var failed: [String] = []
+        for id in unsaved {
+            guard let requirement = requirement(id) else {
+                unsaved.remove(id)
+                continue
+            }
+            do {
+                stored[id] = try archive.write(requirement, previous: stored[id])
+                unsaved.remove(id)
+            } catch {
+                log.error("writing \(requirement.code) failed: \(String(describing: error))")
+                failed.append(requirement.code)
+            }
+        }
+        saveFailure = failed.isEmpty ? nil : "没能写入 \(failed.joined(separator: "、"))，检查需求文件夹是否可写"
+    }
+
+    /// Reads the folders again. Requirements with edits not yet written keep the app's version.
+    func reload() {
+        let contents = archive.read()
+        highestNumber = max(highestNumber, contents.highestNumber)
+        var next: [Requirement] = []
+        var nextStored: [UUID: StoredRequirement] = [:]
+        for item in contents.requirements {
+            let id = item.requirement.id
+            let previous = stored[id]
+            let unchanged = previous.map { $0.hasSameFiles(as: item) } ?? false
+            if (unsaved.contains(id) || unchanged), let mine = requirement(id) {
+                // Unsaved edits win; and files that are just what the app wrote keep the
+                // app's version, which still has the spaces and dates the files round off.
+                next.append(mine)
+                if let previous { nextStored[id] = previous }
+            } else {
+                next.append(item.requirement)
+                nextStored[id] = item
+            }
+        }
+        // New in the app and not on disk yet.
+        for id in unsaved where nextStored[id] == nil {
+            if let mine = requirement(id) { next.append(mine) }
+        }
+        for folder in contents.unreadable {
+            log.warning("unreadable requirement folder \(folder.lastPathComponent)")
+        }
+        next.sort { $0.number < $1.number }
+        stored = nextStored
+        if next != requirements { requirements = next }
+    }
+
+    private func withdrawStaleDrafts(now: Date = Date()) {
+        for requirement in requirements where requirement.status == .draft
+            && now.timeIntervalSince(requirement.createdAt) > Self.draftLifetime {
+            update(requirement.id) { current in
+                var next = current
+                next.status = .withdrawn
+                return next.noting("草稿 7 天没有确认，自动撤回", by: Self.bot)
+            }
+        }
+    }
+
+}

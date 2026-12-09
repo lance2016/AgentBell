@@ -30,6 +30,7 @@ final class SessionStore {
     @ObservationIgnored let notifier = Notifier()
     @ObservationIgnored let updates = UpdateChecker()
     @ObservationIgnored let tasks = TaskStore()
+    @ObservationIgnored let requirements = RequirementStore()
     @ObservationIgnored let peers = PeerExchange()
     /// Feishu as a remote channel: its connection, settings and recent traffic.
     @ObservationIgnored let feishu = FeishuChannel()
@@ -191,6 +192,7 @@ final class SessionStore {
 
     func start() {
         tasks.load()
+        requirements.load()
         mergeRequests.startWatching()
         tracker.restore(
             SavedState.load([String: HookState].self, from: SavedState.roundsFile) ?? [:],
@@ -275,6 +277,7 @@ final class SessionStore {
         pendingSave?.cancel()
         pendingSave = nil
         tasks.saveNow()
+        requirements.saveNow()
         do {
             if roundsChanged {
                 try SavedState.save(tracker.rounds, to: SavedState.roundsFile)

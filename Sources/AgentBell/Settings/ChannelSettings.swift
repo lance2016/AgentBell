@@ -13,8 +13,9 @@ struct ChannelSettings: View {
     @AppStorage(FeishuChat.Key.enabled) private var chatEnabled = false
     @State private var editingCredentials = false
     @State private var editingChat = false
-    /// The open_id the add sheet starts with: empty for 添加…, the sender's for 加入名单.
-    @State private var adding: PersonDraft?
+    /// The person sheet: someone new (empty, or the sender's open_id for 加入名单), or someone
+    /// on the list to change.
+    @State private var editingPerson: PersonDraft?
 
     /// Rows of 最近通信 shown; the channel keeps a few more.
     private static let shownActivity = 10
@@ -35,20 +36,20 @@ struct ChannelSettings: View {
                     Text(credentialsNote)
                 }
             }
-            Section("可以控制的人") {
+            Section("成员和权限") {
                 if feishu.people.isEmpty {
                     Text("还没有人。名单为空时，谁发来的消息都不处理")
                         .foregroundStyle(.secondary)
                 }
                 ForEach(feishu.people) { person in
-                    PersonRow(person: person) { feishu.remove(person.id) }
+                    PersonRow(person: person) { editingPerson = PersonDraft(openID: person.id, isNew: false) }
                 }
                 HStack {
-                    Text("群里还要 @ 机器人才处理")
+                    Text("每人只能用勾选的功能。群里还要 @ 机器人才处理")
                         .font(.rowDetail)
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Button("添加…") { adding = PersonDraft(openID: "") }
+                    Button("添加…") { editingPerson = PersonDraft(openID: "", isNew: true) }
                 }
             }
             Section("推送") {
@@ -87,7 +88,7 @@ struct ChannelSettings: View {
                 } else {
                     ForEach(feishu.activity.prefix(Self.shownActivity)) { entry in
                         ActivityRow(entry: entry, senderName: entry.senderID.flatMap(feishu.name(of:))) {
-                            adding = PersonDraft(openID: $0)
+                            editingPerson = PersonDraft(openID: $0, isNew: true)
                         }
                     }
                 }
@@ -96,8 +97,8 @@ struct ChannelSettings: View {
         .sheet(isPresented: $editingCredentials) {
             FeishuCredentialsEditor(feishu: feishu, appID: appID)
         }
-        .sheet(item: $adding) { draft in
-            PersonEditor(feishu: feishu, openID: draft.openID)
+        .sheet(item: $editingPerson) { draft in
+            PersonEditor(feishu: feishu, draft: draft)
         }
         .sheet(isPresented: $editingChat) {
             ChatEndpointEditor(chat: feishu.chat)
@@ -220,7 +221,7 @@ struct ChannelSettings: View {
             if let result = feishu.testResult {
                 Text(result.text).foregroundStyle(result.failed ? Color.bellRed : .secondary)
             } else if target == nil {
-                Text("先在「可以控制的人」里加人")
+                Text("先在「成员和权限」里加一个能查看会话的人")
             } else if let target, feishu.isUnnamed(target) {
                 Text("群名要等飞书应用开了「获取群组信息」权限后，下次连接时补上")
             } else if target?.chatKind == .group {
@@ -232,10 +233,10 @@ struct ChannelSettings: View {
     }
 }
 
-/// Someone on the allowlist: the name, the open_id under it, and 移除.
+/// Someone on the list: the name, what they may do, the open_id, and 编辑….
 private struct PersonRow: View {
     let person: FeishuChannel.Person
-    let remove: () -> Void
+    let edit: () -> Void
 
     var body: some View {
         HStack(spacing: 8) {
@@ -245,11 +246,13 @@ private struct PersonRow: View {
                 } else {
                     Text(person.name)
                 }
+                Text(PersonEditor.permissionSummary(person.capabilities))
+                    .font(.rowDetail)
+                    .foregroundStyle(person.capabilities.isEmpty ? Color.bellRed : .secondary)
                 OpenIDText(id: person.id)
             }
             Spacer(minLength: 8)
-            // No confirmation: adding them again undoes it.
-            Button("移除", action: remove)
+            Button("编辑…", action: edit)
         }
     }
 }
@@ -325,40 +328,83 @@ private struct ActivityRow: View {
     }
 }
 
-/// Which open_id the add sheet opens with.
+/// Which person the sheet opens with, and whether they are new.
 private struct PersonDraft: Identifiable {
     let openID: String
-    var id: String { openID }
+    let isNew: Bool
+    var id: String { openID + (isNew ? "#new" : "") }
 }
 
-/// Adds someone to 可以控制的人. The name is looked up in Feishu's contact directory as
-/// soon as the open_id is there; it can be typed when the lookup has nothing.
+/// Adds someone, or changes someone on the list: name, and what they may do. A new person
+/// starts with nothing ticked; a role fills the boxes, which can be tuned after. The name
+/// is looked up in Feishu's contact directory as soon as the open_id is there; it can be
+/// typed when the lookup has nothing.
 private struct PersonEditor: View {
     let feishu: FeishuChannel
+    let isNew: Bool
 
     @Environment(\.dismiss) private var dismiss
     @State private var openID: String
-    @State private var name = ""
+    @State private var name: String
+    @State private var capabilities: Set<RemoteCapability>
     /// The last name Feishu gave: while the field still holds it, a new lookup may replace it.
     @State private var foundName: String?
     @State private var lookup: (text: String, failed: Bool)?
 
-    init(feishu: FeishuChannel, openID: String) {
+    init(feishu: FeishuChannel, draft: PersonDraft) {
         self.feishu = feishu
-        _openID = State(initialValue: openID)
+        isNew = draft.isNew
+        let person = draft.isNew ? nil : feishu.people.first { $0.id == draft.openID }
+        _openID = State(initialValue: draft.openID)
+        _name = State(initialValue: person?.name ?? "")
+        _capabilities = State(initialValue: person?.capabilities ?? RemoteRole.initial)
+    }
+
+    /// `开发：查看会话 · 审查代码 · 闲聊 · 提需求`, or the list alone when no role matches.
+    static func permissionSummary(_ capabilities: Set<RemoteCapability>) -> String {
+        guard !capabilities.isEmpty else { return "没有任何权限，发来的消息不处理" }
+        let list = RemoteCapability.summary(capabilities)
+        return RemoteRole.matching(capabilities).map { "\($0.title)：\(list)" } ?? list
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            Text("添加可以控制的人").font(.headline).padding(.top, 16)
+            Text(isNew ? "添加成员" : "编辑成员").font(.headline).padding(.top, 16)
             Form {
                 Section {
-                    TextField("open_id", text: $openID, prompt: Text("ou_ 开头"))
+                    if isNew {
+                        TextField("open_id", text: $openID, prompt: Text("ou_ 开头"))
+                    } else {
+                        LabeledContent("open_id") { OpenIDText(id: openID) }
+                    }
                     TextField("名字", text: $name, prompt: Text("查不到时自己填"))
                 } footer: {
-                    Text(lookup?.text ?? "open_id 在「最近通信」里能看到。每个飞书应用看到的 open_id 都不一样")
+                    if isNew || lookup != nil {
+                        Text(lookup?.text ?? "open_id 在「最近通信」里能看到。每个飞书应用看到的 open_id 都不一样")
+                            .font(.caption)
+                            .foregroundStyle(lookup?.failed == true ? Color.bellRed : .secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Section {
+                    Picker("角色", selection: roleBinding) {
+                        Text("自定义").tag(RemoteRole?.none)
+                        ForEach(RemoteRole.allCases) { role in
+                            Text(role.title).tag(RemoteRole?.some(role))
+                        }
+                    }
+                    ForEach(RemoteCapability.allCases, id: \.self) { capability in
+                        Toggle(isOn: binding(for: capability)) {
+                            Text(capability.title)
+                            Text(note(for: capability))
+                        }
+                    }
+                } header: {
+                    Text("权限")
+                } footer: {
+                    Text("角色只是一组预设的勾选，选完还能单独调整；以后改角色的定义不会影响已经加的人")
                         .font(.caption)
-                        .foregroundStyle(lookup?.failed == true ? Color.bellRed : .secondary)
+                        .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -367,16 +413,24 @@ private struct PersonEditor: View {
             .fixedSize(horizontal: false, vertical: true)
             Divider()
             HStack {
+                if !isNew {
+                    // No confirmation: adding them again undoes it.
+                    Button("移除成员", role: .destructive) {
+                        feishu.remove(openID)
+                        dismiss()
+                    }
+                }
                 Spacer()
                 Button("取消", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button("添加") {
-                    feishu.allow(openID, name: name)
+                Button(isNew ? "添加" : "保存") {
+                    feishu.allow(openID, name: name, capabilities: capabilities)
                     dismiss()
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
-                .disabled(trimmedID.isEmpty)
+                .disabled(trimmedID.isEmpty || capabilities.isEmpty)
+                .help(capabilities.isEmpty ? "至少勾选一项权限" : "")
             }
             .padding(16)
         }
@@ -384,11 +438,29 @@ private struct PersonEditor: View {
         .task(id: trimmedID) { await lookUp() }
     }
 
+    private var roleBinding: Binding<RemoteRole?> {
+        Binding(get: { RemoteRole.matching(capabilities) }, set: { role in
+            if let role { capabilities = role.capabilities }
+        })
+    }
+
+    private func binding(for capability: RemoteCapability) -> Binding<Bool> {
+        Binding(get: { capabilities.contains(capability) }, set: { on in
+            if on { capabilities.insert(capability) } else { capabilities.remove(capability) }
+        })
+    }
+
+    /// The capability's note, and a hint when the feature behind it is off.
+    private func note(for capability: RemoteCapability) -> String {
+        if capability == .chat, !feishu.chat.isActive { return capability.note + "。闲聊还没开启，开启后才生效" }
+        return capability.note
+    }
+
     private var trimmedID: String { openID.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     /// Waits for typing to pause, then asks Feishu. A typed name is kept.
     private func lookUp() async {
-        guard trimmedID.hasPrefix("ou_"), trimmedID.count > 10 else {
+        guard isNew, trimmedID.hasPrefix("ou_"), trimmedID.count > 10 else {
             lookup = nil
             return
         }

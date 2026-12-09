@@ -33,7 +33,7 @@ final class RemoteReviews {
 
     private func start(_ message: RemoteMessage, text: String) async {
         let refuse = { (reason: String) in
-            await self.channel.reply(RemoteReview.refused(reason), to: message.messageID, outcome: "没开始审查")
+            _ = await self.channel.reply(RemoteReview.refused(reason), to: message.messageID, outcome: "没开始审查")
         }
         let request: ReviewRequest
         switch RemoteReview.request(from: text) {
@@ -63,7 +63,7 @@ final class RemoteReviews {
             let id = reviews.start(request, message: text, directory: directory, model: model, focus: "", unlessReviewed: true)
             log.info("review \(AppLog.short(id)) started for message \(message.messageID)")
             let messageID = message.messageID
-            let started = Task { await channel.reply(RemoteReview.started(request), to: messageID, outcome: "开始审查") }
+            let started = Task { _ = await channel.reply(RemoteReview.started(request), to: messageID, outcome: "开始审查") }
             origins[id] = Origin(messageID: messageID, started: started)
         }
     }
