@@ -133,8 +133,8 @@ struct PrivateSessionsTests {
 
     @Test func theModelIsToldNotToTalkAboutSessions() {
         for tools in [[], RemoteChatTool.allCases] {
-            #expect(!RemoteChat.rules(tools: tools).contains("/agent list"))
-            #expect(RemoteChat.rules(tools: tools).contains("不透露"))
+            #expect(!RemoteChat.rules(ChatPrompts(name: "小助手"), tools: tools).contains("/agent list"))
+            #expect(RemoteChat.rules(ChatPrompts(name: "小助手"), tools: tools).contains("不透露"))
         }
     }
 }

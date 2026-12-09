@@ -188,8 +188,13 @@ final class FeishuChannel {
     /// until the next connection.
     @ObservationIgnored private var reactionsRefused = false
     /// A requirement the small-talk model wrote down: stores it as a draft, replies with its
-    /// card and returns its code. Offered as a tool only while set.
-    @ObservationIgnored var draftRequirement: ((_ message: RemoteMessage, _ draft: RequirementDraft) async -> String)?
+    /// card and returns its code. `document` is the one read for it, if any. Offered as a
+    /// tool only while set.
+    @ObservationIgnored var draftRequirement: ((_ message: RemoteMessage, _ draft: RequirementDraft,
+                                                _ document: FeishuDocument.Info?) async -> String)?
+    /// The document small talk last read while answering a message, by its message id: a
+    /// requirement drafted after it records it as the source.
+    @ObservationIgnored private var documentsRead: [String: FeishuDocument.Info] = [:]
     /// Strangers told once that they have no permission, by open_id: one notice a day each.
     @ObservationIgnored private var strangersTold: [String: Date] = [:]
     /// The session each pushed card was about, by the card's message id: a reply to the
@@ -645,6 +650,7 @@ final class FeishuChannel {
         let tools = RemoteChatTool.offered(to: capabilities(of: message.senderID))
             .filter { $0 != .createRequirement || draftRequirement != nil }
         let card = AnswerCard(client: client, replyingTo: message.messageID)
+        defer { documentsRead[message.messageID] = nil }
         do {
             let outcome = try await chat.converse(
                 message.text ?? "", in: message.chatID, label: chatLabel(message), tools: tools,
@@ -685,12 +691,14 @@ final class FeishuChannel {
         switch tool {
         case .readMessages:
             return .reply(await readMessages(call.arguments, for: message, card: card))
+        case .readDocument:
+            return .reply(await readDocument(call.arguments, for: message, card: card))
         case .createRequirement:
             guard let draftRequirement, let draft = RequirementDraft.parse(modelAnswer: call.arguments)?.first else {
                 return .reply("参数不对：至少要有 title")
             }
             log.info("audit: requirement from \(message.senderID) in \(message.chatID), written down by the model")
-            let code = await draftRequirement(message, draft)
+            let code = await draftRequirement(message, draft, documentsRead[message.messageID])
             return .done("已整理成需求草稿 \(code)，见下面的卡片")
         }
     }
@@ -731,6 +739,44 @@ final class FeishuChannel {
         names[appID] = bot?.name ?? AppBrand.displayName
         log.info("read \(read.entries.count) messages of \(message.chatID)" + (read.truncated ? ", more left out" : ""))
         return ChatHistory.transcript(read.entries, query: query, truncated: read.truncated, names: names)
+    }
+
+    /// The text of the document the model was given a link to; or why it could not be read,
+    /// for the model to pass on.
+    private func readDocument(_ arguments: String, for message: RemoteMessage, card: AnswerCard) async -> String {
+        let link: FeishuDocument.Link
+        let url: String
+        do {
+            (link, url) = try FeishuDocument.link(arguments: arguments)
+        } catch {
+            return "读取失败：\(FeishuChat.describe(error))"
+        }
+        guard let client = client ?? makeClient() else { return "读取失败：飞书没有配置好" }
+        card.show("正在读飞书文档…")
+        log.info("audit: \(message.senderID) had the model read a document in \(message.chatID): \(link)")
+        do {
+            let read = try await client.document(link, url: url)
+            documentsRead[message.messageID] = read.info
+            log.info("read document \(read.info.id), \(read.text.count) characters")
+            return FeishuDocument.text(read.info, content: read.text)
+        } catch {
+            let reason = Self.describe(error)
+            log.error("reading a document for \(message.messageID) failed: \(reason)")
+            return "读取失败：" + Self.documentFailure(error, reason: reason)
+        }
+    }
+
+    /// Feishu's refusals in words the asker can act on.
+    private static func documentFailure(_ error: Error, reason: String) -> String {
+        switch (error as? FeishuAPI.Failure)?.code {
+        case 99_991_672, 99_991_679:
+            "机器人应用缺少读文档的权限（查看新版文档 docx:document:readonly、查看知识库 wiki:wiki:readonly），"
+                + "请管理员在飞书开放平台开通后发布新版本"
+        case 1_770_032, 1_770_002, 131_006:
+            "机器人没有这篇文档的权限。请文档所有者在文档右上角「…」里把机器人应用加为协作者（知识库页面要加到知识库成员里）"
+        default:
+            reason
+        }
     }
 
     /// Where a message came from and who sent it, as Settings lists remembered chats.

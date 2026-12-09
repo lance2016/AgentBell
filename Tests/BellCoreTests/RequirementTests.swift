@@ -200,6 +200,9 @@ struct RequirementDraftTests {
         let draft = RequirementDraft(title: "记住密码", body: RequirementBody(background: "重启要输"))
         let prompt = RequirementDraft.supplementPrompt(current: draft, addition: "验收：重启三次都不用输")
         #expect(prompt.contains("记住密码") && prompt.contains("重启三次都不用输"))
+        #expect(prompt.hasSuffix(RequirementDraft.mergeInstruction))
+        let rewritten = RequirementDraft.supplementPrompt(current: draft, addition: "x", instruction: "合并成一项。")
+        #expect(rewritten.hasSuffix("合并成一项。"))
     }
 }
 

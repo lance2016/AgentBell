@@ -50,17 +50,24 @@ final class RemoteRequirements {
     }
 
     /// A draft the small-talk model wrote down while chatting: stored and answered like one
-    /// asked for with 提需求. Returns its code, for the model's memory of the chat.
-    func written(_ draft: RequirementDraft, from message: RemoteMessage) async -> String {
-        await file(draft, from: message, original: message.text ?? "", failure: nil, event: "在飞书闲聊里提出，模型整理成草稿").code
+    /// asked for with 提需求. After reading a document, that document is its source. Returns
+    /// its code, for the model's memory of the chat.
+    func written(_ draft: RequirementDraft, from message: RemoteMessage, document: FeishuDocument.Info?) async -> String {
+        let event = document == nil ? "在飞书闲聊里提出，模型整理成草稿" : "在飞书闲聊里发来文档，模型读后整理成草稿"
+        return await file(draft, from: message, original: message.text ?? "", failure: nil, event: event, document: document).code
     }
 
     /// Stores the draft and replies with its card under the message. `sent` is false when
     /// the card did not go out.
     private func file(_ draft: RequirementDraft, from message: RemoteMessage, original: String, failure: String?,
-                      event: String) async -> (code: String, sent: Bool) {
+                      event: String, document: FeishuDocument.Info? = nil) async -> (code: String, sent: Bool) {
         let reporter = person(message.senderID)
-        let requirement = store.add(draft, status: .draft, reporter: reporter, source: await source(of: message, reporter: reporter),
+        let source = if let document {
+            Self.source(of: document, message: message, reporter: reporter)
+        } else {
+            await source(of: message, reporter: reporter)
+        }
+        let requirement = store.add(draft, status: .draft, reporter: reporter, source: source,
                                     original: original, actor: Self.actor(reporter),
                                     event: event + (failure.map { "（没能自动整理：\($0)）" } ?? ""))
         log.info("requirement draft \(requirement.code) from \(message.senderID)"
@@ -228,6 +235,15 @@ final class RemoteRequirements {
                                  details: ["chatID": message.chatID, "chatKind": message.chatKind.rawValue,
                                            "messageID": message.messageID,
                                            "sentAt": ISO8601DateFormatter().string(from: message.sentAt)])
+    }
+
+    /// A document read in a chat: where to open it again, and the revision that was read.
+    private static func source(of document: FeishuDocument.Info, message: RemoteMessage,
+                               reporter: RequirementPerson) -> RequirementSource {
+        var details = ["documentID": document.id, "chatID": message.chatID, "messageID": message.messageID]
+        if let revision = document.revision { details["revision"] = String(revision) }
+        return RequirementSource(kind: .feishuDoc, capturedAt: Date(), capturedBy: RequirementStore.bot,
+                                 reporter: reporter, title: document.title, link: document.url, details: details)
     }
 
     private static func actor(_ reporter: RequirementPerson?) -> String {

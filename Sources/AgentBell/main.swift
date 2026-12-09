@@ -214,8 +214,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         store.feishu.isRequirementCard = { [weak remoteRequirements] id in remoteRequirements?.isCard(id) ?? false }
         store.feishu.onRequirementCard = { [weak remoteRequirements] click in remoteRequirements?.handleCard(click) }
-        store.feishu.draftRequirement = { [weak remoteRequirements] message, draft in
-            await remoteRequirements?.written(draft, from: message) ?? ""
+        store.feishu.draftRequirement = { [weak remoteRequirements] message, draft, document in
+            await remoteRequirements?.written(draft, from: message, document: document) ?? ""
         }
         // 申请开通 from Feishu waits in Settings; the bubble says so.
         store.feishu.access.onRequest = { [weak store] request in

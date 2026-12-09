@@ -18,6 +18,10 @@ final class FeishuChat {
         static let model = "feishu.chat.model"
         /// Who the bot is, in the user's words; empty means the default persona.
         static let persona = "feishu.chat.persona"
+        /// The other rewritten prompts, one key each: `feishu.chat.prompt.rules` and so on.
+        static func prompt(_ prompt: ChatPrompt) -> String {
+            prompt == .persona ? persona : "feishu.chat.prompt.\(prompt.rawValue)"
+        }
         /// Question-and-answer pairs kept per chat.
         static let rounds = "feishu.chat.rounds"
         /// Minutes of silence after which a chat's context is dropped.
@@ -40,8 +44,8 @@ final class FeishuChat {
     private(set) var address: String
     private(set) var model: String
     private(set) var hasKey = false
-    /// What the user wrote; empty means the default persona.
-    private(set) var persona: String
+    /// Every prompt the model gets, with what the user rewrote.
+    private(set) var prompts: ChatPrompts
 
     /// Each chat's recent turns; Settings shows and clears them.
     private(set) var memory: ChatMemory
@@ -58,33 +62,43 @@ final class FeishuChat {
         api = defaults.string(forKey: Key.api).flatMap(ChatAPI.init(rawValue:)) ?? .chatCompletions
         address = defaults.string(forKey: Key.address) ?? ""
         model = defaults.string(forKey: Key.model) ?? ""
-        persona = defaults.string(forKey: Key.persona) ?? ""
+        prompts = ChatPrompts(name: AppBrand.displayName, custom: Dictionary(uniqueKeysWithValues: ChatPrompt.allCases.compactMap { prompt in
+            defaults.string(forKey: Key.prompt(prompt)).map { (prompt, $0) }
+        }))
         let rounds = defaults.object(forKey: Key.rounds) as? Int ?? Self.defaultRounds
         let idle = defaults.object(forKey: Key.idleMinutes) as? Int ?? Self.defaultIdleMinutes
         memory = ChatMemory(rounds: rounds, idle: TimeInterval(idle * 60))
     }
 
-    /// The whole system prompt the model gets: the persona, then the fixed rules, then what
-    /// the tools are for and the time.
+    /// The whole system prompt the model gets: the persona, then the rules, then what the
+    /// tools are for and the time.
     func systemPrompt(tools: [RemoteChatTool] = []) -> String {
-        RemoteChat.systemPrompt(persona: persona, name: AppBrand.displayName, tools: tools)
+        RemoteChat.systemPrompt(prompts, tools: tools)
     }
     var rounds: Int { memory.rounds }
     var idleMinutes: Int { Int(memory.idle / 60) }
 
-    /// Saves the persona (empty for the default) and how much each chat remembers. A
-    /// smaller number of rounds applies to what is kept already.
-    func saveContext(persona: String, rounds: Int, idleMinutes: Int) {
-        let trimmed = persona.trimmingCharacters(in: .whitespacesAndNewlines)
-        let isDefault = trimmed == RemoteChat.defaultPersona(name: AppBrand.displayName)
-        self.persona = isDefault ? "" : trimmed
+    /// Saves the prompts and how much each chat remembers. A prompt left as its default, or
+    /// blank, is not stored, so a later default reaches it. A smaller number of rounds
+    /// applies to what is kept already.
+    func saveContext(prompts texts: [ChatPrompt: String], rounds: Int, idleMinutes: Int) {
+        let defaults = UserDefaults.standard
+        var custom: [ChatPrompt: String] = [:]
+        for prompt in ChatPrompt.allCases {
+            let trimmed = (texts[prompt] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty || trimmed == prompt.defaultText(name: prompts.name) {
+                defaults.removeObject(forKey: Key.prompt(prompt))
+            } else {
+                custom[prompt] = trimmed
+                defaults.set(trimmed, forKey: Key.prompt(prompt))
+            }
+        }
+        prompts = ChatPrompts(name: prompts.name, custom: custom)
         memory.rounds = rounds
         memory.idle = TimeInterval(idleMinutes * 60)
-        let defaults = UserDefaults.standard
-        defaults.set(self.persona, forKey: Key.persona)
         defaults.set(rounds, forKey: Key.rounds)
         defaults.set(idleMinutes, forKey: Key.idleMinutes)
-        log.info("chat context saved: \(self.persona.isEmpty ? "default" : "custom") persona, \(rounds) rounds, \(idleMinutes) min")
+        log.info("chat context saved: \(custom.count) custom prompts, \(rounds) rounds, \(idleMinutes) min")
     }
 
     func forget(_ chat: String) {
@@ -153,7 +167,7 @@ final class FeishuChat {
         var turns = memory.history(for: chat) + [ChatTurn(.user, text)]
         var calls = 0
         for round in 0...Self.toolRounds {
-            let offered = round < Self.toolRounds ? tools.map(\.spec) : []
+            let offered = round < Self.toolRounds ? tools.map { $0.spec(prompts) } : []
             var answer = try await stream(endpoint, key: key, system: system, turns: turns, tools: offered, onText: onText)
             guard !offered.isEmpty, !answer.toolCalls.isEmpty else {
                 let reply = answer.text.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -83,7 +83,8 @@ public struct RequirementDraft: Sendable, Equatable {
 
     /// The model's tidy-up of a draft merged with what the person added since: the new
     /// text fills what was empty and replaces what it restates.
-    public static func supplementPrompt(current: RequirementDraft, addition: String) -> String {
+    public static func supplementPrompt(current: RequirementDraft, addition: String,
+                                        instruction: String = mergeInstruction) -> String {
         """
         已有的需求：
         标题：\(current.title)
@@ -95,7 +96,10 @@ public struct RequirementDraft: Sendable, Equatable {
         提出人补充：
         \(addition)
 
-        把补充合并进已有的需求，输出合并后的一项。
+        \(instruction)
         """
     }
+
+    /// What the merge question ends with, unless Settings rewrote it.
+    public static let mergeInstruction = "把补充合并进已有的需求，输出合并后的一项。"
 }

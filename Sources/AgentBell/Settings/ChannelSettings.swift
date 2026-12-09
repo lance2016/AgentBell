@@ -119,7 +119,7 @@ struct ChannelSettings: View {
                 LabeledContent {
                     Button("查看和修改…") { editingContext = true }
                 } label: {
-                    Text("人设和上下文")
+                    Text("提示词和上下文")
                     Text(chatContextNote)
                 }
             }
@@ -164,7 +164,7 @@ struct ChannelSettings: View {
     private var chatContextNote: String {
         let chat = feishu.chat
         let memory = chat.rounds == 0 ? "不记上下文" : "记住最近 \(chat.rounds) 轮"
-        return (chat.persona.isEmpty ? "默认人设" : "自定义人设") + " · \(memory) · 没有开启工具"
+        return (chat.prompts.custom.isEmpty ? "默认提示词" : "改过 \(chat.prompts.custom.count) 段提示词") + " · \(memory) · 没有开启工具"
     }
 
     private var chatEndpointNote: String {

@@ -62,7 +62,7 @@ struct ChatRequestTests {
         let call = ChatToolCall(id: "call_1", name: "read_chat_messages", arguments: #"{"start_time":"2026-12-09"}"#)
         let turns = [ChatTurn(.user, "总结一下"), .calling(ChatAnswer(reasoning: "想一想", toolCalls: [call])),
                      .result(of: call, "没有消息")]
-        let request = try ChatRequest.make(endpoint, key: "k", system: nil, turns: turns, tools: [RemoteChatTool.readMessages.spec])
+        let request = try ChatRequest.make(endpoint, key: "k", system: nil, turns: turns, tools: [RemoteChatTool.readMessages.spec(ChatPrompts(name: "小助手"))])
         let body = try #require(try JSONSerialization.jsonObject(with: request.httpBody!) as? [String: Any])
         let tools = try #require(body["tools"] as? [[String: Any]])
         let function = try #require(tools.first?["function"] as? [String: Any])
@@ -222,7 +222,7 @@ struct RemoteChatTests {
     }
 
     @Test func promptNamesTheBotAndTheCommands() {
-        let prompt = RemoteChat.systemPrompt(name: "小助手")
+        let prompt = RemoteChat.systemPrompt(ChatPrompts(name: "小助手"))
         #expect(prompt.contains("小助手"))
         #expect(prompt.contains("提需求"))
     }
@@ -230,31 +230,66 @@ struct RemoteChatTests {
     @Test func toolsAddTheirRulesAndTheTime() throws {
         let now = try #require(ISO8601DateFormatter().date(from: "2026-12-09T07:04:00Z"))
         let shanghai = try #require(TimeZone(identifier: "Asia/Shanghai"))
-        let prompt = RemoteChat.systemPrompt(name: "小助手", tools: RemoteChatTool.allCases, now: now, timeZone: shanghai)
+        let prompt = RemoteChat.systemPrompt(ChatPrompts(name: "小助手"), tools: RemoteChatTool.allCases, now: now, timeZone: shanghai)
         #expect(prompt.contains("read_chat_messages"))
         #expect(prompt.contains("create_requirement"))
         #expect(!prompt.contains("请对方发「提需求 」"))
         #expect(prompt.hasSuffix("现在是 2026-12-09 星期三 15:04，时区 UTC+08:00。"))
-        let reading = RemoteChat.systemPrompt(name: "小助手", tools: [.readMessages], now: now, timeZone: shanghai)
+        let reading = RemoteChat.systemPrompt(ChatPrompts(name: "小助手"), tools: [.readMessages], now: now, timeZone: shanghai)
         #expect(!reading.contains("create_requirement"))
         #expect(reading.contains("请对方发「提需求 」"))
-        // No tools: no clock, and the model is told it has none.
-        #expect(!RemoteChat.systemPrompt(name: "小助手").contains("现在是"))
-        #expect(RemoteChat.rules().contains("你没有任何工具"))
+        // No tools: no clock, and no tool rules.
+        let plain = RemoteChat.systemPrompt(ChatPrompts(name: "小助手"))
+        #expect(!plain.contains("现在是"))
+        #expect(!plain.contains("read_chat_messages"))
     }
 
     @Test func toolsFollowThePermissions() {
         #expect(RemoteChatTool.offered(to: [.chat]).isEmpty)
         #expect(RemoteChatTool.offered(to: [.chat, .requirements]) == [.createRequirement])
-        #expect(RemoteChatTool.offered(to: Set(RemoteCapability.allCases)) == [.readMessages, .createRequirement])
+        #expect(RemoteChatTool.offered(to: Set(RemoteCapability.allCases)) == [.readMessages, .readDocument, .createRequirement])
+        #expect(RemoteChatTool.offered(to: [.chat, .documents]) == [.readDocument])
         #expect(!RemoteRole.tester.capabilities.contains(.chatHistory))
+        #expect(RemoteRole.developer.capabilities.contains(.documents))
     }
 
     @Test func aPersonaReplacesOnlyThePersona() {
-        let prompt = RemoteChat.systemPrompt(persona: "你是一只猫，说话带喵。", name: "小助手")
+        let prompts = ChatPrompts(name: "小助手", custom: [.persona: "你是一只猫，说话带喵。"])
+        let prompt = RemoteChat.systemPrompt(prompts)
         #expect(prompt.hasPrefix("你是一只猫，说话带喵。"))
         #expect(!prompt.contains("小助手"))
-        #expect(prompt.hasSuffix(RemoteChat.rules()))
-        #expect(RemoteChat.systemPrompt(persona: "  \n", name: "小助手") == RemoteChat.systemPrompt(name: "小助手"))
+        #expect(prompt.hasSuffix(RemoteChat.rules(prompts)))
+        let blank = ChatPrompts(name: "小助手", custom: [.persona: "  \n"])
+        #expect(RemoteChat.systemPrompt(blank) == RemoteChat.systemPrompt(ChatPrompts(name: "小助手")))
+        #expect(blank.isDefault(.persona))
+    }
+
+    @Test func everyPromptCanBeRewritten() throws {
+        let prompts = ChatPrompts(name: "小助手", custom: [
+            .rules: "只聊天。",
+            .requirementHint: "提需求找产品。",
+            .readMessagesRule: "需要时读记录。",
+            .readMessagesDescription: "读这个聊天。",
+            .readMessagesParameters: #"{"type":"object","properties":{}}"#,
+            .createRequirementRule: "要记需求就调用。",
+        ])
+        let reading = RemoteChat.systemPrompt(prompts, tools: [.readMessages])
+        #expect(reading.contains("只聊天。\n提需求找产品。\n需要时读记录。"))
+        #expect(!reading.contains("GitLab"))
+        let all = RemoteChat.rules(prompts, tools: [.readMessages, .createRequirement])
+        #expect(all == "只聊天。\n需要时读记录。\n要记需求就调用。")
+        let spec = RemoteChatTool.readMessages.spec(prompts)
+        #expect(spec.description == "读这个聊天。")
+        #expect(spec.parameters == #"{"type":"object","properties":{}}"#)
+        // Untouched prompts keep their defaults.
+        #expect(RemoteChatTool.createRequirement.spec(prompts) == RemoteChatTool.createRequirement.spec(ChatPrompts(name: "小助手")))
+    }
+
+    @Test func defaultToolParametersAreJSONObjects() {
+        for prompt in ChatPrompt.allCases where prompt.isJSON {
+            #expect(ChatPrompt.isJSONObject(prompt.defaultText(name: "小助手")))
+        }
+        #expect(!ChatPrompt.isJSONObject("[1, 2]"))
+        #expect(!ChatPrompt.isJSONObject("{\"type\":"))
     }
 }

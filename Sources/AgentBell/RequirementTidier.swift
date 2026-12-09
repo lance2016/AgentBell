@@ -16,7 +16,7 @@ enum RequirementTidier {
     static func tidy(_ text: String, many: Bool, chat: FeishuChat) async -> Result {
         guard chat.isConfigured else { return Result(drafts: [.untidied(text)], failure: "没有配置模型接口") }
         do {
-            let answer = try await chat.complete(system: RequirementDraft.systemPrompt(many: many), question: text)
+            let answer = try await chat.complete(system: chat.prompts.text(many ? .tidyMany : .tidyOne), question: text)
             guard let drafts = RequirementDraft.parse(modelAnswer: answer) else {
                 return Result(drafts: [.untidied(text)], failure: "模型的回答不是需要的格式")
             }
@@ -33,8 +33,9 @@ enum RequirementTidier {
         appended.body.notes = [draft.body.notes, addition].filter { !$0.isEmpty }.joined(separator: "\n\n")
         guard chat.isConfigured else { return Result(drafts: [appended], failure: "没有配置模型接口") }
         do {
-            let answer = try await chat.complete(system: RequirementDraft.systemPrompt(many: false),
-                                                 question: RequirementDraft.supplementPrompt(current: draft, addition: addition))
+            let question = RequirementDraft.supplementPrompt(current: draft, addition: addition,
+                                                             instruction: chat.prompts.text(.tidyMerge))
+            let answer = try await chat.complete(system: chat.prompts.text(.tidyOne), question: question)
             guard var merged = RequirementDraft.parse(modelAnswer: answer)?.first else {
                 return Result(drafts: [appended], failure: "模型的回答不是需要的格式")
             }

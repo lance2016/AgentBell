@@ -80,6 +80,36 @@ actor FeishuClient {
         return names
     }
 
+    /// A document's title, revision and plain text. A wiki page is followed to the document
+    /// it holds; anything but a docx there is refused.
+    func document(_ link: FeishuDocument.Link, url: String) async throws -> (info: FeishuDocument.Info, text: String) {
+        let id: String
+        let wikiTitle: String
+        switch link {
+        case .docx(let token):
+            id = token
+            wikiTitle = ""
+        case .wiki(let token):
+            let node = try await authorized { auth in
+                let (data, status) = try await self.load(FeishuAPI.wikiNodeRequest(token: token, auth: auth))
+                return try FeishuAPI.parseWikiNode(data, status: status)
+            }
+            guard node.type == "docx" else { throw ChatFailure("这个知识库页面不是文档（是 \(node.type)），只能读文档") }
+            id = node.token
+            wikiTitle = node.title
+        }
+        let meta = try await authorized { [id] token in
+            let (data, status) = try await self.load(FeishuAPI.documentRequest(id: id, token: token))
+            return try FeishuAPI.parseDocument(data, status: status)
+        }
+        let text = try await authorized { [id] token in
+            let (data, status) = try await self.load(FeishuAPI.documentTextRequest(id: id, token: token))
+            return try FeishuAPI.parseDocumentText(data, status: status)
+        }
+        let title = meta.title.isEmpty ? wikiTitle : meta.title
+        return (FeishuDocument.Info(id: id, title: title.isEmpty ? "未命名文档" : title, url: url, revision: meta.revision), text)
+    }
+
     /// A new message. Returns its message id.
     @discardableResult
     func send(_ content: FeishuAPI.Content, to recipient: FeishuAPI.Recipient) async throws -> String {

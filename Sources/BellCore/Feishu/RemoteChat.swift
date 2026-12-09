@@ -353,30 +353,19 @@ public struct ChatMemory: Sendable {
 
 /// What small talk says to the model and how the answer looks in Feishu.
 public enum RemoteChat {
-    /// Who the bot is and how it talks: the part of the prompt Settings lets the user rewrite.
-    public static func defaultPersona(name: String) -> String {
-        "你是\(name)的飞书机器人，在私聊和工作群里陪同事闲聊、回答一般问题。用简体中文，回答简短直接，一般不超过五句。"
-    }
-
     /// What the model can and cannot do, always sent after the persona: a persona must not
-    /// lead it to promise what the bot cannot do. Each tool offered adds when to use it.
-    public static func rules(tools: [RemoteChatTool] = []) -> String {
-        let reach = tools.isEmpty
-            ? "你没有任何工具，看不到这台 Mac 上的会话、代码和文件，也不能执行任何操作，不要答应去做这些事。"
-            : "你看不到这台 Mac 上的会话、代码和文件，除了下面说的工具，不能执行任何操作，不要答应去做做不到的事。"
-        var lines = [reach + "这台 Mac 上有哪些会话、在做什么，你不知道，也不透露、不猜测，有人问就说这是私密信息。"
-            + "要审查代码时，请对方直接发 GitLab MR 链接"
-            + (tools.contains(.createRequirement) ? "。" : "；想提需求时，请对方发「提需求 」加上需求内容。")]
-        lines += tools.map(\.rule)
-        return lines.joined(separator: "\n")
+    /// lead it to promise what the bot cannot do. Each tool offered adds when to use it; a
+    /// tool held back may add what to do instead.
+    public static func rules(_ prompts: ChatPrompts, tools: [RemoteChatTool] = []) -> String {
+        let fallbacks = RemoteChatTool.allCases.filter { !tools.contains($0) }.compactMap(\.fallbackPrompt)
+        return ([.rules] + fallbacks + tools.map(\.rulePrompt)).map(prompts.text).joined(separator: "\n")
     }
 
-    /// The persona, or the default one when it is blank, then the rules. With tools, also
-    /// the time now, so the model can turn 今天 or 刚才 into times.
-    public static func systemPrompt(persona: String? = nil, name: String, tools: [RemoteChatTool] = [],
+    /// The persona, then the rules. With tools, also the time now, so the model can turn
+    /// 今天 or 刚才 into times.
+    public static func systemPrompt(_ prompts: ChatPrompts, tools: [RemoteChatTool] = [],
                                     now: Date = Date(), timeZone: TimeZone = .current) -> String {
-        let trimmed = persona?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let prompt = (trimmed.isEmpty ? defaultPersona(name: name) : trimmed) + "\n\n" + rules(tools: tools)
+        let prompt = prompts.text(.persona) + "\n\n" + rules(prompts, tools: tools)
         return tools.isEmpty ? prompt : prompt + "\n" + clock(now, timeZone: timeZone)
     }
 
