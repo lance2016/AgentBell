@@ -16,18 +16,15 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "hand.raised",
-             title: "飞书里点按钮申请开通",
-             detail: "不在名单的人点「申请开通」，管理员在飞书审批卡片上点角色就开通，也可以在「成员和权限」里处理。需要在飞书开放平台加回调 card.action.trigger。"),
-        Item(symbol: "list.bullet.clipboard",
-             title: "新的「需求」页",
-             detail: "手动填写、粘贴文字或导入文件记下需求，每条都写清是谁、从哪、什么时候提的，原话也留着。可以转成开发任务，或关联到已有任务。"),
-        Item(symbol: "person.badge.key",
-             title: "飞书机器人按人分权限",
-             detail: "「成员和权限」里每人单独勾选能用的功能：查看会话、审查代码、闲聊、提需求。添加时先选角色一键勾好，再微调。"),
-        Item(symbol: "text.bubble",
-             title: "在飞书里提需求",
-             detail: "有权限的人发「提需求 内容」，机器人整理成草稿卡片；提出人回复「确认」后进麦麦的需求页，并通知你。"),
+        Item(symbol: "person.text.rectangle",
+             title: "飞书闲聊的人设可以改了",
+             detail: "在「设置 › 飞书机器人 › 闲聊 › 人设和上下文」里改人设、设置记住几轮，还能看到每个聊天记着什么、开了哪些工具。"),
+        Item(symbol: "folder.badge.plus",
+             title: "任务里新建会话先选项目",
+             detail: "先列置顶和最近的项目，列表里没有再选文件夹。"),
+        Item(symbol: "text.alignleft",
+             title: "任务说明折叠得更整齐",
+             detail: "折起来只显示前几段，不会再有被切掉一半的字。"),
     ]
 }
 
