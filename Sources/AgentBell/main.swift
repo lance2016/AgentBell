@@ -139,6 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         store.start()
+        store.feishu.start()
         store.peers.onReceive = { [weak store] item in
             let message = item.message
             let title = switch message.kind {
@@ -358,6 +359,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppLog("app").info("AgentBell quit")
         UserDefaults.standard.set(false, forKey: Self.runningKey)
         store.hooks.stop()
+        store.feishu.stop()
         store.saveNow()
     }
 

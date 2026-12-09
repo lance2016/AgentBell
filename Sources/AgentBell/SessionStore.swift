@@ -31,6 +31,8 @@ final class SessionStore {
     @ObservationIgnored let updates = UpdateChecker()
     @ObservationIgnored let tasks = TaskStore()
     @ObservationIgnored let peers = PeerExchange()
+    /// Feishu as a remote channel: its connection, settings and recent traffic.
+    @ObservationIgnored let feishu = FeishuChannel()
     /// Chat with colleagues, on the same messenger as the review exchange. Made before the
     /// messenger starts, since it registers its kinds.
     @ObservationIgnored private(set) lazy var chat: ChatCenter = {
@@ -195,6 +197,10 @@ final class SessionStore {
             sessions: SavedState.load([Session].self, from: SavedState.sessionsFile) ?? [],
             titles: SavedState.load([String: String].self, from: SavedState.titlesFile) ?? [:]
         )
+        feishu.readState = { [weak self] in
+            guard let self else { return ([], [], []) }
+            return (Array(self.tracker.live.values), self.tracker.recent, self.tasks.tasks)
+        }
         hooks.start { [weak self] event in self?.applyHook(event) }
         pollNow()
     }
@@ -224,7 +230,10 @@ final class SessionStore {
         logChanges(from: before.live)
         save(ifChangedFrom: before)
         // Before the first poll nothing is listed and nothing changes here.
-        if tracker.live != before.live { notifier.update(tracker.live) }
+        if tracker.live != before.live {
+            notifier.update(tracker.live)
+            feishu.sessionsChanged(tracker.live)
+        }
         guard ["SessionStart", "SessionEnd", "UserPromptSubmit", "PermissionRequest", "Notification", "Stop", "StopFailure"].contains(event.event),
               hookPoll == nil else { return }
         hookPoll = Task {
@@ -353,6 +362,7 @@ final class SessionStore {
             transcripts = transcripts.filter { tracker.live[$0.key] != nil }
             updateHosts()
             notifier.update(tracker.live)
+            feishu.sessionsChanged(tracker.live)
             if listFailed { listFailed = false }
         } catch {
             guard !Task.isCancelled, revision == claudePathRevision else { return }

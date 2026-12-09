@@ -1,0 +1,220 @@
+import Foundation
+
+/// The fixed commands a remote channel understands. Anything else is not a command: the
+/// text is never run, never handed to a shell and never put in front of Claude.
+public enum RemoteCommand: Equatable, Sendable {
+    case help
+    /// The sessions open now.
+    case list
+    /// Counts of sessions by state, and the tasks in progress.
+    case status
+    /// Open sessions and the most recently closed ones.
+    case sessions
+    /// One session; the argument is a prefix of its id. Nil means the session the replied
+    /// card was about.
+    case session(String?)
+    /// `/agent` followed by something it does not know.
+    case unknown(String)
+    /// Plain text, not addressed to `/agent`.
+    case none
+
+    public static func parse(_ text: String) -> RemoteCommand {
+        let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard let first = words.first?.lowercased() else { return .none }
+        if ["help", "帮助", "/help"].contains(first), words.count == 1 { return .help }
+        guard first == "/agent" else { return .none }
+        guard words.count > 1 else { return .help }
+        let verb = words[1].lowercased()
+        let argument = words.count > 2 ? words[2] : nil
+        switch verb {
+        case "help": return .help
+        case "list": return .list
+        case "status": return .status
+        case "sessions": return .sessions
+        case "session": return .session(argument)
+        default: return .unknown(words[1])
+        }
+    }
+}
+
+/// Builds the cards a remote channel sends: command answers and session notices. Session
+/// titles, prompts, replies and task names are the user's own writing; they appear only
+/// with `showContent`, since a card leaves this Mac for Feishu's servers.
+public struct RemoteReport: Sendable {
+    public let live: [Session]
+    public let recent: [Session]
+    public let tasks: [DevTask]
+    public let showContent: Bool
+    public let now: Date
+
+    public init(live: [Session], recent: [Session], tasks: [DevTask], showContent: Bool, now: Date = Date()) {
+        self.live = live
+        self.recent = recent
+        self.tasks = tasks
+        self.showContent = showContent
+        self.now = now
+    }
+
+    /// How many sessions a list shows before saying how many more there are.
+    static let listLimit = 10
+
+    public static let helpText = """
+    **/agent list**　现在开着的会话
+    **/agent status**　各状态的会话数和进行中的任务
+    **/agent sessions**　开着的会话和最近关掉的
+    **/agent session <ID>**　一个会话的详情，ID 写前几位就行；回复会话提醒卡片时可以不写
+    """
+
+    public func answer(_ command: RemoteCommand, about replied: String? = nil) -> FeishuCard {
+        switch command {
+        case .help, .none:
+            return FeishuCard(title: "AgentBell 能做什么", tone: .blue, blocks: [Self.helpText],
+                              note: "只读：可以查看，不能操作会话")
+        case .unknown(let word):
+            return FeishuCard(title: "不认识这条指令", tone: .grey,
+                              blocks: ["没有 `\(Self.escape(word))` 这条指令。", Self.helpText])
+        case .list:
+            return list("开着的会话", sessions: ordered(live), empty: "现在没有开着的会话")
+        case .sessions:
+            let closed = recent.filter(\.isEnded).sorted { ($0.endedAt ?? .distantPast) > ($1.endedAt ?? .distantPast) }
+            return list("会话", sessions: ordered(live) + closed.prefix(5), empty: "没有会话")
+        case .status:
+            return status()
+        case .session(let prefix):
+            guard let prefix = prefix ?? replied else {
+                return FeishuCard(title: "要看哪个会话", tone: .grey,
+                                  blocks: ["写上会话 ID 的前几位，比如 `/agent session 1a2b3c4d`。用 `/agent list` 看 ID。"])
+            }
+            let matches = (live + recent).filter { $0.id.hasPrefix(prefix) }
+            let unique = Dictionary(matches.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }).values
+            switch unique.count {
+            case 0:
+                return FeishuCard(title: "找不到这个会话", tone: .grey,
+                                  blocks: ["没有 ID 以 `\(Self.escape(prefix))` 开头的会话。用 `/agent sessions` 看看。"])
+            case 1:
+                return detail(unique.first!)
+            default:
+                return list("有 \(unique.count) 个会话的 ID 以 \(prefix) 开头", sessions: ordered(Array(unique)), empty: "")
+            }
+        }
+    }
+
+    /// A session needs the user, failed, or finished a long round.
+    public func notice(_ notice: Notice, session: Session) -> FeishuCard {
+        let tone: FeishuCard.Tone = switch notice.kind {
+        case .waiting: .orange
+        case .failed: .red
+        default: .green
+        }
+        var blocks = [facts(session)]
+        if showContent {
+            blocks.append("**\(Self.escape(session.title))**")
+            if let body = notice.body, !body.isEmpty { blocks.append(Self.escape(Self.clip(body, 300))) }
+        }
+        // The privacy title is written to be safe anywhere: project, state, round length.
+        return FeishuCard(title: notice.privacyTitle, tone: tone, blocks: blocks,
+                          note: "回复这张卡片发 /agent session 看详情 · ID \(AppLog.short(session.id))")
+    }
+
+    // MARK: Pieces
+
+    private func list(_ title: String, sessions: [Session], empty: String) -> FeishuCard {
+        guard !sessions.isEmpty else { return FeishuCard(title: title, tone: .grey, blocks: [empty]) }
+        let shown = sessions.prefix(Self.listLimit).map(line)
+        let more = sessions.count > Self.listLimit ? ["还有 \(sessions.count - Self.listLimit) 个没列出"] : []
+        return FeishuCard(title: title, tone: tone(for: sessions), blocks: [(shown + more).joined(separator: "\n")],
+                          note: "/agent session <ID> 看详情")
+    }
+
+    private func line(_ session: Session) -> String {
+        var parts = ["\(Self.dot(session)) **\(Self.escape(session.project.name))**"]
+        if let branch = session.workBranch ?? session.project.branch { parts.append("`\(Self.escape(branch))`") }
+        parts.append("\(Copy.statusWord(session)) \(Copy.elapsed(now.timeIntervalSince(Copy.since(session))))")
+        if showContent { parts.append(Self.escape(Self.clip(session.title, 40))) }
+        parts.append("`\(AppLog.short(session.id))`")
+        return parts.joined(separator: " · ")
+    }
+
+    private func detail(_ session: Session) -> FeishuCard {
+        var blocks = [facts(session)]
+        if showContent {
+            blocks.append("**\(Self.escape(session.title))**")
+            for summary in Copy.summaryLines(session) {
+                blocks.append((summary.asked ? "你：" : "") + Self.escape(Self.clip(summary.text, 300)))
+            }
+        }
+        return FeishuCard(title: "\(Copy.statusWord(session))：\(session.project.name)", tone: tone(for: [session]),
+                          blocks: blocks, note: "ID \(session.id)")
+    }
+
+    private func facts(_ session: Session) -> String {
+        var lines = ["项目：\(Self.escape(session.project.name))"]
+        if let branch = session.workBranch ?? session.project.branch { lines.append("分支：`\(Self.escape(branch))`") }
+        lines.append("状态：\(Copy.statusWord(session))，\(Copy.elapsed(now.timeIntervalSince(Copy.since(session))))")
+        return lines.joined(separator: "\n")
+    }
+
+    private func status() -> FeishuCard {
+        let order: [RoundState] = [.waiting, .failed, .working, .background, .completed, .interrupted, .idle]
+        let counts = order.compactMap { state -> String? in
+            let count = live.filter { $0.state == state }.count
+            guard count > 0, let sample = live.first(where: { $0.state == state }) else { return nil }
+            return "\(Self.dot(sample)) \(Copy.statusWord(sample)) \(count)"
+        }
+        var blocks = [counts.isEmpty ? "现在没有开着的会话" : "会话：" + counts.joined(separator: "　")]
+        let active = tasks.filter { $0.status.isActive }
+        if active.isEmpty {
+            blocks.append("没有进行中的开发任务")
+        } else if showContent {
+            blocks.append("开发任务：\n" + active.prefix(Self.listLimit).map { "· \(Self.escape($0.title))　\($0.stage.title)" }
+                .joined(separator: "\n"))
+        } else {
+            let stages = Dictionary(grouping: active, by: \.stage.title).map { "\($0.key) \($0.value.count)" }.sorted()
+            blocks.append("开发任务：" + stages.joined(separator: "　"))
+        }
+        return FeishuCard(title: "AgentBell 状态", tone: tone(for: live), blocks: blocks)
+    }
+
+    private func ordered(_ sessions: [Session]) -> [Session] {
+        let rank: [RoundState: Int] = [.waiting: 0, .failed: 1, .working: 2, .background: 3, .completed: 4, .interrupted: 5, .idle: 6]
+        return sessions.sorted {
+            if $0.isEnded != $1.isEnded { return !$0.isEnded }
+            let left = rank[$0.state] ?? 9, right = rank[$1.state] ?? 9
+            return left != right ? left < right : Copy.since($0) > Copy.since($1)
+        }
+    }
+
+    private func tone(for sessions: [Session]) -> FeishuCard.Tone {
+        let open = sessions.filter { !$0.isEnded }
+        if open.contains(where: { $0.state == .waiting }) { return .orange }
+        if open.contains(where: { $0.state == .failed }) { return .red }
+        return .blue
+    }
+
+    /// The lamps in text: Feishu's cards have no shapes of their own.
+    static func dot(_ session: Session) -> String {
+        if session.isEnded { return "⚪" }
+        switch session.state {
+        case .waiting: return "🟠"
+        case .failed: return "🔴"
+        case .completed: return "🟢"
+        case .working, .background: return "🔵"
+        case .interrupted, .idle: return "⚪"
+        }
+    }
+
+    /// lark_md reads `*`, `_`, `~`, backticks, links and `<at>`; the user's text must not.
+    static func escape(_ text: String) -> String {
+        var out = ""
+        for character in text {
+            if "\\*_~`[]<>".contains(character) { out.append("\\") }
+            out.append(character)
+        }
+        return out
+    }
+
+    static func clip(_ text: String, _ limit: Int) -> String {
+        let line = text.split(whereSeparator: \.isNewline).joined(separator: " ")
+        return line.count > limit ? String(line.prefix(limit)) + "…" : line
+    }
+}

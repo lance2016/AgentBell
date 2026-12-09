@@ -1,0 +1,101 @@
+import BellCore
+import Foundation
+
+/// Every call AgentBell makes to Feishu's open platform goes through here: the long
+/// connection's endpoint, the tenant token, the bot's own info and sending messages.
+/// The token is cached and fetched again once before it lapses or when Feishu says it
+/// is no longer valid.
+actor FeishuClient {
+    private let appID: String
+    private let appSecret: String
+    private let session: URLSession
+    private var token: FeishuAPI.TenantToken?
+
+    init(appID: String, appSecret: String, session: URLSession = FeishuClient.session) {
+        self.appID = appID
+        self.appSecret = appSecret
+        self.session = session
+    }
+
+    /// No cache, no cookies: nothing from Feishu is kept on disk by the URL loading system.
+    static let session = URLSession(configuration: .ephemeral)
+
+    func endpoint() async throws -> FeishuAPI.Endpoint {
+        let (data, status) = try await load(FeishuAPI.endpointRequest(appID: appID, appSecret: appSecret))
+        return try FeishuAPI.parseEndpoint(data, status: status)
+    }
+
+    func botInfo() async throws -> FeishuAPI.BotInfo {
+        try await authorized { token in
+            let (data, status) = try await self.load(FeishuAPI.botInfoRequest(token: token))
+            return try FeishuAPI.parseBotInfo(data, status: status)
+        }
+    }
+
+    /// A person's name, from the contact directory.
+    func userName(openID: String) async throws -> String {
+        try await authorized { token in
+            let (data, status) = try await self.load(FeishuAPI.userRequest(openID: openID, token: token))
+            return try FeishuAPI.parseUserName(data, status: status)
+        }
+    }
+
+    /// A new message. Returns its message id.
+    @discardableResult
+    func send(_ content: FeishuAPI.Content, to recipient: FeishuAPI.Recipient) async throws -> String {
+        let uuid = UUID().uuidString
+        return try await authorized { token in
+            let (data, status) = try await self.load(FeishuAPI.sendRequest(content, to: recipient, uuid: uuid, token: token))
+            return try FeishuAPI.parseReply(data, status: status)["message_id"] as? String ?? ""
+        }
+    }
+
+    /// An answer quoted under `messageID`. Returns the answer's message id.
+    @discardableResult
+    func reply(_ content: FeishuAPI.Content, to messageID: String) async throws -> String {
+        let uuid = UUID().uuidString
+        return try await authorized { token in
+            let (data, status) = try await self.load(FeishuAPI.replyRequest(content, to: messageID, uuid: uuid, token: token))
+            return try FeishuAPI.parseReply(data, status: status)["message_id"] as? String ?? ""
+        }
+    }
+
+    /// Runs `call` with a valid token; once more with a new token if Feishu says the old
+    /// one has expired. The same `uuid` makes that second send arrive only once.
+    private func authorized<T: Sendable>(_ call: @Sendable (String) async throws -> T) async throws -> T {
+        do {
+            return try await call(try await tenantToken())
+        } catch let failure as FeishuAPI.Failure where failure.isTokenExpired {
+            token = nil
+            return try await call(try await tenantToken())
+        }
+    }
+
+    private func tenantToken() async throws -> String {
+        if let token, token.isValid() { return token.value }
+        let (data, status) = try await load(FeishuAPI.tenantTokenRequest(appID: appID, appSecret: appSecret))
+        let fresh = try FeishuAPI.parseTenantToken(data, status: status)
+        token = fresh
+        return fresh.value
+    }
+
+    /// Transport errors become retryable failures whose text never holds the request.
+    private func load(_ request: URLRequest) async throws -> (Data, Int) {
+        do {
+            let (data, response) = try await session.data(for: request)
+            return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+        } catch let error as URLError {
+            throw FeishuAPI.Failure(code: error.errorCode, message: Self.describe(error), retryable: true)
+        }
+    }
+
+    nonisolated static func describe(_ error: URLError) -> String {
+        switch error.code {
+        case .notConnectedToInternet, .networkConnectionLost: "网络不可用"
+        case .timedOut: "连接飞书超时"
+        case .cannotFindHost, .dnsLookupFailed: "找不到飞书服务器"
+        case .cancelled: "已取消"
+        default: "网络错误（\(error.code.rawValue)）"
+        }
+    }
+}

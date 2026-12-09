@@ -1,0 +1,192 @@
+import Foundation
+
+/// A chat message from a remote channel, already stripped of the channel's own format.
+/// It is what the rest of AgentBell sees of Feishu, so another channel can supply the same.
+/// Its text is whatever someone typed: untrusted input, never an instruction to follow.
+public struct RemoteMessage: Equatable, Sendable {
+    public enum ChatKind: String, Equatable, Sendable, Codable {
+        case direct, group
+    }
+
+    public let messageID: String
+    public let chatID: String
+    public let chatKind: ChatKind
+    /// The sender's id inside this app (Feishu's open_id).
+    public let senderID: String
+    /// Feishu's message type, such as text or post.
+    public let type: String
+    /// The text with the mention of the bot removed; nil for a type that carries no text.
+    public let text: String?
+    /// The bot itself was mentioned. Always true in a direct chat.
+    public let mentionsBot: Bool
+    public let sentAt: Date
+    /// The message this one answers, when it was sent as a reply.
+    public let repliesTo: String?
+
+    public init(messageID: String, chatID: String, chatKind: ChatKind, senderID: String, type: String,
+                text: String?, mentionsBot: Bool, sentAt: Date, repliesTo: String? = nil) {
+        self.messageID = messageID
+        self.chatID = chatID
+        self.chatKind = chatKind
+        self.senderID = senderID
+        self.type = type
+        self.text = text
+        self.mentionsBot = mentionsBot
+        self.sentAt = sentAt
+        self.repliesTo = repliesTo
+    }
+}
+
+/// An event pushed over the long connection, as far as AgentBell reads it.
+public enum FeishuEvent: Equatable, Sendable {
+    /// `im.message.receive_v1` from a person.
+    case message(RemoteMessage, eventID: String)
+    /// A message another app or bot sent, this one included.
+    case fromApp(messageID: String)
+    /// An event for a different app: a sign of crossed credentials, never acted on.
+    case foreignApp(String)
+    /// An event type AgentBell does not subscribe to.
+    case other(type: String, eventID: String)
+
+    public struct ParseError: Error, Equatable {
+        public let reason: String
+    }
+
+    /// The event schema 2.0 envelope: `{"schema":"2.0","header":{…},"event":{…}}`.
+    /// `botOpenID` decides whether a group message mentions the bot; without it any
+    /// mention counts, which is what the group-@ permission delivers anyway.
+    public static func parse(_ payload: Data, appID: String, botOpenID: String?) throws -> FeishuEvent {
+        let envelope: Envelope
+        do {
+            envelope = try JSONDecoder().decode(Envelope.self, from: payload)
+        } catch {
+            throw ParseError(reason: "not an event envelope")
+        }
+        guard let header = envelope.header else { throw ParseError(reason: "no event header") }
+        if let app = header.app_id, !app.isEmpty, app != appID { return .foreignApp(app) }
+        guard header.event_type == "im.message.receive_v1" else {
+            return .other(type: header.event_type ?? "", eventID: header.event_id ?? "")
+        }
+        guard let event = envelope.event, let message = event.message, let messageID = message.message_id,
+              let chatID = message.chat_id else {
+            throw ParseError(reason: "message event without a message")
+        }
+        if event.sender?.sender_type != "user" { return .fromApp(messageID: messageID) }
+        guard let senderID = event.sender?.sender_id?.open_id, !senderID.isEmpty else {
+            throw ParseError(reason: "message event without a sender")
+        }
+        let kind: RemoteMessage.ChatKind = message.chat_type == "p2p" ? .direct : .group
+        let mentions = message.mentions ?? []
+        let botKeys = Set(mentions.filter { mention in
+            guard let botOpenID else { return true }
+            return mention.id?.open_id == botOpenID
+        }.compactMap(\.key))
+        let type = message.message_type ?? ""
+        let text = message.content.flatMap { MessageContent.text(type: type, content: $0, mentions: mentions, dropping: botKeys) }
+        let sentAt = message.create_time.flatMap(Double.init).map { Date(timeIntervalSince1970: $0 / 1000) } ?? Date()
+        return .message(RemoteMessage(messageID: messageID, chatID: chatID, chatKind: kind, senderID: senderID,
+                                      type: type, text: text, mentionsBot: kind == .direct || !botKeys.isEmpty,
+                                      sentAt: sentAt, repliesTo: message.parent_id.flatMap { $0.isEmpty ? nil : $0 }),
+                        eventID: header.event_id ?? messageID)
+    }
+
+    // The JSON as Feishu writes it; field names are Feishu's.
+    // swiftlint:disable identifier_name
+    private struct Envelope: Decodable {
+        let header: Header?
+        let event: Event?
+    }
+
+    private struct Header: Decodable {
+        let event_id: String?
+        let event_type: String?
+        let app_id: String?
+    }
+
+    private struct Event: Decodable {
+        let sender: Sender?
+        let message: Message?
+    }
+
+    private struct Sender: Decodable {
+        let sender_id: UserID?
+        let sender_type: String?
+    }
+
+    struct UserID: Decodable {
+        let open_id: String?
+    }
+
+    private struct Message: Decodable {
+        let message_id: String?
+        let parent_id: String?
+        let chat_id: String?
+        let chat_type: String?
+        let message_type: String?
+        let content: String?
+        let create_time: String?
+        let mentions: [Mention]?
+    }
+
+    struct Mention: Decodable {
+        let key: String?
+        let id: UserID?
+        let name: String?
+    }
+    // swiftlint:enable identifier_name
+}
+
+/// The text inside a message's `content`, which is itself a JSON string.
+enum MessageContent {
+    /// text: `{"text":"@_user_1 hello"}`. post: `{"title":"…","content":[[{"tag":"text","text":"…"}]]}`,
+    /// sometimes wrapped in a language key such as `zh_cn`. Mentions of the bot go; other
+    /// mentions become `@name`. Nil for types without text, such as images and files.
+    static func text(type: String, content: String, mentions: [FeishuEvent.Mention], dropping botKeys: Set<String>) -> String? {
+        guard let object = try? JSONSerialization.jsonObject(with: Data(content.utf8)) as? [String: Any] else { return nil }
+        let raw: String
+        switch type {
+        case "text":
+            guard let text = object["text"] as? String else { return nil }
+            raw = text
+        case "post":
+            guard let post = postBody(object) else { return nil }
+            raw = postText(post)
+        default:
+            return nil
+        }
+        var text = raw
+        // Longest keys first, so @_user_1 does not eat the start of @_user_10.
+        for mention in mentions.sorted(by: { ($0.key?.count ?? 0) > ($1.key?.count ?? 0) }) {
+            guard let key = mention.key, !key.isEmpty else { continue }
+            text = text.replacingOccurrences(of: key, with: botKeys.contains(key) ? "" : "@" + (mention.name ?? ""))
+        }
+        // Each line with its spaces collapsed: a removed mention leaves none behind.
+        return text.split(separator: "\n", omittingEmptySubsequences: false)
+            .map { $0.split(separator: " ").joined(separator: " ") }
+            .joined(separator: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func postBody(_ object: [String: Any]) -> [String: Any]? {
+        if object["content"] != nil { return object }
+        // `{"zh_cn":{"title":…,"content":…}}`: take the first language that has content.
+        return object.values.lazy.compactMap { $0 as? [String: Any] }.first { $0["content"] != nil }
+    }
+
+    /// Paragraphs one a line; inside one, text, links and mentions in order.
+    private static func postText(_ post: [String: Any]) -> String {
+        var lines: [String] = []
+        if let title = post["title"] as? String, !title.isEmpty { lines.append(title) }
+        for paragraph in post["content"] as? [[[String: Any]]] ?? [] {
+            let line = paragraph.map { element -> String in
+                switch element["tag"] as? String {
+                case "text", "a", "code_block": return element["text"] as? String ?? ""
+                case "at": return element["user_id"] as? String ?? ""
+                default: return ""
+                }
+            }.joined()
+            lines.append(line)
+        }
+        return lines.joined(separator: "\n")
+    }
+}
