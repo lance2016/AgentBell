@@ -17,8 +17,15 @@ struct ChannelSettings: View {
     /// The person sheet: someone new (empty, or the sender's open_id for 加入名单), or someone
     /// on the list to change.
     @State private var editingPerson: PersonDraft?
+    @State private var showAllRequests = false
+    @State private var showAllPeople = false
+    @State private var showAllActivity = false
 
-    /// Rows of 最近通信 shown; the channel keeps a few more.
+    /// Rows shown while a list is folded; UI_DESIGN.md §6.
+    private static let foldedRequests = 3
+    private static let foldedPeople = 5
+    private static let foldedActivity = 3
+    /// Rows of 最近通信 shown when unfolded; the channel keeps a few more.
     private static let shownActivity = 10
 
     var body: some View {
@@ -37,13 +44,17 @@ struct ChannelSettings: View {
                     Text(credentialsNote)
                 }
             }
-            Section("成员和权限") {
-                ForEach(feishu.access.pending) { request in
+            Section {
+                let requests = feishu.access.pending
+                ForEach(requests.prefix(showAllRequests ? requests.count : Self.foldedRequests)) { request in
                     AccessRequestRow(request: request) { role in
                         feishu.access.decide(request.id, role: role, by: AppBrand.displayName)
                     }
                 }
-                if !feishu.access.pending.isEmpty, !feishu.people.contains(where: \.isAdmin) {
+                if requests.count > Self.foldedRequests {
+                    FoldRow(hidden: requests.count - Self.foldedRequests, unit: "个申请", expanded: $showAllRequests)
+                }
+                if !requests.isEmpty, !feishu.people.contains(where: \.isAdmin) {
                     Text("还没有管理员，审批卡片不会发到飞书。在成员的「编辑…」里打开「管理员」")
                         .font(.rowDetail)
                         .foregroundStyle(.secondary)
@@ -52,16 +63,30 @@ struct ChannelSettings: View {
                     Text("还没有人。名单为空时，谁发来的消息都不处理")
                         .foregroundStyle(.secondary)
                 }
-                ForEach(feishu.people) { person in
+                let people = feishu.people
+                ForEach(people.prefix(showAllPeople ? people.count : Self.foldedPeople)) { person in
                     PersonRow(person: person) { editingPerson = PersonDraft(openID: person.id, isNew: false) }
                 }
+                // The fold switch and 添加… share the last row, so a long list costs no extra line.
                 HStack {
-                    Text("每人只能用勾选的功能。群里还要 @ 机器人才处理")
-                        .font(.rowDetail)
-                        .foregroundStyle(.secondary)
+                    if people.count > Self.foldedPeople {
+                        FoldRow(hidden: people.count - Self.foldedPeople, unit: "人", expanded: $showAllPeople)
+                    } else if !people.isEmpty {
+                        Text("共 \(people.count) 人")
+                            .font(.rowDetail)
+                            .foregroundStyle(.secondary)
+                    }
                     Spacer()
                     Button("添加…") { editingPerson = PersonDraft(openID: "", isNew: true) }
                 }
+            } header: {
+                Text("成员和权限")
+            } footer: {
+                Text("每人只能用勾选的功能。群里还要 @ 机器人才处理")
+            }
+            // Someone just added lands past the fold: unfold so they can be seen.
+            .onChange(of: feishu.people.count) { old, new in
+                if new > old, new > Self.foldedPeople { showAllPeople = true }
             }
             Section("推送") {
                 testRow
@@ -103,10 +128,14 @@ struct ChannelSettings: View {
                     Text("还没有消息。连接后在飞书里私聊机器人，或在群里 @ 它")
                         .foregroundStyle(.secondary)
                 } else {
-                    ForEach(feishu.activity.prefix(Self.shownActivity)) { entry in
+                    let shown = min(feishu.activity.count, Self.shownActivity)
+                    ForEach(feishu.activity.prefix(showAllActivity ? shown : Self.foldedActivity)) { entry in
                         ActivityRow(entry: entry, senderName: entry.senderID.flatMap(feishu.name(of:))) {
                             editingPerson = PersonDraft(openID: $0, isNew: true)
                         }
+                    }
+                    if shown > Self.foldedActivity {
+                        FoldRow(hidden: shown - Self.foldedActivity, unit: "条", expanded: $showAllActivity)
                     }
                 }
             }
@@ -259,7 +288,8 @@ struct ChannelSettings: View {
     }
 }
 
-/// Someone on the list: the name, what they may do, the open_id, and 编辑….
+/// Someone on the list: the name and what they may do, two lines; the open_id is in the
+/// hover help and the sheet. An info button opens the sheet, as System Settings' user rows do.
 private struct PersonRow: View {
     let person: FeishuChannel.Person
     let edit: () -> Void
@@ -268,17 +298,22 @@ private struct PersonRow: View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 if person.name.isEmpty {
-                    Text("没有名字").foregroundStyle(.secondary)
+                    OpenIDText(id: person.id)
                 } else {
-                    Text(person.name)
+                    Text(person.name).help(person.id)
                 }
                 Text((person.isAdmin ? "管理员 · " : "") + PersonEditor.permissionSummary(person.capabilities))
                     .font(.rowDetail)
                     .foregroundStyle(person.capabilities.isEmpty ? Color.bellRed : .secondary)
-                OpenIDText(id: person.id)
+                    .help(RemoteCapability.summary(person.capabilities))
             }
             Spacer(minLength: 8)
-            Button("编辑…", action: edit)
+            Button(action: edit) {
+                Image(systemName: "info.circle")
+            }
+            .buttonStyle(.borderless)
+            .help("编辑成员")
+            .accessibilityLabel(person.name.isEmpty ? "编辑成员" : "编辑 \(person.name)")
         }
     }
 }
@@ -420,11 +455,10 @@ private struct PersonEditor: View {
         _isAdmin = State(initialValue: person?.isAdmin ?? false)
     }
 
-    /// `开发：查看会话 · 审查代码 · 闲聊 · 提需求`, or the list alone when no role matches.
+    /// `开发` when a role matches exactly, else the list: `查看会话 · 闲聊`. The sheet shows the boxes.
     static func permissionSummary(_ capabilities: Set<RemoteCapability>) -> String {
         guard !capabilities.isEmpty else { return "没有任何权限，发来的消息不处理" }
-        let list = RemoteCapability.summary(capabilities)
-        return RemoteRole.matching(capabilities).map { "\($0.title)：\(list)" } ?? list
+        return RemoteRole.matching(capabilities)?.title ?? RemoteCapability.summary(capabilities)
     }
 
     var body: some View {

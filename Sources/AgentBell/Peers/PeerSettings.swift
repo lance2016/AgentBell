@@ -77,8 +77,11 @@ struct PeerSettings: View {
     @AppStorage(PeerExchange.Key.randomName) private var randomName = ""
     @State private var choosingAvatar = false
     @State private var confirmingReroll = false
+    @State private var showAllPeers = false
 
     private static let selfTest = "self"
+    /// Colleagues shown while the list is folded; UI_DESIGN.md §6.
+    private static let foldedPeers = 6
     private static let localNetworkSettings =
         URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")
 
@@ -167,7 +170,8 @@ struct PeerSettings: View {
 
     private var colleagues: some View {
         Section {
-            ForEach(peers.peers) { peer in
+            let all = peers.peers
+            ForEach(all.prefix(showAllPeers ? all.count : Self.foldedPeers)) { peer in
                 HStack(spacing: 10) {
                     PeerAvatar(emoji: peer.avatar, size: 28)
                     Text(peer.title(among: peers.peers)).lineLimit(1)
@@ -186,7 +190,10 @@ struct PeerSettings: View {
                     .disabled(sending != nil)
                 }
             }
-            if peers.peers.isEmpty { status }
+            if all.count > Self.foldedPeers {
+                FoldRow(hidden: all.count - Self.foldedPeers, unit: "人", expanded: $showAllPeers)
+            }
+            if all.isEmpty { status }
             LabeledContent {
                 Button(sending == Self.selfTest ? "正在发送…" : "发测试消息") {
                     run(Self.selfTest) { try await peers.sendTest(to: nil) }

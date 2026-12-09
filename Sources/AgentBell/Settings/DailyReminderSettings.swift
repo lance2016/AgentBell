@@ -19,6 +19,8 @@ struct ReminderSettings: View {
 
     /// Room for the empty list's hint.
     private static let minimumRows = 3
+    /// Past this the list scrolls inside its box, so 作息 below stays in reach; UI_DESIGN.md §6.
+    private static let maximumRows = 6
     private static let rowHeight: CGFloat = 38
 
     /// In the order they go off.
@@ -94,8 +96,7 @@ struct ReminderSettings: View {
                 }
             }
             .listStyle(.bordered(alternatesRowBackgrounds: true))
-            // As tall as its rows: the page scrolls, not a box inside it.
-            .frame(height: Self.rowHeight * CGFloat(max(reminders.count, Self.minimumRows)) + 4)
+            .frame(height: Self.rowHeight * CGFloat(min(max(reminders.count, Self.minimumRows), Self.maximumRows)) + 4)
             .onKeyPress(.return) {
                 guard let selection, editing == nil else { return .ignored }
                 edit(selection)
