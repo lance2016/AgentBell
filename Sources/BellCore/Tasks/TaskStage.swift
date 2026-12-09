@@ -51,11 +51,12 @@ public enum TaskDetailTab: Sendable, Hashable, CaseIterable {
 }
 
 extension DevTask {
-    /// The first that holds, in this order: a review left to deal with comes before the
-    /// MR, which waits on it. A closed MR is delivered again, from the branch at hand.
+    /// A closed task, done or cancelled, is `.done`; a paused one keeps the stage its work
+    /// reached. Otherwise the first that holds, in this order: a review left to deal with
+    /// comes before the MR, which waits on it. A closed MR is delivered again, from the branch at hand.
     /// Over several repositories, the one furthest behind: the MRs are merged together.
     public var stage: TaskStage {
-        if status == .done { return .done }
+        if status.isClosed { return .done }
         if reviews.contains(where: { !$0.isHandled }) { return .handlingReview }
         // A repository left with nothing in it, its sessions taken off and its summary
         // deleted, holds nothing up.
@@ -65,7 +66,7 @@ extension DevTask {
 
     /// Where the work in one repository stands, as `stage` says for the whole task.
     public func stage(of repository: String) -> TaskStage {
-        if status == .done { return .done }
+        if status.isClosed { return .done }
         if reviews(in: repository).contains(where: { !$0.isHandled }) { return .handlingReview }
         let delivery = delivery(repository)
         if let mergeRequest = delivery.mergeRequest, mergeRequest.state != .closed {

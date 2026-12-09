@@ -64,6 +64,12 @@ struct TaskReviewTests {
         let header = ReviewHeader(report)!
         #expect(header.matchingTasks([elsewhere, onBranch]).map(\.id) == [onBranch.id])
         #expect(header.matchingTasks([done]).isEmpty)
+        var cancelled = onBranch
+        cancelled.status = .cancelled
+        #expect(header.matchingTasks([cancelled]).isEmpty)
+        var paused = onBranch
+        paused.status = .paused
+        #expect(header.matchingTasks([paused]).map(\.id) == [onBranch.id])
     }
 
     @Test func fileKeepsReportAndDispositionApart() {

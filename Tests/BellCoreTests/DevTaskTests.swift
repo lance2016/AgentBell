@@ -127,6 +127,28 @@ struct DevTaskTests {
             == ["doing", "new todo", "old todo", "done"])
     }
 
+    @Test func pausedComesAfterToDoAndCancelledAfterDone() {
+        let cancelled = DevTask(title: "cancelled", status: .cancelled, createdAt: now.addingTimeInterval(40))
+        let done = DevTask(title: "done", status: .done, createdAt: now)
+        let paused = DevTask(title: "paused", status: .paused, createdAt: now.addingTimeInterval(30))
+        let todo = DevTask(title: "todo", createdAt: now)
+        #expect(DevTask.listOrder([cancelled, done, paused, todo]).map(\.title)
+            == ["todo", "paused", "done", "cancelled"])
+    }
+
+    @Test func onlyToDoAndInProgressAreActiveAndOnlyDoneAndCancelledAreClosed() {
+        #expect(DevTask.Status.allCases.filter(\.isActive) == [.todo, .inProgress])
+        #expect(DevTask.Status.allCases.filter(\.isClosed) == [.done, .cancelled])
+    }
+
+    @Test func aNewIssueReopensAPausedDoneOrCancelledTaskButLeavesToDo() {
+        let issue = TaskIssue(title: "超时", createdAt: now)
+        for status in [DevTask.Status.paused, .done, .cancelled] {
+            #expect(DevTask(title: "照片分享", status: status, createdAt: now).addingIssue(issue).status == .inProgress)
+        }
+        #expect(DevTask(title: "照片分享", status: .todo, createdAt: now).addingIssue(issue).status == .todo)
+    }
+
     // MARK: - What changed
 
     @Test func changeNamesTheFieldEdited() {
@@ -173,6 +195,6 @@ struct DevTaskTests {
     }
 
     @Test func statusesHaveTheirNames() {
-        #expect(DevTask.Status.allCases.map(\.title) == ["待开始", "进行中", "已完成"])
+        #expect(DevTask.Status.allCases.map(\.title) == ["待开始", "进行中", "已搁置", "已完成", "已取消"])
     }
 }

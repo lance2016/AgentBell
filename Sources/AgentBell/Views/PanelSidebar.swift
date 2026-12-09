@@ -220,14 +220,14 @@ extension PanelView {
         !store.tasks.tasks.isEmpty || !weekly.records.isEmpty || !reviews.records.isEmpty
     }
 
-    /// The count is what is not done yet.
+    /// The count is what is to do or in progress: not paused, done or cancelled.
     private func sidebarTasks(picked: Bool, compact: Bool) -> some View {
-        let count = store.tasks.tasks.count { $0.status != .done }
+        let count = store.tasks.tasks.count { $0.status.isActive }
         return sidebarPage("开发任务", symbol: "checklist", count: count, picked: picked,
                            compact: compact, note: "记下做到哪、在哪个分支和会话，回来时一键恢复") {
             state.showTasks(true)
         }
-        .accessibilityValue("\(count) 个未完成任务")
+        .accessibilityValue("\(count) 个待开始或进行中的任务")
     }
 
     /// The count is what still runs; a failed one waits on the page, not as a badge. What

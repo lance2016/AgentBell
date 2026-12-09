@@ -49,7 +49,7 @@ struct ReviewTaskMenu: View {
             task.reviews.contains { $0.head == head && $0.branch == branch }
         }
         let others = DevTask.listOrder(tasks.tasks)
-            .filter { $0.status != .done && !matching.map(\.id).contains($0.id) }
+            .filter { !$0.status.isClosed && !matching.map(\.id).contains($0.id) }
         Group {
             if !attachedTasks.isEmpty {
                 Section("已挂到") {

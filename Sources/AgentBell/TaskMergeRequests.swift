@@ -217,7 +217,7 @@ final class TaskMergeRequests {
     private func refreshBatch(now: Date) {
         let capacity = max(0, Self.refreshBatchSize - refreshing.count)
         guard capacity > 0 else { return }
-        let pending = tasks.tasks.filter { $0.status != .done }.flatMap { task in
+        let pending = tasks.tasks.filter { !$0.status.isClosed }.flatMap { task in
             task.deliveries.compactMap { delivery -> (DeliveryKey, Date)? in
                 let key = DeliveryKey(task: task.id, repository: delivery.repository)
                 guard let request = delivery.mergeRequest, request.state != .merged,

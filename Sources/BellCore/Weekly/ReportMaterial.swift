@@ -288,7 +288,9 @@ extension DevTask.Status {
         switch self {
         case .todo: "待做"
         case .inProgress: "进行中"
+        case .paused: "已搁置"
         case .done: "已完成"
+        case .cancelled: "已取消"
         }
     }
 }

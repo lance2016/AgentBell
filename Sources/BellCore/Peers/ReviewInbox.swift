@@ -89,7 +89,7 @@ extension ReviewHeader {
     /// repository is known by its folder name only.
     public func matchingTasks(_ tasks: [DevTask], repositoryNamed name: String?) -> [DevTask] {
         DevTask.listOrder(tasks).filter { task in
-            task.status != .done && task.sessions.contains {
+            !task.status.isClosed && task.sessions.contains {
                 $0.branch == sourceBranch && (name == nil || ($0.projectRoot as NSString).lastPathComponent == name)
             }
         }

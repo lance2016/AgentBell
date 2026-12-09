@@ -4,15 +4,24 @@ import Foundation
 /// do next, and the sessions (directory, branch, session) it is spread over.
 public struct DevTask: Sendable, Equatable, Identifiable {
     public enum Status: String, Sendable, Codable, CaseIterable {
-        case todo, inProgress, done
+        case todo, inProgress, paused, done, cancelled
 
         public var title: String {
             switch self {
             case .todo: "待开始"
             case .inProgress: "进行中"
+            case .paused: "已搁置"
             case .done: "已完成"
+            case .cancelled: "已取消"
             }
         }
+
+        /// Still being worked toward: its deadline and milestones are reminded.
+        public var isActive: Bool { self == .todo || self == .inProgress }
+
+        /// Over, finished or given up: no MR is checked and no review report matched for
+        /// it. A paused task is neither active nor closed.
+        public var isClosed: Bool { self == .done || self == .cancelled }
     }
 
     /// How soon a task should be done: P0 first. New tasks are P2.
@@ -134,8 +143,8 @@ public struct DevTask: Sendable, Equatable, Identifiable {
     /// The number the next issue gets.
     public var nextIssueNumber: Int { (issues.map(\.number).max() ?? 0) + 1 }
 
-    /// Numbered after the others. A done task with something new to deal with is in
-    /// progress again.
+    /// Numbered after the others. A task paused, done or cancelled with something new to
+    /// deal with is in progress again.
     public func addingIssue(_ issue: TaskIssue) -> DevTask {
         var added = issue
         added.number = nextIssueNumber
@@ -160,7 +169,7 @@ public struct DevTask: Sendable, Equatable, Identifiable {
     }
 
     private func reopened(for issue: TaskIssue) -> DevTask {
-        guard status == .done, issue.status == .open else { return self }
+        guard !status.isActive, issue.status == .open else { return self }
         var copy = self
         copy.status = .inProgress
         return copy
@@ -270,9 +279,9 @@ public struct DevTask: Sendable, Equatable, Identifiable {
         return issues.first { $0.matches(term) }
     }
 
-    /// Work in progress first, then to do, then done. Within each, the higher priority
-    /// first, then the nearer deadline (none last), then the newest. Editing the text never
-    /// moves a task, so the list stays put while you type.
+    /// Work in progress first, then to do, paused, done and cancelled. Within each, the
+    /// higher priority first, then the nearer deadline (none last), then the newest. Editing
+    /// the text never moves a task, so the list stays put while you type.
     public static func listOrder(_ tasks: [DevTask]) -> [DevTask] {
         tasks.sorted {
             let (left, right) = (rank($0.status), rank($1.status))
@@ -287,7 +296,9 @@ public struct DevTask: Sendable, Equatable, Identifiable {
         switch status {
         case .inProgress: 0
         case .todo: 1
-        case .done: 2
+        case .paused: 2
+        case .done: 3
+        case .cancelled: 4
         }
     }
 }

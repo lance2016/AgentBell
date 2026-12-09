@@ -123,11 +123,11 @@ public struct ReviewHeader: Sendable, Equatable {
         mergeRequestTitle = values["标题 "]
     }
 
-    /// The open tasks with a workspace on the report's branch, in `repository` when given.
+    /// The tasks not closed with a workspace on the report's branch, in `repository` when given.
     public func matchingTasks(_ tasks: [DevTask], repository: String? = nil) -> [DevTask] {
         let root = repository.map { ProjectInfo.lookup(cwd: $0).root }
         return DevTask.listOrder(tasks).filter { task in
-            task.status != .done && task.sessions.contains {
+            !task.status.isClosed && task.sessions.contains {
                 $0.branch == sourceBranch && (root == nil || $0.projectRoot == root)
             }
         }
@@ -223,13 +223,14 @@ public enum ReviewDocument {
 extension DevTask {
     public var nextReviewNumber: Int { (reviews.map(\.number).max() ?? 0) + 1 }
 
-    /// Numbered after the others. A done task with a new report to handle is in progress again.
+    /// Numbered after the others. A task paused, done or cancelled with a new report to
+    /// handle is in progress again.
     public func addingReview(_ review: TaskReview) -> DevTask {
         var added = review
         added.number = nextReviewNumber
         var copy = self
         copy.reviews.append(added)
-        if copy.status == .done { copy.status = .inProgress }
+        if !copy.status.isActive { copy.status = .inProgress }
         return copy
     }
 

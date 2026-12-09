@@ -547,7 +547,7 @@ struct TasksPage: View {
 
     /// Where 记问题 puts the issue: a task of its own, or one still open.
     private func taskPicker(_ selection: Binding<UUID?>) -> some View {
-        let open = DevTask.listOrder(tasks.tasks).filter { $0.status != .done }
+        let open = DevTask.listOrder(tasks.tasks).filter { !$0.status.isClosed }
         return HStack(spacing: 8) {
             Text("记到").font(.rowDetail).foregroundStyle(.secondary)
             Picker("记到", selection: selection) {
@@ -746,11 +746,11 @@ private struct TaskRow: View {
                     if task.priority <= .p1 { TaskPriorityTag(priority: task.priority) }
                     Text(task.title.isEmpty ? "未命名任务" : task.title)
                         .font(.rowTitle)
-                        .foregroundStyle(task.status == .done ? .secondary : .primary)
+                        .foregroundStyle(task.status.isClosed ? .secondary : .primary)
                         .lineLimit(1)
                         .help(task.title)
                     Spacer(minLength: 0)
-                    TaskStatusTag(status: task.status)
+                    TaskStatusTag(status: task.status, stage: task.stage)
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     // The MR and the count are their own pieces, so the place and
@@ -842,10 +842,18 @@ struct TaskPriorityTag: View {
 }
 
 /// The status as a lamp and a quiet word: blue while in progress, green once done, an
-/// empty ring before it starts. The same in the list and the detail, so a status always
-/// looks one way, and the lamp is the only colour.
+/// empty ring before it starts, grey while paused, a cross once cancelled. The same in the
+/// list and the detail, so a status always looks one way, and the lamp is the only colour.
+/// Given the stage, the list says where work in progress stands, such as 等待合并 or
+/// MR 已合并, in place of 进行中.
 struct TaskStatusTag: View {
     let status: DevTask.Status
+    var stage: TaskStage?
+
+    private var title: String {
+        guard status == .inProgress, let stage, stage != .notStarted, stage != .done else { return status.title }
+        return stage.title
+    }
 
     var body: some View {
         HStack(spacing: 4) {
@@ -854,10 +862,15 @@ struct TaskStatusTag: View {
                 case .inProgress: Circle().fill(Color.blueLamp)
                 case .done: Circle().fill(Color.greenLamp)
                 case .todo: Circle().strokeBorder(Color.secondary, lineWidth: 1)
+                case .paused: Circle().fill(Color.secondary)
+                case .cancelled:
+                    Image(systemName: "xmark")
+                        .font(.system(size: 6, weight: .bold))
+                        .foregroundStyle(Color.secondary)
                 }
             }
             .frame(width: 6, height: 6)
-            Text(status.title)
+            Text(title)
         }
         .font(.system(size: 11))
         .foregroundStyle(.secondary)
@@ -868,15 +881,16 @@ struct TaskStatusTag: View {
 
 extension DevTask.Status {
     /// The order of the list's sections, as `DevTask.listOrder` sorts them.
-    static let listOrder: [DevTask.Status] = [.inProgress, .todo, .done]
+    static let listOrder: [DevTask.Status] = [.inProgress, .todo, .paused, .done, .cancelled]
 
     /// The step people take from here, first in a task row's menu: 开始做, 标记完成,
-    /// 重新打开. The other statuses follow it.
+    /// 继续做, 重新打开. The other statuses follow it.
     var nextStep: (title: String, symbol: String, status: DevTask.Status) {
         switch self {
         case .todo: ("开始做", "play", .inProgress)
         case .inProgress: ("标记完成", "checkmark", .done)
-        case .done: ("重新打开", "arrow.uturn.backward", .inProgress)
+        case .paused: ("继续做", "play", .inProgress)
+        case .done, .cancelled: ("重新打开", "arrow.uturn.backward", .inProgress)
         }
     }
 }
@@ -890,7 +904,7 @@ struct TaskMenuItems: View {
 
     var body: some View {
         let linked = tasks.tasks(containing: session.id)
-        let open = DevTask.listOrder(tasks.tasks).filter { $0.status != .done && !$0.contains(sessionID: session.id) }
+        let open = DevTask.listOrder(tasks.tasks).filter { !$0.status.isClosed && !$0.contains(sessionID: session.id) }
         Button("新建任务", systemImage: "plus") { actions.newTask(session) }
         if !open.isEmpty {
             Section("加入已有任务") {

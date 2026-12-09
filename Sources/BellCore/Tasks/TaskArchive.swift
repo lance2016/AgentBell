@@ -407,7 +407,8 @@ private struct TaskRecord: Codable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(UUID.self, forKey: .id)
-        status = try container.decode(DevTask.Status.self, forKey: .status)
+        // A status from a newer version reads as in progress rather than losing the task.
+        status = (try? container.decode(DevTask.Status.self, forKey: .status)) ?? .inProgress
         priority = try? container.decodeIfPresent(DevTask.Priority.self, forKey: .priority)
         deadline = try? container.decodeIfPresent(String.self, forKey: .deadline)
         createdAt = try container.decode(Date.self, forKey: .createdAt)

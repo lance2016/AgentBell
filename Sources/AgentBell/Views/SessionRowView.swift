@@ -52,9 +52,9 @@ struct SessionRowView: View {
 
     private var primarySymbol: String { session.isEnded ? "arrow.uturn.forward" : (host ?? .terminal).symbol }
 
-    /// The unfinished task this session was added to, if any: the row's one real tag.
+    /// The task not closed this session was added to, if any: the row's one real tag.
     private var task: DevTask? {
-        compact ? nil : tasks.tasks(containing: session.id).first { $0.status != .done }
+        compact ? nil : tasks.tasks(containing: session.id).first { !$0.status.isClosed }
     }
 
     private var review: ReviewCheckout? { session.project.review }

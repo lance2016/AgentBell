@@ -34,7 +34,7 @@ struct TaskMilestonesView: View {
 
     private func row(_ index: Int) -> some View {
         let milestone = task.milestones[index]
-        let overdue = task.status != .done && milestone.daysLeft(from: Date()) < 0
+        let overdue = task.status.isActive && milestone.daysLeft(from: Date()) < 0
         return HStack(spacing: 8) {
             Image(systemName: "flag")
                 .font(.system(size: 11))
@@ -67,7 +67,7 @@ struct TaskMilestonesView: View {
                 .datePickerStyle(.field)
                 .labelsHidden()
                 .fixedSize()
-            if task.status != .done {
+            if task.status.isActive {
                 Text(milestone.countdown(from: Date()))
                     .font(.rowDetail)
                     .foregroundStyle(overdue ? Color.bellRed : .secondary)

@@ -103,6 +103,13 @@ struct TaskStageTests {
         #expect(task.stage == .done)
     }
 
+    @Test func cancelledEndsTheWorkLikeDoneAndPausedKeepsItsStage() {
+        let cancelled = DevTask(title: "重试", status: .cancelled, sessions: [workspace("s1")], createdAt: now)
+        #expect(cancelled.stage == .done)
+        let paused = DevTask(title: "重试", status: .paused, sessions: [workspace("s1")], createdAt: now)
+        #expect(paused.stage == .developing)
+    }
+
     @Test func eachStageOpensTheTabItIsAbout() {
         #expect(TaskStage.notStarted.detailTab == .sessions)
         #expect(TaskStage.developing.detailTab == .sessions)

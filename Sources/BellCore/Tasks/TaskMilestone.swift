@@ -66,10 +66,10 @@ public struct TaskMilestone: Sendable, Equatable, Hashable {
 }
 
 extension DevTask {
-    /// What the list shows for a task not done yet: the nearest milestone still ahead, or
+    /// What the list shows for a task still active: the nearest milestone still ahead, or
     /// when all have passed, the last one, overdue.
     public func headlineMilestone(now: Date, calendar: Calendar = .current) -> TaskMilestone? {
-        guard status != .done, !milestones.isEmpty else { return nil }
+        guard status.isActive, !milestones.isEmpty else { return nil }
         let sorted = milestones.sorted { $0.day < $1.day }
         return sorted.first { $0.daysLeft(from: now, calendar: calendar) >= 0 } ?? sorted.last
     }
@@ -82,9 +82,9 @@ extension DevTask {
 
     /// The deadline as the list and the detail both say it: "已逾期 2 天", "今天截止",
     /// "明天截止", "3 天后截止", else the day, such as "12月5日截止". Due from the day it
-    /// falls on, near up to three days before. Nil without a deadline or once done.
+    /// falls on, near up to three days before. Nil without a deadline or once not active.
     public func deadlineLabel(from now: Date, calendar: Calendar = .current) -> DeadlineLabel? {
-        guard status != .done, let deadline, let days = daysToDeadline(from: now, calendar: calendar) else { return nil }
+        guard status.isActive, let deadline, let days = daysToDeadline(from: now, calendar: calendar) else { return nil }
         switch days {
         case ..<0: return DeadlineLabel(text: "已逾期 \(-days) 天", urgency: .due)
         case 0: return DeadlineLabel(text: "今天截止", urgency: .due)
@@ -124,7 +124,7 @@ public enum MilestoneReminder {
                            calendar: Calendar = .current) -> [Due] {
         guard calendar.component(.hour, from: now) >= firstHour else { return [] }
         var due: [Due] = []
-        for task in tasks where task.status != .done {
+        for task in tasks where task.status.isActive {
             for milestone in task.milestones {
                 let days = milestone.daysLeft(from: now, calendar: calendar)
                 guard days == 0 || days == 1 else { continue }

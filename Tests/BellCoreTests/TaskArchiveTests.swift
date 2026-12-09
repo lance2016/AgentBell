@@ -111,6 +111,37 @@ struct TaskArchiveTests {
         #expect(loaded.number == 42)
     }
 
+    @Test func eachStatusSurvivesSaving() throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let archive = TaskArchive(root: root)
+        for status in DevTask.Status.allCases {
+            var task = sampleTask(title: status.rawValue)
+            task.status = status
+            _ = try archive.save(task, over: nil)
+        }
+        let loaded = archive.load().tasks.map(\.task)
+        #expect(Set(loaded.map(\.status)) == Set(DevTask.Status.allCases))
+        #expect(loaded.allSatisfy { $0.title == $0.status.rawValue })
+    }
+
+    /// Written by a newer version with a status this one does not know: the task still
+    /// loads, as in progress, instead of going missing.
+    @Test func anUnknownStatusLoadsAsInProgress() throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let archive = TaskArchive(root: root)
+        let stored = try archive.save(sampleTask(), over: nil)
+        let file = stored.folder.appendingPathComponent(TaskArchive.recordName)
+        var record = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        record["status"] = "blocked"
+        try JSONSerialization.data(withJSONObject: record).write(to: file)
+
+        let loaded = archive.load()
+        #expect(loaded.unreadable.isEmpty)
+        #expect(loaded.tasks.first?.task.status == .inProgress)
+    }
+
     /// Saved before tasks kept the time of their last change: the latest session linked
     /// is the best guess, and the task still loads.
     @Test func aRecordWithoutTheChangeTimeFallsBackToTheLatestSession() throws {

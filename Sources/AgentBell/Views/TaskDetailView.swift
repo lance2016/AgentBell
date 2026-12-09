@@ -198,7 +198,7 @@ struct TaskDetailView: View {
         }
     }
 
-    /// A pop-up of the three statuses, the current one ticked (HIG: a pop-up button for
+    /// A pop-up of the statuses, the current one ticked (HIG: a pop-up button for
     /// mutually exclusive choices).
     private var statusMenu: some View {
         Menu {
@@ -358,7 +358,7 @@ struct TaskDetailView: View {
         case .sessions:
             VStack(alignment: .leading, spacing: 12) {
                 focusCards(in: .sessions)
-                if task.status != .done || !task.nextStep.isEmpty {
+                if !task.status.isClosed || !task.nextStep.isEmpty {
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         Text("下一步")
                             .font(.rowDetail.weight(.medium))
@@ -387,7 +387,7 @@ struct TaskDetailView: View {
     /// 会话, the rest under 交付. A done task has one card, under 交付. The page's one
     /// prominent button is on the card of the repository furthest behind.
     @ViewBuilder private func focusCards(in tab: TaskDetailTab) -> some View {
-        if task.status == .done {
+        if task.status.isClosed {
             if tab == .delivery {
                 TaskFocusCard(task: task, repository: task.latestRepository ?? "", store: store, state: state,
                               actions: actions)

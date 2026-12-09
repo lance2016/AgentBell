@@ -18,8 +18,8 @@ struct TaskFocusCard: View {
 
     private var key: DeliveryKey { DeliveryKey(task: task.id, repository: repository) }
     private var delivery: TaskDelivery { task.delivery(repository) }
-    /// A done task has one card for all its repositories.
-    private var stage: TaskStage { task.status == .done ? .done : task.stage(of: repository) }
+    /// A closed task, done or cancelled, has one card for all its repositories.
+    private var stage: TaskStage { task.status.isClosed ? .done : task.stage(of: repository) }
 
     private enum GitSheet: String, Identifiable {
         case commit, push
@@ -357,7 +357,7 @@ struct TaskFocusCard: View {
     @ViewBuilder private var done: some View {
         let merged = task.deliveries.filter { $0.mergeRequest?.state == .merged }
         if merged.isEmpty {
-            headline("任务已完成")
+            headline(task.status == .cancelled ? "任务已取消" : "任务已完成")
         } else {
             ForEach(merged, id: \.repository) { delivery in
                 if let mergeRequest = delivery.mergeRequest {

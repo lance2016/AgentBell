@@ -115,6 +115,16 @@ struct TaskMilestoneTests {
         #expect(MilestoneReminder.due(tasks: [task], now: at(10), sent: [], calendar: calendar).isEmpty)
     }
 
+    @Test func pausedAndCancelledTasksAreNotRemindedNorShowADeadline() {
+        for status in [DevTask.Status.paused, .cancelled] {
+            let task = DevTask(title: "照片分享", status: status, deadline: day("2026-12-03"),
+                               milestones: [TaskMilestone(name: "提测", day: day("2026-12-03"))], createdAt: Date())
+            #expect(MilestoneReminder.due(tasks: [task], now: at(10), sent: [], calendar: calendar).isEmpty)
+            #expect(task.deadlineLabel(from: at(10), calendar: calendar) == nil)
+            #expect(task.headlineMilestone(now: at(10), calendar: calendar) == nil)
+        }
+    }
+
     @Test func movingAMilestoneRemindsAgain() {
         var task = DevTask(title: "照片分享", status: .inProgress,
                            milestones: [TaskMilestone(name: "提测", day: day("2026-12-03"))], createdAt: Date())
