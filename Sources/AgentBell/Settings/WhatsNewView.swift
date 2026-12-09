@@ -16,12 +16,15 @@ enum ReleaseNotes {
     }
 
     static let items = [
+        Item(symbol: "list.bullet.clipboard",
+             title: "新的「需求」页",
+             detail: "手动填写、粘贴文字或导入文件记下需求，每条都写清是谁、从哪、什么时候提的，原话也留着。可以转成开发任务，或关联到已有任务。"),
+        Item(symbol: "person.badge.key",
+             title: "飞书机器人按人分权限",
+             detail: "「成员和权限」里每人单独勾选能用的功能：查看会话、审查代码、闲聊、提需求。添加时先选角色一键勾好，再微调。"),
         Item(symbol: "text.bubble",
-             title: "飞书机器人能闲聊了",
-             detail: "不是指令、也没有 MR 链接的话，交给你配置的 OpenAI 兼容接口回答，回复在原消息下面，同一个聊天记得最近 10 轮。默认关，在「设置 › 飞书机器人 › 闲聊」里打开。"),
-        Item(symbol: "network",
-             title: "保存前先测试连接",
-             detail: "填好接口类型、地址、模型和 API Key，点「测试连接」发一句话，显示用时和回复。弹窗下方显示最终的请求地址，API Key 只存在本机钥匙串。"),
+             title: "在飞书里提需求",
+             detail: "有权限的人发「提需求 内容」，机器人整理成草稿卡片；提出人回复「确认」后进麦麦的需求页，并通知你。"),
     ]
 }
 
