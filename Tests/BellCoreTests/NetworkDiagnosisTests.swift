@@ -111,54 +111,64 @@ struct NetworkConclusionTests {
         return findings
     }
 
+    static func text(_ input: String, _ change: (inout NetworkDiagnosis.Findings) -> Void) -> String {
+        NetworkDiagnosis.conclusion(findings(input, change)).text
+    }
+
     @Test func offlineComesFirst() {
-        let text = NetworkDiagnosis.conclusion(Self.findings("git.example.com") { $0.online = false })
+        let text = Self.text("git.example.com") { $0.online = false }
         #expect(text.hasPrefix("这台 Mac 没连上网络"))
     }
 
     @Test func dnsFailureNamesTheServers() {
-        let text = NetworkDiagnosis.conclusion(Self.findings("git.example.com") {
+        let text = Self.text("git.example.com") {
             $0.dnsFailed = true
             $0.nameServers = ["10.0.0.53"]
-        })
+        }
         #expect(text.contains("解析不出来") && text.contains("10.0.0.53") && text.contains("VPN"))
     }
 
     @Test func portResultsTellWhereItStops() {
-        let refused = NetworkDiagnosis.conclusion(Self.findings("192.168.1.5:8080") { $0.pingLoss = 0; $0.port = .refused })
+        let refused = Self.text("192.168.1.5:8080") { $0.pingLoss = 0; $0.port = .refused }
         #expect(refused.hasPrefix("主机在线，但端口 8080 没有服务在监听"))
-        let filtered = NetworkDiagnosis.conclusion(Self.findings("192.168.1.5:8080") { $0.pingLoss = 0; $0.port = .timedOut })
+        let filtered = Self.text("192.168.1.5:8080") { $0.pingLoss = 0; $0.port = .timedOut }
         #expect(filtered.hasPrefix("主机能 ping 通，但端口 8080 连接超时"))
-        let noPing = NetworkDiagnosis.conclusion(Self.findings("192.168.1.5:443") { $0.pingLoss = 100; $0.port = .open(milliseconds: 9) })
+        let noPing = Self.text("192.168.1.5:443") { $0.pingLoss = 100; $0.port = .open(milliseconds: 9) }
         #expect(noPing.hasPrefix("端口 443 能连上") && noPing.contains("不回 ping"))
-        let fine = NetworkDiagnosis.conclusion(Self.findings("192.168.1.5:443") { $0.pingLoss = 0; $0.port = .open(milliseconds: 9) })
-        #expect(fine == "一切正常：从这台 Mac 到 192.168.1.5:443 是通的，建立连接用了 9 毫秒")
-        let shaky = NetworkDiagnosis.conclusion(Self.findings("192.168.1.5:443") { $0.pingLoss = 50; $0.port = .open(milliseconds: 9) })
+        let fine = Self.text("192.168.1.5:443") { $0.pingLoss = 0; $0.port = .open(milliseconds: 9) }
+        #expect(fine == "一切正常，从这台 Mac 到 192.168.1.5:443 是通的。建立连接用了 9 毫秒")
+        let shaky = Self.text("192.168.1.5:443") { $0.pingLoss = 50; $0.port = .open(milliseconds: 9) }
         #expect(shaky.hasSuffix("不过 ping 丢包 50%，网络不太稳"))
     }
 
     @Test func withoutAPortPingDecides() {
-        let up = NetworkDiagnosis.conclusion(Self.findings("192.168.1.5") { $0.pingLoss = 0; $0.pingAverage = 3.25 })
+        let up = Self.text("192.168.1.5") { $0.pingLoss = 0; $0.pingAverage = 3.25 }
         #expect(up.hasPrefix("主机能 ping 通，平均 3.2 毫秒") || up.hasPrefix("主机能 ping 通，平均 3.3 毫秒"))
-        let down = NetworkDiagnosis.conclusion(Self.findings("192.168.1.5") { $0.pingLoss = 100 })
+        let down = Self.text("192.168.1.5") { $0.pingLoss = 100 }
         #expect(down.hasPrefix("主机 ping 不通"))
     }
 
     @Test func anUnreachableCompanyAddressWithoutVPNSaysSo() {
-        let far = NetworkDiagnosis.conclusion(Self.findings("10.20.0.5:22") { $0.pingLoss = 100; $0.port = .timedOut })
+        let far = Self.text("10.20.0.5:22") { $0.pingLoss = 100; $0.port = .timedOut }
         #expect(far.contains("没连 VPN"))
-        let tunnel = NetworkDiagnosis.conclusion(Self.findings("10.20.0.5:22") {
+        let tunnel = Self.text("10.20.0.5:22") {
             $0.pingLoss = 100; $0.port = .timedOut; $0.hasTunnel = true
-        })
+        }
         #expect(!tunnel.contains("VPN"))
-        let sameLAN = NetworkDiagnosis.conclusion(Self.findings("192.168.7.5:22") { $0.pingLoss = 100; $0.port = .timedOut })
+        let sameLAN = Self.text("192.168.7.5:22") { $0.pingLoss = 100; $0.port = .timedOut }
         #expect(!sameLAN.contains("VPN"))
     }
 
+    @Test func theHeadlineSaysWhereItStopsAndTheNotesWhatToDo() {
+        let far = NetworkDiagnosis.conclusion(Self.findings("10.20.0.5:22") { $0.pingLoss = 100; $0.port = .timedOut })
+        #expect(far.headline == "主机 ping 不通，端口 22 也连不上")
+        #expect(far.notes == ["主机可能不在线，或者整个被防火墙挡了", "目标是内网地址，这台 Mac 没连 VPN；如果是公司内网，先连 VPN 再试"])
+    }
+
     @Test func fakeIPIsPointedOut() {
-        let text = NetworkDiagnosis.conclusion(Self.findings("github.com:443") {
+        let text = Self.text("github.com:443") {
             $0.resolved = ["198.18.0.7"]; $0.pingLoss = 0; $0.port = .open(milliseconds: 1)
-        })
+        }
         #expect(text.contains("被代理软件接管"))
     }
 }

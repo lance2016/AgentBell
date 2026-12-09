@@ -9,7 +9,7 @@ final class NetworkCheckModel {
     static let shared = NetworkCheckModel()
 
     private(set) var steps = NetworkCheckModel.blankSteps
-    private(set) var conclusion: String?
+    private(set) var conclusion: NetworkDiagnosis.Conclusion?
     /// The target the steps are about, as checked.
     private(set) var checked: NetworkTarget?
     private(set) var isRunning = false
@@ -35,10 +35,10 @@ final class NetworkCheckModel {
                 self.apply(step)
             }
             guard run == current else { return }
-            let text = NetworkDiagnosis.conclusion(findings)
-            conclusion = text
+            let found = NetworkDiagnosis.conclusion(findings)
+            conclusion = found
             isRunning = false
-            AccessibilityNotification.Announcement(text).post()
+            AccessibilityNotification.Announcement(found.text).post()
         }
     }
 
@@ -54,7 +54,7 @@ final class NetworkCheckModel {
             stopped.summary = "已停止"
             return stopped
         }
-        conclusion = "检查已停止"
+        conclusion = NetworkDiagnosis.Conclusion(headline: "检查已停止")
     }
 
     private func apply(_ step: NetworkDiagnosis.Step) {

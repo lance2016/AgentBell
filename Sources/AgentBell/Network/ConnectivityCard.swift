@@ -7,13 +7,15 @@ import SwiftUI
 struct ConnectivityCard: View {
     @AppStorage("network.target") private var input = ""
     @AppStorage("network.port") private var port = ""
-    @State private var expanded: Set<NetworkDiagnosis.Layer> = []
+    /// Layers opened or closed by hand. The failed layer starts open, the rest closed.
+    @State private var toggled: Set<NetworkDiagnosis.Layer> = []
     @State private var invalid = false
+    @State private var showAll = false
     private let model = NetworkCheckModel.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            WorkspaceSectionTitle(title: "连通性检查", symbol: "point.3.connected.trianglepath.dotted")
+            NetworkCardHeader(title: "连通性检查", symbol: "point.3.connected.trianglepath.dotted") { EmptyView() }
             form
             if invalid {
                 InlineError("认不出这个地址：填 IP、域名或网址，端口是 1 到 65535 的数字")
@@ -21,25 +23,74 @@ struct ConnectivityCard: View {
             CardDivider()
             chain
             if let conclusion = model.conclusion {
-                Text(conclusion)
-                    .font(.rowTitle)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
+                conclusionView(conclusion)
             }
             if model.checked == nil {
                 Text("从本机开始，依次查网关、DNS、路由、主机和端口，第一个出问题的地方就是卡住的地方")
                     .font(.rowDetail)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-            } else {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(model.steps) { step in
-                        row(step)
-                    }
-                }
+            } else if !model.isRunning {
+                details
             }
         }
         .toolCard()
+    }
+
+    /// Where it stops, then in a quieter line what that likely means and what to try.
+    private func conclusionView(_ conclusion: NetworkDiagnosis.Conclusion) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if !model.isRunning {
+                StepMark(status: overall)
+                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(conclusion.headline)
+                    .font(.rowTitle)
+                ForEach(conclusion.notes, id: \.self) { note in
+                    Text(note)
+                        .font(.rowDetail)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    /// The worst layer decides the lamp next to the conclusion.
+    private var overall: NetworkDiagnosis.Status {
+        let statuses = model.steps.map(\.status)
+        if statuses.contains(.failed) { return .failed }
+        if statuses.contains(.warning) { return .warning }
+        return statuses.contains(.passed) ? .passed : .skipped
+    }
+
+    /// Every layer's line, folded away: the lamps above already say how each went, so
+    /// only the layer that failed shows until asked.
+    @ViewBuilder private var details: some View {
+        let shown = showAll ? model.steps : model.steps.filter { $0.status == .failed }
+        if !shown.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(shown) { step in
+                    row(step)
+                }
+            }
+        }
+        Button {
+            showAll.toggle()
+        } label: {
+            HStack(spacing: 4) {
+                Text(showAll ? "收起每一层的详情" : "每一层的详情和命令")
+                Image(systemName: "chevron.right")
+                    .rotationEffect(.degrees(showAll ? 90 : 0))
+                    .imageScale(.small)
+            }
+        }
+        .buttonStyle(.borderless)
+        .font(.rowDetail)
+        .foregroundStyle(.secondary)
     }
 
     private var form: some View {
@@ -85,7 +136,7 @@ struct ConnectivityCard: View {
                         .padding(.bottom, 18)
                 }
                 VStack(spacing: 6) {
-                    LampView(kind: step.status.lamp)
+                    StepMark(status: step.status)
                     Text(step.layer.title)
                         .font(.rowMeta)
                         .foregroundStyle(step.status == .pending || step.status == .skipped ? .secondary : .primary)
@@ -99,11 +150,12 @@ struct ConnectivityCard: View {
     }
 
     private func row(_ step: NetworkDiagnosis.Step) -> some View {
-        let open = expanded.contains(step.layer)
+        // The layer where it stopped opens by itself, with its command and output.
+        let open = toggled.contains(step.layer) != (step.status == .failed)
         let expandable = step.command != nil || step.detail != nil
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                LampView(kind: step.status.lamp)
+                StepMark(status: step.status)
                     .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
                 Text(step.layer.title)
                     .font(.rowDetail)
@@ -116,7 +168,7 @@ struct ConnectivityCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if expandable {
                     Button {
-                        if open { expanded.remove(step.layer) } else { expanded.insert(step.layer) }
+                        if toggled.contains(step.layer) { toggled.remove(step.layer) } else { toggled.insert(step.layer) }
                     } label: {
                         Image(systemName: "chevron.right")
                             .rotationEffect(.degrees(open ? 90 : 0))
@@ -166,8 +218,27 @@ struct ConnectivityCard: View {
             invalid = !model.isRunning && !input.trimmingCharacters(in: .whitespaces).isEmpty
             return
         }
-        expanded = []
+        toggled = []
+        showAll = false
         model.start(target)
+    }
+}
+
+/// A layer's lamp. A skipped layer gets a dashed ring, so it reads apart from one that
+/// has not run yet.
+struct StepMark: View {
+    let status: NetworkDiagnosis.Status
+
+    var body: some View {
+        if status == .skipped {
+            Circle()
+                .strokeBorder(Color(nsColor: .secondaryLabelColor).opacity(0.7), style: StrokeStyle(lineWidth: 1.5, dash: [2, 1.6]))
+                .frame(width: 9, height: 9)
+                .frame(width: 12, height: 12)
+                .accessibilityHidden(true)
+        } else {
+            LampView(kind: status.lamp)
+        }
     }
 }
 

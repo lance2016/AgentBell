@@ -72,47 +72,77 @@ public enum NetworkDiagnosis {
         public var address: String? { target.isIPAddress ? target.host : resolved.first }
     }
 
-    public static func conclusion(_ f: Findings) -> String {
+    /// What the check found, said in two parts: the headline says where it stops, the
+    /// notes what that likely means and what to try next.
+    public struct Conclusion: Sendable, Equatable {
+        public let headline: String
+        public let notes: [String]
+
+        public init(headline: String, notes: [String] = []) {
+            self.headline = headline
+            self.notes = notes
+        }
+
+        /// Both parts as one sentence, for VoiceOver and tests.
+        public var text: String { ([headline] + notes).joined(separator: "。") }
+    }
+
+    public static func conclusion(_ f: Findings) -> Conclusion {
         let target = f.target.label
-        guard f.online else { return "这台 Mac 没连上网络：检查 Wi-Fi 或网线" }
+        let port = f.target.port ?? 0
+        guard f.online else { return Conclusion(headline: "这台 Mac 没连上网络", notes: ["检查 Wi-Fi 或网线"]) }
         if f.dnsFailed {
             let servers = f.nameServers.isEmpty ? "" : "（DNS 服务器 \(f.nameServers.joined(separator: "、"))）"
-            return "域名 \(f.target.host) 解析不出来\(servers)：拼写没错的话，可能是内网域名，要先连 VPN"
+            return Conclusion(headline: "域名 \(f.target.host) 解析不出来\(servers)",
+                              notes: ["拼写没错的话，可能是内网域名，要先连 VPN"])
         }
-        var sentence: String
+        let headline: String
+        var notes: [String] = []
         let pingOK = (f.pingLoss ?? 100) < 100
         switch f.port {
         case .open(let ms):
-            sentence = pingOK
-                ? "一切正常：从这台 Mac 到 \(target) 是通的，建立连接用了 \(ms) 毫秒"
-                : "端口 \(f.target.port ?? 0) 能连上，服务正常；只是主机不回 ping，可以忽略"
+            if pingOK {
+                headline = "一切正常，从这台 Mac 到 \(target) 是通的"
+                notes.append("建立连接用了 \(ms) 毫秒")
+            } else {
+                headline = "端口 \(port) 能连上，服务正常"
+                notes.append("主机不回 ping，可以忽略")
+            }
             if let loss = f.pingLoss, (1..<100).contains(loss) {
-                sentence += "，不过 ping 丢包 \(loss)%，网络不太稳"
+                notes.append("不过 ping 丢包 \(loss)%，网络不太稳")
             }
         case .refused:
-            sentence = "主机在线，但端口 \(f.target.port ?? 0) 没有服务在监听：检查服务有没有启动、端口号对不对"
+            headline = "主机在线，但端口 \(port) 没有服务在监听"
+            notes.append("检查服务有没有启动、端口号对不对")
         case .timedOut:
-            sentence = pingOK
-                ? "主机能 ping 通，但端口 \(f.target.port ?? 0) 连接超时：多半被防火墙或安全组拦了"
-                : "主机 ping 不通，端口 \(f.target.port ?? 0) 也连不上：主机可能不在线，或者整个被防火墙挡了"
+            if pingOK {
+                headline = "主机能 ping 通，但端口 \(port) 连接超时"
+                notes.append("多半被防火墙或安全组拦了")
+            } else {
+                headline = "主机 ping 不通，端口 \(port) 也连不上"
+                notes.append("主机可能不在线，或者整个被防火墙挡了")
+            }
         case .failed(let reason):
-            sentence = "端口 \(f.target.port ?? 0) 连接失败：\(reason)"
+            headline = "端口 \(port) 连接失败"
+            notes.append(reason)
         case .notChecked:
             if let average = f.pingAverage, pingOK {
-                sentence = "主机能 ping 通，平均 \(milliseconds(average))。要确认服务可用，填上端口再查一次"
+                headline = "主机能 ping 通，平均 \(milliseconds(average))"
+                notes.append("要确认服务可用，填上端口再查一次")
             } else {
-                sentence = "主机 ping 不通。很多服务器不回 ping，填上端口再查一次更准"
+                headline = "主机 ping 不通"
+                notes.append("很多服务器不回 ping，填上端口再查一次更准")
             }
         }
         let reached: Bool = if case .open = f.port { true } else { f.port == .notChecked && pingOK }
         if !reached, let address = f.address, IPAddress.isPrivate(address), !f.hasTunnel,
            !f.localAddresses.contains(where: { IPAddress.sameSlash16(address, $0) }) {
-            sentence += "。目标是内网地址，这台 Mac 没连 VPN，如果是公司内网先连 VPN 再试"
+            notes.append("目标是内网地址，这台 Mac 没连 VPN；如果是公司内网，先连 VPN 再试")
         }
         if let address = f.address, IPAddress.isFakeIP(address) {
-            sentence += "。注意：域名解析到 \(address)，被代理软件接管了，上面的结果是到代理的连通性"
+            notes.append("注意：域名解析到 \(address)，被代理软件接管了，上面的结果是到代理的连通性")
         }
-        return sentence
+        return Conclusion(headline: headline, notes: notes)
     }
 
     public static func milliseconds(_ value: Double) -> String {
