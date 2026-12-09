@@ -128,11 +128,14 @@ final class FeishuChannel {
         let id: String
         var name: String
         var capabilities: Set<RemoteCapability>
+        /// Gets access requests as cards, and may answer them there.
+        var isAdmin: Bool
 
-        init(id: String, name: String, capabilities: Set<RemoteCapability>) {
+        init(id: String, name: String, capabilities: Set<RemoteCapability>, isAdmin: Bool = false) {
             self.id = id
             self.name = name
             self.capabilities = capabilities
+            self.isAdmin = isAdmin
         }
 
         /// Saved before permissions existed: everything they could do then.
@@ -142,6 +145,7 @@ final class FeishuChannel {
             name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
             let raw = try container.decodeIfPresent([String].self, forKey: .capabilities)
             capabilities = raw.map { Set($0.compactMap(RemoteCapability.init(rawValue:))) } ?? RemoteCapability.legacy
+            isAdmin = try container.decodeIfPresent(Bool.self, forKey: .isAdmin) ?? false
         }
     }
 
@@ -193,6 +197,8 @@ final class FeishuChannel {
     private(set) var hasSecret = false
     /// Answers plain text when switched on and configured.
     let chat = FeishuChat()
+    /// 申请开通 and its approval.
+    let access = RemoteAccess()
 
     @ObservationIgnored private var connection: FeishuConnection?
     @ObservationIgnored private var client: FeishuClient?
@@ -208,6 +214,7 @@ final class FeishuChannel {
         let (groups, target) = Self.loadGroupsAndTarget()
         self.groups = groups
         storedTarget = target
+        access.channel = self
     }
 
     var appID: String { UserDefaults.standard.string(forKey: Key.appID) ?? "" }
@@ -286,16 +293,18 @@ final class FeishuChannel {
         people.first { $0.id == openID }?.capabilities ?? []
     }
 
-    /// Adds someone, or changes their name and permissions when already there.
-    func allow(_ openID: String, name: String, capabilities: Set<RemoteCapability>) {
+    /// Adds someone, or changes their name and permissions when already there. `isAdmin`
+    /// nil keeps what they had.
+    func allow(_ openID: String, name: String, capabilities: Set<RemoteCapability>, isAdmin: Bool? = nil) {
         let id = openID.trimmingCharacters(in: .whitespacesAndNewlines)
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !id.isEmpty else { return }
         if let index = people.firstIndex(where: { $0.id == id }) {
             people[index].name = name
             people[index].capabilities = capabilities
+            if let isAdmin { people[index].isAdmin = isAdmin }
         } else {
-            people.append(Person(id: id, name: name, capabilities: capabilities))
+            people.append(Person(id: id, name: name, capabilities: capabilities, isAdmin: isAdmin ?? false))
         }
         log.info("permissions of \(id): \(capabilities.sorted().map(\.rawValue).joined(separator: ","))")
         savePeople()
@@ -415,27 +424,32 @@ final class FeishuChannel {
 
     // MARK: Incoming
 
-    private func receive(_ payload: Data) {
+    /// An event from the long connection. Returns what goes back in its acknowledgement:
+    /// only a button click has an answer.
+    private func receive(_ payload: Data) -> Data? {
         let event: FeishuEvent
         do {
             event = try FeishuEvent.parse(payload, appID: appID, botOpenID: bot?.openID)
         } catch {
             log.warning("unreadable event: \((error as? FeishuEvent.ParseError)?.reason ?? "unknown")")
-            return
+            return nil
         }
         switch event {
+        case .cardAction(let click, let eventID):
+            log.info("card action \(eventID) from \(click.operatorID) on \(click.messageID)")
+            return access.handle(click)
         case .message(let message, let eventID):
             gate.allowed = Set(people.filter { !$0.capabilities.isEmpty }.map(\.id))
             let verdict = gate.check(message, eventID: eventID)
             log.info("message \(message.messageID) from \(message.senderID) in \(message.chatID) "
                 + "(\(message.chatKind.rawValue), \(message.type), sent \(Int(message.sentAt.timeIntervalSince1970))): \(verdict.rawValue)")
             // A redelivery adds no line: the first copy already has one.
-            guard verdict != .duplicate else { return }
+            guard verdict != .duplicate else { return nil }
             note(.incoming, messageID: message.messageID, chatKind: message.chatKind, chatID: message.chatID,
                  senderID: message.senderID, type: message.type, outcome: Self.describe(verdict),
                  failed: verdict == .rateLimited, stranger: verdict == .notAllowed ? message.senderID : nil)
             if verdict == .notAllowed { Task { await tellStranger(message) } }
-            guard verdict == .accept else { return }
+            guard verdict == .accept else { return nil }
             // Groups are offered for session notices only where someone who may see them asked.
             if message.chatKind == .group, capabilities(of: message.senderID).contains(.sessions) {
                 rememberGroup(message.chatID)
@@ -448,6 +462,7 @@ final class FeishuChannel {
         case .other(let type, let id):
             log.debug("ignored event \(id) of type \(type)")
         }
+        return nil
     }
 
     /// Answers a command with a card. The text is matched against fixed commands only;
@@ -513,16 +528,14 @@ final class FeishuChannel {
     }
 
     /// Someone not on the list @-ed the bot or wrote to it: tell them once a day, so a
-    /// colleague is not left wondering, and leave the rest to 加入名单 in 最近通信. A message
-    /// that arrived late is not answered.
+    /// colleague is not left wondering. The card's 申请开通 goes to the admins; 加入名单 in
+    /// 最近通信 still works. A message that arrived late is not answered.
     private func tellStranger(_ message: RemoteMessage, now: Date = Date()) async {
         guard now.timeIntervalSince(message.sentAt) <= gate.maxAge else { return }
         if let told = strangersTold[message.senderID], now.timeIntervalSince(told) < 24 * 3600 { return }
         strangersTold[message.senderID] = now
-        let card = FeishuCard(title: "还没有开通", tone: .grey, blocks: [
-            "你还没有使用这个机器人的权限。管理员在\(AppBrand.displayName)里给你开通后，再发一次就行。",
-        ])
-        await reply(card, to: message.messageID, outcome: "不在名单，已提示对方找管理员开通")
+        await reply(AccessCards.stranger(appName: AppBrand.displayName), to: message.messageID,
+                    outcome: "不在名单，已提示对方申请开通")
     }
 
     /// Plain text to the configured model; its answer, or why there is none, goes under the
@@ -553,6 +566,25 @@ final class FeishuChannel {
             let reason = Self.describe(error)
             log.error("reply to \(messageID) failed: \(reason)")
             update(messageID, outcome: "回复失败：\(reason)", failed: true)
+            return nil
+        }
+    }
+
+    /// A new message to a person or a group, noted in 最近通信. Returns its id, nil when it
+    /// could not be sent.
+    @discardableResult
+    func send(_ card: FeishuCard, to destination: Destination, outcome: String) async -> String? {
+        guard let client = client ?? makeClient() else { return nil }
+        do {
+            let id = try await client.send(.card(card), to: destination.recipient)
+            note(.outgoing, messageID: id, chatKind: destination.chatKind, chatID: destination.id, type: "interactive",
+                 outcome: outcome)
+            return id
+        } catch {
+            let reason = Self.describe(error)
+            log.error("card to \(destination.id) failed: \(reason)")
+            note(.outgoing, messageID: "", chatKind: destination.chatKind, chatID: destination.id, type: "interactive",
+                 outcome: "没发出：\(reason)", failed: true)
             return nil
         }
     }

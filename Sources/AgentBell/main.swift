@@ -74,6 +74,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if let task = UUID(uuidString: id) { (Entry.menuBar ? panel : window).openTask(task) }
             case .requirement:
                 if let requirement = UUID(uuidString: id) { (Entry.menuBar ? panel : window).openRequirement(requirement) }
+            case .access:
+                settings.showChannels()
             case .reminder:
                 break
             case .update:
@@ -211,6 +213,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             remoteRequirements?.handle(message, text: text, card: card)
         }
         store.feishu.isRequirementCard = { [weak remoteRequirements] id in remoteRequirements?.isCard(id) ?? false }
+        // 申请开通 from Feishu waits in Settings; the bubble says so.
+        store.feishu.access.onRequest = { [weak store] request in
+            store?.notifier.postBackground(.access, id: request.id.uuidString,
+                                           title: "\(request.displayName) 申请开通飞书机器人",
+                                           body: "在设置 › 飞书机器人里选角色同意，或拒绝", kind: .message)
+        }
         self.remoteRequirements = remoteRequirements
         store.peers.hasReviewed = { [weak reviews] mergeRequest, head in
             reviews?.records.contains { record in

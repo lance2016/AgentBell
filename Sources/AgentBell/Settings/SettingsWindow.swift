@@ -134,6 +134,10 @@ final class SettingsWindowController {
         present(tab: .messages)
     }
 
+    func showChannels() {
+        present(tab: .channels)
+    }
+
     func showNotificationSettings() {
         present(tab: .notifications)
     }

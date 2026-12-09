@@ -48,13 +48,24 @@ public enum RemoteCommand: Equatable, Sendable {
 
     static let requirementWord = "提需求"
 
-    /// The text after 提需求 and any punctuation after it; nil when the text does not start
-    /// with the word.
+    /// `我给你提个需求：…`, `我有个需求，…`, `提一个新需求 …`: a few words, then 提 or 有 and the
+    /// word, then punctuation or a space. Talk about requirements, such as `有个需求的进度`,
+    /// has no break after the word.
+    private static var requirementOpening: Regex<Substring> { /^[^\s,，.。:：!！?？]{0,8}?[提有](?:一个|一条|个|条)?新?需求(?:[:：,，.。\s]+|$)/ }
+
+    /// The text after the opening and any punctuation after it; nil when the text does not
+    /// open by asking for a requirement. `提需求` at the very start needs no break after it.
     static func requirementText(_ text: String) -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.hasPrefix(requirementWord) else { return nil }
-        return String(trimmed.dropFirst(requirementWord.count))
-            .trimmingCharacters(in: CharacterSet(charactersIn: ":：,，。.").union(.whitespacesAndNewlines))
+        let rest: Substring
+        if let match = trimmed.prefixMatch(of: requirementOpening) {
+            rest = trimmed[match.range.upperBound...]
+        } else if trimmed.hasPrefix(requirementWord) {
+            rest = trimmed.dropFirst(requirementWord.count)
+        } else {
+            return nil
+        }
+        return String(rest).trimmingCharacters(in: CharacterSet(charactersIn: ":：,，。.").union(.whitespacesAndNewlines))
     }
 
     /// The permission it needs; nil for help and what is not a command, which everyone known gets.

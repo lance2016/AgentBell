@@ -87,11 +87,13 @@ extension FeishuFrame {
     }
 
     /// The answer to a data frame: the same frame with `biz_rt` added and the payload
-    /// replaced by `{"code":200}`. Without it Feishu delivers the event again.
-    public func acknowledgement(handledIn milliseconds: Int, code: Int = 200) -> FeishuFrame {
+    /// replaced by `{"code":200}`. Without it Feishu delivers the event again. `data` is
+    /// the handler's answer, such as a toast for a button click; Go's `[]byte` makes it base64.
+    public func acknowledgement(handledIn milliseconds: Int, code: Int = 200, data: Data? = nil) -> FeishuFrame {
         var frame = self
         frame.headers.append(Header(FeishuFrameHeader.bizRT, String(milliseconds)))
-        frame.payload = Data(#"{"code":\#(code),"headers":null,"data":null}"#.utf8)
+        let body = data.map { #""\#($0.base64EncodedString())""# } ?? "null"
+        frame.payload = Data(#"{"code":\#(code),"headers":null,"data":\#(body)}"#.utf8)
         return frame
     }
 

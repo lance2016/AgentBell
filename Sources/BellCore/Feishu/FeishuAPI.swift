@@ -301,6 +301,18 @@ public enum FeishuAPI {
 }
 
 extension FeishuAPI {
+    public enum ToastKind: String, Sendable {
+        case success, info, warning, error
+    }
+
+    /// The answer to a button click, sent back in the acknowledgement: a toast, and the
+    /// card to show in place of the clicked one, if it changes.
+    public static func cardAnswer(toast: String, kind: ToastKind, card: FeishuCard?) -> Data {
+        var answer: [String: Any] = ["toast": ["type": kind.rawValue, "content": toast]]
+        if let card { answer["card"] = ["type": "raw", "data": card.json] }
+        return (try? JSONSerialization.data(withJSONObject: answer, options: [.sortedKeys])) ?? Data("{}".utf8)
+    }
+
     /// `GET /open-apis/contact/v3/users/{open_id}`: a person's name. Needs the
     /// `contact:user.base:readonly` permission and the person inside the app's contact range.
     public static func userRequest(openID: String, token: String) -> URLRequest {
@@ -343,16 +355,42 @@ public struct FeishuCard: Equatable, Sendable {
     public var blocks: [String]
     /// Small grey text at the bottom.
     public var note: String?
+    /// A row of buttons under the text. A click comes back as `card.action.trigger` with
+    /// the button's value.
+    public var buttons: [Button]
 
-    public init(title: String, tone: Tone, blocks: [String], note: String? = nil) {
+    public struct Button: Equatable, Sendable {
+        public enum Style: String, Sendable {
+            case primary, `default`, danger
+        }
+
+        public let text: String
+        public let style: Style
+        public let value: [String: String]
+
+        public init(_ text: String, style: Style = .default, value: [String: String]) {
+            self.text = text
+            self.style = style
+            self.value = value
+        }
+    }
+
+    public init(title: String, tone: Tone, blocks: [String], note: String? = nil, buttons: [Button] = []) {
         self.title = title
         self.tone = tone
         self.blocks = blocks
         self.note = note
+        self.buttons = buttons
     }
 
     var json: [String: Any] {
         var elements: [[String: Any]] = blocks.map { ["tag": "div", "text": ["tag": "lark_md", "content": $0]] }
+        if !buttons.isEmpty {
+            elements.append(["tag": "action", "actions": buttons.map { button in
+                ["tag": "button", "text": ["tag": "plain_text", "content": button.text],
+                 "type": button.style.rawValue, "value": button.value] as [String: Any]
+            }])
+        }
         if let note {
             elements.append(["tag": "note", "elements": [["tag": "plain_text", "content": note]]])
         }

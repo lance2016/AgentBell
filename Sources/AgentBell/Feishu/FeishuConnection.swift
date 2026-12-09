@@ -24,8 +24,9 @@ final class FeishuConnection {
     }
 
     var onState: ((State) -> Void)?
-    /// An event's JSON payload. It is acknowledged as soon as this returns.
-    var onEvent: ((Data) -> Void)?
+    /// An event's JSON payload. It is acknowledged as soon as this returns, with what it
+    /// returns as the answer, such as a toast for a button click.
+    var onEvent: ((Data) -> Data?)?
 
     private let client: FeishuClient
     private let log = AppLog("feishu")
@@ -191,9 +192,10 @@ final class FeishuConnection {
                                         payload: frame.payload ?? Data())
             // Parts of a split message are acknowledged together, with the last part.
             guard let payload else { return }
-            if type == FeishuFrameHeader.event { onEvent?(payload) }
+            // Button clicks come as events now; `card` is the older type for them.
+            let answer = type == FeishuFrameHeader.event || type == FeishuFrameHeader.card ? onEvent?(payload) : nil
             let elapsed = Int(Date().timeIntervalSince(started) * 1000)
-            try await socket.send(.data(frame.acknowledgement(handledIn: elapsed).encoded()))
+            try await socket.send(.data(frame.acknowledgement(handledIn: elapsed, data: answer).encoded()))
         case nil:
             break
         }

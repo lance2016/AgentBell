@@ -105,6 +105,14 @@ struct FeishuPermissionTests {
         #expect(again == people)
     }
 
+    @Test func nobodySavedBeforeAdminsIsOne() throws {
+        let data = Data(#"[{"id":"ou_1","name":"张三","capabilities":["chat"]}]"#.utf8)
+        var people = try JSONDecoder().decode([FeishuChannel.Person].self, from: data)
+        #expect(!people[0].isAdmin)
+        people[0].isAdmin = true
+        #expect(try JSONDecoder().decode([FeishuChannel.Person].self, from: JSONEncoder().encode(people))[0].isAdmin)
+    }
+
     @MainActor
     @Test func requirementsHaveTheirOwnShortcut() {
         #expect(!PanelController.shortcutPages.contains(.requirements))

@@ -418,7 +418,7 @@ final class Notifier: NSObject {
             default: true
             }
         case .assigned: isOn(Key.assigned)
-        case .incoming, .message, .requirement: isOn(Key.peers)
+        case .incoming, .message, .requirement, .access: isOn(Key.peers)
         case .reminder, .update: true
         }
     }
@@ -543,6 +543,9 @@ enum BackgroundWork: String, CaseIterable, Sendable {
     case assigned
     /// A requirement someone confirmed in Feishu, by its id: a click opens it.
     case requirement
+    /// Someone asked for access to the Feishu bot, by the request's id: a click opens
+    /// Settings › 飞书机器人, where it waits.
+    case access
 
     /// What clicking its bubble does.
     var openTitle: String {
@@ -556,6 +559,7 @@ enum BackgroundWork: String, CaseIterable, Sendable {
         case .message: "回复"
         case .assigned: "去审查"
         case .requirement: "查看需求"
+        case .access: "去审批"
         }
     }
 
@@ -583,6 +587,7 @@ private extension BackgroundWork {
         case .message: "有同事发来消息"
         case .assigned: "有 MR 等你审查"
         case .requirement: "有新的需求"
+        case .access: "有人申请开通飞书机器人"
         }
     }
 }

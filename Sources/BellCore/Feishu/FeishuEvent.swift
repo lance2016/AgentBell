@@ -41,6 +41,8 @@ public struct RemoteMessage: Equatable, Sendable {
 public enum FeishuEvent: Equatable, Sendable {
     /// `im.message.receive_v1` from a person.
     case message(RemoteMessage, eventID: String)
+    /// `card.action.trigger`: someone clicked a button on one of the bot's cards.
+    case cardAction(CardAction, eventID: String)
     /// A message another app or bot sent, this one included.
     case fromApp(messageID: String)
     /// An event for a different app: a sign of crossed credentials, never acted on.
@@ -50,6 +52,21 @@ public enum FeishuEvent: Equatable, Sendable {
 
     public struct ParseError: Error, Equatable {
         public let reason: String
+    }
+
+    /// A button click. Whoever clicked, which card, and the value the button was sent with.
+    public struct CardAction: Equatable, Sendable {
+        public let operatorID: String
+        public let messageID: String
+        public let chatID: String
+        public let value: [String: String]
+
+        public init(operatorID: String, messageID: String, chatID: String, value: [String: String]) {
+            self.operatorID = operatorID
+            self.messageID = messageID
+            self.chatID = chatID
+            self.value = value
+        }
     }
 
     /// The event schema 2.0 envelope: `{"schema":"2.0","header":{…},"event":{…}}`.
@@ -64,6 +81,15 @@ public enum FeishuEvent: Equatable, Sendable {
         }
         guard let header = envelope.header else { throw ParseError(reason: "no event header") }
         if let app = header.app_id, !app.isEmpty, app != appID { return .foreignApp(app) }
+        if header.event_type == "card.action.trigger" {
+            guard let event = envelope.event, let operatorID = event.operator?.open_id, !operatorID.isEmpty,
+                  let messageID = event.context?.open_message_id else {
+                throw ParseError(reason: "card action without an operator or a card")
+            }
+            return .cardAction(CardAction(operatorID: operatorID, messageID: messageID, chatID: event.context?.open_chat_id ?? "",
+                                          value: event.action?.value ?? [:]),
+                               eventID: header.event_id ?? messageID)
+        }
         guard header.event_type == "im.message.receive_v1" else {
             return .other(type: header.event_type ?? "", eventID: header.event_id ?? "")
         }
@@ -106,6 +132,27 @@ public enum FeishuEvent: Equatable, Sendable {
     private struct Event: Decodable {
         let sender: Sender?
         let message: Message?
+        // card.action.trigger
+        let `operator`: UserID?
+        let action: Action?
+        let context: Context?
+    }
+
+    private struct Action: Decodable {
+        let value: [String: String]?
+
+        /// A value that is not all strings was not sent by AgentBell: read as empty.
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            value = try? container.decodeIfPresent([String: String].self, forKey: .value)
+        }
+
+        enum CodingKeys: String, CodingKey { case value }
+    }
+
+    private struct Context: Decodable {
+        let open_message_id: String?
+        let open_chat_id: String?
     }
 
     private struct Sender: Decodable {

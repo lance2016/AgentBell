@@ -37,6 +37,16 @@ struct ChannelSettings: View {
                 }
             }
             Section("成员和权限") {
+                ForEach(feishu.access.pending) { request in
+                    AccessRequestRow(request: request) { role in
+                        feishu.access.decide(request.id, role: role, by: AppBrand.displayName)
+                    }
+                }
+                if !feishu.access.pending.isEmpty, !feishu.people.contains(where: \.isAdmin) {
+                    Text("还没有管理员，审批卡片不会发到飞书。在成员的「编辑…」里打开「管理员」")
+                        .font(.rowDetail)
+                        .foregroundStyle(.secondary)
+                }
                 if feishu.people.isEmpty {
                     Text("还没有人。名单为空时，谁发来的消息都不处理")
                         .foregroundStyle(.secondary)
@@ -246,13 +256,39 @@ private struct PersonRow: View {
                 } else {
                     Text(person.name)
                 }
-                Text(PersonEditor.permissionSummary(person.capabilities))
+                Text((person.isAdmin ? "管理员 · " : "") + PersonEditor.permissionSummary(person.capabilities))
                     .font(.rowDetail)
                     .foregroundStyle(person.capabilities.isEmpty ? Color.bellRed : .secondary)
                 OpenIDText(id: person.id)
             }
             Spacer(minLength: 8)
             Button("编辑…", action: edit)
+        }
+    }
+}
+
+/// Someone who clicked 申请开通: who, when, and the answer. A role grants its permissions.
+private struct AccessRequestRow: View {
+    let request: AccessRequest
+    let decide: (RemoteRole?) -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(request.displayName) 申请开通")
+                Text(request.requestedAt.formatted(date: .abbreviated, time: .shortened))
+                    .font(.rowDetail)
+                    .foregroundStyle(.secondary)
+                OpenIDText(id: request.openID)
+            }
+            Spacer(minLength: 8)
+            Button("拒绝") { decide(nil) }
+            Menu("同意…") {
+                ForEach(RemoteRole.allCases) { role in
+                    Button("\(role.title)：\(RemoteCapability.summary(role.capabilities))") { decide(role) }
+                }
+            }
+            .fixedSize()
         }
     }
 }
@@ -347,6 +383,7 @@ private struct PersonEditor: View {
     @State private var openID: String
     @State private var name: String
     @State private var capabilities: Set<RemoteCapability>
+    @State private var isAdmin: Bool
     /// The last name Feishu gave: while the field still holds it, a new lookup may replace it.
     @State private var foundName: String?
     @State private var lookup: (text: String, failed: Bool)?
@@ -358,6 +395,7 @@ private struct PersonEditor: View {
         _openID = State(initialValue: draft.openID)
         _name = State(initialValue: person?.name ?? "")
         _capabilities = State(initialValue: person?.capabilities ?? RemoteRole.initial)
+        _isAdmin = State(initialValue: person?.isAdmin ?? false)
     }
 
     /// `开发：查看会话 · 审查代码 · 闲聊 · 提需求`, or the list alone when no role matches.
@@ -407,6 +445,12 @@ private struct PersonEditor: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                Section {
+                    Toggle(isOn: $isAdmin) {
+                        Text("管理员")
+                        Text("有人申请开通时，飞书私聊收到审批卡片，点角色按钮就开通")
+                    }
+                }
             }
             .formStyle(.grouped)
             .scrollDisabled(true)
@@ -424,7 +468,7 @@ private struct PersonEditor: View {
                 Button("取消", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button(isNew ? "添加" : "保存") {
-                    feishu.allow(openID, name: name, capabilities: capabilities)
+                    feishu.allow(openID, name: name, capabilities: capabilities, isAdmin: isAdmin)
                     dismiss()
                 }
                 .buttonStyle(.borderedProminent)
