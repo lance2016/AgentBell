@@ -107,14 +107,30 @@ public enum NetworkCheck {
                             + (fake ? "；这是代理软件的假地址（fake-IP）" : ""),
                         command: command, detail: serverNote.isEmpty ? nil : serverNote)
         case .failed(let reason):
-            findings.dnsFailed = true
-            return Step(layer: .dns, status: .failed, summary: "解析失败：\(reason)", command: command,
-                        detail: serverNote.isEmpty ? nil : serverNote)
+            return await dnsFailed("解析失败：\(reason)", target: target, command: command, serverNote: serverNote,
+                                   findings: &findings)
         case .timedOut:
-            findings.dnsFailed = true
-            return Step(layer: .dns, status: .failed, summary: "5 秒内没有解析结果", command: command,
-                        detail: serverNote.isEmpty ? nil : serverNote)
+            return await dnsFailed("5 秒内没有解析结果", target: target, command: command, serverNote: serverNote,
+                                   findings: &findings)
         }
+    }
+
+    /// The system could not resolve the name: two public servers, one in China and one
+    /// abroad, are asked whether they can, which tells a broken DNS server from a name
+    /// that does not exist.
+    private static func dnsFailed(_ summary: String, target: NetworkTarget, command: String, serverNote: String,
+                                  findings: inout NetworkDiagnosis.Findings) async -> Step {
+        findings.dnsFailed = true
+        let servers = DNSLookup.publicServers.filter { $0.address == "223.5.5.5" || $0.address == "1.1.1.1" }
+        let results = await DNSLookup.query(target.host, servers: servers)
+        findings.publicDNS = results.first { !$0.answer.addresses.isEmpty }
+        var line = summary
+        if let hit = findings.publicDNS {
+            line += "；公共 DNS \(hit.server.address) 能解析到 \(hit.answer.addresses.prefix(2).joined(separator: "、"))"
+        }
+        let outputs = results.map { "$ \($0.command)\n\($0.output)" }
+        let detail = ([serverNote].filter { !$0.isEmpty } + outputs).joined(separator: "\n\n")
+        return Step(layer: .dns, status: .failed, summary: line, command: command, detail: detail.isEmpty ? nil : detail)
     }
 
     private static func routeStep(_ path: (output: String, result: NetworkCommandOutput.Route?), address: String) -> Step {

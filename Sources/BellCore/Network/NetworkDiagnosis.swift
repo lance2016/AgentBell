@@ -57,6 +57,8 @@ public enum NetworkDiagnosis {
         public var localAddresses: [String] = []
         public var resolved: [String] = []
         public var dnsFailed = false
+        /// A public server that resolved the name when the system could not.
+        public var publicDNS: DNSLookup.Result?
         public var nameServers: [String] = []
         public var routeInterface: String?
         public var hasTunnel = false
@@ -93,6 +95,12 @@ public enum NetworkDiagnosis {
         guard f.online else { return Conclusion(headline: "这台 Mac 没连上网络", notes: ["检查 Wi-Fi 或网线"]) }
         if f.dnsFailed {
             let servers = f.nameServers.isEmpty ? "" : "（DNS 服务器 \(f.nameServers.joined(separator: "、"))）"
+            if let hit = f.publicDNS {
+                let shown = hit.answer.addresses.prefix(2).joined(separator: "、")
+                return Conclusion(headline: "本机的 DNS\(servers)解析不出 \(f.target.host)，公共 DNS 能解析",
+                                  notes: ["\(hit.server.name) \(hit.server.address) 解析到 \(shown)",
+                                          "问题在本机设置的 DNS 服务器：到下面的「DNS 对比」看各家结果和换 DNS 的命令"])
+            }
             return Conclusion(headline: "域名 \(f.target.host) 解析不出来\(servers)",
                               notes: ["拼写没错的话，可能是内网域名，要先连 VPN"])
         }
