@@ -112,6 +112,18 @@ public enum LocalNetwork {
         }
     }
 
+    /// The enabled network service on `interface` as System Settings names it, which is
+    /// what `networksetup` takes; nil when there is none, as for a VPN's tunnel.
+    public static func serviceName(on interface: String) -> String? {
+        guard let preferences = SCPreferencesCreate(nil, "AgentBell" as CFString, nil),
+              let services = SCNetworkServiceCopyAll(preferences) as? [SCNetworkService] else { return nil }
+        let match = services.first { service in
+            SCNetworkServiceGetEnabled(service)
+                && SCNetworkServiceGetInterface(service).flatMap { SCNetworkInterfaceGetBSDName($0) as String? } == interface
+        }
+        return match.flatMap { SCNetworkServiceGetName($0) as String? }
+    }
+
     /// What macOS hands most apps, ifconfig run by them included, in place of the MAC
     /// in use.
     static let hiddenMAC = "02:00:00:00:00:00"

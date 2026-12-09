@@ -165,12 +165,16 @@ public enum DNSComparison {
         public let notes: [String]
         /// The public servers worth switching to, when the configured ones fail.
         public let suggestsSwitch: Bool
+        /// The system's cache is the likely culprit: its flush command is worth offering.
+        public let flushesCache: Bool
 
-        public init(tone: Tone, headline: String, notes: [String] = [], suggestsSwitch: Bool = false) {
+        public init(tone: Tone, headline: String, notes: [String] = [], suggestsSwitch: Bool = false,
+                    flushesCache: Bool = false) {
             self.tone = tone
             self.headline = headline
             self.notes = notes
             self.suggestsSwitch = suggestsSwitch
+            self.flushesCache = flushesCache
         }
     }
 
@@ -181,6 +185,12 @@ public enum DNSComparison {
         let configuredLabel = configuredNames.isEmpty ? "本机设置的 DNS" : "本机设置的 DNS（\(configuredNames)）"
 
         if systemAddresses.isEmpty {
+            if let answered = f.configured.first(where: { !$0.answer.addresses.isEmpty }) {
+                return Verdict(tone: .notice, headline: "系统解析失败，但本机的 DNS 服务器能解析",
+                               notes: ["\(answered.server.address) 解析到 \(answered.answer.addresses.prefix(2).joined(separator: "、"))",
+                                       "可能是系统的 DNS 缓存旧了，或刚连上 VPN 还没生效；过一会儿再试，或在终端运行下面的命令清缓存"],
+                               flushesCache: true)
+            }
             if let hit = publicHit {
                 let shown = hit.answer.addresses.prefix(2).joined(separator: "、")
                 var notes = ["\(hit.server.name) \(hit.server.address) 能解析到 \(shown)"]
@@ -236,6 +246,8 @@ public enum DNSComparison {
         }
         return Verdict(tone: .fine, headline: "都能解析，DNS 没有问题", notes: notes)
     }
+
+    public static let flushCommand = "sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder"
 
     /// The lines that point the default interface's service at two public servers, and
     /// the line that puts it back. The service is named as System Settings shows it.

@@ -140,11 +140,11 @@ public enum SiteCheck {
         guard results.count == sites.count else { return nil }
         let grades = sites.map { (site: $0, grade: results[$0.host].map { grade($0.outcome).grade } ?? .unreachable) }
         let domesticOK = grades.first?.grade == .reachable
-        let abroad = grades.dropFirst()
-        let failed = abroad.filter { $0.grade != .reachable }.map(\.site.name)
-        if !domesticOK && failed.count == abroad.count { return "国内网站也连不上：先查本机网络" }
+        let abroadFailed = grades.dropFirst().filter { $0.grade != .reachable }
+        let failed = grades.filter { $0.grade != .reachable }.map(\.site.name)
+        if failed.count == grades.count { return "国内网站也连不上：先查本机网络" }
         if failed.isEmpty { return "都能连上" }
-        if failed.count == abroad.count { return "国内正常，国外的都连不上：检查代理或 VPN 有没有开" }
+        if domesticOK && abroadFailed.count == grades.count - 1 { return "国内正常，国外的都连不上：检查代理或 VPN 有没有开" }
         return "\(failed.joined(separator: "、")) 有问题，其余正常"
     }
 }

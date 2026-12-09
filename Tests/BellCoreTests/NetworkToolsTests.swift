@@ -53,6 +53,17 @@ struct DNSComparisonTests {
         #expect(verdict.notes.first == "阿里 DNS 223.5.5.5 能解析到 203.0.113.7")
     }
 
+    @Test func aConfiguredServerThatAnswersPointsAtTheCache() {
+        let findings = DNSComparison.Findings(
+            host: "git.example.com", system: .timedOut,
+            configured: [result("192.168.1.1", .addresses(["10.0.0.5"]), name: "本机设置")],
+            publicResults: [result("223.5.5.5", .noSuchName)])
+        let verdict = DNSComparison.verdict(findings)
+        #expect(verdict.headline == "系统解析失败，但本机的 DNS 服务器能解析")
+        #expect(verdict.flushesCache)
+        #expect(!verdict.suggestsSwitch)
+    }
+
     @Test func aNameNoServerKnowsIsMisspelt() {
         let findings = DNSComparison.Findings(
             host: "gti.example.com", system: .failed("找不到这个域名"),
@@ -138,6 +149,11 @@ struct PublicAddressTests {
         #expect(PublicAddress.verdict([.direct: found(home), .domestic: found(home), .foreign: .failed("x")], tunnel: false)?
             .hasPrefix("国外的查询服务连不上") == true)
         #expect(PublicAddress.verdict([.direct: found(home)], tunnel: false) == nil)
+        // Dual stack: one service answered over IPv6, so the addresses cannot be compared.
+        #expect(PublicAddress.verdict([.direct: found("2001:db8::7"), .domestic: found("2001:db8::7"), .foreign: found(home)],
+                                      tunnel: false)?.hasPrefix("有的出口是 IPv6") == true)
+        #expect(PublicAddress.verdict([.direct: found(home), .domestic: found(node), .foreign: found(home)], tunnel: false)?
+            .hasPrefix("国外网站直连") == true)
     }
 }
 
@@ -152,6 +168,10 @@ struct LocalNetworkTests {
         #expect(!LocalNetwork.isGlobalIPv6("fe80::1"))
         #expect(!LocalNetwork.isGlobalIPv6("fd12:3456::1"))
         #expect(!LocalNetwork.isGlobalIPv6("::1"))
+    }
+
+    @Test func namesTheServiceOnAnInterface() {
+        #expect(LocalNetwork.serviceName(on: "utun999") == nil)
     }
 
     @Test func readsThisMac() async {
@@ -173,6 +193,8 @@ struct SpeedTestTests {
         let result = try #require(SpeedTest.parse(Data(json.utf8)))
         #expect(SpeedTest.rate(result.downloadBitsPerSecond) == "61.7 Mbps")
         #expect(result.proxied)
+        let direct = #"{"dl_throughput": 1000000, "interface_name": "en0", "other": {"proxy_state": {"proxied": 0}}}"#
+        #expect(SpeedTest.parse(Data(direct.utf8))?.proxied == false)
         #expect(Int(result.loadedLatency ?? 0) == 544)
         #expect(SpeedTest.verdict(result).hasPrefix("下载够用；一忙起来延迟涨到 545 毫秒"))
         #expect(SpeedTest.parse(Data("{}".utf8)) == nil)
@@ -205,5 +227,8 @@ struct SiteCheckTests {
         var oneDown = Dictionary(uniqueKeysWithValues: hosts.map { ($0, ok) })
         oneDown["api.openai.com"] = down
         #expect(SiteCheck.verdict(oneDown) == "OpenAI API 有问题，其余正常")
+        var domesticDown = Dictionary(uniqueKeysWithValues: hosts.map { ($0, ok) })
+        domesticDown[hosts[0]] = down
+        #expect(SiteCheck.verdict(domesticDown) == "百度（国内对照） 有问题，其余正常")
     }
 }

@@ -9,8 +9,9 @@ final class DNSCompareModel {
 
     private(set) var findings: DNSComparison.Findings?
     private(set) var verdict: DNSComparison.Verdict?
-    /// The default interface's service as System Settings names it, for networksetup.
-    private(set) var service = "Wi-Fi"
+    /// The default interface's network service, for networksetup; nil when there is
+    /// none to name, as when the traffic leaves by a VPN's tunnel.
+    private(set) var service: String?
     private(set) var isRunning = false
 
     func run(_ host: String) {
@@ -21,7 +22,7 @@ final class DNSCompareModel {
         Task {
             async let network = LocalNetwork.read()
             let found = await DNSComparison.run(host)
-            service = await network.primary?.displayName ?? "Wi-Fi"
+            service = await network.defaultInterface.flatMap(LocalNetwork.serviceName(on:))
             findings = found
             verdict = DNSComparison.verdict(found)
             isRunning = false
@@ -55,6 +56,11 @@ struct DNSCompareCard: View {
                 CardDivider()
                 rows(findings)
                 if verdict.suggestsSwitch { switchBox }
+                if verdict.flushesCache {
+                    commandBox("在终端里运行，清掉系统的 DNS 缓存（要输入开机密码）：") {
+                        commandLine(DNSComparison.flushCommand, label: "清缓存的命令")
+                    }
+                }
                 commands(findings)
             } else if !model.isRunning {
                 Text("同一个域名分别问系统、本机设置的 DNS 和阿里、腾讯、Cloudflare、Google 的公共 DNS，看谁解析不出来、谁给的地址不一样")
@@ -125,16 +131,26 @@ struct DNSCompareCard: View {
 
     /// The lines that switch to public DNS and back, to copy: the app never changes
     /// the system's network settings itself.
-    private var switchBox: some View {
-        let lines = DNSComparison.switchCommands(service: model.service)
-        return VStack(alignment: .leading, spacing: 6) {
-            Text("在终端里运行，换成阿里和腾讯的公共 DNS（要输入开机密码）：")
-                .font(.rowMeta).foregroundStyle(.secondary)
-            commandLine("sudo " + lines.set, label: "换 DNS 的命令")
-            Text("恢复成原来的设置（由路由器或公司网络分配）：").font(.rowMeta).foregroundStyle(.secondary)
-            commandLine("sudo " + lines.undo, label: "恢复 DNS 的命令")
-            Text("在公司网络里换掉 DNS 后，内网域名可能解析不了，用完记得恢复")
+    @ViewBuilder private var switchBox: some View {
+        if let service = model.service {
+            let lines = DNSComparison.switchCommands(service: service)
+            commandBox("在终端里运行，把「\(service)」的 DNS 换成阿里和腾讯的公共 DNS（要输入开机密码）：") {
+                commandLine("sudo " + lines.set, label: "换 DNS 的命令")
+                Text("恢复成原来的设置（由路由器或公司网络分配）：").font(.rowMeta).foregroundStyle(.secondary)
+                commandLine("sudo " + lines.undo, label: "恢复 DNS 的命令")
+                Text("在公司网络里换掉 DNS 后，内网域名可能解析不了，用完记得恢复")
+                    .font(.rowMeta).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        } else {
+            Text("没找到正在用的网络服务（流量可能走了 VPN 或代理的隧道），给不出命令。要换 DNS，到「系统设置 › 网络」里选正在用的网络，在「详细信息 › DNS」里加 223.5.5.5")
                 .font(.rowMeta).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func commandBox<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.rowMeta).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            content()
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 7)

@@ -67,7 +67,8 @@ public enum SpeedTest {
                       idleLatency: (object["base_rtt"] as? NSNumber)?.doubleValue,
                       responsiveness: (object["responsiveness"] as? NSNumber)?.doubleValue,
                       endpoint: object["test_endpoint"] as? String,
-                      proxied: proxy?["proxied"] != nil || object["interface_name"] as? String == "lo0")
+                      proxied: ((proxy?["proxied"] as? NSNumber)?.intValue ?? 0) > 0
+                          || object["interface_name"] as? String == "lo0")
     }
 
     /// `61.7 Mbps`, `850 Kbps`: the unit broadband is sold in.

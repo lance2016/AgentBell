@@ -360,7 +360,8 @@ final class PanelState {
         if restorePage, let origin = searchOrigin {
             tasksVisible = origin.tasks
             reportPage = origin.report
-            toolPage = origin.tool
+            // A tool page turned off in Settings while searching is not reopened.
+            toolPage = origin.tool.flatMap { ToolVisibility.shared.isShown($0) ? $0 : nil }
             detailID = origin.detail
         }
         searchOrigin = nil

@@ -99,7 +99,7 @@ public enum NetworkDiagnosis {
                 let shown = hit.answer.addresses.prefix(2).joined(separator: "、")
                 return Conclusion(headline: "本机的 DNS\(servers)解析不出 \(f.target.host)，公共 DNS 能解析",
                                   notes: ["\(hit.server.name) \(hit.server.address) 解析到 \(shown)",
-                                          "问题在本机设置的 DNS 服务器：到下面的「DNS 对比」看各家结果和换 DNS 的命令"])
+                                          "问题在本机设置的 DNS 服务器，换成公共 DNS 就能用；「DNS 对比」卡片有换 DNS 的命令"])
             }
             return Conclusion(headline: "域名 \(f.target.host) 解析不出来\(servers)",
                               notes: ["拼写没错的话，可能是内网域名，要先连 VPN"])

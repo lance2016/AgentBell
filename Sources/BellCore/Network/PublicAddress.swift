@@ -94,7 +94,7 @@ public enum PublicAddress {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let ip = object["ip"] as? String, !ip.isEmpty else { return nil }
         let country = (object["country"] as? String).map { Locale(identifier: "zh_CN").localizedString(forRegionCode: $0) ?? $0 }
-        // `AS906 DMIT Cloud Services`: the number means nothing to a reader.
+        // `AS64500 Example Cloud`: the number means nothing to a reader.
         let network = (object["org"] as? String).map { org in
             org.hasPrefix("AS") ? String(org.drop { !$0.isWhitespace }.dropFirst()) : org
         }
@@ -113,6 +113,14 @@ public enum PublicAddress {
         let domestic = results[.domestic]?.lookup
         let foreign = results[.foreign]?.lookup
         if let direct, let domestic, let foreign {
+            // On a dual-stack network one service may answer over IPv6 and another over
+            // IPv4: different addresses then say nothing about the route.
+            if Set([direct.ip, domestic.ip, foreign.ip].map { $0.contains(":") }).count > 1 {
+                return "有的出口是 IPv6、有的是 IPv4，没法直接比；看每一行的归属地判断走没走代理"
+            }
+            if direct.ip == foreign.ip && direct.ip != domestic.ip {
+                return "国外网站直连，国内网站反而走了别的出口：检查代理的分流规则"
+            }
             switch (direct.ip == domestic.ip, domestic.ip == foreign.ip) {
             case (true, true):
                 return tunnel
