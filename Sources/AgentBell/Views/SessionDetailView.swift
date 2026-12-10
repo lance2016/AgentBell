@@ -394,10 +394,9 @@ struct SessionDetailView: View {
             if turn.reply.isEmpty {
                 Text("Claude 还没有回复").foregroundStyle(.secondary)
             } else {
-                Text(TurnCard.markdown(turn.reply))
-                    .lineLimit(6)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
+                // The first few blocks, each a few lines at most, so the card stays short.
+                MarkdownReport(turn.reply, maxBlocks: 3)
+                    .lineLimit(4)
             }
         }
         .font(.system(size: 13))
@@ -865,6 +864,8 @@ private struct TurnCard: View {
     @ViewState private var expanded = false
 
     private static let promptLines = 3
+    /// About 50 Chinese characters a line at 13pt; wider and the eye loses its place.
+    private static let replyWidth: CGFloat = 720
 
     /// The reply in a line: past a short heading, without Markdown marks.
     private var outcome: String? {
@@ -908,14 +909,14 @@ private struct TurnCard: View {
                 }
             }
             if expanded && !turn.reply.isEmpty {
-                Text(Self.markdown(turn.reply))
-                    .font(.rowDetail)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
+                reply
             }
-            if let branch {
-                branchButton(branch)
+            if branch != nil || expanded {
+                HStack(spacing: 8) {
+                    if let branch { branchButton(branch) }
+                    Spacer(minLength: 0)
+                    if expanded { collapseButton }
+                }
             }
         }
         .padding(.leading, 12)
@@ -923,6 +924,38 @@ private struct TurnCard: View {
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .modifier(SessionGroupSurface())
+    }
+
+    /// The whole answer under a hairline, set for reading: primary text with room between
+    /// lines, headings, lists, tables and code rendered, lines no wider than reads well.
+    private var reply: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            CardDivider().padding(.top, 4)
+            Text("回复")
+                .font(.rowTime)
+                .foregroundStyle(.tertiary)
+                .accessibilityAddTraits(.isHeader)
+            MarkdownReport(turn.reply)
+                .font(.system(size: 13))
+                .lineSpacing(3)
+                .frame(maxWidth: Self.replyWidth, alignment: .leading)
+        }
+    }
+
+    /// At the end of a long answer, so it folds without scrolling back to the top.
+    private var collapseButton: some View {
+        Button { expanded = false } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "chevron.up")
+                Text("收起")
+            }
+            .font(.rowDetail)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 6)
+            .frame(height: 24)
+        }
+        .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
+        .accessibilityLabel("收起这一轮")
     }
 
     /// Opens the whole question and answer in place. Its room is kept on a card with
@@ -967,12 +1000,6 @@ private struct TurnCard: View {
         .disabled(!branch.enabled)
         .padding(.leading, -6)
         .help("新会话带上到这一轮为止的对话，在终端打开。原会话不变，代码保持现在的状态。")
-    }
-
-    /// Bold, code and links render; block syntax such as headings stays as typed.
-    static func markdown(_ text: String) -> AttributedString {
-        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(text)
     }
 }
 

@@ -17,6 +17,26 @@ struct MarkdownTableTests {
         ])
     }
 
+    /// A reply as the conversation tab shows it: a heading, a list and a table, none left as typed.
+    @Test func conversationReplyRendersItsBlocks() {
+        let blocks = MarkdownReport.parse("""
+        下面几项可以先按默认写：
+        - **pageSize 上限**：先按每页 500 条。
+
+        ## 二、要你拍板的
+
+        | 问题 | 我建议 |
+        |---|---|
+        | 什么时候跑 | 每天凌晨 01:30 |
+        """)
+        #expect(blocks == [
+            .text("下面几项可以先按默认写："),
+            .listItem(indent: 0, marker: "•", text: "**pageSize 上限**：先按每页 500 条。"),
+            .heading(2, "二、要你拍板的"),
+            .table(rows: [["问题", "我建议"], ["什么时候跑", "每天凌晨 01:30"]], header: true),
+        ])
+    }
+
     @Test func tableWithoutSeparatorHasNoHeader() {
         let table = MarkdownReport.table(["| a | b |", "|y|z|"])
         #expect(!table.header)
