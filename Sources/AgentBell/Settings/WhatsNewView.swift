@@ -17,15 +17,15 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "chart.bar.xaxis",
-             title: "数据页",
-             detail: "每周、每月提问多少、开了几个会话、同时跑过几个、什么时候在干活。只在本机统计，只存数字，会话记录清理掉以后也还在。"),
-        Item(symbol: "sidebar.left",
-             title: "小窗口也放得下",
-             detail: "侧栏整列滚动，「工具」「项目」可以收起；单栏底栏只留常用的几页，其余在「更多」里。"),
-        Item(symbol: "arrow.triangle.branch",
-             title: "长期分支不推送",
-             detail: "main、develop 这类分支不会被推送，也不能当 MR 的源分支；会话进了 worktree，任务的提交、推送和 MR 都跟过去。"),
+        Item(symbol: "bubble.left.and.bubble.right",
+             title: "多个飞书机器人",
+             detail: "换飞书企业时新旧两个机器人一起连着。每个机器人有自己的成员和申请记录，从哪个收到就用哪个回复。"),
+        Item(symbol: "person.badge.plus",
+             title: "申请表开通",
+             detail: "不在名单上的人收到一张申请表，自己填名字、勾想用的功能；管理员在卡片上点同意或拒绝。"),
+        Item(symbol: "text.bubble",
+             title: "会话行看得到问了什么",
+             detail: "宽列表里标题下面是你问的话和回答；点行上的任务标签直接打开任务。"),
     ]
 }
 
