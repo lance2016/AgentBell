@@ -9,12 +9,15 @@ public enum RemoteChatTool: String, CaseIterable, Sendable {
     case readDocument = "read_feishu_doc"
     /// A requirement draft the asker then confirms, adds to or cancels.
     case createRequirement = "create_requirement"
+    /// A question about a project's code, handed to Claude; the answer comes later.
+    case askProject = "ask_project"
 
     public var capability: RemoteCapability {
         switch self {
         case .readMessages: .chatHistory
         case .readDocument: .documents
         case .createRequirement: .requirements
+        case .askProject: .projectQuestions
         }
     }
 
@@ -24,6 +27,7 @@ public enum RemoteChatTool: String, CaseIterable, Sendable {
         case .readMessages: "读聊天记录"
         case .readDocument: "读飞书文档"
         case .createRequirement: "记需求草稿"
+        case .askProject: "问项目"
         }
     }
 
@@ -38,13 +42,14 @@ public enum RemoteChatTool: String, CaseIterable, Sendable {
         case .readMessages: .readMessagesRule
         case .readDocument: .readDocumentRule
         case .createRequirement: .createRequirementRule
+        case .askProject: .askProjectRule
         }
     }
 
     /// What the asker is told to do instead, when they may not use the tool.
     public var fallbackPrompt: ChatPrompt? {
         switch self {
-        case .readMessages, .readDocument: nil
+        case .readMessages, .readDocument, .askProject: nil
         case .createRequirement: .requirementHint
         }
     }
@@ -54,6 +59,7 @@ public enum RemoteChatTool: String, CaseIterable, Sendable {
         case .readMessages: .readMessagesDescription
         case .readDocument: .readDocumentDescription
         case .createRequirement: .createRequirementDescription
+        case .askProject: .askProjectDescription
         }
     }
 
@@ -62,10 +68,15 @@ public enum RemoteChatTool: String, CaseIterable, Sendable {
         case .readMessages: .readMessagesParameters
         case .readDocument: .readDocumentParameters
         case .createRequirement: .createRequirementParameters
+        case .askProject: .askProjectParameters
         }
     }
 
-    public func spec(_ prompts: ChatPrompts) -> ChatTool {
-        ChatTool(name: rawValue, description: prompts.text(descriptionPrompt), parameters: prompts.text(parametersPrompt))
+    /// `projects` are the ones `ask_project` may name: code adds them to its description,
+    /// since they come from Settings, not from a prompt.
+    public func spec(_ prompts: ChatPrompts, projects: [QuestionProject] = []) -> ChatTool {
+        var description = prompts.text(descriptionPrompt)
+        if self == .askProject { description += "\n" + ProjectQuestion.projectList(projects) }
+        return ChatTool(name: rawValue, description: description, parameters: prompts.text(parametersPrompt))
     }
 }

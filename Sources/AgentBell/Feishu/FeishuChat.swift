@@ -165,7 +165,7 @@ final class FeishuChat {
     /// The model's answer to one message, with the chat's recent turns as context. Each
     /// request is streamed: `onText` gets the whole text so far each time it grows. With
     /// tools, the model may ask for them first; `run` carries each call out.
-    func converse(_ text: String, in chat: String, label: String, tools: [RemoteChatTool],
+    func converse(_ text: String, in chat: String, label: String, tools: [RemoteChatTool], projects: [QuestionProject] = [],
                   run: (ChatToolCall) async -> ToolResult, onText: (String) -> Void) async throws -> Outcome {
         guard let endpoint, let key = savedKey() else { throw ChatFailure("还没配置模型接口") }
         let started = Date()
@@ -173,7 +173,7 @@ final class FeishuChat {
         var turns = memory.history(for: chat) + [ChatTurn(.user, text)]
         var calls = 0
         for round in 0...Self.toolRounds {
-            let offered = round < Self.toolRounds ? tools.map { $0.spec(prompts) } : []
+            let offered = round < Self.toolRounds ? tools.map { $0.spec(prompts, projects: projects) } : []
             var answer = try await stream(endpoint, key: key, system: system, turns: turns, tools: offered, onText: onText)
             guard !offered.isEmpty, !answer.toolCalls.isEmpty else {
                 let reply = answer.text.trimmingCharacters(in: .whitespacesAndNewlines)

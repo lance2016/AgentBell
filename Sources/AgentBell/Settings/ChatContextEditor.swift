@@ -321,6 +321,7 @@ private extension RemoteChatTool {
     /// The parts a tool's sheet edits, in the order they are sent.
     var prompts: [ChatPrompt] {
         [rulePrompt] + [fallbackPrompt].compactMap { $0 } + [descriptionPrompt, parametersPrompt]
+            + (self == .askProject ? [.projectAnalysis] : [])
     }
 }
 
@@ -331,9 +332,10 @@ private extension ChatPrompt {
         case .persona: "人设"
         case .rules: "规则"
         case .requirementHint: "没权限时"
-        case .readMessagesRule, .readDocumentRule, .createRequirementRule: "使用说明"
-        case .readMessagesDescription, .readDocumentDescription, .createRequirementDescription: "工具描述"
-        case .readMessagesParameters, .readDocumentParameters, .createRequirementParameters: "参数"
+        case .readMessagesRule, .readDocumentRule, .createRequirementRule, .askProjectRule: "使用说明"
+        case .readMessagesDescription, .readDocumentDescription, .createRequirementDescription, .askProjectDescription: "工具描述"
+        case .readMessagesParameters, .readDocumentParameters, .createRequirementParameters, .askProjectParameters: "参数"
+        case .projectAnalysis: "给 Claude"
         case .tidyMany: "拆成多条"
         case .tidyOne: "整理成一条"
         case .tidyMerge: "合并补充"
@@ -346,10 +348,13 @@ private extension ChatPrompt {
         case .persona: "机器人是谁、怎么说话，放在 system 消息最前面"
         case .rules: "接在人设后面，说明能做什么、不能做什么，免得模型答应做不到的事"
         case .requirementHint: "提问人没有「提需求」权限时，改发这句"
-        case .readMessagesRule, .readDocumentRule, .createRequirementRule: "接在规则后面，告诉模型什么时候用这个工具"
-        case .readMessagesDescription, .readDocumentDescription, .createRequirementDescription: "随请求的 tools 发给模型"
-        case .readMessagesParameters, .readDocumentParameters, .createRequirementParameters:
+        case .readMessagesRule, .readDocumentRule, .createRequirementRule, .askProjectRule: "接在规则后面，告诉模型什么时候用这个工具"
+        case .readMessagesDescription, .readDocumentDescription, .createRequirementDescription, .askProjectDescription:
+            "随请求的 tools 发给模型" + (self == .askProjectDescription ? "；代码在后面接上可以问的项目" : "")
+        case .readMessagesParameters, .readDocumentParameters, .createRequirementParameters, .askProjectParameters:
             "JSON Schema。代码按属性名读，只改说明文字"
+        case .projectAnalysis:
+            "\(ProjectQuestion.modelTitle) 读代码前先看到这段，后面由代码接上项目、提交、提问人的话和引用的消息"
         case .tidyMany: "一段文字里可能有多条需求时用。代码按 JSON 读回答，保留输出格式，否则原文原样存进去"
         case .tidyOne: "只整理成一条需求时用。保留输出格式"
         case .tidyMerge: "合并补充时，接在已有需求和补充内容后面"

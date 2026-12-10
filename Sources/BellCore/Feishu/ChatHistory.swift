@@ -114,6 +114,12 @@ extension FeishuAPI {
         return request("GET", "open-apis/im/v1/messages", query: query, token: token)
     }
 
+    /// `GET /open-apis/im/v1/messages/{message_id}`: one message, such as the one a
+    /// question quotes. Its reply holds `items` like the list's, read by `parseMessages`.
+    public static func messageRequest(_ messageID: String, token: String) -> URLRequest {
+        request("GET", "open-apis/im/v1/messages/\(escapeID(messageID))", token: token)
+    }
+
     /// One page of messages, and the token of the next when there is more. Deleted and
     /// system messages are left out.
     public static func parseMessages(_ data: Data, status: Int) throws -> (entries: [ChatHistory.Entry], next: String?) {

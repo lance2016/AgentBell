@@ -3,7 +3,7 @@ import BellUI
 import SwiftUI
 
 /// 飞书机器人, in the order it is set up: the bots (one per company), requests waiting
-/// for an answer, what is pushed, and small talk. A bot's connection, credentials and members
+/// for an answer, what is pushed, small talk, and the projects people may ask about. A bot's connection, credentials and members
 /// live in its own sheet, so one bot and five look the same. Members only ever come in
 /// through 申请开通 in Feishu.
 struct ChannelSettings: View {
@@ -29,6 +29,7 @@ struct ChannelSettings: View {
             if !feishu.access.pending.isEmpty { requestsSection }
             pushSection
             chatSection
+            QuestionProjectsSection(questions: feishu.questions)
         }
         .sheet(isPresented: $addingBot) { BotEditor(feishu: feishu, bot: nil) }
         .sheet(item: Binding(get: { openBot.flatMap { feishu.bot($0) } }, set: { openBot = $0?.appID })) { BotSheet(feishu: feishu, bot: $0) }
