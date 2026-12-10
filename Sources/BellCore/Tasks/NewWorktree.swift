@@ -72,6 +72,6 @@ public enum NewWorktree {
     private static func read(_ git: URL, _ root: String, _ arguments: [String]) async -> String? {
         guard let output = try? await ProcessRunner.run(git, arguments: ["-C", root] + arguments, timeout: 5),
               output.exitCode == 0 else { return nil }
-        return ReviewRunner.string(output.standardOutput)
+        return output.printed
     }
 }

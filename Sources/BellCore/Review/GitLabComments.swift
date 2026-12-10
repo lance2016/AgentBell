@@ -1,5 +1,6 @@
 import BellSupport
 import Foundation
+import PeerWire
 
 /// One comment a report could become on its MR. Nothing is posted unless the user
 /// ticks it.
@@ -218,7 +219,7 @@ public struct CommentLog: Sendable {
     /// aside rather than overwritten by the next `add`.
     public func load() -> [String: [String: Date]] {
         do {
-            return try PeerCoding.decoder.decode([String: [String: Date]].self, from: Data(contentsOf: file))
+            return try PeerJSON.decoder.decode([String: [String: Date]].self, from: Data(contentsOf: file))
         } catch CocoaError.fileReadNoSuchFile {
             return [:]
         } catch {
@@ -232,7 +233,7 @@ public struct CommentLog: Sendable {
         var posted = load()
         for id in ids { posted[reviewID, default: [:]][id] = date }
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try PeerCoding.encoder.encode(posted).write(to: file, options: .atomic)
+        try PeerJSON.encoder.encode(posted).write(to: file, options: .atomic)
         return posted
     }
 }

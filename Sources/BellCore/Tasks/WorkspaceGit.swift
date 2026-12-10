@@ -127,7 +127,7 @@ public enum WorkspaceGit {
         func read(_ arguments: [String]) async -> String? {
             guard let output = await run(git, directory, ["--no-optional-locks"] + arguments, timeout: 5),
                   output.exitCode == 0 else { return nil }
-            return ReviewRunner.string(output.standardOutput)
+            return output.printed
         }
         guard let paths = await read(["rev-parse", "--path-format=absolute", "--show-toplevel",
                                       "--git-common-dir", "--git-path", "hooks/pre-commit"])?
@@ -181,7 +181,7 @@ public enum WorkspaceGit {
         guard let git = try? CommandLineTool.gitExecutable(),
               let output = await run(git, URL(fileURLWithPath: cwd), ["log", "-1", "--format=%B"], timeout: 5),
               output.exitCode == 0 else { return "" }
-        return ReviewRunner.string(output.standardOutput)
+        return output.printed
     }
 
     /// Stages everything (`git add -A`) and commits it, running the repository's commit
@@ -401,7 +401,7 @@ public enum WorkspaceGit {
               let output = await run(git, URL(fileURLWithPath: root),
                                      ["--no-optional-locks", "status", "--porcelain", "--untracked-files=no"], timeout: 5),
               output.exitCode == 0 else { return nil }
-        return ReviewRunner.string(output.standardOutput)
+        return output.printed
     }
 
     static func baseCommit(_ status: Status) async -> String? {
@@ -409,7 +409,7 @@ public enum WorkspaceGit {
               let output = await run(git, URL(fileURLWithPath: status.root),
                                      ["merge-base", "HEAD", "refs/remotes/origin/" + target], timeout: 5),
               output.exitCode == 0 else { return nil }
-        return ReviewRunner.string(output.standardOutput)
+        return output.printed
     }
 
     /// `pre-commit install` in the repository, so every commit there runs its checks.
@@ -447,7 +447,7 @@ public enum WorkspaceGit {
     private static func commits(_ git: URL, _ directory: URL, _ range: [String]) async -> [Commit] {
         let arguments = ["log", "-n", String(listLimit), "--format=%h%x1f%s%x1f%an%x1f%ae"] + range
         guard let output = await run(git, directory, arguments, timeout: 10), output.exitCode == 0 else { return [] }
-        return ReviewRunner.string(output.standardOutput).split(separator: "\n").compactMap { line in
+        return output.printed.split(separator: "\n").compactMap { line in
             let fields = line.split(separator: "\u{1F}", omittingEmptySubsequences: false).map(String.init)
             guard fields.count == 4 else { return nil }
             return Commit(hash: fields[0], subject: fields[1], author: fields[2], email: fields[3])
@@ -456,7 +456,7 @@ public enum WorkspaceGit {
 
     private static func userEmail(_ git: URL, _ directory: URL) async -> String? {
         guard let output = await run(git, directory, ["config", "user.email"], timeout: 5), output.exitCode == 0 else { return nil }
-        let email = ReviewRunner.string(output.standardOutput)
+        let email = output.printed
         return email.isEmpty ? nil : email
     }
 
@@ -471,7 +471,7 @@ public enum WorkspaceGit {
     }
 
     static func combined(_ output: ProcessOutput) -> String {
-        let text = [ReviewRunner.string(output.standardOutput),
+        let text = [output.printed,
                     output.standardError.trimmingCharacters(in: .whitespacesAndNewlines)]
             .filter { !$0.isEmpty }
             .joined(separator: "\n")

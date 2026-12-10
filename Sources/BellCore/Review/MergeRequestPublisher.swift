@@ -331,7 +331,7 @@ public enum MergeRequestPublisher {
             timeout: 60, currentDirectory: check.directory
         )
         if let output, output.exitCode == 0 {
-            let printed = ReviewRunner.string(output.standardOutput) + "\n" + output.standardError
+            let printed = output.printed + "\n" + output.standardError
             if let url = mergeRequestURL(in: printed) ?? expected,
                belongs(url, to: check.project) {
                 var request = TaskMergeRequest(url: url, sourceBranch: check.branch, targetBranch: draft.targetBranch, at: now)

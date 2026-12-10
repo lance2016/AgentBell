@@ -55,25 +55,12 @@ public enum ReviewRunner {
         }
     }
 
-    /// Review checkouts live here, one folder per review, until they are this old.
-    public static var checkoutsRoot: URL {
-        BellPaths.supportDirectory.appendingPathComponent("Reviews", isDirectory: true)
-    }
+    /// Review checkouts (`ReviewCheckout.root`) are kept until they are this old.
     static let checkoutRetention: TimeInterval = 3 * 24 * 3600
 
     /// The checkout holds the code under review: its own settings must not load, for the
     /// review and when it is resumed in a terminal.
     public static let isolationArguments = BackgroundClaude.isolationArguments
-
-    /// Review checkouts are not projects of their own: keep them out of repository choices.
-    public static func isReviewCheckout(_ path: String) -> Bool {
-        isReviewCheckout(path, reviews: checkoutsRoot.path)
-    }
-
-    static func isReviewCheckout(_ path: String, reviews: String) -> Bool {
-        let root = URL(fileURLWithPath: reviews).standardizedFileURL.resolvingSymlinksInPath().path + "/"
-        return URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path.hasPrefix(root)
-    }
 
     public enum RepositoryChoice: Sendable, Equatable {
         case use(URL)
@@ -226,7 +213,7 @@ public enum ReviewRunner {
     public static func run(
         _ plan: ReviewPlan, claude: URL, template: String, focus: String, model: ClaudeModel
     ) async throws -> ReviewOutcome {
-        try await run(plan, claude: claude, template: template, focus: focus, model: model, root: checkoutsRoot)
+        try await run(plan, claude: claude, template: template, focus: focus, model: model, root: ReviewCheckout.root)
     }
 
     /// Runs Claude in the background in a checkout of its own. It may read the checkout
@@ -292,10 +279,10 @@ public enum ReviewRunner {
     }
 
     /// Removes a review's checkout and the folder it sits in, if still there. Only
-    /// folders `run` made under `checkoutsRoot` are touched.
+    /// folders `run` made under `ReviewCheckout.root` are touched.
     public static func discardCheckout(_ checkout: URL, repository: URL) async {
         let folder = checkout.deletingLastPathComponent()
-        guard folder.deletingLastPathComponent().resolvingSymlinksInPath() == checkoutsRoot.resolvingSymlinksInPath(),
+        guard folder.deletingLastPathComponent().resolvingSymlinksInPath() == ReviewCheckout.root.resolvingSymlinksInPath(),
               FileManager.default.fileExists(atPath: folder.path), let git = try? CommandLineTool.gitExecutable() else { return }
         if FileManager.default.fileExists(atPath: repository.path) {
             await RepositoryQueue.shared.run(repository) { await removeWorktree(git, repository, checkout) }

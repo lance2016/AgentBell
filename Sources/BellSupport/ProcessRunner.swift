@@ -6,6 +6,13 @@ public struct ProcessOutput: Sendable {
     public let standardError: String
 }
 
+extension ProcessOutput {
+    /// What the command printed, trimmed: a branch, a hash, a list of lines.
+    public var printed: String {
+        String(decoding: standardOutput, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
 public enum ProcessRunnerError: Error, Sendable, Equatable {
     case launchFailed(String)
     case timedOut

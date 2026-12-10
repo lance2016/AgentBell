@@ -77,11 +77,11 @@ public struct HookEvent: Codable, Sendable, Equatable {
         if name == "UserPromptSubmit", let prompt = input["prompt"] as? String {
             let woke = prompt.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix(taskNotification)
             event.woke = woke ? true : nil
-            event.prompt = woke ? nil : Transcript.firstLine(prompt, limit: Transcript.maxTitleChars)
+            event.prompt = woke ? nil : ConversationText.firstLine(prompt, limit: ConversationText.maxTitleChars)
         }
         if name == "Stop" {
             event.reply = (input["last_assistant_message"] as? String)
-                .flatMap(Transcript.replyLine)
+                .flatMap(ConversationText.replyLine)
             if let tasks = input["background_tasks"] as? [Any], !tasks.isEmpty {
                 event.background = tasks.contains(where: { !isWatch($0) }) ? true : nil
                 event.backgroundTasks = tasks.prefix(maxBackgroundTasks).map(backgroundShape)
@@ -149,7 +149,7 @@ public struct HookEvent: Codable, Sendable, Equatable {
             return name.isEmpty ? nil : cut(name, maxNameChars)
         }
         if describedTools.contains(tool), let description = input["description"] as? String {
-            return Transcript.firstLine(description, limit: maxNameChars)
+            return ConversationText.firstLine(description, limit: maxNameChars)
         }
         return nil
     }

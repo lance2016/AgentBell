@@ -51,7 +51,7 @@ enum ReviewPreference {
 
     /// A Git repository of the user's own, not a checkout a review made.
     static func canReview(_ path: String) -> Bool {
-        !ReviewRunner.isReviewCheckout(path)
+        !ReviewCheckout.isCheckout(path)
             && FileManager.default.fileExists(atPath: (path as NSString).appendingPathComponent(".git"))
     }
 

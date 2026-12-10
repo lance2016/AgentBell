@@ -54,21 +54,6 @@ public enum WeeklyRunner {
     - 计划从还没做完的事、没处理的问题和提到的下一步推断，条数按实际来。
     """
 
-    /// The folders report sessions run in, one each. Named so a resumed session lists
-    /// under 周报.
-    public static var sessionsRoot: URL {
-        BellPaths.supportDirectory.appendingPathComponent("周报", isDirectory: true)
-    }
-
-    public static func isReportSession(_ path: String) -> Bool {
-        isReportSession(path, root: sessionsRoot.path)
-    }
-
-    static func isReportSession(_ path: String, root: String) -> Bool {
-        let root = URL(fileURLWithPath: root).standardizedFileURL.resolvingSymlinksInPath().path + "/"
-        return URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path.hasPrefix(root)
-    }
-
     public static func prompt(template: String, period: WeeklyPeriod, days: String) -> String {
         let text = template.trimmingCharacters(in: .whitespacesAndNewlines)
         return (text.isEmpty ? (period.isMonth ? monthlyTemplate : defaultTemplate) : text)
@@ -83,7 +68,7 @@ public enum WeeklyRunner {
         context: String = ReportMaterial.context, kind: String = "周报"
     ) async throws -> WeeklyOutcome {
         try await run(material: material, prompt: prompt, days: days, claude: claude, model: model,
-                      context: context, kind: kind, root: sessionsRoot)
+                      context: context, kind: kind, root: WeeklyCheckout.root)
     }
 
     /// Claude gets no tools: everything it needs is in its input.
@@ -115,7 +100,7 @@ public enum WeeklyRunner {
         report: String, request: String, kind: String, claude: URL, model: ClaudeModel
     ) async throws -> String {
         try await revise(report: report, request: request, kind: kind, claude: claude, model: model,
-                         root: sessionsRoot)
+                         root: WeeklyCheckout.root)
     }
 
     static func revise(
@@ -145,7 +130,7 @@ public enum WeeklyRunner {
 
     /// Removes a report's session folder. Only folders `run` made are touched.
     public static func discardWorkspace(_ workspace: URL) {
-        BackgroundClaude.discardWorkspace(workspace, root: sessionsRoot)
+        BackgroundClaude.discardWorkspace(workspace, root: WeeklyCheckout.root)
     }
 }
 
