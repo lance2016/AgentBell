@@ -386,7 +386,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: "退出")
         alert.addButton(withTitle: "取消")
         NSApp.activate()
-        guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
+        guard alert.runModal() == .alertFirstButtonReturn else {
+            store.updates.quitCancelled()
+            return .terminateCancel
+        }
         runningReviews.forEach { reviews?.cancel($0) }
         runningWeekly.forEach { weekly?.cancel($0) }
         store.summaries.cancelAll()
@@ -401,6 +404,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.hooks.stop()
         store.feishu.stop()
         store.saveNow()
+        store.updates.quitting()
     }
 
     /// Quitting AgentBell never touches a Claude session.
