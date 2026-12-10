@@ -63,6 +63,10 @@ final class RequirementStore {
         requirements.filter { $0.taskIDs.contains(taskID) }
     }
 
+    func requirements(withSession sessionID: String) -> [Requirement] {
+        requirements.filter { $0.sessions.contains { $0.id == sessionID } }
+    }
+
     /// The supplements written for it, oldest first.
     func supplements(of id: UUID) -> [Requirement] {
         requirements.filter { $0.parentID == id }
@@ -116,6 +120,24 @@ final class RequirementStore {
             next.sources.append(kept)
             return next.noting("加了来源：\(kept.summary)", by: actor)
         }
+    }
+
+    /// Feishu documents a session is to read into the requirement: each a source whose text
+    /// the session keeps in the file named here. Links it already has are left out.
+    func addDocuments(_ urls: [String], to id: UUID) -> [IntakeBrief.Document] {
+        var documents: [IntakeBrief.Document] = []
+        // The same document by its token, however its link was written.
+        let same = { (left: String?, right: String) in
+            left == right || (left.flatMap { try? FeishuDocument.link($0) }).map { $0 == (try? FeishuDocument.link(right)) } == true
+        }
+        for url in urls {
+            guard let current = requirement(id), !current.sources.contains(where: { same($0.link, url) }) else { continue }
+            let file = RequirementArchive.snapshotName(index: current.sources.count + 1, kind: .feishuDoc)
+            let source = RequirementSource(kind: .feishuDoc, capturedAt: Date(), capturedBy: Self.me, link: url, snapshot: file)
+            addSource(source, original: nil, to: id, actor: Self.me)
+            documents.append(IntakeBrief.Document(url: url, file: file))
+        }
+        return documents
     }
 
     private func keeping(_ original: String?, for source: RequirementSource, of number: Int, index: Int) -> RequirementSource {
@@ -203,12 +225,14 @@ final class RequirementStore {
 
     // MARK: Plans
 
-    /// A session was started on it, for its plan or to look into the bug.
-    func recordSession(_ session: RequirementSession, of id: UUID) {
+    /// A session was started on it, for its plan or to look into the bug, or one already
+    /// running was joined to it. `event` says which when it is not the plan.
+    func recordSession(_ session: RequirementSession, of id: UUID, event: String? = nil) {
         update(id) { requirement in
+            guard !requirement.sessions.contains(where: { $0.id == session.id }) else { return requirement }
             var next = requirement
             next.sessions.append(session)
-            let what = requirement.kind == .bug ? "开始排查" : "开始写技术方案"
+            let what = event ?? (requirement.kind == .bug ? "开始排查" : "开始写技术方案")
             return next.noting("\(what)，在 \((session.directory as NSString).abbreviatingWithTildeInPath)", by: Self.me)
         }
     }
@@ -230,10 +254,23 @@ final class RequirementStore {
     /// Writes what a new session is handed into the requirement's folder. Returns the
     /// brief and the folder, which the session is given access to.
     func writeBrief(for id: UUID, directory: String, branch: String?, feedback: String?) throws -> (brief: URL, folder: URL)? {
+        try writeBrief(for: id) { requirement, folder in
+            AnalysisBrief.render(requirement, folder: folder, directory: directory, branch: branch, feedback: feedback)
+        }
+    }
+
+    /// The same, for a session that writes the requirement up (`IntakeBrief`).
+    func writeIntakeBrief(for id: UUID, origin: IntakeBrief.Origin,
+                          documents: [IntakeBrief.Document]) throws -> (brief: URL, folder: URL)? {
+        try writeBrief(for: id) { requirement, folder in
+            IntakeBrief.render(requirement, folder: folder, origin: origin, documents: documents)
+        }
+    }
+
+    private func writeBrief(for id: UUID, render: (Requirement, URL) -> String) throws -> (brief: URL, folder: URL)? {
         if stored[id] == nil || unsaved.contains(id) { saveNow() }
         guard let requirement = requirement(id), let folder = folder(of: id) else { return nil }
-        let text = AnalysisBrief.render(requirement, folder: folder, directory: directory, branch: branch, feedback: feedback)
-        return (try archive.writeBrief(text, in: folder, at: Date()), folder)
+        return (try archive.writeBrief(render(requirement, folder), in: folder, at: Date()), folder)
     }
 
     func link(task taskID: UUID, title: String, to id: UUID, made: Bool) {

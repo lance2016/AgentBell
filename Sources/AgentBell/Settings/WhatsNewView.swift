@@ -17,15 +17,15 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "list.bullet.clipboard",
-             title: "需求按类型走",
-             detail: "新需求先出技术方案再建任务，Bug 先排查再决定改不改，补充并进原需求或交给它的任务。详情页顶部写着下一步做什么。"),
-        Item(symbol: "doc.text.magnifyingglass",
-             title: "方案页",
-             detail: "在需求上选一个项目开 Claude 会话，它读需求和代码，把方案写进 plan.md，不改代码。看完点「通过」，按方案的拆分建任务。"),
-        Item(symbol: "arrowshape.turn.up.left",
-             title: "飞书里回复卡片就是补充",
-             detail: "回复一张已提交的需求卡片，会记成这条需求的补充。需求列表可以搜索，按提出人、来源、类型分组。"),
+        Item(symbol: "text.bubble",
+             title: "让 Claude 整理需求",
+             detail: "需求页「新建 › 让 Claude 整理…」：写几句话、贴飞书文档链接，选一个项目。麦麦开一个 Claude 会话，用 lark-cli 读文档，整理成需求，再和你讨论方案，你说可以了才写进「方案」。"),
+        Item(symbol: "doc.badge.plus",
+             title: "对话转成需求",
+             detail: "会话详情「任务和需求」菜单里可以把这次对话转成需求或 Bug，也可以加入已有需求。麦麦复制好一句话，粘贴回会话，它就把需求和方案写进来。"),
+        Item(symbol: "link",
+             title: "来源记得清楚",
+             detail: "你说的话、会话、飞书文档都记在「来源和记录」里，文档原文也存下来，以后文档改了也查得到。"),
     ]
 }
 

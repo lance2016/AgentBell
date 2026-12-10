@@ -10,8 +10,16 @@ struct RequirementActions {
     /// A new session on the requirement in a checkout of the project, or in a folder picked
     /// when nil, told what was wrong with the last plan when there is feedback.
     let analyze: (_ requirement: UUID, _ project: String?, _ feedback: String?) -> Void
+    /// A requirement from a few words: a new session in the project, or in a folder picked
+    /// when nil, writes it up and talks the plan over.
+    let intake: (_ words: String, _ kind: Requirement.Kind, _ project: String?) -> Void
     /// Back to the session while it runs, resumed in a terminal after.
     let resume: (RequirementSession) -> Void
+    /// 转成需求: a requirement from what was said in a session.
+    let fromSession: (Session, Requirement.Kind) -> Void
+    /// 加入需求: the session's discussion becomes the requirement's plan.
+    let join: (Session, UUID) -> Void
+    let open: (UUID) -> Void
 }
 
 /// 需求: what people asked for, each with where it came from. The list beside the open
@@ -77,7 +85,7 @@ struct RequirementsPage: View {
     }
 
     enum Composer: String, Identifiable {
-        case manual, paste
+        case intake, manual, paste
         var id: String { rawValue }
     }
 
@@ -119,6 +127,8 @@ struct RequirementsPage: View {
         }
         .sheet(item: $composing) { composer in
             switch composer {
+            case .intake:
+                IntakeRequirementSheet(projects: projects) { actions.intake($0, $1, $2) }
             case .manual:
                 ManualRequirementSheet { draft, reporter in
                     let requirement = requirements.add(draft, reporter: reporter, source: manualSource(reporter: reporter, title: nil),
@@ -284,6 +294,7 @@ struct RequirementsPage: View {
 
     private var newMenu: some View {
         Menu {
+            Button("让 Claude 整理…") { composing = .intake }
             Button("手动填写…") { composing = .manual }
             Button("粘贴一段文字…") { composing = .paste }
             Button("从文件导入…") { importFiles() }
@@ -294,14 +305,14 @@ struct RequirementsPage: View {
         }
         .menuStyle(.button)
         .fixedSize()
-        .help("新建需求：手动填写、粘贴文字或从文件导入")
+        .help("新建需求：让 Claude 整理、手动填写、粘贴文字或从文件导入")
     }
 
     private var emptyList: some View {
         VStack(spacing: 8) {
             Text(!query.isEmpty ? "没有匹配的需求" : scope == .open ? "没有进行中的需求" : "这里还没有需求")
                 .font(.rowTitle)
-            Text("用「新建」手动填写、粘贴文字或导入文件。飞书里有「提需求」权限的人发「提需求 内容」，确认后也会出现在这里")
+            Text("用「新建」让 Claude 整理、手动填写、粘贴文字或导入文件。飞书里有「提需求」权限的人发「提需求 内容」，确认后也会出现在这里")
                 .font(.rowDetail)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

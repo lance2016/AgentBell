@@ -62,11 +62,22 @@ public enum FeishuDocument {
 
     /// The document links written in `text`, in order: what the asker themself pointed at.
     public static func links(in text: String?) -> [Link] {
-        // Up to the token: a URL run into Chinese punctuation still reads.
+        candidates(in: text).compactMap { try? link($0) }
+    }
+
+    /// The document links written in `text` as URLs, each once, in order.
+    public static func documentURLs(in text: String?) -> [String] {
+        var seen: Set<String> = []
+        return candidates(in: text).filter { (try? link($0)) != nil && seen.insert($0).inserted }
+    }
+
+    /// Every URL in `text`, cut after its second path part: a URL run into Chinese
+    /// punctuation still reads, and a query or anchor is left off.
+    private static func candidates(in text: String?) -> [String] {
         guard let text, let pattern = try? NSRegularExpression(pattern: "https?://[A-Za-z0-9.-]+/[A-Za-z]+/[A-Za-z0-9]+")
         else { return [] }
         return pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
-            Range(match.range, in: text).flatMap { try? link(String(text[$0])) }
+            Range(match.range, in: text).map { String(text[$0]) }
         }
     }
 

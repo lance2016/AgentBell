@@ -27,6 +27,8 @@ struct SessionDetailView: View {
     let onRename: (String) throws -> Void
     let tasks: TaskStore
     let taskActions: TaskActions
+    let requirements: RequirementStore
+    let requirementActions: RequirementActions
     /// Where the live session runs; nil once it has ended or is not known yet.
     var host: SessionHost? = nil
     /// The branch the session last worked on (`SessionStore.workBranch`).
@@ -246,20 +248,23 @@ struct SessionDetailView: View {
             .keyboardShortcut(renaming ? nil : .defaultAction)
     }
 
-    /// Takes this session's project, directory, branch and id into a new or open task.
+    /// Takes this session's project, directory, branch and id into a new or open task, or
+    /// its conversation into a requirement.
     private var taskMenu: some View {
         Menu {
             TaskMenuItems(session: session, tasks: tasks, actions: taskActions)
             Divider()
             Button("生成小结", systemImage: "doc.text") { taskActions.summarize(session) }
+            Divider()
+            RequirementMenuItems(session: session, requirements: requirements, actions: requirementActions)
         } label: {
-            Label("加入任务", systemImage: "checklist")
+            Label("任务和需求", systemImage: "checklist")
         }
         .menuStyle(.button)
         // The pull-down arrow is a block in the accent colour, louder than the main button.
         .menuIndicator(.hidden)
         .buttonStyle(.bordered)
-        .help("新建任务或加入已有任务")
+        .help("新建任务、加入已有任务，或把对话转成需求")
     }
 
     /// Things to paste elsewhere and the folder: rarely needed, so out of the way.
@@ -1005,3 +1010,45 @@ private struct TurnCard: View {
     }
 }
 
+/// The session menu's 需求 part: the conversation as a new requirement or bug, or as the
+/// plan of an open one, and the requirements it is already in.
+private struct RequirementMenuItems: View {
+    let session: Session
+    let requirements: RequirementStore
+    let actions: RequirementActions
+
+    /// Open requirements offered to join, newest first; older ones are on the 需求 page.
+    /// Those with a plan decided are left out: a new plan would replace it unseen.
+    private static let maxOffered = 15
+
+    var body: some View {
+        let linked = requirements.requirements(withSession: session.id)
+        let open = requirements.requirements
+            .filter { $0.status.isOpen && $0.kind != .supplement && $0.planDecision == nil && $0.taskIDs.isEmpty
+                && !linked.map(\.id).contains($0.id) }
+            .reversed().prefix(Self.maxOffered)
+        Section("需求") {
+            Button("转成需求", systemImage: "doc.badge.plus") { actions.fromSession(session, .feature) }
+                .help("把这次对话记成一条需求，再让会话写好需求和方案")
+            Button("转成 Bug", systemImage: "ant") { actions.fromSession(session, .bug) }
+            if !open.isEmpty {
+                Menu("加入已有需求") {
+                    ForEach(Array(open)) { requirement in
+                        Button(label(requirement)) { actions.join(session, requirement.id) }
+                    }
+                }
+            }
+        }
+        if !linked.isEmpty {
+            Section("已在需求中") {
+                ForEach(linked) { requirement in
+                    Button(label(requirement)) { actions.open(requirement.id) }
+                }
+            }
+        }
+    }
+
+    private func label(_ requirement: Requirement) -> String {
+        "\(requirement.code) \(requirement.title.isEmpty ? "未命名需求" : requirement.title)"
+    }
+}
