@@ -154,6 +154,7 @@ struct SessionRowView: View {
                 .accessibilityAction(named: Text(revealTitle), onReveal)
                 .accessibilityAction(named: "重命名") { renaming = true }
                 .accessibilityActions {
+                    if let task { Button("打开任务") { taskActions.open(task.id) } }
                     if let onClose { Button("关闭会话", action: onClose) }
                 }
 
@@ -190,6 +191,9 @@ struct SessionRowView: View {
         Button("查看详情", systemImage: "info.circle", action: onDetail)
             .keyboardShortcut(showingKeys ? KeyboardShortcut("i", modifiers: .command) : nil)
         Button("重命名…", systemImage: "pencil") { renaming = true }
+        if let task {
+            Button("打开任务", systemImage: "checklist") { taskActions.open(task.id) }
+        }
         Menu("加入任务", systemImage: "checklist") {
             TaskMenuItems(session: session, tasks: tasks, actions: taskActions)
         }
@@ -244,8 +248,8 @@ struct SessionRowView: View {
         .contentShape(Rectangle())
     }
 
-    /// Under the title, one line: how the latest round stands, or what was asked when
-    /// that says more. A closed session keeps to its name; its last round is old news.
+    /// Under the title: how the latest round stands, or what was asked when that says
+    /// more. A wide list shows both, what was asked above how it stands.
     @ViewBuilder private var summary: some View {
         if let feedback {
             Label(feedback, systemImage: feedbackFailed ? "exclamationmark.circle" : "checkmark")
@@ -254,16 +258,36 @@ struct SessionRowView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         } else if !compact && !statusPending {
-            let line = Copy.summary(session)
-            let text = line.asked ? "你：\(line.text)" : line.text
-            if !text.isEmpty && text != Copy.statusWord(session) {
-                Text(text)
-                    .font(.rowDetail)
-                    .foregroundStyle(kind == .waiting && !line.asked ? Color.amberText : .secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+            // The state's word alone repeats the status beside the title.
+            let lines = (wide ? Copy.summaryLines(session) : [Copy.summary(session)])
+                .filter { !$0.text.isEmpty && ($0.asked || $0.text != Copy.statusWord(session)) }
+            if !lines.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(lines.indices, id: \.self) { index in
+                        let line = lines[index]
+                        Group {
+                            if line.asked {
+                                Text("你：").fontWeight(.medium) + Text(line.text)
+                            } else {
+                                Text(line.text)
+                            }
+                        }
+                        .font(.rowDetail)
+                        .foregroundStyle(summaryColor(line, answersQuestion: lines.count > 1))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    }
+                }
             }
         }
+    }
+
+    /// The question stays quiet. Under it, the answer is one step darker so the two
+    /// lines never read as one wrapped sentence; only what it waits for takes the amber.
+    private func summaryColor(_ line: Copy.Summary, answersQuestion: Bool) -> Color {
+        if line.asked { return .secondary }
+        if kind == .waiting { return .amberText }
+        return answersQuestion ? .primary : .secondary
     }
 
     /// Task, project and checkout context each appear only when there is something to show.
@@ -279,7 +303,15 @@ struct SessionRowView: View {
         if showsMeta, tag != nil || project != nil || branch != nil || worktree != nil {
             HStack(spacing: 8) {
                 if let tag {
-                    KindTag(text: tag.text, symbol: tag.symbol)
+                    if review == nil, weekly == nil, let task {
+                        // Its own button inside the row's: the tag goes to the task, not the terminal.
+                        Button { taskActions.open(task.id) } label: {
+                            KindTag(text: tag.text, symbol: tag.symbol, helpText: "打开任务：\(task.title)")
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        KindTag(text: tag.text, symbol: tag.symbol)
+                    }
                 }
                 if let project {
                     MetaChip(text: project, symbol: "folder", highlight: highlight)
@@ -334,6 +366,7 @@ private struct MetaChip: View {
 private struct KindTag: View {
     let text: String
     let symbol: String
+    var helpText: String?
 
     var body: some View {
         Label {
@@ -348,7 +381,7 @@ private struct KindTag: View {
         .frame(height: 18)
         .background(Color.bellAccent.opacity(0.1), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
         .fixedSize(horizontal: false, vertical: true)
-        .help(text)
+        .help(helpText ?? text)
         .accessibilityHidden(true)
     }
 }
