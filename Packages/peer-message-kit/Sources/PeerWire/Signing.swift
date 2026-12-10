@@ -4,7 +4,10 @@ import Foundation
 /// A device's signing key. Every message is signed with it, and its public half travels
 /// in the header (`key`), so a receiver can tell a colleague's device from someone using
 /// that device's id.
-public struct PeerSigner: Sendable {
+///
+/// Unchecked: older SDKs (Xcode 16.1) do not mark CryptoKit's private key Sendable. The
+/// key is an immutable value, set once in `init`.
+public struct PeerSigner: @unchecked Sendable {
     private let key: Curve25519.Signing.PrivateKey
 
     public init() {
