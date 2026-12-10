@@ -244,8 +244,8 @@ final class PanelState {
     private(set) var toolPage: ToolPage?
     /// The tool page last open, where the narrow panel's single 工具 button returns.
     private(set) var lastToolPage = ToolPage.links
-    /// Counts the panel coming back on the 密钥 page, whose view stays where it was.
-    private(set) var secretsVisit = 0
+    /// Counts the panel coming back on a feature's page, whose view stays where it was.
+    private(set) var pageVisit = 0
     private(set) var toolProject: String?
 
     func selectToolProject(_ project: String?) { toolProject = project }
@@ -680,8 +680,8 @@ final class PanelState {
     /// - Returns: whether the page changed, so the list should take the keyboard.
     @discardableResult
     func reopen(_ store: SessionStore, keepingPlace: Bool) -> Bool {
-        // The vault locked when the panel went away; back on its page, it asks again.
-        defer { if toolPage == .secrets { secretsVisit &+= 1 } }
+        // The 密钥 page's vault locked when the panel went away; back on it, it asks again.
+        defer { if case .feature = toolPage { pageVisit &+= 1 } }
         guard keepingPlace else {
             resetSelection(store)
             return true
@@ -778,7 +778,6 @@ enum ToolPage: Hashable {
     case stats
     case links
     case commands
-    case secrets
     /// A page a feature brings, by its id; see Features.swift.
     case feature(String)
     /// The pages of a package on this machine only; see LocalExtensions.swift.
@@ -788,7 +787,7 @@ enum ToolPage: Hashable {
     static var allCases: [ToolPage] {
         // Until every tool is a feature, the features keep their old places between the
         // built-in tools, and with them their shortcuts.
-        [.messages, .requirements, .stats, .links, .commands, .feature("toolbox"), .secrets, .feature("network")]
+        [.messages, .requirements, .stats, .links, .commands, .feature("toolbox"), .feature("secrets"), .feature("network")]
             + (LocalExtensions.pages.isEmpty ? [] : [.local])
     }
 
@@ -800,7 +799,6 @@ enum ToolPage: Hashable {
         case .stats: "stats"
         case .links: "links"
         case .commands: "commands"
-        case .secrets: "secrets"
         case let .feature(id): id
         case .local: "local"
         }
@@ -813,7 +811,6 @@ enum ToolPage: Hashable {
         case .stats: "数据"
         case .links: "快捷链接"
         case .commands: "常用命令"
-        case .secrets: "密钥"
         case let .feature(id): Features.page(id)?.title ?? id
         case .local: LocalExtensions.title
         }
@@ -826,7 +823,6 @@ enum ToolPage: Hashable {
         case .stats: "chart.bar.xaxis"
         case .links: "link"
         case .commands: "terminal"
-        case .secrets: "key"
         case let .feature(id): Features.page(id)?.symbol ?? "questionmark.square"
         case .local: LocalExtensions.symbol
         }
@@ -840,7 +836,6 @@ enum ToolPage: Hashable {
         case .stats: "每周、每月用 AI 开发的数据：提问、会话、并行、作息和 token"
         case .links: "常用网站和服务，按环境一键打开"
         case .commands: "填好变量就能复制的终端命令和查询"
-        case .secrets: "API key 等密钥，验证指纹后查看"
         case let .feature(id): Features.page(id)?.note ?? ""
         case .local: LocalExtensions.note
         }

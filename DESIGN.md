@@ -105,6 +105,7 @@ agent-bell/
 │   │   └── Weekly/        周报和月报的时间范围、素材、生成
 │   ├── ToolboxFeature/    工具箱的卡片，交给外壳一份页面描述（BellUI 的 FeaturePage）
 │   ├── NetworkFeature/    网络页的卡片，同上
+│   ├── SecretsFeature/    密钥页：自己画整页，面板收起时上锁
 │   ├── AgentBell/         应用本体：状态栏、面板、桌面角色、设置、通知、审查和周报窗口；
 │   │                      Features/Features.swift 是功能登记表，侧栏、快捷键、「设置 › 工具」都读它
 │   └── agent-bell-hook/   钩子程序，只依赖 Foundation，启动要快

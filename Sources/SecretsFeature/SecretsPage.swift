@@ -4,6 +4,18 @@ import KeyVaultCore
 import KeyVaultStore
 import SwiftUI
 
+/// 密钥: API keys and other secrets, behind Touch ID. The vault locks whenever the panel
+/// goes away, and the panel stays up while the Touch ID prompt has the focus.
+public enum SecretsPage {
+    public static let feature = FeaturePage(
+        id: "secrets", title: "密钥", symbol: "key", note: "API key 等密钥，验证指纹后查看",
+        panelDidHide: { KeyVault.shared.lock() },
+        holdsPanel: { KeyVault.shared.isAuthenticating }
+    ) { context in
+        SecretsView(vault: KeyVault.shared, visit: context.visit)
+    }
+}
+
 /// The one vault: a single Keychain item that only this app's signature reads silently.
 @MainActor
 enum KeyVault {
@@ -15,13 +27,13 @@ enum KeyVault {
 
 /// API keys and other secrets. Opening the page asks for Touch ID or the login password;
 /// leaving it locks the vault again.
-struct SecretsPage: View {
+struct SecretsView: View {
     let vault: VaultSession
     /// Bumped when the panel comes back on this page: the view stays, `onAppear` does not run.
     let visit: Int
 
-    @Environment(\.presentTaskOpenPanel) private var presentOpenPanel
-    @Environment(\.presentToolSavePanel) private var presentSavePanel
+    @Environment(\.presentOpenPanel) private var presentOpenPanel
+    @Environment(\.presentSavePanel) private var presentSavePanel
     @State private var query = ""
     @State private var revealed: Set<UUID> = []
     @State private var editing: SecretEntry?

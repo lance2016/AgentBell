@@ -284,7 +284,7 @@ struct ReviewComposer: View {
     let onCancel: () -> Void
 
     @Binding var text: String
-    @Environment(\.presentTaskOpenPanel) private var presentOpenPanel
+    @Environment(\.presentOpenPanel) private var presentOpenPanel
     @State private var readError = false
     @FocusState private var focused: Bool
 

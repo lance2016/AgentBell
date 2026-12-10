@@ -1,5 +1,6 @@
 import AppKit
 import BellCore
+import BellUI
 import SwiftUI
 import ToolboxFeature
 import UniformTypeIdentifiers
@@ -23,8 +24,8 @@ extension ToolSettingsArchive {
 /// Settings › 导入与导出: the one place tool settings go to and come from files. It used
 /// to be a menu on every tool page, which read as if each page had its own.
 struct ToolSettingsTransferPane: View {
-    @Environment(\.presentTaskOpenPanel) private var openPanel
-    @Environment(\.presentToolSavePanel) private var savePanel
+    @Environment(\.presentOpenPanel) private var openPanel
+    @Environment(\.presentSavePanel) private var savePanel
     @State private var exportScope: String?
     @State private var includeLinks = true
     @State private var includeCommands = true
@@ -327,20 +328,5 @@ struct ToolSettingsTransferPane: View {
         } catch {
             message = "无法生成导出文件。"
         }
-    }
-}
-
-private enum ToolSavePanelPresenter: EnvironmentKey {
-    static let defaultValue: @MainActor (NSSavePanel, @escaping @MainActor (URL) -> Void) -> Void = { panel, complete in
-        panel.begin { response in
-            if response == .OK, let url = panel.url { complete(url) }
-        }
-    }
-}
-
-extension EnvironmentValues {
-    var presentToolSavePanel: @MainActor (NSSavePanel, @escaping @MainActor (URL) -> Void) -> Void {
-        get { self[ToolSavePanelPresenter.self] }
-        set { self[ToolSavePanelPresenter.self] = newValue }
     }
 }

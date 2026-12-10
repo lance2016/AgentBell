@@ -1,5 +1,6 @@
 import AppKit
 import BellCore
+import BellUI
 
 /// The context menu of both ways in, the menu bar icon and the desktop icon, so a right
 /// click on either offers the same things in the same order. It shows no key equivalents

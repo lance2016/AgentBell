@@ -8,9 +8,13 @@ import SwiftUI
 public struct FeatureContext {
     /// Opens the host's import and export settings, where a feature's files come in.
     public let openTransferSettings: @MainActor () -> Void
+    /// Bumped each time the host's panel comes back on this page: the view stays where it
+    /// was, so `onAppear` does not run again.
+    public let visit: Int
 
-    public init(openTransferSettings: @escaping @MainActor () -> Void) {
+    public init(openTransferSettings: @escaping @MainActor () -> Void, visit: Int) {
         self.openTransferSettings = openTransferSettings
+        self.visit = visit
     }
 }
 
@@ -41,6 +45,13 @@ public struct FeaturePage: Identifiable, Sendable {
         case column
     }
 
+    public enum Content: Sendable {
+        /// Cards the host lays out, leaving out the ones turned off.
+        case cards([FeatureCard], CardLayout)
+        /// A page that draws itself.
+        case view(@MainActor @Sendable (FeatureContext) -> AnyView)
+    }
+
     /// Stored while the page is off, so it never changes once shipped.
     public let id: String
     public let title: String
@@ -48,8 +59,20 @@ public struct FeaturePage: Identifiable, Sendable {
     public let symbol: String
     /// The sidebar's tooltip and the line under the page's switch in Settings.
     public let note: String
-    public let cards: [FeatureCard]
-    public let layout: CardLayout
+    public let content: Content
+    /// How wide the page's column gets; the host's header lines up with it.
+    public let maxWidth: CGFloat
+    /// Called each time the host's panel goes away, whatever page it showed.
+    public let panelDidHide: (@MainActor @Sendable () -> Void)?
+    /// While this says yes, a click outside does not put the host's panel away: a system
+    /// prompt this feature asked for has the focus.
+    public let holdsPanel: (@MainActor @Sendable () -> Bool)?
+
+    /// The cards Settings can turn off one by one; none on a page that draws itself.
+    public var cards: [FeatureCard] {
+        if case let .cards(cards, _) = content { return cards }
+        return []
+    }
 
     /// A page of cards, drawn by the host.
     public init(id: String, title: String, symbol: String, note: String, layout: CardLayout, cards: [FeatureCard]) {
@@ -57,7 +80,25 @@ public struct FeaturePage: Identifiable, Sendable {
         self.title = title
         self.symbol = symbol
         self.note = note
-        self.layout = layout
-        self.cards = cards
+        self.content = .cards(cards, layout)
+        self.maxWidth = BellLayout.toolboxWidth
+        self.panelDidHide = nil
+        self.holdsPanel = nil
+    }
+
+    /// A page that draws itself.
+    public init(id: String, title: String, symbol: String, note: String,
+                maxWidth: CGFloat = BellLayout.toolboxWidth,
+                panelDidHide: (@MainActor @Sendable () -> Void)? = nil,
+                holdsPanel: (@MainActor @Sendable () -> Bool)? = nil,
+                content: @escaping @MainActor @Sendable (FeatureContext) -> some View) {
+        self.id = id
+        self.title = title
+        self.symbol = symbol
+        self.note = note
+        self.content = .view { AnyView(content($0)) }
+        self.maxWidth = maxWidth
+        self.panelDidHide = panelDidHide
+        self.holdsPanel = holdsPanel
     }
 }

@@ -63,7 +63,7 @@ struct PanelView: View {
     @AppStorage("sidebar.projectsFolded") var projectsFolded = false
     @AppStorage(ReviewBadge.key) private var showsReviewBadge = true
     @Environment(\.accessibilityReduceMotion) var reduceMotion
-    @Environment(\.presentTaskOpenPanel) private var presentProjectPicker
+    @Environment(\.presentOpenPanel) private var presentProjectPicker
     @FocusState private var searchFocused: Bool
     enum ListFocus: Hashable { case sessionList, sidebar }
     /// Whether 快捷链接 shows the team catalog, which the personal tool scope does not narrow.
@@ -220,6 +220,7 @@ struct PanelView: View {
         if let toolPage = state.toolPage {
             // The list beside its detail fills the pane, as the tasks page does.
             if toolPage == .requirements { return nil }
+            if case let .feature(id) = toolPage { return Features.page(id)?.maxWidth ?? BellLayout.toolboxWidth }
             return toolPage.hasProjectScope || toolPage == .local ? BellLayout.workspaceWidth : BellLayout.toolboxWidth
         }
         if state.tasksVisible { return nil }
@@ -710,12 +711,10 @@ struct PanelView: View {
                     case .commands: CommandTemplatesPage(project: state.toolProject,
                                                          searchFocusRequest: state.linksSearchFocusRequest,
                                                          importFromFile: actions.openTransferSettings)
-                    case .secrets:
-                        SecretsPage(vault: KeyVault.shared, visit: state.secretsVisit)
                     case let .feature(id):
                         if let feature = Features.page(id) {
-                            FeatureCardsPage(page: feature,
-                                             context: FeatureContext(openTransferSettings: { actions.openTransferSettings() }))
+                            FeaturePageView(page: feature, context: FeatureContext(
+                                openTransferSettings: { actions.openTransferSettings() }, visit: state.pageVisit))
                         }
                     case .requirements:
                         RequirementsPage(requirements: store.requirements, tasks: store.tasks, chat: store.feishu.chat,

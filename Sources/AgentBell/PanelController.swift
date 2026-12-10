@@ -475,7 +475,7 @@ final class PanelController {
 
     private func didHide() {
         hiddenAt = Date()
-        KeyVault.shared.lock()
+        for page in Features.pages { page.panelDidHide?() }
         countOpen(false)
         removeMonitors()
         onVisibilityChange?(false)
@@ -634,10 +634,10 @@ final class PanelController {
             root.sidebarShown = { [weak self] shown in self?.showSplitSidebar(shown) }
         }
         return root
-            .environment(\.presentTaskOpenPanel) { [weak self] picker, complete in
+            .environment(\.presentOpenPanel) { [weak self] picker, complete in
                 self?.presentFilePanel(picker) { complete(picker.urls) }
             }
-            .environment(\.presentToolSavePanel) { [weak self] picker, complete in
+            .environment(\.presentSavePanel) { [weak self] picker, complete in
                 self?.presentFilePanel(picker) { if let url = picker.url { complete(url) } }
             }
     }
@@ -725,8 +725,9 @@ final class PanelController {
     }
 
     private func hidePopoverUnlessPresentingSheet() {
-        // The Touch ID prompt takes the focus, and its password button is a click outside.
-        guard !showingAttachedFilePanel, panel.attachedSheet == nil, !KeyVault.shared.isAuthenticating else { return }
+        // A prompt such as Touch ID takes the focus, and its password button is a click outside.
+        guard !showingAttachedFilePanel, panel.attachedSheet == nil,
+              !Features.pages.contains(where: { $0.holdsPanel?() == true }) else { return }
         hide()
     }
 

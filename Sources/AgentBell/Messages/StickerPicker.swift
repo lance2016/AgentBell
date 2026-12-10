@@ -10,7 +10,7 @@ struct StickerPicker: View {
     let chat: ChatCenter
     let send: (Sticker) -> Void
 
-    @Environment(\.presentTaskOpenPanel) private var presentOpenPanel
+    @Environment(\.presentOpenPanel) private var presentOpenPanel
     @State private var failure: String?
 
     static let cell: CGFloat = 64

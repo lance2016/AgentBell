@@ -1,5 +1,6 @@
 import AppKit
 import BellCore
+import BellUI
 import Observation
 
 /// The reviews: those still running or failed in this run, and those saved as reports.

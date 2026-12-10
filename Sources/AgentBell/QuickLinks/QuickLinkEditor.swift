@@ -10,7 +10,7 @@ struct QuickLinkEditor: View {
     let close: () -> Void
 
     @State private var draft: QuickLink
-    @Environment(\.presentTaskOpenPanel) private var openPanel
+    @Environment(\.presentOpenPanel) private var openPanel
     @State private var confirmingDelete = false
     @State private var fetchingIcon = false
     @State private var iconMessage: String?
