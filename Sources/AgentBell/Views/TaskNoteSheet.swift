@@ -1,4 +1,5 @@
 import BellCore
+import BellUI
 import SwiftUI
 
 /// The task's note under its heading, drawn from its Markdown and cut to a few lines with

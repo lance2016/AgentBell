@@ -4,13 +4,20 @@ import SwiftUI
 /// on a grey step once picked, as Finder's search scope buttons, so the accent stays for
 /// the selected row. The same on every page that filters a list. One weight picked or
 /// not, so picking one never shifts its neighbours.
-struct FilterPill: View {
+public struct FilterPill: View {
     let title: String
     let count: Int
     let picked: Bool
     let action: () -> Void
 
-    var body: some View {
+    public init(title: String, count: Int, picked: Bool, action: @escaping () -> Void) {
+        self.title = title
+        self.count = count
+        self.picked = picked
+        self.action = action
+    }
+
+    public var body: some View {
         Button(action: action) {
             HStack(spacing: 3) {
                 Text(title)

@@ -1,5 +1,6 @@
 import AppKit
 import BellCore
+import BellUI
 import SwiftUI
 
 /// A pasted room name to the OSS folders holding that conversation's logs, for one

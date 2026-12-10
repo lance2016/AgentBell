@@ -1,5 +1,6 @@
 import AppKit
 import BellCore
+import BellUI
 import SwiftUI
 
 /// 会话: a task's sessions by directory. Each directory shows its latest session with the

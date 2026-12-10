@@ -1,5 +1,6 @@
 import AppKit
 import BellCore
+import BellUI
 import SwiftUI
 
 /// One requirement: its title, status and parts, edited in place; where it came from, with

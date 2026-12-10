@@ -1,5 +1,6 @@
 import AppKit
 import BellCore
+import BellUI
 import SwiftUI
 
 /// What can be done with a saved review, from its page, the toolbar or the list's menu.

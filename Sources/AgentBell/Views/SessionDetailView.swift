@@ -1,5 +1,6 @@
 import AppKit
 import BellCore
+import BellUI
 import SwiftUI
 
 /// A session up close. On top, what it is, where it stands and the way back to it; under

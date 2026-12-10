@@ -1,4 +1,5 @@
 import BellCore
+import BellUI
 import SwiftUI
 
 /// A pasted JWT's header, payload and expiry, decoded on this Mac. The token is kept only

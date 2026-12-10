@@ -1,4 +1,5 @@
 import AppKit
+import BellUI
 import PeerChat
 import SwiftUI
 

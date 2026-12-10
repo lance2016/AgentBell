@@ -1,4 +1,5 @@
 import BellCore
+import BellUI
 import SwiftUI
 
 /// The terminal commands that set up the tool a failure says is missing or logged out,

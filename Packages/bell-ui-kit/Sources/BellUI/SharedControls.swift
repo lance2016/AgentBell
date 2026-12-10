@@ -4,11 +4,16 @@ import SwiftUI
 
 /// Every search field: a capsule, grey on a page and glass in the floating header, with
 /// the focus ring around it.
-struct SearchFieldSurface: ViewModifier {
+public struct SearchFieldSurface: ViewModifier {
     let focused: Bool
-    var glass = false
+    var glass: Bool
 
-    func body(content: Content) -> some View {
+    public init(focused: Bool, glass: Bool = false) {
+        self.focused = focused
+        self.glass = glass
+    }
+
+    public func body(content: Content) -> some View {
         content
             .padding(.horizontal, 10)
             .frame(height: BellLayout.controlHeight)
@@ -23,8 +28,10 @@ struct SearchFieldSurface: ViewModifier {
 }
 
 /// The magnifying glass at the start of a search field.
-struct SearchFieldIcon: View {
-    var body: some View {
+public struct SearchFieldIcon: View {
+    public init() {}
+
+    public var body: some View {
         Image(systemName: "magnifyingglass")
             .font(.system(size: 12))
             .foregroundStyle(.secondary)
@@ -33,10 +40,14 @@ struct SearchFieldIcon: View {
 }
 
 /// The ⓧ at the end of a search field with text in it.
-struct SearchClearButton: View {
+public struct SearchClearButton: View {
     let action: () -> Void
 
-    var body: some View {
+    public init(action: @escaping () -> Void) {
+        self.action = action
+    }
+
+    public var body: some View {
         Button(action: action) {
             Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
         }
@@ -46,13 +57,13 @@ struct SearchClearButton: View {
 }
 
 /// The ··· menu of a row, card or header: one glyph, size and hover wherever it is.
-struct MoreMenu<Items: View>: View {
+public struct MoreMenu<Items: View>: View {
     let size: CGFloat
     let help: String
     let label: String
     let items: Items
 
-    init(size: CGFloat = BellLayout.inlineControlSize, help: String = "更多", label: String,
+    public init(size: CGFloat = BellLayout.inlineControlSize, help: String = "更多", label: String,
          @ViewBuilder items: () -> Items) {
         self.size = size
         self.help = help
@@ -60,7 +71,7 @@ struct MoreMenu<Items: View>: View {
         self.items = items()
     }
 
-    var body: some View {
+    public var body: some View {
         Menu { items } label: {
             Image(systemName: "ellipsis")
                 .frame(width: size, height: size)
@@ -78,10 +89,14 @@ struct MoreMenu<Items: View>: View {
 /// The page's one main action in the header, filled with the accent the user picked:
 /// tinted glass in the floating header, a filled control elsewhere. Its parts are
 /// buttons or menus in `PrimarySegmentStyle`, so a split button stays one shape.
-struct PrimaryActionSurface: ViewModifier {
+public struct PrimaryActionSurface: ViewModifier {
     let glass: Bool
 
-    func body(content: Content) -> some View {
+    public init(glass: Bool) {
+        self.glass = glass
+    }
+
+    public func body(content: Content) -> some View {
         let shape = glass
             ? AnyShape(Capsule())
             : AnyShape(RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous))
@@ -98,8 +113,10 @@ struct PrimaryActionSurface: ViewModifier {
 }
 
 /// One part of a `PrimaryActionSurface`: darker under the pointer and on a press.
-struct PrimarySegmentStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
+public struct PrimarySegmentStyle: ButtonStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
         Segment(label: configuration.label, pressed: configuration.isPressed)
     }
 

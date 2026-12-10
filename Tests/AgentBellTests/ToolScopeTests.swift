@@ -1,4 +1,5 @@
 import BellCore
+import BellUI
 import Foundation
 import Testing
 @testable import AgentBell

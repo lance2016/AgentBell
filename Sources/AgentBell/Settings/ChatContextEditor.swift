@@ -1,4 +1,5 @@
 import BellCore
+import BellUI
 import SwiftUI
 
 /// Everything small talk puts in front of the model, as a list the way an admin console

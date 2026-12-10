@@ -3,11 +3,16 @@ import SwiftUI
 
 /// One result of a small tool: its name, the value in code type, selectable, and a
 /// button that copies it and says so for a moment.
-struct ToolValueRow: View {
+public struct ToolValueRow: View {
     let title: String
     let value: String
 
-    var body: some View {
+    public init(title: String, value: String) {
+        self.title = title
+        self.value = value
+    }
+
+    public var body: some View {
         GridRow(alignment: .firstTextBaseline) {
             Text(title)
                 .font(.rowDetail)
@@ -24,13 +29,18 @@ struct ToolValueRow: View {
 }
 
 /// A small copy button that turns into a tick for a moment after copying.
-struct ToolCopyButton: View {
+public struct ToolCopyButton: View {
     let value: String
     /// What is copied, for VoiceOver and the tooltip.
     let label: String
     @State private var copied = false
 
-    var body: some View {
+    public init(value: String, label: String) {
+        self.value = value
+        self.label = label
+    }
+
+    public var body: some View {
         Button {
             NSPasteboard.general.clearContents()
             copied = NSPasteboard.general.setString(value, forType: .string)

@@ -1,4 +1,5 @@
 import AppKit
+import BellUI
 import SwiftUI
 
 struct QuickLinkCatalogView: View {

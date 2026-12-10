@@ -105,6 +105,10 @@ agent-bell/
 │   │   └── Weekly/        周报和月报的时间范围、素材、生成
 │   ├── AgentBell/         应用本体：状态栏、面板、桌面角色、设置、通知、审查和周报窗口
 │   └── agent-bell-hook/   钩子程序，只依赖 Foundation，启动要快
+├── Packages/              别的 App 也能引用的本地包
+│   ├── bell-ui-kit/       BellUI：颜色、字号、布局常量、卡片和各页面共用的小控件
+│   ├── key-vault-kit/     密钥库：模型、导入解析、钥匙串存储
+│   └── peer-message-kit/  局域网消息：报文、连接、收发、聊天
 ├── Tests/BellCoreTests/
 ├── scripts/
 │   ├── build-app.sh       编译、组装 .app、签名，可选装进「应用程序」；版本号写在这里

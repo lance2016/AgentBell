@@ -1,3 +1,4 @@
+import BellUI
 import KeyVaultCore
 import KeyVaultStore
 import SwiftUI

@@ -1,4 +1,5 @@
 import BellCore
+import BellUI
 import SwiftUI
 
 /// A Unix timestamp or a date from a log, written every way the logs and databases

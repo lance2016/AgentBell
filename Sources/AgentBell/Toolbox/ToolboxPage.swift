@@ -1,3 +1,4 @@
+import BellUI
 import SwiftUI
 
 extension BellLayout {

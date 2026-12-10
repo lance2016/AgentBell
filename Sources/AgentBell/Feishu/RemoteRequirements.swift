@@ -1,5 +1,6 @@
 import AppKit
 import BellCore
+import BellUI
 
 /// Requirements asked for in Feishu. `提需求 …` is tidied into a draft and answered with a
 /// card; the person who asked replies to it to confirm, cancel or add to it. Only that

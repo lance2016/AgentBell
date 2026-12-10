@@ -21,6 +21,8 @@ let package = Package(
         .package(path: "Packages/key-vault-kit"),
         // Local-network messaging any app can build on; the review features register their kinds on it.
         .package(path: "Packages/peer-message-kit"),
+        // Colours, layout and small controls shared by every page, and by other apps' pages.
+        .package(path: "Packages/bell-ui-kit"),
     ] + (hasLocalExtensions ? [.package(path: "LocalExtensions")] : []),
     targets: [
         // Pure logic: no AppKit or SwiftUI, fully unit-testable.
@@ -31,6 +33,7 @@ let package = Package(
         // The menu bar app: status item, panel, notifications.
         .executableTarget(name: "AgentBell", dependencies: [
             "BellCore",
+            .product(name: "BellUI", package: "bell-ui-kit"),
             .product(name: "KeyVaultStore", package: "key-vault-kit"),
             .product(name: "PeerWire", package: "peer-message-kit"),
             .product(name: "PeerTransport", package: "peer-message-kit"),
@@ -43,6 +46,8 @@ let package = Package(
         .executableTarget(name: "agent-bell-hook", dependencies: ["BellCore"]),
         .testTarget(name: "BellCoreTests", dependencies: ["BellCore"]),
         // Tests the real macOS navigation state with fixtures; never launches the app.
-        .testTarget(name: "AgentBellTests", dependencies: ["AgentBell", "BellCore"]),
+        .testTarget(name: "AgentBellTests", dependencies: [
+            "AgentBell", "BellCore", .product(name: "BellUI", package: "bell-ui-kit"),
+        ]),
     ]
 )

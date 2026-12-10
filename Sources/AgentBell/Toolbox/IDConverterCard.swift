@@ -1,5 +1,6 @@
 import AppKit
 import BellCore
+import BellUI
 import SwiftUI
 
 /// A UUID from the database to robot's prefixed short ID, or a short ID back to its UUID.

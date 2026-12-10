@@ -1,3 +1,4 @@
+import BellUI
 import Foundation
 
 /// How the panel lays sessions out; chosen in Settings › 通用.
@@ -22,5 +23,12 @@ enum PanelStyle: String, CaseIterable, Identifiable {
 
     static var current: PanelStyle {
         UserDefaults.standard.string(forKey: key).flatMap(PanelStyle.init(rawValue:)) ?? defaultStyle
+    }
+}
+
+extension BellLayout {
+    /// The sidebar needs room for its project column; the list reads best narrow.
+    static func width(for style: PanelStyle) -> CGFloat {
+        style == .sidebar ? 600 : 400
     }
 }

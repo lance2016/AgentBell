@@ -1,5 +1,6 @@
 import AppKit
 import BellCore
+import BellUI
 import SwiftUI
 
 /// 待我审查: the MRs waiting on the user first; reviewed, handled, draft and quiet ones

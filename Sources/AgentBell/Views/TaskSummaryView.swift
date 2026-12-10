@@ -1,5 +1,6 @@
 import AppKit
 import BellCore
+import BellUI
 import SwiftUI
 
 /// 小结: what changed in a repository, why, and what was left out, written by Claude

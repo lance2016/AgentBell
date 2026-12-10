@@ -1,4 +1,5 @@
 import BellCore
+import BellUI
 import Charts
 import SwiftUI
 

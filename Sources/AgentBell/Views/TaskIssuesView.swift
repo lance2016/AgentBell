@@ -1,5 +1,6 @@
 import AppKit
 import BellCore
+import BellUI
 import SwiftUI
 
 /// Open issues first, with handled issues a click away. Editing takes place in a sheet.

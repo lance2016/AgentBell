@@ -1,5 +1,6 @@
 import AppKit
 import BellCore
+import BellUI
 import SwiftUI
 
 /// A borderless panel that can take keyboard focus without activating the app, and

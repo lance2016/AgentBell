@@ -1,5 +1,6 @@
 import AppKit
 import BellCore
+import BellUI
 import SwiftUI
 
 /// 发到 GitLab: the report's conclusion and findings as candidates, none ticked. Each

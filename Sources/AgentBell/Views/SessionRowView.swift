@@ -1,4 +1,5 @@
 import BellCore
+import BellUI
 import SwiftUI
 
 /// A click on the row goes back to the session in its terminal; the button beside it

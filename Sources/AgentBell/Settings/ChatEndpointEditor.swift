@@ -1,4 +1,5 @@
 import BellCore
+import BellUI
 import SwiftUI
 
 /// The small-talk model: API type, base address, model and key, edited together, with
