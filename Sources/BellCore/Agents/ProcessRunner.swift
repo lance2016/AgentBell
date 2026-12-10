@@ -76,19 +76,21 @@ public enum ProcessRunner {
         let killer = DispatchWorkItem { [process] in stop(process) }
         DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: killer)
 
-        // Drain stderr concurrently: a child that fills one pipe while we block on the
-        // other would deadlock.
+        // Both pipes drain as data comes, so a child filling one cannot block on it. The
+        // run ends when the child does: a background process it left behind (a git hook's,
+        // a login shell's) may hold the pipes open for good.
+        let outBox = DataBox()
         let errBox = DataBox()
-        let group = DispatchGroup()
-        group.enter()
-        DispatchQueue.global(qos: .utility).async {
-            errBox.data = errPipe.fileHandleForReading.readDataToEndOfFile()
-            group.leave()
-        }
-        let out = outPipe.fileHandleForReading.readDataToEndOfFile()
-        group.wait()
+        let drained = DispatchGroup()
+        drain(outPipe, into: outBox, group: drained)
+        drain(errPipe, into: errBox, group: drained)
         process.waitUntilExit()
         killer.cancel()
+        if drained.wait(timeout: .now() + pipeGrace) == .timedOut {
+            outPipe.fileHandleForReading.readabilityHandler = nil
+            errPipe.fileHandleForReading.readabilityHandler = nil
+        }
+        let out = outBox.data
 
         if process.terminationReason == .uncaughtSignal {
             throw ProcessRunnerError.timedOut
@@ -98,6 +100,22 @@ public enum ProcessRunner {
             standardOutput: out,
             standardError: String(decoding: errBox.data, as: UTF8.self)
         )
+    }
+
+    /// How long the pipes may stay open after the child exits, for its last output.
+    static let pipeGrace: TimeInterval = 1
+
+    private static func drain(_ pipe: Pipe, into box: DataBox, group: DispatchGroup) {
+        group.enter()
+        pipe.fileHandleForReading.readabilityHandler = { handle in
+            let chunk = handle.availableData
+            if chunk.isEmpty {
+                handle.readabilityHandler = nil
+                group.leave()
+            } else {
+                box.append(chunk)
+            }
+        }
     }
 
     /// How long a child gets to exit on SIGTERM before SIGKILL.
@@ -136,7 +154,14 @@ private final class ProcessHandle: @unchecked Sendable {
     }
 }
 
-/// Written by one thread, read after `DispatchGroup.wait()` on another.
+/// Appended to by a pipe's handler while another thread may read it.
 private final class DataBox: @unchecked Sendable {
-    var data = Data()
+    private let lock = NSLock()
+    private var bytes = Data()
+
+    var data: Data { lock.withLock { bytes } }
+
+    func append(_ chunk: Data) {
+        lock.withLock { bytes.append(chunk) }
+    }
 }
