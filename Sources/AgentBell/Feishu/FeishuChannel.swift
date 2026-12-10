@@ -1063,6 +1063,8 @@ final class FeishuChannel {
         guard let client else { return }
         do {
             let info = try await client.botInfo()
+            // Reconnected with other credentials meanwhile: this is another app's bot.
+            guard self.client === client else { return }
             bot = info
             if case .connected(let since, _) = status { status = .connected(since: since, bot: info.name) }
         } catch {
