@@ -17,8 +17,9 @@ final class Collector: PeerReceiving, @unchecked Sendable {
     var all: [String] { lock.withLock { texts } }
 
     func knows(_ kind: PeerKindName) -> Bool { kind == Ping.kind }
-    func admit(_ envelope: PeerEnvelope) async throws {
+    func admit(_ envelope: PeerEnvelope) async throws -> PeerReply? {
         if let refusal { throw refusal }
+        return nil
     }
     func keep(_ envelope: PeerEnvelope) async throws -> PeerReply {
         let ping = try envelope.payload(Ping.self)

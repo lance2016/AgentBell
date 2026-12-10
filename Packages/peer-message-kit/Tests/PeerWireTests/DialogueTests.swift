@@ -61,8 +61,9 @@ final class Keeper: PeerReceiving, @unchecked Sendable {
 
     func knows(_ kind: PeerKindName) -> Bool { kind == Note.kind || kind == Picture.kind || kind == .hello }
 
-    func admit(_ envelope: PeerEnvelope) async throws {
+    func admit(_ envelope: PeerEnvelope) async throws -> PeerReply? {
         if let refuseAtAdmit { throw refuseAtAdmit }
+        return nil
     }
 
     func keep(_ envelope: PeerEnvelope) async throws -> PeerReply {

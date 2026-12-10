@@ -69,14 +69,15 @@ struct Intake: PeerReceiving {
     let capabilities: PeerCapabilities
     let tally: Tally
     let advertised: AdvertisedKeys
+    let seen: SeenMessages
 
     var blobs: PeerBlobStoring? { maxAttachment > 0 ? store : nil }
 
     func knows(_ kind: PeerKindName) -> Bool { kind == .hello || registry[kind] != nil }
 
-    func admit(_ envelope: PeerEnvelope) async throws {
+    func admit(_ envelope: PeerEnvelope) async throws -> PeerReply? {
         let header = envelope.header
-        if header.kind == .hello { return }
+        if header.kind == .hello { return nil }
         guard let registration = registry[header.kind] else { throw PeerError.unsupportedKind }
         guard let device = header.senderID else {
             throw PeerError.refused("对方的版本太旧，请对方更新到最新版", code: .unverified)
@@ -103,6 +104,11 @@ struct Intake: PeerReceiving {
         guard identity.trust(key, for: device) else {
             throw PeerError.refused("这台设备的身份和对方之前记下的不一致", code: .unverified)
         }
+        // Past what is remembered, a replayed message could not be told from a new one.
+        guard Date().timeIntervalSince(header.sentAt) < seen.retention else {
+            throw PeerError.refused("这条消息太旧了，没有收下", code: .invalid)
+        }
+        if seen.contains(header) { return .ok }
         let attachments = header.attachments ?? []
         guard attachments.count <= registration.maxAttachments else { throw PeerError.invalid }
         if let large = attachments.first(where: { $0.size > maxAttachment }) {
@@ -114,6 +120,7 @@ struct Intake: PeerReceiving {
         guard tally.allows(device, bytes: bytes) else {
             throw PeerError.refused("今天发得太多了，对方暂时不收", code: .limited)
         }
+        return nil
     }
 
     func keep(_ envelope: PeerEnvelope) async throws -> PeerReply {
@@ -127,6 +134,7 @@ struct Intake: PeerReceiving {
                          bytes: (header.attachments ?? []).reduce(Int64(0)) { $0 + Int64($1.size) })
         }
         try await registration.handle(envelope, store)
+        seen.add(header)
         return .ok
     }
 

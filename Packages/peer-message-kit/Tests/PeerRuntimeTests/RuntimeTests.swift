@@ -92,10 +92,11 @@ struct IntakeTests {
     private func intake(_ registry: [PeerKindName: Registration], identity: PeerIdentity? = nil,
                         limits: PeerLimits = PeerLimits(), maxAttachment: Int = 1 << 20,
                         advertised: AdvertisedKeys = AdvertisedKeys(),
-                        store: PeerBlobStore = PeerBlobStore(root: scratchFolder("intake"))) -> Intake {
+                        store: PeerBlobStore = PeerBlobStore(root: scratchFolder("intake")),
+                        seen: SeenMessages = SeenMessages(file: nil, retention: 3600)) -> Intake {
         Intake(registry: registry, store: store, identity: identity ?? me,
                maxAttachment: maxAttachment, capabilities: PeerCapabilities(level: 2, kinds: Array(registry.keys), maxAttachment: maxAttachment),
-               tally: Tally(limits: limits), advertised: advertised)
+               tally: Tally(limits: limits), advertised: advertised, seen: seen)
     }
 
     /// A hostile copy sending attachments its kind turns down (an image that is not one)
@@ -162,11 +163,46 @@ struct IntakeTests {
     }
 
     private func shout(from device: String = UUID().uuidString, attachments: [PeerAttachment]? = nil,
-                       signer: PeerSigner = PeerSigner()) throws -> PeerEnvelope {
+                       signer: PeerSigner = PeerSigner(), id: String = UUID().uuidString,
+                       sentAt: Date = Date()) throws -> PeerEnvelope {
         try PeerEnvelope.make(Shout(text: "hi"), header: PeerHeader(kind: Shout.kind, sender: "a", senderID: device,
-                                                                   key: signer.publicKey, to: me.deviceID,
-                                                                   attachments: attachments),
+                                                                   key: signer.publicKey, to: me.deviceID, id: id,
+                                                                   sentAt: sentAt, attachments: attachments),
                               signer: signer)
+    }
+
+    /// A message caught on the network and sent again is not taken again: a report marked
+    /// handled, or a chat message deleted, stays that way. Its sender hears it was kept,
+    /// as a retry after a lost answer should.
+    @Test func aMessageSeenBeforeIsNotTakenAgain() async throws {
+        let handled = Inbox<Shout>()
+        let registry = [Shout.kind: Registration(Shout.self, maxAttachments: 0) { handled.add($0) }]
+        let file = scratchFolder("seen").appendingPathComponent("Seen.json")
+        let taking = intake(registry, identity: me, seen: SeenMessages(file: file, retention: 3600))
+        let device = UUID().uuidString
+        let signer = PeerSigner()
+        let envelope = try shout(from: device, signer: signer)
+        #expect(try await exchange(envelope, with: taking) == .ok)
+        #expect(try await exchange(envelope, with: taking) == .ok)
+        #expect(handled.all.count == 1)
+        // Remembered across launches.
+        let relaunched = intake(registry, identity: me, seen: SeenMessages(file: file, retention: 3600))
+        #expect(try await exchange(envelope, with: relaunched) == .ok)
+        #expect(handled.all.count == 1)
+        // Older than what is remembered: turned down, since its id may be forgotten.
+        await #expect(throws: PeerError.refused("这条消息太旧了，没有收下", code: .invalid)) {
+            try await exchange(shout(from: device, signer: signer, sentAt: Date().addingTimeInterval(-7200)), with: taking)
+        }
+        #expect(handled.all.count == 1)
+    }
+
+    /// A message its kind turned down is not remembered, so trying it again can work.
+    @Test func aMessageTurnedDownIsNotRemembered() async throws {
+        let seen = SeenMessages(file: nil, retention: 3600)
+        let registry = [Shout.kind: Registration(Shout.self, maxAttachments: 0) { _ in throw PeerError.invalid }]
+        let envelope = try shout()
+        await #expect(throws: (any Error).self) { try await exchange(envelope, with: intake(registry, seen: seen)) }
+        #expect(!seen.contains(envelope.header))
     }
 
     @Test func onlySignedMessagesFromADevicesFirstKeyAreTaken() async throws {

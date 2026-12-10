@@ -33,10 +33,13 @@ public final class Messenger {
         public var outbox: URL?
         /// How long a message waits before it is given up.
         public var outboxLifetime: Duration
+        /// Where the ids of messages kept lately are remembered, so one sent again is not
+        /// taken twice; nil remembers them only while running.
+        public var seen: URL?
 
         public init(serviceType: String, identity: PeerIdentity, attachments: URL, compatibility: [String: String] = [:],
                     maxAttachment: Int = 20 << 20, limits: PeerLimits = PeerLimits(), outbox: URL? = nil,
-                    outboxLifetime: Duration = .seconds(7 * 86_400)) {
+                    outboxLifetime: Duration = .seconds(7 * 86_400), seen: URL? = nil) {
             self.serviceType = serviceType
             self.identity = identity
             self.attachments = attachments
@@ -45,6 +48,7 @@ public final class Messenger {
             self.limits = limits
             self.outbox = outbox
             self.outboxLifetime = outboxLifetime
+            self.seen = seen
         }
     }
 
@@ -62,6 +66,10 @@ public final class Messenger {
     /// The others on the network, without this copy.
     public private(set) var peers: [PeerEndpoint] = []
     @ObservationIgnored private let advertisedKeys = AdvertisedKeys()
+    /// Longer than a message may wait in a sender's outbox, so a late one still counts as new.
+    @ObservationIgnored private lazy var seenMessages = SeenMessages(
+        file: configuration.seen,
+        retention: TimeInterval(configuration.outboxLifetime.components.seconds) + 86_400)
     /// Messages waiting for their receiver, oldest first.
     public private(set) var queued: [PeerQueued] = []
 
@@ -162,7 +170,8 @@ public final class Messenger {
         let deviceID = configuration.identity.deviceID
         let intake = Intake(registry: registry, store: blobs, identity: configuration.identity,
                             maxAttachment: configuration.maxAttachment, capabilities: capabilities,
-                            tally: Tally(limits: configuration.limits), advertised: advertisedKeys)
+                            tally: Tally(limits: configuration.limits), advertised: advertisedKeys,
+                            seen: seenMessages)
         let gate = Gate(limit: Self.inboundLimit)
         let listener: PeerListener
         do {
