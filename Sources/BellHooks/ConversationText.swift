@@ -29,10 +29,22 @@ public enum ConversationText {
         let lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
         if let first = lines.first, first.hasPrefix("#"),
            first.trimmingCharacters(in: CharacterSet(charactersIn: "#* ")).count <= maxLabelChars,
-           let body = firstLine(lines.dropFirst().joined(separator: "\n"), limit: maxReplyChars) {
-            return body
+           firstLine(lines.dropFirst().joined(separator: "\n"), limit: maxReplyChars) != nil {
+            return leadLine(lines.dropFirst().joined(separator: "\n"))
         }
-        return firstLine(text, limit: maxReplyChars)
+        return leadLine(text)
+    }
+
+    /// The first line; when it only leads in to what follows ("可以直接复制："), the next
+    /// line is joined to it, past a code fence, since that line says what the reply is.
+    private static func leadLine(_ text: String) -> String? {
+        guard let line = firstLine(text, limit: maxReplyChars) else { return nil }
+        guard let colon = line.last, "：:".contains(colon) else { return line }
+        let lines = text.split(separator: "\n").map(String.init)
+        guard let lead = lines.firstIndex(where: { firstLine($0, limit: maxReplyChars) == line }) else { return line }
+        let rest = lines[(lead + 1)...].filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("```") }
+        guard let next = firstLine(rest.joined(separator: "\n"), limit: maxReplyChars) else { return line }
+        return clip(line + (colon == ":" ? " " : "") + next, maxReplyChars)
     }
 
     /// One line, at most `limit` characters.

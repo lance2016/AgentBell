@@ -51,6 +51,17 @@ struct TranscriptTests {
         #expect(summary.title == nil && summary.lastPrompt == nil && summary.lastReply == nil)
     }
 
+    @Test func replyLeadInTakesTheLineAfterIt() {
+        // A lead-in says what follows, not what it is: the next line is joined to it.
+        #expect(ConversationText.replyLine("可以直接复制：\n\n> 群里说的那条已经修好了") == "可以直接复制：群里说的那条已经修好了")
+        #expect(ConversationText.replyLine("报告写好了，放在本地：\n```\n/tmp/report.md\n```") == "报告写好了，放在本地：/tmp/report.md")
+        #expect(ConversationText.replyLine("Done:\n- tests pass") == "Done: tests pass")
+        #expect(ConversationText.replyLine("## 结论\n可以直接复制：\n第一条") == "可以直接复制：第一条")
+        // Nothing after it: the lead-in stays as it is.
+        #expect(ConversationText.replyLine("可以直接复制：") == "可以直接复制：")
+        #expect(ConversationText.replyLine("已经提交并发布：v2.0.0") == "已经提交并发布：v2.0.0")
+    }
+
     @Test func firstLineIsCut() {
         let long = String(repeating: "字", count: 100)
         #expect(ConversationText.firstLine(long, limit: 80)?.count == 80)

@@ -256,6 +256,10 @@ struct HookEventTests {
         let woke = parse(#"{"hook_event_name":"UserPromptSubmit","session_id":"abc-1","prompt":"<task-notification>done</task-notification>"}"#)
         #expect(woke?.woke == true)
         #expect(woke?.prompt == nil)
+        // A subagent handing its report back wakes the session too; it is not the user asking.
+        let handBack = parse(#"{"hook_event_name":"UserPromptSubmit","session_id":"abc-1","prompt":"<agent-message from=\"a1\">\n[Subagent hand-back] The text below is the final report"}"#)
+        #expect(handBack?.woke == true)
+        #expect(handBack?.prompt == nil)
         #expect(parse(#"{"hook_event_name":"PreToolUse","session_id":"abc-1","tool_name":"Read","agent_id":"x"}"#)?.subagent == true)
     }
 
