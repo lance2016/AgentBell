@@ -11,6 +11,9 @@ import Observation
 @Observable
 final class RequirementStore {
     private(set) var requirements: [Requirement] = []
+    /// Each requirement's `plan.md`, by id, for those that have one. Read with the folders,
+    /// so a plan a session writes shows as soon as it lands.
+    private(set) var plans: [UUID: String] = [:]
     /// Why the last write failed, shown on the page; nil once everything is written.
     private(set) var saveFailure: String?
 
@@ -60,6 +63,18 @@ final class RequirementStore {
         requirements.filter { $0.taskIDs.contains(taskID) }
     }
 
+    /// The supplements written for it, oldest first.
+    func supplements(of id: UUID) -> [Requirement] {
+        requirements.filter { $0.parentID == id }
+    }
+
+    func plan(of id: UUID) -> String? { plans[id] }
+
+    /// Where its plan is, or is to be written.
+    func planURL(of id: UUID) -> URL? {
+        requirement(id).map { (folder(of: id) ?? archive.folder(for: $0.number)).appendingPathComponent(RequirementArchive.planName) }
+    }
+
     /// How many wait to be looked at, for the sidebar.
     var newCount: Int { requirements.count { $0.status == .new } }
 
@@ -71,7 +86,7 @@ final class RequirementStore {
 
     /// A new requirement from a draft, with its source and the original words kept beside it.
     @discardableResult
-    func add(_ draft: RequirementDraft, status: Requirement.Status = .new, reporter: RequirementPerson?,
+    func add(_ draft: RequirementDraft, status: Requirement.Status = .new, parent: UUID? = nil, reporter: RequirementPerson?,
              source: RequirementSource, original: String?, actor: String, event: String) -> Requirement {
         do {
             highestNumber = try archive.takeNumber(after: highestNumber)
@@ -80,7 +95,9 @@ final class RequirementStore {
             highestNumber += 1
         }
         let now = Date()
-        var requirement = Requirement(number: highestNumber, title: draft.title, body: draft.body, status: status,
+        var requirement = Requirement(number: highestNumber, title: draft.title, body: draft.body,
+                                      kind: parent == nil ? draft.kind ?? .feature : .supplement, parentID: parent,
+                                      status: status,
                                       priority: draft.priority ?? .p2, reporter: reporter,
                                       needsTidying: draft.needsTidying, createdAt: now)
         requirement.sources = [keeping(original, for: source, of: requirement.number, index: 1)]
@@ -129,6 +146,7 @@ final class RequirementStore {
         if before.status != next.status { onStatusChange?(before, next) }
     }
 
+    /// A requirement finished takes the supplements merged into it along.
     func setStatus(_ status: Requirement.Status, of id: UUID, by actor: String = me, reason: String = "") {
         update(id) { requirement in
             guard requirement.status != status else { return requirement }
@@ -138,6 +156,84 @@ final class RequirementStore {
             let why = status == .rejected && !reason.isEmpty ? "：\(reason)" : ""
             return next.noting("状态改为「\(status.title)」\(why)", by: actor)
         }
+        guard status == .done, let code = requirement(id)?.code else { return }
+        for supplement in supplements(of: id) where supplement.status == .accepted {
+            update(supplement.id) { current in
+                var next = current
+                next.status = .done
+                return next.noting("原需求 \(code) 已完成", by: actor)
+            }
+        }
+    }
+
+    /// A supplement stops pointing at a requirement once it is something else.
+    func setKind(_ kind: Requirement.Kind, of id: UUID) {
+        update(id) { requirement in
+            guard requirement.kind != kind else { return requirement }
+            var next = requirement
+            next.kind = kind
+            if kind != .supplement { next.parentID = nil }
+            // A supplement is taken on by merging it or handing it to a task, so it waits again.
+            if kind == .supplement, next.status == .accepted { next.status = .new }
+            return next.noting("类型改为「\(kind.title)」", by: Self.me)
+        }
+    }
+
+    func setParent(_ parent: UUID, of id: UUID) {
+        guard let code = requirement(parent)?.code else { return }
+        update(id) { requirement in
+            guard requirement.parentID != parent else { return requirement }
+            var next = requirement
+            next.parentID = parent
+            return next.noting("补充给 \(code)", by: Self.me)
+        }
+    }
+
+    /// A supplement written into the requirement it adds to, before work on that started.
+    func mergeSupplement(_ id: UUID) {
+        guard let supplement = requirement(id), let parentID = supplement.parentID,
+              let parent = requirement(parentID) else { return }
+        update(parentID) { $0.mergingSupplement(supplement) }
+        update(id) { current in
+            var next = current
+            next.status = .accepted
+            return next.noting("已并入 \(parent.code) 的正文", by: Self.me)
+        }
+    }
+
+    // MARK: Plans
+
+    /// A session was started on it, for its plan or to look into the bug.
+    func recordSession(_ session: RequirementSession, of id: UUID) {
+        update(id) { requirement in
+            var next = requirement
+            next.sessions.append(session)
+            let what = requirement.kind == .bug ? "开始排查" : "开始写技术方案"
+            return next.noting("\(what)，在 \((session.directory as NSString).abbreviatingWithTildeInPath)", by: Self.me)
+        }
+    }
+
+    func decidePlan(_ decision: Requirement.PlanDecision?, of id: UUID) {
+        update(id) { requirement in
+            guard requirement.planDecision != decision else { return requirement }
+            var next = requirement
+            next.planDecision = decision
+            let text = switch decision {
+            case .approved: "方案通过"
+            case .skipped: "跳过方案，直接建任务"
+            case nil: "方案改回待确认"
+            }
+            return next.noting(text, by: Self.me)
+        }
+    }
+
+    /// Writes what a new session is handed into the requirement's folder. Returns the
+    /// brief and the folder, which the session is given access to.
+    func writeBrief(for id: UUID, directory: String, branch: String?, feedback: String?) throws -> (brief: URL, folder: URL)? {
+        if stored[id] == nil || unsaved.contains(id) { saveNow() }
+        guard let requirement = requirement(id), let folder = folder(of: id) else { return nil }
+        let text = AnalysisBrief.render(requirement, folder: folder, directory: directory, branch: branch, feedback: feedback)
+        return (try archive.writeBrief(text, in: folder, at: Date()), folder)
     }
 
     func link(task taskID: UUID, title: String, to id: UUID, made: Bool) {
@@ -243,6 +339,11 @@ final class RequirementStore {
         next.sort { $0.number < $1.number }
         stored = nextStored
         if next != requirements { requirements = next }
+        var nextPlans: [UUID: String] = [:]
+        for (id, item) in nextStored {
+            if let plan = archive.plan(in: item.folder) { nextPlans[id] = plan }
+        }
+        if nextPlans != plans { plans = nextPlans }
     }
 
     /// Withdraws the drafts left unsubmitted too long (`DraftReminder.lifetime`) and returns

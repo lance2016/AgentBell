@@ -11,6 +11,7 @@ struct ManualRequirementSheet: View {
     @State private var parts = RequirementBody()
     @State private var reporter = ""
     @State private var priority = DevTask.Priority.p2
+    @State private var kind = Requirement.Kind.feature
 
     var body: some View {
         VStack(spacing: 0) {
@@ -18,6 +19,10 @@ struct ManualRequirementSheet: View {
             Form {
                 Section {
                     TextField("标题", text: $title, prompt: Text("一句话说清要什么"))
+                    Picker("类型", selection: $kind) {
+                        ForEach([Requirement.Kind.feature, .bug], id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
                     TextField("提出人", text: $reporter, prompt: Text("谁提的，可以不填"))
                     Picker("优先级", selection: $priority) {
                         ForEach(DevTask.Priority.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -46,7 +51,7 @@ struct ManualRequirementSheet: View {
                 Button("添加") {
                     let name = reporter.trimmingCharacters(in: .whitespaces)
                     save(RequirementDraft(title: title.trimmingCharacters(in: .whitespacesAndNewlines), body: parts,
-                                          priority: priority),
+                                          priority: priority, kind: kind),
                          name.isEmpty ? nil : RequirementPerson(name: name))
                     dismiss()
                 }

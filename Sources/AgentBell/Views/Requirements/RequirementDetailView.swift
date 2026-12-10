@@ -3,25 +3,43 @@ import BellCore
 import BellUI
 import SwiftUI
 
-/// One requirement: its title, status and parts, edited in place; where it came from, with
-/// the original words; the tasks made from it; and its history.
+/// One requirement: where it stands and the one thing to do next on top, then a tab each
+/// for its words and tasks, its plan or a bug's findings, and where it came from with its
+/// history. The next step lives in `RequirementDetailView+NextStep`, the plan tab in
+/// `RequirementDetailView+Plan`.
 struct RequirementDetailView: View {
     let requirement: Requirement
     let requirements: RequirementStore
     let tasks: TaskStore
     let chat: FeishuChat
+    let actions: RequirementActions
+    /// Where a plan session can start, latest first.
+    let projects: [ProjectEntry]
+    let isLive: (String) -> Bool
     let openTask: (UUID) -> Void
+    let openRequirement: (UUID) -> Void
     /// After it is deleted.
     let closed: () -> Void
 
+    enum Tab: String, CaseIterable, Identifiable {
+        case words, plan, record
+        var id: String { rawValue }
+    }
+
+    @State var tab: Tab = .words
     @State private var tidying = false
     @State private var tidyFailure: String?
     @State private var confirmingDelete = false
     @State private var reading: RequirementSource?
     /// The task 取消关联… asks about.
     @State private var unlinking: DevTask?
-    @State private var splitting = false
-    @State private var splitTitle = ""
+    @State var splitting = false
+    @State var splitTitle = ""
+    @State var rejecting = false
+    @State var rejectReason = ""
+    /// The project a plan is written again in, asked for what to change first.
+    @State var redoProject: String??
+    @State var feedback = ""
 
     private static let columnWidth: CGFloat = 720
 
@@ -29,13 +47,18 @@ struct RequirementDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: BellLayout.cardGap + 6) {
                 header
-                if requirement.needsTidying { tidyBanner }
-                content
-                reporterCard
-                sourcesCard
-                tasksCard
-                historyCard
-                footer
+                nextStep
+                Picker("内容", selection: $tab) {
+                    ForEach(tabs) { Text(title(of: $0)).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                switch tabs.contains(tab) ? tab : .words {
+                case .words: wordsTab
+                case .plan: planTab
+                case .record: recordTab
+                }
             }
             .frame(maxWidth: Self.columnWidth, alignment: .leading)
             .padding(BellLayout.inset + 4)
@@ -47,7 +70,7 @@ struct RequirementDetailView: View {
                 closed()
             }
         } message: {
-            Text("需求文件夹会移到废纸篓，可以从那里放回来。关联的开发任务不受影响")
+            Text("需求文件夹会移到废纸篓，方案也在里面，可以从那里放回来。关联的开发任务不受影响")
         }
         .sheet(item: $reading) { source in
             OriginalTextSheet(title: source.summary, text: requirements.original(of: source, in: requirement) ?? "")
@@ -69,14 +92,30 @@ struct RequirementDetailView: View {
         }
         .alert("再拆一个任务", isPresented: $splitting) {
             TextField("任务名称", text: $splitTitle)
-            Button("新建") { makeTask(title: splitTitle) }
+            Button("新建") { makeTasks([splitTitle]) }
             Button("取消", role: .cancel) {}
         } message: {
             Text("新任务关联到 \(requirement.code)，需求的内容写进任务说明")
         }
+        .alert("不做 \(requirement.code)", isPresented: $rejecting) {
+            TextField("原因", text: $rejectReason)
+            Button("不做") { requirements.setStatus(.rejected, of: requirement.id, reason: rejectReason) }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text(fromFeishu ? "原因会一起私聊发给提出人，比如：重复、以后再说" : "比如：重复、不合理、以后再说")
+        }
+        .alert(requirement.kind == .bug ? "重新排查" : "重写方案",
+               isPresented: Binding(get: { redoProject != nil }, set: { if !$0 { redoProject = nil } }),
+               presenting: redoProject) { project in
+            TextField("要改什么", text: $feedback)
+            Button("开始") { actions.analyze(requirement.id, project, feedback) }
+            Button("取消", role: .cancel) {}
+        } message: { _ in
+            Text("开一个新会话，带上现在的 plan.md 和你的意见重写。旧会话还在，也可以回到那里直接说")
+        }
     }
 
-    private func change(_ edit: @escaping (inout Requirement) -> Void) {
+    func change(_ edit: @escaping (inout Requirement) -> Void) {
         requirements.update(requirement.id) { current in
             var next = current
             edit(&next)
@@ -84,10 +123,50 @@ struct RequirementDetailView: View {
         }
     }
 
-    // MARK: Header
+    // MARK: Facts
 
     /// Asked for in Feishu: the reporter hears of status changes there.
-    private var fromFeishu: Bool { requirement.reporter?.feishuOpenID?.isEmpty == false }
+    var fromFeishu: Bool { requirement.reporter?.feishuOpenID?.isEmpty == false }
+
+    /// The tasks it has now; a task deleted outside the app is left out.
+    var linkedTasks: [DevTask] {
+        (requirements.requirement(requirement.id)?.taskIDs ?? requirement.taskIDs).compactMap(tasks.task)
+    }
+
+    var plan: String? { requirements.plan(of: requirement.id) }
+
+    var planTasks: [String] { plan.map(RequirementPlan.tasks(in:)) ?? [] }
+
+    var stage: RequirementStage { RequirementStage.of(requirement, tasks: linkedTasks, hasPlan: plan != nil) }
+
+    var isBug: Bool { requirement.kind == .bug }
+
+    /// A supplement is taken on by merging it or handing it to a task, never by hand.
+    private var settableStatuses: [Requirement.Status] {
+        Requirement.Status.settable.filter {
+            requirement.kind != .supplement || $0 != .accepted || requirement.status == .accepted
+        }
+    }
+
+    /// A supplement has no plan of its own.
+    private var tabs: [Tab] { requirement.kind == .supplement ? [.words, .record] : Tab.allCases }
+
+    private func title(of tab: Tab) -> String {
+        switch tab {
+        case .words: "需求"
+        case .plan: isBug ? "排查" : "方案"
+        case .record: "来源和记录"
+        }
+    }
+
+    /// Tasks made from it: one per title, or one named after it when there are none.
+    func makeTasks(_ titles: [String]) {
+        let made = RequirementWork.makeTasks(titles.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty },
+                                             for: requirement.id, requirements: requirements, tasks: tasks)
+        if made.count == 1, let task = made.first { openTask(task.id) }
+    }
+
+    // MARK: Header
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -96,22 +175,15 @@ struct RequirementDetailView: View {
                     .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
-                Spacer(minLength: 0)
-                if requirement.status == .draft {
-                    Text("草稿：等提出人在飞书里确认")
-                        .font(.rowDetail)
-                        .foregroundStyle(.secondary)
-                    Button("直接提交") { requirements.setStatus(.new, of: requirement.id) }
-                        .controlSize(.small)
-                        .help("不等提出人，直接转成待评估。飞书卡片上再点提交会提示已经处理过")
-                } else {
-                    Picker("状态", selection: Binding(get: { requirement.status }, set: { status in
-                        requirements.setStatus(status, of: requirement.id, reason: requirement.rejectReason)
-                    })) {
-                        ForEach(Requirement.Status.settable, id: \.self) { Text($0.title).tag($0) }
+                // While it is looked at, the type is picked in the next step instead.
+                if stage != .triage {
+                    Picker("类型", selection: Binding(get: { requirement.kind },
+                                                    set: { requirements.setKind($0, of: requirement.id) })) {
+                        ForEach(Requirement.Kind.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
                     .fixedSize()
-                    .help(fromFeishu ? "改成已接受、已完成或不做，30 秒后私聊告诉提出人；这期间改回去就不发" : "")
+                    .labelsHidden()
+                    .help("新需求先出方案，Bug 先排查，补充并进原来那条")
                 }
                 Picker("优先级", selection: Binding(get: { requirement.priority }, set: { priority in
                     change { $0 = $0.noting("优先级改为 \(priority.title)", by: RequirementStore.me); $0.priority = priority }
@@ -119,6 +191,27 @@ struct RequirementDetailView: View {
                     ForEach(DevTask.Priority.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 .fixedSize()
+                .labelsHidden()
+                .help("优先级")
+                Spacer(minLength: 0)
+                MoreMenu(label: "更多") {
+                    if requirement.status != .draft {
+                        Picker("状态", selection: Binding(get: { requirement.status }, set: { status in
+                            requirements.setStatus(status, of: requirement.id, reason: requirement.rejectReason)
+                        })) {
+                            ForEach(settableStatuses, id: \.self) { Text($0.title).tag($0) }
+                        }
+                        Divider()
+                    }
+                    Button("在访达中显示") {
+                        if let folder = requirements.folder(of: requirement.id) {
+                            NSWorkspace.shared.activateFileViewerSelecting([folder])
+                        }
+                    }
+                    .disabled(requirements.folder(of: requirement.id) == nil)
+                    Divider()
+                    Button("删除…", role: .destructive) { confirmingDelete = true }
+                }
             }
             TextField("标题", text: Binding(get: { requirement.title }, set: { title in change { $0.title = title } }),
                       prompt: Text("一句话说清要什么"), axis: .vertical)
@@ -131,6 +224,17 @@ struct RequirementDetailView: View {
                     .textFieldStyle(.roundedBorder)
             }
         }
+    }
+
+    // MARK: 需求
+
+    @ViewBuilder private var wordsTab: some View {
+        if requirement.needsTidying { tidyBanner }
+        if requirement.kind == .supplement { parentCard }
+        content
+        let supplements = requirements.supplements(of: requirement.id)
+        if !supplements.isEmpty { supplementsCard(supplements) }
+        if requirement.kind != .supplement || !linkedTasks.isEmpty { tasksCard }
     }
 
     private var tidyBanner: some View {
@@ -177,48 +281,19 @@ struct RequirementDetailView: View {
             requirement.title = draft.title
             requirement.body = draft.body
             if let priority = draft.priority { requirement.priority = priority }
+            // Still being looked at: the model's guess at a bug or a feature is worth taking.
+            if let kind = draft.kind, requirement.kind != .supplement, [.draft, .new].contains(requirement.status) {
+                requirement.kind = kind
+            }
             requirement.needsTidying = false
             requirement = requirement.noting("用模型整理", by: RequirementStore.me)
         }
     }
 
-    // MARK: Body
-
     private var content: some View {
         RequirementCard(title: "内容") {
             VStack(alignment: .leading, spacing: 14) {
-                ForEach(RequirementBody.Field.allCases, id: \.self) { field in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(field.rawValue)
-                            .font(.rowDetail)
-                            .foregroundStyle(.secondary)
-                        TextField(field.rawValue, text: Binding(get: { requirement.body[field] },
-                                                                set: { text in change { $0.body[field] = text } }),
-                                  prompt: Text(Self.prompt(field)), axis: .vertical)
-                            .textFieldStyle(.plain)
-                            .lineLimit(1...20)
-                            .labelsHidden()
-                    }
-                    if field != RequirementBody.Field.allCases.last { CardDivider() }
-                }
-            }
-            .padding(12)
-        }
-    }
-
-    private static func prompt(_ field: RequirementBody.Field) -> String {
-        switch field {
-        case .background: "现在是什么情况，或者为什么要做"
-        case .expectation: "希望变成什么样"
-        case .acceptance: "怎样算做完"
-        case .notes: "其他说明"
-        }
-    }
-
-    private var reporterCard: some View {
-        RequirementCard(title: "提出人") {
-            HStack(spacing: 8) {
-                TextField("提出人", text: Binding(get: { requirement.reporter?.name ?? "" }, set: { name in
+                field("提出人", prompt: "谁提的", text: Binding(get: { requirement.reporter?.name ?? "" }, set: { name in
                     change { requirement in
                         let trimmed = name.trimmingCharacters(in: .whitespaces)
                         if trimmed.isEmpty, requirement.reporter?.feishuOpenID == nil {
@@ -227,39 +302,120 @@ struct RequirementDetailView: View {
                             requirement.reporter = RequirementPerson(name: name, feishuOpenID: requirement.reporter?.feishuOpenID)
                         }
                     }
-                }), prompt: Text("谁提的"))
-                    .textFieldStyle(.plain)
-                    .labelsHidden()
-                if requirement.reporter?.feishuOpenID != nil {
-                    Text("飞书用户")
-                        .font(.rowMeta)
-                        .foregroundStyle(.secondary)
-                        .help(requirement.reporter?.feishuOpenID ?? "")
+                }), note: requirement.reporter?.feishuOpenID == nil ? nil : "飞书用户")
+                CardDivider()
+                ForEach(RequirementBody.Field.allCases, id: \.self) { part in
+                    field(label(part), prompt: prompt(part),
+                          text: Binding(get: { requirement.body[part] }, set: { text in change { $0.body[part] = text } }))
+                    if part != RequirementBody.Field.allCases.last { CardDivider() }
                 }
             }
             .padding(12)
         }
     }
 
-    // MARK: Sources
-
-    private var sourcesCard: some View {
-        RequirementCard(title: "来源", count: requirement.sources.count) {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(requirement.sources.enumerated()), id: \.element.id) { index, source in
-                    if index > 0 { CardDivider(leading: 40) }
-                    SourceRow(source: source, isFirst: index == 0,
-                              hasOriginal: source.snapshot != nil) { reading = source }
-                }
+    private func field(_ label: String, prompt: String, text: Binding<String>, note: String? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(label).font(.rowDetail).foregroundStyle(.secondary)
+                if let note { Text(note).font(.rowMeta).foregroundStyle(.tertiary) }
             }
+            TextField(label, text: text, prompt: Text(prompt), axis: .vertical)
+                .textFieldStyle(.plain)
+                .lineLimit(1...20)
+                .labelsHidden()
         }
     }
 
-    // MARK: Tasks
+    /// A bug's parts read as what happens, what should, and how to reproduce it; the
+    /// headings in `requirement.md` stay the same.
+    private func label(_ part: RequirementBody.Field) -> String {
+        guard isBug else { return part.rawValue }
+        switch part {
+        case .background: return "现象"
+        case .expectation: return "期望"
+        case .acceptance: return "怎样算修好"
+        case .notes: return "复现步骤和环境"
+        }
+    }
 
-    /// The tasks it has now; a task deleted outside the app is left out.
-    private var linkedTasks: [DevTask] {
-        (requirements.requirement(requirement.id)?.taskIDs ?? requirement.taskIDs).compactMap(tasks.task)
+    private func prompt(_ part: RequirementBody.Field) -> String {
+        switch (part, isBug) {
+        case (.background, false): "现在是什么情况，或者为什么要做"
+        case (.background, true): "出了什么问题，在哪个页面、什么时候"
+        case (.expectation, _): "希望变成什么样"
+        case (.acceptance, false): "怎样算做完"
+        case (.acceptance, true): "怎样算修好"
+        case (.notes, false): "其他说明"
+        case (.notes, true): "怎么复现，版本、设备、账号"
+        }
+    }
+
+    /// For a supplement: the requirement it adds to.
+    private var parentCard: some View {
+        let parent = requirement.parentID.flatMap(requirements.requirement)
+        return RequirementCard(title: "补充给") {
+            HStack(spacing: 8) {
+                if let parent {
+                    Button { openRequirement(parent.id) } label: {
+                        HStack(spacing: 8) {
+                            Text(parent.code).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
+                            Text(parent.title).lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("打开 \(parent.code)")
+                } else {
+                    Text("还没选补充给哪条").foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                }
+                parentMenu(parent == nil ? "选择…" : "换一条…")
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 36)
+        }
+    }
+
+    /// The requirements a supplement can add to: the open ones first, then the latest.
+    func parentMenu(_ title: String) -> some View {
+        let candidates = requirements.requirements
+            .filter { $0.id != requirement.id && $0.kind != .supplement && $0.status.isOpen }
+            .sorted { ($0.status.isOpen ? 0 : 1, -$0.number) < ($1.status.isOpen ? 0 : 1, -$1.number) }
+        return Menu(title) {
+            ForEach(candidates.prefix(30)) { candidate in
+                Button("\(candidate.code)  \(candidate.title)") { requirements.setParent(candidate.id, of: requirement.id) }
+            }
+        }
+        .fixedSize()
+        .disabled(candidates.isEmpty)
+    }
+
+    private func supplementsCard(_ supplements: [Requirement]) -> some View {
+        RequirementCard(title: "补充", count: supplements.count) {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(supplements.enumerated()), id: \.element.id) { index, supplement in
+                    if index > 0 { CardDivider(leading: 12) }
+                    Button { openRequirement(supplement.id) } label: {
+                        HStack(spacing: 8) {
+                            Text(supplement.code).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
+                            Text(supplement.title).lineLimit(1)
+                            Spacer(minLength: 0)
+                            Text(RequirementWork.stage(of: supplement, requirements: requirements, tasks: tasks)
+                                .title(for: supplement.kind))
+                                .font(.rowMeta)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 36)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("打开 \(supplement.code)")
+                }
+            }
+        }
     }
 
     private var tasksCard: some View {
@@ -287,23 +443,11 @@ struct RequirementDetailView: View {
                     .frame(minHeight: 36)
                     CardDivider(leading: 12)
                 }
-                if requirement.waitsToBeClosed(given: linked) {
-                    HStack(spacing: 8) {
-                        Text("关联的任务都做完了")
-                            .font(.rowDetail)
-                            .foregroundStyle(.secondary)
-                        Spacer(minLength: 8)
-                        Button("标为已完成") { requirements.setStatus(.done, of: requirement.id) }
-                            .help(fromFeishu ? "30 秒后私聊告诉提出人；这期间改回去就不发" : "")
-                    }
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 36)
-                    CardDivider(leading: 12)
-                }
                 HStack(spacing: 8) {
                     if linked.isEmpty {
-                        Button("转成开发任务") { makeTask(title: nil) }
-                            .help("新建一个任务，需求的内容写进任务说明")
+                        Text("按上面的下一步建任务，也可以关联已有的任务")
+                            .font(.rowDetail)
+                            .foregroundStyle(.secondary)
                     } else {
                         Button("再拆一个任务…") {
                             splitTitle = ""
@@ -311,6 +455,7 @@ struct RequirementDetailView: View {
                         }
                         .help("这条需求要分几块做时，再建一个任务")
                     }
+                    Spacer(minLength: 0)
                     Menu("关联到任务") {
                         ForEach(candidates) { task in
                             Button(task.title) {
@@ -320,40 +465,27 @@ struct RequirementDetailView: View {
                     }
                     .fixedSize()
                     .disabled(candidates.isEmpty)
-                    Spacer(minLength: 0)
                 }
                 .padding(12)
             }
         }
     }
 
-    /// A task with its parts in the note under the requirement's code: named after the
-    /// requirement when `title` is nil, which only the first task is, so a second click
-    /// never makes a twin.
-    private func makeTask(title: String?) {
-        if title == nil, !linkedTasks.isEmpty { return }
-        let name = title ?? (requirement.title.isEmpty ? requirement.code : requirement.title)
-        guard let task = tasks.add(title: name) else { return }
-        let parts = RequirementBody.Field.allCases.compactMap { field -> String? in
-            let text = requirement.body[field].trimmingCharacters(in: .whitespacesAndNewlines)
-            return text.isEmpty ? nil : "\(field.rawValue)：\(text)"
-        }
-        let note = (["需求 \(requirement.code)"] + parts).joined(separator: "\n\n")
-        tasks.update(task.id) { current in
-            var next = current
-            next.note = note
-            next.priority = requirement.priority
-            return next
-        }
-        requirements.link(task: task.id, title: task.title, to: requirement.id, made: true)
-    }
+    // MARK: 来源和记录
 
-    // MARK: History
-
-    private var historyCard: some View {
-        RequirementCard(title: "记录") {
+    @ViewBuilder private var recordTab: some View {
+        RequirementCard(title: "来源", count: requirement.sources.count) {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(requirement.sources.enumerated()), id: \.element.id) { index, source in
+                    if index > 0 { CardDivider(leading: 40) }
+                    SourceRow(source: source, isFirst: index == 0,
+                              hasOriginal: source.snapshot != nil) { reading = source }
+                }
+            }
+        }
+        RequirementCard(title: "记录", count: requirement.events.count) {
             VStack(alignment: .leading, spacing: 6) {
-                ForEach(Array(requirement.events.enumerated()), id: \.offset) { _, event in
+                ForEach(Array(requirement.events.enumerated().reversed()), id: \.offset) { _, event in
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                         Text(event.at.formatted(.dateTime.month(.twoDigits).day(.twoDigits).hour().minute()))
                             .font(.rowTime)
@@ -366,141 +498,5 @@ struct RequirementDetailView: View {
             }
             .padding(12)
         }
-    }
-
-    private var footer: some View {
-        HStack(spacing: 12) {
-            Button("在访达中显示") {
-                if let folder = requirements.folder(of: requirement.id) {
-                    NSWorkspace.shared.activateFileViewerSelecting([folder])
-                }
-            }
-            .disabled(requirements.folder(of: requirement.id) == nil)
-            Spacer(minLength: 0)
-            Button("删除…", role: .destructive) { confirmingDelete = true }
-        }
-        .buttonStyle(.borderless)
-        .font(.rowDetail)
-    }
-}
-
-/// A titled card on the requirement page.
-struct RequirementCard<Content: View>: View {
-    let title: String
-    var count: Int?
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Text(title).font(.groupName)
-                if let count {
-                    Text("\(count)").font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 12)
-            .frame(height: 36)
-            .accessibilityAddTraits(.isHeader)
-            CardDivider()
-            content
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .modifier(SessionGroupSurface())
-    }
-}
-
-/// Where one source came from: kind and place, who and when, who recorded it, its own
-/// details, and the way back to the original words or link.
-private struct SourceRow: View {
-    let source: RequirementSource
-    let isFirst: Bool
-    let hasOriginal: Bool
-    let read: () -> Void
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: source.kind.symbol)
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-                .frame(width: 18)
-                .padding(.top, 2)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(source.summary)
-                    if isFirst {
-                        Text("最初来源").font(.rowMeta).foregroundStyle(.secondary)
-                    }
-                }
-                Text(line)
-                    .font(.rowDetail)
-                    .foregroundStyle(.secondary)
-                ForEach(details, id: \.0) { key, value in
-                    Text("\(key)：\(value)")
-                        .font(.rowMeta)
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .textSelection(.enabled)
-                }
-            }
-            Spacer(minLength: 8)
-            if hasOriginal {
-                Button("查看原文", action: read)
-            }
-            if let link = source.link, let url = URL(string: link), url.scheme == "https" {
-                Button("打开链接") { NSWorkspace.shared.open(url) }
-            }
-        }
-        .padding(12)
-    }
-
-    /// 张三提出 · 机器人记录 · 12月10日 10:21
-    private var line: String {
-        let who = source.reporter.flatMap { $0.name.isEmpty ? nil : "\($0.name)提出" }
-        let recorder = source.capturedBy.isEmpty ? nil : "\(source.capturedBy)记录"
-        let when = source.capturedAt.formatted(.dateTime.month().day().hour().minute())
-        return [who, recorder, when].compactMap { $0 }.joined(separator: " · ")
-    }
-
-    /// The kind's own facts, named for people where the name is known.
-    private var details: [(String, String)] {
-        let names = ["sha256": "SHA-256", "path": "文件位置", "chatID": "会话 ID", "messageID": "消息 ID",
-                     "revision": "文档版本", "section": "章节"]
-        let hidden: Set = ["chatKind", "sentAt"]
-        return source.details.keys.sorted().filter { !hidden.contains($0) }.compactMap { key in
-            source.details[key].map { (names[key] ?? key, $0) }
-        }
-    }
-}
-
-/// The words of a source as they were when it was recorded.
-private struct OriginalTextSheet: View {
-    let title: String
-    let text: String
-
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Text("原文 · \(title)").font(.headline).padding(.top, 16).padding(.bottom, 12)
-            ScrollView {
-                Text(text.isEmpty ? "原文文件不见了" : text)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(16)
-            }
-            .frame(minHeight: 160, maxHeight: 420)
-            .background(BellLayout.insetFill)
-            Divider()
-            HStack {
-                Spacer()
-                Button("完成") { dismiss() }
-                    .keyboardShortcut(.defaultAction)
-            }
-            .padding(16)
-        }
-        .frame(width: 520)
     }
 }

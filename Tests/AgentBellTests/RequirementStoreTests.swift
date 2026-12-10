@@ -159,3 +159,109 @@ struct FeishuPermissionTests {
         #expect(!ToolPage.requirements.isTool)
     }
 }
+
+@MainActor
+struct RequirementFlowStoreTests {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("requirement-flow-\(UUID().uuidString)", isDirectory: true)
+
+    func store() -> RequirementStore {
+        let store = RequirementStore(root: root.appendingPathComponent("Requirements", isDirectory: true))
+        store.load(watching: false)
+        return store
+    }
+
+    func add(_ store: RequirementStore, _ title: String, kind: Requirement.Kind? = nil, parent: UUID? = nil) -> Requirement {
+        store.add(RequirementDraft(title: title, body: RequirementBody(expectation: "能用"), kind: kind), parent: parent,
+                  reporter: RequirementPerson(name: "李四"),
+                  source: RequirementSource(kind: .manual, capturedAt: Date(), capturedBy: RequirementStore.me),
+                  original: nil, actor: RequirementStore.me, event: "手工录入")
+    }
+
+    @Test func kindsComeFromTheDraftOrTheParent() {
+        let store = store()
+        #expect(add(store, "导出").kind == .feature)
+        #expect(add(store, "闪退", kind: .bug).kind == .bug)
+        let parent = add(store, "导出 CSV")
+        let supplement = add(store, "也要 Excel", kind: .bug, parent: parent.id)
+        #expect(supplement.kind == .supplement)
+        #expect(supplement.parentID == parent.id)
+        store.setKind(.feature, of: supplement.id)
+        #expect(store.requirement(supplement.id)?.parentID == nil)
+        store.setStatus(.accepted, of: supplement.id)
+        store.setKind(.supplement, of: supplement.id)
+        // Taken on only by merging it or handing it over.
+        #expect(store.requirement(supplement.id)?.status == .new)
+        store.setParent(parent.id, of: supplement.id)
+        #expect(store.supplements(of: parent.id).map(\.id) == [supplement.id])
+        #expect(store.requirement(supplement.id)?.events.last?.text == "补充给 \(parent.code)")
+    }
+
+    @Test func aMergedSupplementClosesWithItsRequirement() throws {
+        let store = store()
+        let parent = add(store, "导出 CSV")
+        let supplement = add(store, "也要 Excel", parent: parent.id)
+        store.mergeSupplement(supplement.id)
+        #expect(try #require(store.requirement(parent.id)).body.notes.hasPrefix("补充 \(supplement.code)，李四：也要 Excel"))
+        #expect(store.requirement(supplement.id)?.status == .accepted)
+        store.setStatus(.done, of: parent.id)
+        let closed = try #require(store.requirement(supplement.id))
+        #expect(closed.status == .done)
+        #expect(closed.events.last?.text == "原需求 \(parent.code) 已完成")
+    }
+
+    @Test func sessionsPlansAndBriefs() throws {
+        let store = store()
+        let feature = add(store, "导出 CSV")
+        store.recordSession(RequirementSession(id: "s1", directory: "/work/robot", startedAt: Date()), of: feature.id)
+        #expect(store.requirement(feature.id)?.events.last?.text == "开始写技术方案，在 /work/robot")
+        let written = try #require(try store.writeBrief(for: feature.id, directory: "/work/robot", branch: nil, feedback: nil))
+        #expect(written.brief.path.hasPrefix(written.folder.path + "/briefs/"))
+        #expect(try String(contentsOf: written.brief, encoding: .utf8).hasPrefix("# 技术方案：导出 CSV"))
+        #expect(store.plan(of: feature.id) == nil)
+        try Data("# 方案\n".utf8).write(to: try #require(store.planURL(of: feature.id)))
+        store.reload()
+        #expect(store.plan(of: feature.id) == "# 方案\n")
+        store.decidePlan(.approved, of: feature.id)
+        store.decidePlan(.approved, of: feature.id)
+        #expect(store.requirement(feature.id)?.events.filter { $0.text == "方案通过" }.count == 1)
+    }
+
+    @Test func tasksMadeFromAPlan() throws {
+        let store = store()
+        let tasks = TaskStore(root: root.appendingPathComponent("Tasks", isDirectory: true))
+        let feature = add(store, "导出 CSV")
+        store.saveNow()
+        try Data("# 方案\n".utf8).write(to: try #require(store.planURL(of: feature.id)))
+        store.reload()
+        let made = RequirementWork.makeTasks(["后端接口", "前端按钮"], for: feature.id, requirements: store, tasks: tasks)
+        #expect(made.map(\.title) == ["后端接口", "前端按钮"])
+        let note = try #require(made.first?.note)
+        #expect(note.hasPrefix("需求 \(feature.code)：导出 CSV\n技术方案：`"))
+        #expect(note.contains("plan.md`\n本任务：后端接口\n\n期望：能用"))
+        #expect(store.requirement(feature.id)?.taskIDs == made.map(\.id))
+        #expect(store.requirement(feature.id)?.status == .accepted)
+        // An untitled one only while it has none.
+        #expect(RequirementWork.makeTasks([], for: feature.id, requirements: store, tasks: tasks).isEmpty)
+        let single = add(store, "导入")
+        let one = RequirementWork.makeTasks([], for: single.id, requirements: store, tasks: tasks)
+        #expect(one.map(\.title) == ["导入"])
+        #expect(one.first?.note == "需求 \(single.code)：导入\n\n期望：能用")
+    }
+
+    @Test func aSupplementHandedToATaskBecomesAnIssue() throws {
+        let store = store()
+        let tasks = TaskStore(root: root.appendingPathComponent("Tasks", isDirectory: true))
+        let parent = add(store, "导出 CSV")
+        let task = try #require(RequirementWork.makeTasks([], for: parent.id, requirements: store, tasks: tasks).first)
+        let supplement = add(store, "也要 Excel", parent: parent.id)
+        let number = try #require(RequirementWork.handOver(supplement.id, to: task.id, requirements: store, tasks: tasks))
+        let issue = try #require(tasks.task(task.id)?.issues.first { $0.number == number })
+        #expect(issue.title == "也要 Excel")
+        #expect(issue.source == .request)
+        #expect(issue.detail == "期望：能用\n\n来自需求 \(supplement.code)，李四提出")
+        let handed = try #require(store.requirement(supplement.id))
+        #expect(handed.status == .accepted)
+        #expect(handed.taskIDs == [task.id])
+        #expect(handed.events.last?.text == "记到开发任务「导出 CSV」的问题 \(number)")
+    }
+}

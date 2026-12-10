@@ -37,6 +37,7 @@ struct PanelActions {
     /// A Claude session in the records folder, asked this question about past work.
     let askRecords: (String) -> Void
     let tasks: TaskActions
+    let requirements: RequirementActions
 }
 
 struct PanelView: View {
@@ -654,7 +655,9 @@ struct PanelView: View {
                     case .requirements:
                         RequirementsPage(requirements: store.requirements, tasks: store.tasks, chat: store.feishu.chat,
                                          selection: Bindable(state).requirementID,
-                                         openTask: { state.openTask($0) })
+                                         openTask: { state.openTask($0) },
+                                         actions: actions.requirements, projects: state.projects(store),
+                                         isLive: { store.tracker.live[$0] != nil })
                     case .stats:
                         StatsPage(stats: store.stats, tasks: store.tasks, reviews: reviews)
                     case .messages:
