@@ -3,6 +3,15 @@ import Testing
 @testable import BellCore
 
 struct GitLabCommentsTests {
+    /// bulk_publish may time out after GitLab published: the drafts left say which it was.
+    @Test func aFailedPublishIsJudgedByTheDraftsLeft() {
+        #expect(GitLabComments.afterFailedPublish(made: [1, 2], remaining: []) == .published)
+        #expect(GitLabComments.afterFailedPublish(made: [1, 2], remaining: [7]) == .published)
+        #expect(GitLabComments.afterFailedPublish(made: [1, 2], remaining: [1, 2, 7]) == .withdraw([1, 2]))
+        #expect(GitLabComments.afterFailedPublish(made: [1, 2], remaining: [2]) == .withdraw([2]))
+        #expect(GitLabComments.afterFailedPublish(made: [1, 2], remaining: nil) == .unknown)
+    }
+
     /// What was posted is not wiped by the next post when the log does not read.
     @Test func aLogThatDoesNotReadIsKeptAside() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
