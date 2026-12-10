@@ -44,20 +44,25 @@ final class StreamingCard {
         pusher = Task { await push() }
     }
 
-    /// Writes the final text and ends streaming. False when Feishu took neither, so the
-    /// caller can answer another way.
+    /// Writes the final text and ends streaming. False when the final text did not go in,
+    /// so the caller can answer another way.
     func finish(_ text: String, summary: String) async -> Bool {
         pending = nil
         await pusher?.value
-        let wrote = await update(text)
+        var wrote = await update(text)
+        if !wrote {
+            // Most often a rate limit: one more try before the caller sends the whole card.
+            try? await Task.sleep(for: .seconds(1))
+            wrote = await update(text)
+        }
         sequence += 1
         do {
             try await client.stopStreaming(card: cardID, summary: summary, sequence: sequence)
-            return true
         } catch {
             log.warning("streaming card \(cardID) did not stop: \(FeishuChannel.describe(error))")
-            return wrote
         }
+        // Stopped or not, a card without the final text is not the answer.
+        return wrote
     }
 
     private func push() async {
