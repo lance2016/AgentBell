@@ -5,6 +5,19 @@ import PeerWire
 import Testing
 @testable import BellCore
 
+struct ReceivedLinkTests {
+    @Test(arguments: ["https://gitlab.example.com/a/b/-/merge_requests/1", "HTTP://example.com"])
+    func webLinksOpen(_ link: String) {
+        #expect(ReceivedLink.opens(URL(string: link)!))
+    }
+
+    @Test(arguments: ["file:///System/Applications/Utilities/Terminal.app", "smb://host/share",
+                      "vscode://file/etc/hosts", "x-apple.systempreferences:", "mailto:a@example.com"])
+    func otherSchemesDoNot(_ link: String) {
+        #expect(!ReceivedLink.opens(URL(string: link)!))
+    }
+}
+
 struct PeerMessageTests {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 

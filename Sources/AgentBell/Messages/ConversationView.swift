@@ -80,6 +80,7 @@ struct ConversationView: View {
             addFiles(dropped.files)
             return !urls.isEmpty
         }
+        .webLinksOnly()
     }
 
     /// A message arriving while the window is away stays unread, as its notification says.

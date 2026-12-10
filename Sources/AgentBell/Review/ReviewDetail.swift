@@ -487,6 +487,8 @@ struct MarkdownReport: View {
         }
         .modifier(Selectable(enabled: selectable))
         .frame(maxWidth: .infinity, alignment: .leading)
+        // Reports come from colleagues, and quote code under review.
+        .webLinksOnly()
     }
 
     private struct Selectable: ViewModifier {
