@@ -52,21 +52,28 @@ struct AccessRequestRow: View {
                     Text("自填").font(.rowDetail).foregroundStyle(.tertiary)
                 }
                 .help(request.openID)
-                Text((via.map { "经 \($0) · " } ?? "") + "想用 \(RemoteCapability.summary(request.capabilities)) · "
-                    + request.requestedAt.formatted(date: .abbreviated, time: .shortened))
+                Text("想用 \(RemoteCapability.summary(request.capabilities))")
                     .font(.rowDetail)
                     .foregroundStyle(.secondary)
                 if !request.reason.isEmpty {
-                    Text(request.reason)
+                    Text("申请说明：\(request.reason)")
                         .font(.rowDetail)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                 }
+                Text((via.map { "经 \($0) · " } ?? "") + request.requestedAt.formatted(date: .abbreviated, time: .shortened))
+                    .font(.rowDetail)
+                    .foregroundStyle(.tertiary)
                 OpenIDText(id: request.openID)
             }
             Spacer(minLength: 8)
+            // Neither button may shrink into "…": they are the two decisions on this row.
             Button("拒绝", action: refuse)
-            Button("同意…", action: approve)
+                .fixedSize()
+            // Opens the sheet where features are ticked; the grant itself happens there.
+            Button("审批", action: approve)
+                .fixedSize()
+                .help("打开后核对功能，再点「同意开通」")
         }
     }
 }
@@ -156,7 +163,7 @@ struct MemberEditor: View {
                 }
             } footer: {
                 if case .approve(let request) = mode {
-                    SheetNote(request.reason.isEmpty ? "名字是对方自己填的，飞书里的审批卡片会显示他的真实头像和姓名"
+                    SheetNote(request.reason.isEmpty ? "名字是对方自己填的，飞书里的审批卡片会显示对方的真实头像和姓名"
                         : "申请说明：\(request.reason)")
                 }
             }
