@@ -299,20 +299,21 @@ struct PushSheet: View {
         if plan.refusal == nil {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(check == nil ? "没有设置推送前检查" : "推送前先运行检查").font(.rowDetail).foregroundStyle(.secondary)
+                    Text(check == nil ? "没有设置推送前检查" : "推送前检查").font(.rowDetail.weight(.medium))
                     Spacer(minLength: 8)
                     Button(check == nil ? "设置…" : "修改…") { settingCheck = true }
                         .controlSize(.small)
                         .disabled(isRunning)
                 }
                 if let check { CommandText(check) }
-                Text("然后执行").font(.rowDetail).foregroundStyle(.secondary)
+                Text("推送命令").font(.rowDetail.weight(.medium)).padding(.top, 4)
                 CommandText(plan.commandLine)
             }
         }
         if let failure {
             FailureView(failure: failure, live: live, actions: actions,
-                        hint: "检查或推送没成功，什么都没覆盖。可以把输出贴给会话处理，改好后再推送。")
+                        hint: plan.force ? "origin 上什么都没覆盖。可以把输出贴给会话处理，改好后再推送"
+                                         : "可以把输出贴给会话处理，改好后再推送")
         }
     }
 
@@ -320,8 +321,16 @@ struct PushSheet: View {
         GitSheetButtons(running: isRunning, runningText: runningText, since: startedAt, close: close,
                         cancel: stopAction) {
             if failure != nil {
-                Button("重新读取") { Task { await load() } }
-                if checkFixedFiles && !plan.isProtected {
+                let amends = checkFixedFiles && !plan.isProtected
+                let reload = Button("重新读取") { Task { await load() } }
+                    .help("重新读取分支和要推送的提交，再点推送会重新检查")
+                if amends {
+                    reload
+                } else {
+                    // Nothing else to do here: reading again is the way on.
+                    reload.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                }
+                if amends {
                     Button("并入上一次提交") { amend(plan) }
                         .buttonStyle(.borderedProminent)
                         .help("把检查改好的文件并入上一次提交（git commit --amend --no-edit），再重新读取推送。不会自动推送。")
@@ -354,7 +363,7 @@ struct PushSheet: View {
                     let result = try await WorkspaceGit.runCheck(command, status: status)
                     checkFixedFiles = result.leftChanges
                     guard result.passed else {
-                        throw WorkspaceGit.Failure("推送前检查没通过，没有推送。", output: result.output)
+                        throw WorkspaceGit.Failure(WorkspaceGit.checkFailureMessage(result.output), output: result.output)
                     }
                 }
                 // The last moment 取消 counts: from here on the push is sent and runs to its end.
@@ -643,29 +652,39 @@ private struct FailureView: View {
     let live: Session?
     let actions: TaskActions
     let hint: String?
+    private static let end = "end"
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             Note(failure.message, color: .bellRed)
+            ToolSetupHint(message: failure.message + "\n" + failure.output)
             if !failure.output.isEmpty {
-                ScrollView {
-                    Text(failure.output)
-                        .font(.toolCode)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(maxHeight: 160)
-                .padding(8)
-                .background(BellLayout.insetFill,
-                            in: RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous))
-                if let hint { Note(hint, color: .secondary) }
+                // Above the output, so the sheet's height never pushes them out of sight.
                 HStack(spacing: 8) {
+                    if let hint { Note(hint, color: .secondary) }
+                    Spacer(minLength: 8)
                     CopyOutputButton(output: failure.output)
                     if let live {
                         Button("回到终端") { actions.activate(live) }
                     }
                 }
                 .controlSize(.small)
+                // Opens at the end: the error is usually the last thing a command prints.
+                ScrollViewReader { reader in
+                    ScrollView {
+                        Text(failure.output)
+                            .font(.toolCode)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Color.clear.frame(height: 0).id(Self.end)
+                    }
+                    .onAppear { reader.scrollTo(Self.end, anchor: .bottom) }
+                    .onChange(of: failure) { reader.scrollTo(Self.end, anchor: .bottom) }
+                }
+                .frame(maxHeight: 160)
+                .padding(8)
+                .background(BellLayout.insetFill,
+                            in: RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous))
             }
         }
     }

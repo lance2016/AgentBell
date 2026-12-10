@@ -68,9 +68,6 @@ struct JobDetail: View {
     let remove: () -> Void
     let openSettings: () -> Void
 
-    /// What a missing or logged-out glab needs, to copy into a terminal.
-    private static let glabCommands = "brew install glab\nglab auth login"
-
     var body: some View {
         // Left-aligned in the report's column, as a saved report reads.
         ScrollView {
@@ -97,17 +94,7 @@ struct JobDetail: View {
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
-                    if message.contains("glab") {
-                        HStack(alignment: .top, spacing: 8) {
-                            Text(Self.glabCommands)
-                                .font(.system(.callout, design: .monospaced))
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            CopyReportButton(report: Self.glabCommands, compact: true, prefixed: false)
-                        }
-                        .padding(10)
-                        .background(BellLayout.insetFill, in: RoundedRectangle(cornerRadius: 6))
-                    }
+                    ToolSetupHint(message: message)
                     HStack {
                         Button("审查设置…", action: openSettings)
                         Spacer(minLength: 0)

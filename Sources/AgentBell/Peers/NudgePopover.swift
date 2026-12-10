@@ -20,6 +20,7 @@ struct NudgePopover: View {
             Text("戳一下审查人").font(.headline)
             if let failure {
                 InlineError(failure)
+                ToolSetupHint(message: failure)
             } else if let target {
                 if target.reviewers.isEmpty {
                     Text("这个 MR 还没有审查人，先在 GitLab 上指定一位。").foregroundStyle(.secondary)

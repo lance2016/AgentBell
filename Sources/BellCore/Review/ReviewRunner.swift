@@ -358,7 +358,7 @@ public enum ReviewRunner {
 
     private static func loadMR(_ project: ReviewProject, iid: Int, directory: URL, glab: URL?) async throws -> MergeRequest {
         guard let executable = glab else {
-            throw ReviewFailure("读取 MR 需要 GitLab CLI（glab）。安装后请登录该 GitLab 主机。")
+            throw ReviewFailure(CommandLineTool.glabMissing(host: project.host))
         }
         let output = try? await ProcessRunner.run(
             executable, arguments: ["api", "--hostname", project.host, "projects/\(project.apiPath)/merge_requests/\(iid)"],

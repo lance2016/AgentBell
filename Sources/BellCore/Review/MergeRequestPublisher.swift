@@ -110,7 +110,7 @@ public enum MergeRequestPublisher {
             throw ReviewFailure("origin 不是可识别的 GitLab 地址。")
         }
         guard let glab else {
-            throw ReviewFailure("提交 MR 需要 GitLab CLI（glab）。安装后请登录 \(project.host)。")
+            throw ReviewFailure(CommandLineTool.glabMissing(host: project.host))
         }
         let uncommitted = try await run(["status", "--porcelain", "--untracked-files=no"], "无法读取工作区状态。")
         let head = try await run(["rev-parse", "HEAD"], "无法读取当前提交。")
@@ -238,7 +238,7 @@ public enum MergeRequestPublisher {
     static func publish(_ draft: Draft, check: Check, glab: URL?, now: Date, pending: PendingDelivery? = nil,
                         progress: @Sendable (DeliveryProgress) async -> Void = { _ in }) async throws -> TaskMergeRequest {
         guard let glab else {
-            throw ReviewFailure("提交 MR 需要 GitLab CLI（glab）。安装后请登录 \(check.project.host)。")
+            throw ReviewFailure(CommandLineTool.glabMissing(host: check.project.host))
         }
         if let pending {
             await progress(.confirming)
@@ -368,7 +368,7 @@ public enum MergeRequestPublisher {
     /// Read-only result check, even when local validation no longer passes.
     public static func verify(_ pending: PendingDelivery) async throws -> TaskMergeRequest? {
         guard let glab = ReviewRunner.locateGlab() else {
-            throw ReviewFailure("查 MR 需要 GitLab CLI（glab）。")
+            throw ReviewFailure(CommandLineTool.glabMissing())
         }
         return try await reconcile(pending, glab: glab, directory: FileManager.default.homeDirectoryForCurrentUser, now: .now)
     }
@@ -465,7 +465,7 @@ public enum MergeRequestPublisher {
             throw ReviewFailure("MR 链接不是可识别的 GitLab 地址。")
         }
         guard let glab = ReviewRunner.locateGlab() else {
-            throw ReviewFailure("查 MR 状态需要 GitLab CLI（glab）。安装后请登录 \(project.host)。")
+            throw ReviewFailure(CommandLineTool.glabMissing(host: project.host))
         }
         let output = try? await ProcessRunner.run(
             glab, arguments: ["api", "--hostname", project.host, "projects/\(project.apiPath)/merge_requests/\(iid)"],

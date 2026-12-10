@@ -66,6 +66,7 @@ struct GitLabCommentSheet: View {
                 Label("没法发到这个 MR", systemImage: "exclamationmark.triangle")
             } description: {
                 Text(reason)
+                ToolSetupHint(message: reason)
             } actions: {
                 Button("重试") { Task { await load() } }
             }

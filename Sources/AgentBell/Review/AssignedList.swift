@@ -112,6 +112,7 @@ struct AssignedList: View {
                 Label("查不到等你审查的 MR", systemImage: "exclamationmark.triangle")
             } description: {
                 Text(reason)
+                ToolSetupHint(message: reason)
             } actions: {
                 Button("重试") { assigned.refresh() }
             }

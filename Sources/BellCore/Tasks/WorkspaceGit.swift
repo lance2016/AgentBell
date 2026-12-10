@@ -470,9 +470,23 @@ public enum WorkspaceGit {
     }
 
     static func combined(_ output: ProcessOutput) -> String {
-        [ReviewRunner.string(output.standardOutput), output.standardError.trimmingCharacters(in: .whitespacesAndNewlines)]
+        let text = [ReviewRunner.string(output.standardOutput),
+                    output.standardError.trimmingCharacters(in: .whitespacesAndNewlines)]
             .filter { !$0.isEmpty }
             .joined(separator: "\n")
+        return readable(text)
+    }
+
+    /// Terminal output as plain text: color codes dropped, runs of blank lines kept to one.
+    static func readable(_ text: String) -> String {
+        text.replacing(#/\u{1B}\[[0-9;]*[A-Za-z]/#, with: "")
+            .replacing(#/\n[ \t]*(\n[ \t]*)+\n/#, with: "\n\n")
+    }
+
+    /// Why a check failed, naming the command it could not find, if that was the reason.
+    public static func checkFailureMessage(_ output: String) -> String {
+        guard let missing = CommandLineTool.missingCommand(in: output) else { return "推送前检查没通过，没有推送。" }
+        return "推送前检查没通过：找不到命令 \(missing)。没有推送。"
     }
 }
 

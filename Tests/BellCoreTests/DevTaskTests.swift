@@ -49,6 +49,19 @@ struct DevTaskTests {
         #expect(following.following(moved) == following)
     }
 
+    @Test func aLinkedSessionStartsATaskThatWasWaiting() {
+        let waiting = DevTask(title: "分享照片", status: .todo, createdAt: now)
+        #expect(waiting.linking(TaskWorkspace(session: web, at: now)).status == .inProgress)
+        // A folder alone is not work started.
+        let folder = TaskWorkspace(directory: "/work/robot-web", project: ProjectInfo(root: "/work/robot-web", branch: nil), at: now)
+        #expect(waiting.linking(folder).status == .todo)
+        // What the user set stays.
+        for status in [DevTask.Status.paused, .done, .cancelled] {
+            let set = DevTask(title: "分享照片", status: status, createdAt: now)
+            #expect(set.linking(TaskWorkspace(session: web, at: now)).status == status)
+        }
+    }
+
     @Test func readsWorkspacesSavedBeforeCheckoutsWereKept() throws {
         let saved = #"{"projectRoot":"/work/robot","cwd":"/work/robot","branch":"main","sessionID":"s1","linkedAt":0}"#
         let workspace = try JSONDecoder().decode(TaskWorkspace.self, from: Data(saved.utf8))
