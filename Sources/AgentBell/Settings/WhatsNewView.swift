@@ -16,15 +16,15 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "bell.badge",
-             title: "草稿没提交会私聊提醒",
-             detail: "飞书里的需求草稿一天没提交，机器人把草稿表单私聊发给提出人，在私聊里就能改、提交或取消。满 7 天自动撤回，也会私聊说一声。"),
-        Item(symbol: "arrow.triangle.2.circlepath",
-             title: "提需求的人知道进度",
-             detail: "需求被接受、完成或不做时私聊告诉提出人，发「我的需求」能看自己提过的需求做到哪了。"),
-        Item(symbol: "text.badge.checkmark",
-             title: "对话按 Markdown 显示，报告能按要求重写",
-             detail: "展开的回复按标题、列表、表格显示；周报月报可以让 Claude 按「写短一点」这类要求重写。"),
+        Item(symbol: "chart.bar.xaxis",
+             title: "数据页",
+             detail: "每周、每月提问多少、开了几个会话、同时跑过几个、什么时候在干活。只在本机统计，只存数字，会话记录清理掉以后也还在。"),
+        Item(symbol: "sidebar.left",
+             title: "小窗口也放得下",
+             detail: "侧栏整列滚动，「工具」「项目」可以收起；单栏底栏只留常用的几页，其余在「更多」里。"),
+        Item(symbol: "arrow.triangle.branch",
+             title: "长期分支不推送",
+             detail: "main、develop 这类分支不会被推送，也不能当 MR 的源分支；会话进了 worktree，任务的提交、推送和 MR 都跟过去。"),
     ]
 }
 
