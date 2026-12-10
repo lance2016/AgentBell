@@ -8,6 +8,7 @@ public protocol PeerBlobStoring: Sendable {
     func scratchFile() throws -> URL
     /// Takes a file whose content was checked to hash to `sha256`.
     func adopt(_ file: URL, as sha256: String) throws
+    func remove(_ sha256: String)
 }
 
 /// What the receiving end decides.
@@ -62,17 +63,26 @@ public enum PeerDialogue {
             try await receiver.admit(envelope)
             var seen: Set<String> = []
             let manifest = (envelope.header.attachments ?? []).filter { seen.insert($0.sha256).inserted }
-            if !manifest.isEmpty {
-                guard let blobs = receiver.blobs else { throw PeerError.unsupportedKind }
-                let missing = manifest.filter { !blobs.contains($0.sha256) }
-                if !missing.isEmpty {
-                    try await channel.writeFrame(PeerReply(error: nil, code: nil, need: missing.map(\.sha256)).encoded())
-                    for attachment in missing {
-                        try await fetch(attachment, over: channel, into: blobs)
+            // What this exchange brought in goes again if the message is not kept, so
+            // a copy sending what is turned down cannot fill the disk.
+            var fetched: [String] = []
+            do {
+                if !manifest.isEmpty {
+                    guard let blobs = receiver.blobs else { throw PeerError.unsupportedKind }
+                    let missing = manifest.filter { !blobs.contains($0.sha256) }
+                    if !missing.isEmpty {
+                        try await channel.writeFrame(PeerReply(error: nil, code: nil, need: missing.map(\.sha256)).encoded())
+                        for attachment in missing {
+                            try await fetch(attachment, over: channel, into: blobs)
+                            fetched.append(attachment.sha256)
+                        }
                     }
                 }
+                reply = try await receiver.keep(envelope)
+            } catch {
+                for sha256 in fetched { receiver.blobs?.remove(sha256) }
+                throw error
             }
-            reply = try await receiver.keep(envelope)
         } catch let failure as PeerError {
             reply = PeerReply(failure)
         } catch {

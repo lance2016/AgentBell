@@ -119,11 +119,14 @@ struct Intake: PeerReceiving {
     func keep(_ envelope: PeerEnvelope) async throws -> PeerReply {
         if envelope.header.kind == .hello { return PeerReply(error: nil, code: nil, capabilities: capabilities) }
         guard let registration = registry[envelope.header.kind] else { throw PeerError.unsupportedKind }
-        try await registration.handle(envelope, store)
-        // Counted once kept: a try that broke off on the way does not use up the day.
+        // Counted once every attachment is here, kept or turned down by its kind: a try
+        // that broke off on the way does not use up the day.
         let header = envelope.header
-        tally.record(header.senderID ?? header.sender,
-                     bytes: (header.attachments ?? []).reduce(Int64(0)) { $0 + Int64($1.size) })
+        defer {
+            tally.record(header.senderID ?? header.sender,
+                         bytes: (header.attachments ?? []).reduce(Int64(0)) { $0 + Int64($1.size) })
+        }
+        try await registration.handle(envelope, store)
         return .ok
     }
 

@@ -91,10 +91,33 @@ struct IntakeTests {
 
     private func intake(_ registry: [PeerKindName: Registration], identity: PeerIdentity? = nil,
                         limits: PeerLimits = PeerLimits(), maxAttachment: Int = 1 << 20,
-                        advertised: AdvertisedKeys = AdvertisedKeys()) -> Intake {
-        Intake(registry: registry, store: PeerBlobStore(root: scratchFolder("intake")), identity: identity ?? me,
+                        advertised: AdvertisedKeys = AdvertisedKeys(),
+                        store: PeerBlobStore = PeerBlobStore(root: scratchFolder("intake"))) -> Intake {
+        Intake(registry: registry, store: store, identity: identity ?? me,
                maxAttachment: maxAttachment, capabilities: PeerCapabilities(level: 2, kinds: Array(registry.keys), maxAttachment: maxAttachment),
                tally: Tally(limits: limits), advertised: advertised)
+    }
+
+    /// A hostile copy sending attachments its kind turns down (an image that is not one)
+    /// neither fills the disk nor escapes the day's limit.
+    @Test func anAttachmentItsKindTurnsDownIsDroppedButCounted() async throws {
+        let store = PeerBlobStore(root: scratchFolder("intake"))
+        let registry = [Shout.kind: Registration(Shout.self, maxAttachments: 1) { _ in throw PeerError.invalid }]
+        let taking = intake(registry, identity: me, limits: PeerLimits(bytesPerDay: 30), store: store)
+        let outgoing = PeerBlobStore(root: scratchFolder("outgoing"))
+        let bytes = Data("twenty bytes of junk".utf8)
+        let sha = try outgoing.put(bytes)
+        let attachment = PeerAttachment(sha256: sha, size: bytes.count, mime: "image/png", role: "image")
+        let files = [sha: try #require(outgoing.url(for: sha))]
+        let device = UUID().uuidString
+        let signer = PeerSigner()
+        await #expect(throws: (any Error).self) {
+            try await exchange(shout(from: device, attachments: [attachment], signer: signer), files: files, with: taking)
+        }
+        #expect(!store.contains(sha))
+        await #expect(throws: PeerError.refused("今天发得太多了，对方暂时不收", code: .limited)) {
+            try await exchange(shout(from: device, attachments: [attachment], signer: signer), files: files, with: taking)
+        }
     }
 
     @Test func aFirstKeyMustBeTheOneTheDeviceAdvertises() async throws {
@@ -125,11 +148,11 @@ struct IntakeTests {
         #expect(me.knownKey(of: away) != nil)
     }
 
-    private func exchange(_ envelope: PeerEnvelope, with intake: Intake) async throws -> PeerReply {
+    private func exchange(_ envelope: PeerEnvelope, files: [String: URL] = [:], with intake: Intake) async throws -> PeerReply {
         let (sender, receiver) = PeerPipe.pair()
         async let served: Void = PeerDialogue.receive(over: receiver, with: intake)
         do {
-            let reply = try await PeerDialogue.send(envelope, over: sender)
+            let reply = try await PeerDialogue.send(envelope, files: files, over: sender)
             await served
             return reply
         } catch {

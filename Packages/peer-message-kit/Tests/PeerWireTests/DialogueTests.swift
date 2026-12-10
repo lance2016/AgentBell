@@ -17,6 +17,10 @@ final class FolderBlobs: PeerBlobStoring, @unchecked Sendable {
         FileManager.default.fileExists(atPath: root.appendingPathComponent(sha256).path)
     }
 
+    func remove(_ sha256: String) {
+        try? FileManager.default.removeItem(at: root.appendingPathComponent(sha256))
+    }
+
     func scratchFile() throws -> URL {
         let url = root.appendingPathComponent("scratch-\(UUID().uuidString)")
         FileManager.default.createFile(atPath: url.path, contents: nil)
