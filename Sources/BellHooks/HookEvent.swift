@@ -55,7 +55,9 @@ public struct HookEvent: Codable, Sendable, Equatable {
     static let maxNameChars = 64
     static let fileTools: Set = ["Edit", "Write", "Read", "MultiEdit", "NotebookEdit"]
     static let describedTools: Set = ["Bash", "Agent", "Task"]
-    static let taskNotification = "<task-notification>"
+    /// What Claude Code puts in front of a prompt it submits itself: background work that
+    /// ended, or a subagent handing its report back.
+    static let wakeUpPrefixes = ["<task-notification>", "<agent-message "]
 
     /// Builds the line from the JSON Claude Code passes a hook on stdin. Nil for an
     /// event AgentBell does not follow or input it cannot read.
@@ -75,7 +77,8 @@ public struct HookEvent: Codable, Sendable, Equatable {
             event.detail = detail(tool: tool, input: toolInput)
         }
         if name == "UserPromptSubmit", let prompt = input["prompt"] as? String {
-            let woke = prompt.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix(taskNotification)
+            let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            let woke = wakeUpPrefixes.contains { trimmed.hasPrefix($0) }
             event.woke = woke ? true : nil
             event.prompt = woke ? nil : ConversationText.firstLine(prompt, limit: ConversationText.maxTitleChars)
         }
