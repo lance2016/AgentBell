@@ -1,4 +1,5 @@
 import BellCore
+import BellSupport
 import Foundation
 
 /// A reply card whose text is written as the model answers: a card entity in streaming

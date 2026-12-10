@@ -1,3 +1,4 @@
+import BellSupport
 import Foundation
 
 /// What a weekly report is written from: the rounds of the user's own Claude Code

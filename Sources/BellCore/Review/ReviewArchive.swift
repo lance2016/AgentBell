@@ -1,22 +1,5 @@
+import BellSupport
 import Foundation
-
-/// The models a review can run on, as Claude Code's `/model` offers them.
-public enum ReviewModel: String, CaseIterable, Sendable, Codable {
-    /// Claude Code's own default: no `--model`, as "Default (recommended)" in `/model`.
-    case recommended = ""
-    case fable
-    case opus
-
-    public var title: String {
-        switch self {
-        case .recommended: "默认（推荐）"
-        case .fable: "Fable"
-        case .opus: "Opus"
-        }
-    }
-
-    var arguments: [String] { self == .recommended ? [] : ["--model", rawValue] }
-}
 
 /// A finished review, kept as `report.md` and `record.json` in a folder of its own.
 public struct ReviewRecord: Sendable, Equatable, Codable, Identifiable {
@@ -30,7 +13,7 @@ public struct ReviewRecord: Sendable, Equatable, Codable, Identifiable {
     public private(set) var mergeRequestAuthor: String?
     public private(set) var mergeRequestTitle: String?
     public let head: String
-    public let model: ReviewModel
+    public let model: ClaudeModel
     public let focus: String
     public let startedAt: Date
     public let finishedAt: Date
@@ -46,7 +29,7 @@ public struct ReviewRecord: Sendable, Equatable, Codable, Identifiable {
              startedAt, finishedAt, sessionID, checkout
     }
 
-    public init(id: String, plan: ReviewPlan, outcome: ReviewOutcome, model: ReviewModel, focus: String,
+    public init(id: String, plan: ReviewPlan, outcome: ReviewOutcome, model: ClaudeModel, focus: String,
                 startedAt: Date, finishedAt: Date = Date()) {
         self.id = id
         repository = plan.directory.path
@@ -126,7 +109,7 @@ public struct ReviewArchive: Sendable {
     public func write(_ report: String, to record: ReviewRecord, replacing original: String) throws {
         let current = try String(contentsOf: record.reportURL, encoding: .utf8)
         guard current == original || current == report else {
-            throw ReviewFailure("报告文件已被其他编辑器修改。草稿仍保留，可以先复制，再打开文件合并改动。")
+            throw UserFacingError("报告文件已被其他编辑器修改。草稿仍保留，可以先复制，再打开文件合并改动。")
         }
         if current != report {
             try Data(report.utf8).write(to: record.reportURL, options: .atomic)
@@ -152,7 +135,7 @@ public struct ReviewArchive: Sendable {
                 continue
             }
         }
-        throw ReviewFailure("无法在保存位置创建审查记录。")
+        throw UserFacingError("无法在保存位置创建审查记录。")
     }
 
     private static var encoder: JSONEncoder {

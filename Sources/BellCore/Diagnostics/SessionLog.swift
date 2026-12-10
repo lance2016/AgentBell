@@ -1,3 +1,4 @@
+import BellSupport
 import Foundation
 
 /// What the log keeps of sessions: when one starts, changes state and ends, by the first

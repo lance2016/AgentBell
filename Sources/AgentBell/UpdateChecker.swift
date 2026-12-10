@@ -1,5 +1,6 @@
 import AppKit
 import BellCore
+import BellSupport
 import Foundation
 import Observation
 

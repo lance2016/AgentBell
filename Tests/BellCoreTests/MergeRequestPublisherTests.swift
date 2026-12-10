@@ -1,3 +1,4 @@
+import BellSupport
 import Foundation
 import Testing
 @testable import BellCore
@@ -72,7 +73,7 @@ struct MergeRequestPublisherTests {
         let draft = MergeRequestPublisher.Draft(title: "TTS", description: "x", targetBranch: "main",
                                                 assignees: [], reviewers: [], pushFirst: true)
         let before = try await repo.git(["rev-parse", "main"], in: repo.root.appendingPathComponent("remote.git"))
-        let error = await #expect(throws: ReviewFailure.self) {
+        let error = await #expect(throws: UserFacingError.self) {
             try await MergeRequestPublisher.publish(draft, check: check, glab: glab, now: Date())
         }
         #expect(error?.message.contains("不能从 main 发起 MR") == true)
@@ -145,7 +146,7 @@ struct MergeRequestPublisherTests {
         #expect(!check.hasUncommittedChanges)
         var draft = MergeRequestPublisher.Draft(title: "Retry", description: "## 改了什么\n重试", targetBranch: "main",
                                                 assignees: ["me"], reviewers: ["li.si", "wang"], pushFirst: false)
-        await #expect(throws: ReviewFailure.self) {
+        await #expect(throws: UserFacingError.self) {
             try await MergeRequestPublisher.publish(draft, check: check, glab: glab, now: Date())
         }
 
@@ -182,7 +183,7 @@ struct MergeRequestPublisherTests {
         try await repo.git(["commit", "-qam", "mine"])
         let glab = try repo.fakeGlab("exit 10")
 
-        let error = await #expect(throws: ReviewFailure.self) {
+        let error = await #expect(throws: UserFacingError.self) {
             try await MergeRequestPublisher.check(directory: repo.clone, glab: glab)
         }
         #expect(error?.message.contains("本地没有的提交") == true)
@@ -199,7 +200,7 @@ struct MergeRequestPublisherTests {
 
         try await repo.pushToMain(fromOther: "theirs\n")
         #expect(try await MergeRequestPublisher.baseState(directory: repo.clone, target: "main") == .behind(1))
-        await #expect(throws: ReviewFailure.self) {
+        await #expect(throws: UserFacingError.self) {
             try await MergeRequestPublisher.baseState(directory: repo.clone, target: "no-such-branch")
         }
 
@@ -231,7 +232,7 @@ struct MergeRequestPublisherTests {
 
         try await repo.pushToMain(fromOther: "theirs\n")
         let behind = try await MergeRequestPublisher.check(directory: repo.clone, glab: glab)
-        let rebaseError = await #expect(throws: ReviewFailure.self) {
+        let rebaseError = await #expect(throws: UserFacingError.self) {
             try await MergeRequestPublisher.publish(draft, check: behind, glab: glab, now: Date())
         }
         #expect(rebaseError?.message.contains("rebase") == true)
@@ -241,7 +242,7 @@ struct MergeRequestPublisherTests {
         let check = try await MergeRequestPublisher.check(directory: repo.clone, glab: glab)
         try repo.write("later\n", to: "mine.txt")
         try await repo.git(["commit", "-qam", "later"])
-        let movedError = await #expect(throws: ReviewFailure.self) {
+        let movedError = await #expect(throws: UserFacingError.self) {
             try await MergeRequestPublisher.publish(draft, check: check, glab: glab, now: Date())
         }
         #expect(movedError?.message.contains("新的提交") == true)
@@ -379,7 +380,7 @@ struct MergeRequestPublisherTests {
         let gitURL: URL
 
         init() async throws {
-            let path = try #require(GitSnapshot.gitCandidates.first(where: FileManager.default.isExecutableFile(atPath:)))
+            let path = try #require(CommandLineTool.gitCandidates.first(where: FileManager.default.isExecutableFile(atPath:)))
             gitURL = URL(fileURLWithPath: path)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             let remote = root.appendingPathComponent("remote.git")

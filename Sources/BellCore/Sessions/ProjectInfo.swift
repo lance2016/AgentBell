@@ -1,3 +1,4 @@
+import BellSupport
 import Foundation
 
 /// The project folder a session belongs to, and the branch checked out there.
@@ -116,7 +117,7 @@ public struct ProjectCheckout: Sendable, Equatable, Identifiable {
 
     public static func list(root: String) async -> [Self] {
         let fallback = Self(path: root, branch: ProjectInfo.lookup(cwd: root).branch)
-        if let git = GitSnapshot.gitCandidates.first(where: FileManager.default.isExecutableFile(atPath:)),
+        if let git = CommandLineTool.gitCandidates.first(where: FileManager.default.isExecutableFile(atPath:)),
            let result = try? await ProcessRunner.run(
                URL(fileURLWithPath: git),
                arguments: ["-C", root, "worktree", "list", "--porcelain", "-z"],

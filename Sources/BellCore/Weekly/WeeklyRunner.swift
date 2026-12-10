@@ -1,3 +1,4 @@
+import BellSupport
 import Foundation
 
 public struct WeeklyOutcome: Sendable {
@@ -78,7 +79,7 @@ public enum WeeklyRunner {
 
     /// `context` says what the material holds; `kind` is 周报 or 月报.
     public static func run(
-        material: String, prompt: String, days: String, claude: URL, model: ReviewModel,
+        material: String, prompt: String, days: String, claude: URL, model: ClaudeModel,
         context: String = ReportMaterial.context, kind: String = "周报"
     ) async throws -> WeeklyOutcome {
         try await run(material: material, prompt: prompt, days: days, claude: claude, model: model,
@@ -87,7 +88,7 @@ public enum WeeklyRunner {
 
     /// Claude gets no tools: everything it needs is in its input.
     static func run(
-        material: String, prompt: String, days: String, claude: URL, model: ReviewModel,
+        material: String, prompt: String, days: String, claude: URL, model: ClaudeModel,
         context: String = ReportMaterial.context, kind: String = "周报", root: URL
     ) async throws -> WeeklyOutcome {
         let workspace = try BackgroundClaude.makeWorkspace(in: root)
@@ -111,14 +112,14 @@ public enum WeeklyRunner {
     /// have edited it since. The run's folder is removed afterwards; the report keeps the
     /// session that wrote it.
     public static func revise(
-        report: String, request: String, kind: String, claude: URL, model: ReviewModel
+        report: String, request: String, kind: String, claude: URL, model: ClaudeModel
     ) async throws -> String {
         try await revise(report: report, request: request, kind: kind, claude: claude, model: model,
                          root: sessionsRoot)
     }
 
     static func revise(
-        report: String, request: String, kind: String, claude: URL, model: ReviewModel, root: URL
+        report: String, request: String, kind: String, claude: URL, model: ClaudeModel, root: URL
     ) async throws -> String {
         let workspace = try BackgroundClaude.makeWorkspace(in: root)
         defer { try? FileManager.default.removeItem(at: workspace) }
@@ -154,7 +155,7 @@ public struct WeeklyRecord: Sendable, Equatable, Codable, Identifiable {
     public let period: WeeklyPeriod
     public let start: Date
     public let end: Date
-    public let model: ReviewModel
+    public let model: ClaudeModel
     public let sessionCount: Int
     public let turnCount: Int
     public let startedAt: Date
@@ -170,7 +171,7 @@ public struct WeeklyRecord: Sendable, Equatable, Codable, Identifiable {
         case id, period, start, end, model, sessionCount, turnCount, startedAt, finishedAt, sessionID, workspace
     }
 
-    public init(id: String, period: WeeklyPeriod, interval: DateInterval, model: ReviewModel,
+    public init(id: String, period: WeeklyPeriod, interval: DateInterval, model: ClaudeModel,
                 material: WeeklyMaterial, outcome: WeeklyOutcome, startedAt: Date, finishedAt: Date = Date()) {
         self.id = id
         self.period = period

@@ -1,3 +1,4 @@
+import BellSupport
 import Foundation
 import Testing
 @testable import BellCore
@@ -32,10 +33,10 @@ struct RemoteReviewTests {
     @Test func onlyAFullMRLinkIsARequest() throws {
         #expect(try RemoteReview.request(from: "帮忙看下 \(Self.link)").get() == .mergeRequest(project: Self.project, iid: 12))
         for text in ["", "!12", "feat/retry", "看看这个", "http://gitlab.example.org/group/demo/-/merge_requests/12"] {
-            #expect(throws: ReviewFailure.self) { try RemoteReview.request(from: text).get() }
+            #expect(throws: UserFacingError.self) { try RemoteReview.request(from: text).get() }
         }
         let two = "\(Self.link) https://gitlab.example.org/group/demo/-/merge_requests/13"
-        #expect(throws: ReviewFailure.self) { try RemoteReview.request(from: two).get() }
+        #expect(throws: UserFacingError.self) { try RemoteReview.request(from: two).get() }
     }
 
     @Test func namesTheMRByProjectAndNumber() {

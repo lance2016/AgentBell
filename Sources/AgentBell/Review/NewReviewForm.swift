@@ -26,12 +26,12 @@ struct NewReviewForm: View {
     private static let chooseFolderTag = "\u{0}choose"
 
     @AppStorage(ReviewPreference.repository) private var repository = ""
-    @AppStorage(ReviewPreference.model) private var defaultModel = ReviewModel.recommended
+    @AppStorage(ReviewPreference.model) private var defaultModel = ClaudeModel.recommended
     @FocusState private var messageFocused: Bool
     @ViewState private var problem: String?
     @ViewState private var match: Match = .matching
 
-    private var model: Binding<ReviewModel> {
+    private var model: Binding<ClaudeModel> {
         Binding(get: { state.model ?? defaultModel }, set: { state.model = $0 })
     }
 
@@ -67,7 +67,7 @@ struct NewReviewForm: View {
                 Section {
                     repositoryPicker
                     Picker("模型", selection: model) {
-                        ForEach(ReviewModel.allCases, id: \.self) { Text($0.title).tag($0) }
+                        ForEach(ClaudeModel.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
                     TextField("关注点", text: $state.focus, prompt: Text("可选，例如：重试是否会重复写入"), axis: .vertical)
                         .lineLimit(1...3)

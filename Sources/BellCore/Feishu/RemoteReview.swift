@@ -1,3 +1,4 @@
+import BellSupport
 import Foundation
 
 /// Code review asked for over a remote channel: which MR a message means, and the cards
@@ -7,14 +8,14 @@ import Foundation
 public enum RemoteReview {
     /// The MR a message asks to review. Only a full link will do: a bare `!12` or a branch
     /// says nothing about which project, and a chat line easily holds a number.
-    public static func request(from text: String) -> Result<ReviewRequest, ReviewFailure> {
-        let missing = ReviewFailure("发一个完整的 GitLab MR 链接，比如 https://gitlab.example.com/group/project/-/merge_requests/12")
+    public static func request(from text: String) -> Result<ReviewRequest, UserFacingError> {
+        let missing = UserFacingError("发一个完整的 GitLab MR 链接，比如 https://gitlab.example.com/group/project/-/merge_requests/12")
         guard text.contains(RemoteCommand.mergeRequestMarker) else { return .failure(missing) }
         do {
             let request = try ReviewRequest.parse(text)
             guard case .mergeRequest(.some, _) = request else { return .failure(missing) }
             return .success(request)
-        } catch let failure as ReviewFailure {
+        } catch let failure as UserFacingError {
             return .failure(failure)
         } catch {
             return .failure(missing)

@@ -1,3 +1,4 @@
+import BellSupport
 import Foundation
 
 /// A worktree made from 新建会话 for new work: a new branch from origin's default branch,
@@ -21,7 +22,7 @@ public enum NewWorktree {
     /// What new work starts from: origin's default branch, else the local main or master.
     /// Nil when there is none, as in a repository with no commit.
     public static func startPoint(projectRoot: String) async -> String? {
-        guard let git = try? ReviewRunner.gitExecutable() else { return nil }
+        guard let git = try? CommandLineTool.gitExecutable() else { return nil }
         let read = { (arguments: [String]) in await Self.read(git, projectRoot, arguments) }
         if await read(["remote", "get-url", "origin"]) != nil, let branch = await WorkspaceGit.defaultBranch(read) {
             return "origin/" + branch
@@ -36,7 +37,7 @@ public enum NewWorktree {
     /// tracks nothing, so a plain `git push` cannot reach the default branch. Returns the
     /// worktree's folder.
     public static func create(branch: String, from start: String, projectRoot: String) async throws -> String {
-        let git = try ReviewRunner.gitExecutable()
+        let git = try CommandLineTool.gitExecutable()
         let folder = folder(for: branch, projectRoot: projectRoot)
         guard await read(git, projectRoot, ["check-ref-format", "--branch", branch]) != nil else {
             throw Failure("「\(branch)」不能用作分支名。")

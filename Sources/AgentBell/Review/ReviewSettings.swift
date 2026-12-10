@@ -108,7 +108,7 @@ struct ReviewSettings: View {
     @AppStorage(ReviewPreference.baseBranch) private var baseBranch = "main"
     @AppStorage(ReviewPreference.template) private var template = ReviewRunner.defaultTemplate
     @AppStorage(ReviewPreference.requireCurrentTarget) private var requireCurrentTarget = true
-    @AppStorage(ReviewPreference.model) private var model = ReviewModel.recommended
+    @AppStorage(ReviewPreference.model) private var model = ClaudeModel.recommended
     @AppStorage(ReviewPreference.reportsFolder) private var reportsFolder = ""
     /// Saved only once it is a branch name; until then the last good one stays in use.
     @ViewState private var typedBranch = UserDefaults.standard.string(forKey: ReviewPreference.baseBranch) ?? "main"
@@ -163,7 +163,7 @@ struct ReviewSettings: View {
             Toggle("要求源分支基于最新目标分支", isOn: $requireCurrentTarget)
             LabeledContent("模型") {
                 Picker("模型", selection: $model) {
-                    ForEach(ReviewModel.allCases, id: \.self) { Text($0.title).tag($0) }
+                    ForEach(ClaudeModel.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 .labelsHidden()
                 .fixedSize()

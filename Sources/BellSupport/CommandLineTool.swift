@@ -23,14 +23,38 @@ public enum CommandLineTool: String, CaseIterable, Sendable {
     /// shell's PATH, the one the push check runs with.
     public func locate() async -> URL? {
         switch self {
-        case .git: return try? ReviewRunner.gitExecutable()
-        case .glab: return ReviewRunner.locateGlab()
+        case .git: return try? Self.gitExecutable()
+        case .glab: return Self.locateGlab()
         case .preCommit:
             let path = await LoginShell.environment()["PATH"] ?? ""
             return path.split(separator: ":")
                 .map { URL(fileURLWithPath: String($0)).appendingPathComponent(name) }
                 .first { FileManager.default.isExecutableFile(atPath: $0.path) }
         }
+    }
+
+    /// Where `git` is, without touching `/usr/bin/git`: on a Mac without developer tools
+    /// that stub asks to install them.
+    public static let gitCandidates = [
+        "/opt/homebrew/bin/git",
+        "/usr/local/bin/git",
+        "/Library/Developer/CommandLineTools/usr/bin/git",
+        "/Applications/Xcode.app/Contents/Developer/usr/bin/git",
+    ]
+
+    public static func gitExecutable() throws -> URL {
+        guard let path = gitCandidates.first(where: FileManager.default.isExecutableFile(atPath:)) else {
+            throw UserFacingError("找不到 Git。请安装 Xcode 命令行工具或 Git。")
+        }
+        return URL(fileURLWithPath: path)
+    }
+
+    public static func locateGlab() -> URL? {
+        let paths = [
+            "/opt/homebrew/bin/glab", "/usr/local/bin/glab",
+            FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/glab").path
+        ]
+        return paths.first(where: FileManager.default.isExecutableFile(atPath:)).map { URL(fileURLWithPath: $0) }
     }
 
     /// The commands to paste into a terminal, one per line. An installed glab needs only

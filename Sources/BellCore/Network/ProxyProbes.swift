@@ -1,3 +1,4 @@
+import BellSupport
 import CFNetwork
 import Foundation
 
@@ -30,7 +31,7 @@ public enum ProxyProbes {
     }
 
     private static func gitProxy() async -> String? {
-        guard let git = GitSnapshot.gitCandidates.first(where: FileManager.default.isExecutableFile(atPath:)) else { return nil }
+        guard let git = CommandLineTool.gitCandidates.first(where: FileManager.default.isExecutableFile(atPath:)) else { return nil }
         for key in ["http.proxy", "https.proxy"] {
             if let output = try? await ProcessRunner.run(URL(fileURLWithPath: git), arguments: ["config", "--global", "--get", key], timeout: 5),
                output.exitCode == 0 {

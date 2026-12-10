@@ -1,3 +1,4 @@
+import BellSupport
 import Foundation
 
 /// A new session holding a saved one's conversation up to the end of a round; the saved
@@ -38,12 +39,12 @@ public enum SessionBranch {
                 currentDirectory: URL(fileURLWithPath: directory)
             )
         } catch ProcessRunnerError.timedOut {
-            throw ReviewFailure("Claude Code 一分钟内没有建好分支。")
+            throw UserFacingError("Claude Code 一分钟内没有建好分支。")
         }
         let id = try branchID(from: output)
         guard let url = Transcript.locate(sessionID: id, cwd: directory, in: projects),
               Transcript.conversation(url).last?.replyUUID == replyUUID
-        else { throw ReviewFailure("Claude Code 建出的会话没有停在这一轮，可能是 CLI 版本变了。") }
+        else { throw UserFacingError("Claude Code 建出的会话没有停在这一轮，可能是 CLI 版本变了。") }
         return id
     }
 
@@ -57,10 +58,10 @@ public enum SessionBranch {
         let reason = output.standardError.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }.last { !$0.isEmpty }
         if let reason, reason.hasPrefix("No message found") {
-            throw ReviewFailure("对话记录里找不到这一轮了。")
+            throw UserFacingError("对话记录里找不到这一轮了。")
         }
         if let reason { throw BackgroundClaude.failure(reporting: reason) }
-        throw ReviewFailure("Claude Code 没有建出分支（退出码 \(output.exitCode)）。")
+        throw UserFacingError("Claude Code 没有建出分支（退出码 \(output.exitCode)）。")
     }
 
     private struct Result: Decodable {

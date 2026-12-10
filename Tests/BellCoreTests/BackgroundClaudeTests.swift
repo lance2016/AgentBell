@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import BellCore
+@testable import BellSupport
 
 struct BackgroundClaudeTests {
     private func failure(exitCode: Int32, json: String = "", stderr: String = "") -> String? {

@@ -1,5 +1,6 @@
 import AppKit
 import BellCore
+import BellSupport
 import BellUI
 import Observation
 
@@ -47,7 +48,7 @@ final class WeeklyStore {
         let id: String
         let period: WeeklyPeriod
         let interval: DateInterval
-        let model: ReviewModel
+        let model: ClaudeModel
         let startedAt: Date
         var material: WeeklyMaterial?
         var stage: Stage
@@ -84,7 +85,7 @@ final class WeeklyStore {
     /// Starts a report and returns its id. `material` is what the form already read, if
     /// any, with every project: the ones left out are dropped when the report starts.
     @discardableResult
-    func start(_ period: WeeklyPeriod, model: ReviewModel, material: WeeklyMaterial?) -> String {
+    func start(_ period: WeeklyPeriod, model: ClaudeModel, material: WeeklyMaterial?) -> String {
         let job = Job(id: UUID().uuidString, period: period, interval: period.interval(), model: model,
                       startedAt: Date(), material: material, stage: .collecting)
         jobs.insert(job, at: 0)
@@ -142,7 +143,7 @@ final class WeeklyStore {
         runs[job.id] = Task { [weak self] in
             do {
                 guard case .ready(let executable) = claude else {
-                    throw ReviewFailure("找不到 Claude Code。请先在 \(AppBrand.displayName) 通用设置选择可用的 Claude。")
+                    throw UserFacingError("找不到 Claude Code。请先在 \(AppBrand.displayName) 通用设置选择可用的 Claude。")
                 }
                 let read: WeeklyMaterial
                 if let material = job.material {
@@ -185,12 +186,12 @@ final class WeeklyStore {
         }
     }
 
-    private static func nothing(_ days: String, read: WeeklyMaterial, sources: Set<ReportSource>) -> ReviewFailure {
-        if sources.isEmpty { return ReviewFailure("没有勾选素材来源，没有可写的内容。") }
+    private static func nothing(_ days: String, read: WeeklyMaterial, sources: Set<ReportSource>) -> UserFacingError {
+        if sources.isEmpty { return UserFacingError("没有勾选素材来源，没有可写的内容。") }
         if read.sessionCount > 0 && sources == [.sessions] {
-            return ReviewFailure("\(days) 的项目都没有勾选，没有可写的内容。")
+            return UserFacingError("\(days) 的项目都没有勾选，没有可写的内容。")
         }
-        return ReviewFailure("\(days) 没有找到会话记录、开发记录或审查记录。")
+        return UserFacingError("\(days) 没有找到会话记录、开发记录或审查记录。")
     }
 
     /// Tasks left out with their projects: those whose every workspace is in one.

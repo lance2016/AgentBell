@@ -1,3 +1,4 @@
+import BellSupport
 import Foundation
 
 /// One comment a report could become on its MR. Nothing is posted unless the user
@@ -62,13 +63,13 @@ public enum GitLabComments {
     /// The MR's commits, changed files and the user's pending drafts. Only reads.
     public static func target(of mergeRequest: String) async throws -> CommentTarget {
         guard case .mergeRequest(let project?, let iid) = try? ReviewRequest.parse(mergeRequest) else {
-            throw ReviewFailure("报告里的 MR 链接不是可识别的 GitLab 地址。")
+            throw UserFacingError("报告里的 MR 链接不是可识别的 GitLab 地址。")
         }
         let glab = try locate()
         let base = "projects/\(project.apiPath)/merge_requests/\(iid)"
         do {
             let mr = try JSONDecoder().decode(MergeRequest.self, from: await AssignedReviews.run(glab, project.host, base))
-            guard mr.state == "opened" else { throw ReviewFailure("这个 MR 已经\(mr.state == "merged" ? "合并" : "关闭")，不再发评论。") }
+            guard mr.state == "opened" else { throw UserFacingError("这个 MR 已经\(mr.state == "merged" ? "合并" : "关闭")，不再发评论。") }
             let diffs = try JSONDecoder().decode([Diff].self, from: await AssignedReviews.run(
                 glab, project.host, base + "/diffs?per_page=100"))
             let drafts = try JSONDecoder().decode([Draft].self, from: await AssignedReviews.run(
@@ -79,10 +80,10 @@ public enum GitLabComments {
                                      DiffFile(newPath: $0.new_path, oldPath: $0.old_path, diff: $0.diff)
                                  },
                                  pendingDrafts: drafts.count)
-        } catch let failure as ReviewFailure {
+        } catch let failure as UserFacingError {
             throw failure
         } catch {
-            throw ReviewFailure("读不到这个 MR 的改动。请检查公司网络和 glab 登录状态（\(project.host)）。")
+            throw UserFacingError("读不到这个 MR 的改动。请检查公司网络和 glab 登录状态（\(project.host)）。")
         }
     }
 
@@ -92,7 +93,7 @@ public enum GitLabComments {
     @discardableResult
     public static func publish(_ chosen: [CommentCandidate], to target: CommentTarget) async throws -> Int {
         guard target.pendingDrafts == 0 else {
-            throw ReviewFailure("你在这个 MR 上还有 \(target.pendingDrafts) 条没发布的草稿评论。请先在 GitLab 上发布或删除，免得一起发出去。")
+            throw UserFacingError("你在这个 MR 上还有 \(target.pendingDrafts) 条没发布的草稿评论。请先在 GitLab 上发布或删除，免得一起发出去。")
         }
         let glab = try locate()
         let base = "projects/\(target.project.apiPath)/merge_requests/\(target.iid)/draft_notes"
@@ -106,7 +107,7 @@ public enum GitLabComments {
                         made.append(try await create(candidate.note, at: position, target, glab, base))
                         onLines += 1
                         continue
-                    } catch is ReviewFailure {
+                    } catch is UserFacingError {
                         // GitLab answered and would not place it on the line: a thread instead.
                         // A timeout is not an answer, and the draft may exist.
                     }
@@ -125,9 +126,9 @@ public enum GitLabComments {
                 for id in ids {
                     _ = try? await AssignedReviews.run(glab, target.project.host, base + "/\(id)", method: "DELETE")
                 }
-                throw ReviewFailure("没能发到 GitLab，已撤回这次建的草稿。请检查公司网络和 glab 登录状态后重试。")
+                throw UserFacingError("没能发到 GitLab，已撤回这次建的草稿。请检查公司网络和 glab 登录状态后重试。")
             case .unknown:
-                throw ReviewFailure("不确定评论有没有发到 GitLab：请打开 MR 看一眼。没发出去的会留在你的草稿评论里，在 GitLab 上发布或删除即可，不要直接重试。")
+                throw UserFacingError("不确定评论有没有发到 GitLab：请打开 MR 看一眼。没发出去的会留在你的草稿评论里，在 GitLab 上发布或删除即可，不要直接重试。")
             }
         }
         return onLines
@@ -177,8 +178,8 @@ public enum GitLabComments {
     }
 
     private static func locate() throws -> URL {
-        guard let glab = ReviewRunner.locateGlab() else {
-            throw ReviewFailure(CommandLineTool.glabMissing())
+        guard let glab = CommandLineTool.locateGlab() else {
+            throw UserFacingError(CommandLineTool.glabMissing())
         }
         return glab
     }

@@ -6,13 +6,13 @@ import SwiftUI
 struct WeeklySettings: View {
     @AppStorage(WeeklyPreference.template) private var template = WeeklyRunner.defaultTemplate
     @AppStorage(WeeklyPreference.monthlyTemplate) private var monthlyTemplate = WeeklyRunner.monthlyTemplate
-    @AppStorage(WeeklyPreference.model) private var model = ReviewModel.recommended
+    @AppStorage(WeeklyPreference.model) private var model = ClaudeModel.recommended
 
     var body: some View {
         Section("周报和月报") {
             LabeledContent("模型") {
                 Picker("模型", selection: $model) {
-                    ForEach(ReviewModel.allCases, id: \.self) { Text($0.title).tag($0) }
+                    ForEach(ClaudeModel.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 .labelsHidden()
                 .fixedSize()

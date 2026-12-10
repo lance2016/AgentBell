@@ -1,3 +1,4 @@
+import BellSupport
 import Foundation
 import Testing
 @testable import BellCore
@@ -10,7 +11,7 @@ struct ReviewTests {
         #expect(request == .mergeRequest(project: project, iid: 718))
         #expect(try ReviewRequest.parse("!718") == .mergeRequest(project: nil, iid: 718))
         #expect(try ReviewRequest.parse("feat/retry") == .branch("feat/retry"))
-        #expect(throws: ReviewFailure.self) {
+        #expect(throws: UserFacingError.self) {
             try ReviewRequest.parse("\(link) https://gitlab.example.org/platform/team/demo/robot/-/merge_requests/719")
         }
     }
@@ -26,7 +27,7 @@ struct ReviewTests {
     /// A worktree of the user's own whose folder is missing for now (on a drive that is not
     /// mounted) keeps its registration; only review checkouts are cleaned, even gone ones.
     @Test func cleaningReviewsLeavesTheUsersOwnWorktrees() async throws {
-        let gitPath = try #require(GitSnapshot.gitCandidates.first(where: FileManager.default.isExecutableFile(atPath:)))
+        let gitPath = try #require(CommandLineTool.gitCandidates.first(where: FileManager.default.isExecutableFile(atPath:)))
         let git = URL(fileURLWithPath: gitPath)
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let repo = root.appendingPathComponent("repo")
@@ -58,7 +59,7 @@ struct ReviewTests {
     }
 
     @Test func preparesAndReviewsAnMRWithoutTouchingTheUsersCheckout() async throws {
-        let gitPath = try #require(GitSnapshot.gitCandidates.first(where: FileManager.default.isExecutableFile(atPath:)))
+        let gitPath = try #require(CommandLineTool.gitCandidates.first(where: FileManager.default.isExecutableFile(atPath:)))
         let git = URL(fileURLWithPath: gitPath)
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let remote = root.appendingPathComponent("remote.git")
@@ -194,7 +195,7 @@ struct ReviewTests {
         try archive.write("edited report", to: first, replacing: outcome.report)
         #expect(archive.report(first) == "edited report")
         #expect(archive.load().first { $0.id == first.id } == first) // editing the report keeps its review metadata
-        #expect(throws: ReviewFailure.self) {
+        #expect(throws: UserFacingError.self) {
             try archive.write("stale draft", to: first, replacing: outcome.report)
         }
         #expect(archive.report(first) == "edited report")
@@ -203,9 +204,9 @@ struct ReviewTests {
     }
 
     @Test func modelsMatchClaudeCodesChoices() {
-        #expect(ReviewModel.recommended.arguments.isEmpty)
-        #expect(ReviewModel.fable.arguments == ["--model", "fable"])
-        #expect(ReviewModel.opus.arguments == ["--model", "opus"])
+        #expect(ClaudeModel.recommended.arguments.isEmpty)
+        #expect(ClaudeModel.fable.arguments == ["--model", "fable"])
+        #expect(ClaudeModel.opus.arguments == ["--model", "opus"])
     }
 
     @Test func cancellingStopsTheChildProcess() async throws {

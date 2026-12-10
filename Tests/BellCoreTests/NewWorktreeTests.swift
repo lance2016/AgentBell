@@ -1,3 +1,4 @@
+import BellSupport
 import Foundation
 import Testing
 @testable import BellCore
@@ -74,7 +75,7 @@ struct NewWorktreeTests {
         let gitURL: URL
 
         init() async throws {
-            let path = try #require(GitSnapshot.gitCandidates.first(where: FileManager.default.isExecutableFile(atPath:)))
+            let path = try #require(CommandLineTool.gitCandidates.first(where: FileManager.default.isExecutableFile(atPath:)))
             gitURL = URL(fileURLWithPath: path)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             try await git(["init", "-q", "--bare", "-b", "main", remote.path], in: root)

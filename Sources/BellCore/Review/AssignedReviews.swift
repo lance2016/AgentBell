@@ -1,3 +1,4 @@
+import BellSupport
 import Foundation
 
 /// An open MR that names the user as a reviewer, as GitLab lists it.
@@ -93,14 +94,14 @@ public enum AssignedReviews {
     /// Asks each GitLab host glab is logged in to, for the MRs and the user's username
     /// there. Only reads.
     public static func fetch() async throws -> (requests: [AssignedMergeRequest], usernames: [String]) {
-        guard let glab = ReviewRunner.locateGlab() else {
-            throw ReviewFailure(CommandLineTool.glabMissing())
+        guard let glab = CommandLineTool.locateGlab() else {
+            throw UserFacingError(CommandLineTool.glabMissing())
         }
         let hosts = configFiles.lazy
             .compactMap { try? String(contentsOf: $0, encoding: .utf8) }
             .map(hosts(inConfig:))
             .first { !$0.isEmpty } ?? []
-        guard !hosts.isEmpty else { throw ReviewFailure("glab 还没有登录 GitLab：请先运行 glab auth login。") }
+        guard !hosts.isEmpty else { throw UserFacingError("glab 还没有登录 GitLab：请先运行 glab auth login。") }
         var found: [AssignedMergeRequest] = []
         var usernames: [String] = []
         for host in hosts {
@@ -108,11 +109,11 @@ public enum AssignedReviews {
             usernames.append(me.username)
             let path = "merge_requests?reviewer_username=\(encoded(me.username))&state=opened&scope=all&per_page=100"
             guard let data = try? await run(glab, host, path), let listed = decode(data, me: me.username) else {
-                throw ReviewFailure("查不到 \(host) 上等你审查的 MR。请检查公司网络和 glab 登录状态。")
+                throw UserFacingError("查不到 \(host) 上等你审查的 MR。请检查公司网络和 glab 登录状态。")
             }
             found += listed
         }
-        guard !usernames.isEmpty else { throw ReviewFailure("连不上 GitLab。请检查公司网络和 glab 登录状态（\(hosts.joined(separator: "、"))）。") }
+        guard !usernames.isEmpty else { throw UserFacingError("连不上 GitLab。请检查公司网络和 glab 登录状态（\(hosts.joined(separator: "、"))）。") }
         return (found.sorted { $0.updatedAt > $1.updatedAt }, usernames)
     }
 
@@ -195,7 +196,7 @@ public enum AssignedReviews {
         )
         guard output.exitCode == 0 else {
             log.error("glab api \(path) on \(host) failed: \(output.standardError.split(whereSeparator: \.isNewline).last ?? "")")
-            throw ReviewFailure("glab api failed")
+            throw UserFacingError("glab api failed")
         }
         return output.standardOutput
     }

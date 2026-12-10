@@ -1,3 +1,4 @@
+import BellSupport
 import Foundation
 
 /// The user's own commits in a period, on every branch of the projects they worked on.
@@ -12,7 +13,7 @@ public struct GitActivity: Sendable, Equatable {
     public init() {}
 
     public static func collect(roots: [String], interval: DateInterval, calendar: Calendar = StatsDay.calendar) async -> GitActivity {
-        guard let git = try? ReviewRunner.gitExecutable() else { return GitActivity() }
+        guard let git = try? CommandLineTool.gitExecutable() else { return GitActivity() }
         var activity = GitActivity()
         for root in roots where FileManager.default.fileExists(atPath: (root as NSString).appendingPathComponent(".git")) {
             guard let email = await output(git, root, ["config", "user.email"])?

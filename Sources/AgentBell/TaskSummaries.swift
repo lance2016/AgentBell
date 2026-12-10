@@ -1,4 +1,5 @@
 import BellCore
+import BellSupport
 import BellUI
 import Foundation
 import Observation
@@ -54,14 +55,14 @@ final class TaskSummaries {
         let id = key.task
         guard jobs[key] == nil, let task = tasks.task(id) else { return }
         let template = UserDefaults.standard.string(forKey: SummaryPreference.template) ?? TaskSummary.defaultTemplate
-        let model = UserDefaults.standard.string(forKey: SummaryPreference.model).flatMap(ReviewModel.init) ?? .recommended
+        let model = UserDefaults.standard.string(forKey: SummaryPreference.model).flatMap(ClaudeModel.init) ?? .recommended
         let claude = sessions.claude
         stages[key] = .reading
         problems[key] = nil
         jobs[key] = Task { [weak self] in
             do {
                 guard case .ready(let executable) = claude else {
-                    throw ReviewFailure("找不到 Claude Code。请先在 \(AppBrand.displayName) 通用设置选择可用的 Claude。")
+                    throw UserFacingError("找不到 Claude Code。请先在 \(AppBrand.displayName) 通用设置选择可用的 Claude。")
                 }
                 // Transcripts can be tens of MB: read off the main thread.
                 let conversations = await Task.detached(priority: .userInitiated) {
@@ -70,7 +71,7 @@ final class TaskSummaries {
                 try Task.checkCancellation()
                 guard !conversations.isEmpty else {
                     let place = task.spansRepositories ? "这个任务在 \(key.repository) 的" : "这个任务的"
-                    throw ReviewFailure(task.sessions.contains { $0.sessionID != nil && $0.projectName == key.repository }
+                    throw UserFacingError(task.sessions.contains { $0.sessionID != nil && $0.projectName == key.repository }
                                         ? "\(place)会话记录已被 Claude Code 清理，没有可写的内容。"
                                         : "这个任务还没有关联会话。先在会话详情里点「加入任务」，再生成小结。")
                 }
@@ -118,7 +119,7 @@ final class TaskSummaries {
         problems[key] = nil
     }
 
-    private func finish(_ key: DeliveryKey, answer: BackgroundClaude.Answer, workspace: URL, model: ReviewModel) {
+    private func finish(_ key: DeliveryKey, answer: BackgroundClaude.Answer, workspace: URL, model: ClaudeModel) {
         jobs[key] = nil
         stages[key] = nil
         guard let task = tasks.task(key.task) else {

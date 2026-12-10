@@ -1,3 +1,4 @@
+import BellSupport
 import Foundation
 
 public struct ReviewPlan: Sendable {
@@ -97,7 +98,7 @@ public enum ReviewRunner {
             return repositories.count == 1 ? .use(repositories[0]) : .choose(repositories)
         }
 
-        let git = try gitExecutable()
+        let git = try CommandLineTool.gitExecutable()
         var matches: [URL] = []
         for repository in repositories {
             guard let origin = try? await originProject(git, repository), origin == project else { continue }
@@ -110,7 +111,7 @@ public enum ReviewRunner {
     /// The GitLab projects the repositories' origins point at, such as `group/demo`, so
     /// an MR with no repository on this Mac can be told before its review is set up.
     public static func originPaths(of repositories: [URL]) async -> Set<String> {
-        guard let git = try? gitExecutable() else { return [] }
+        guard let git = try? CommandLineTool.gitExecutable() else { return [] }
         var paths: Set<String> = []
         for repository in repositories {
             if let project = try? await originProject(git, repository) { paths.insert(project.path) }
@@ -121,12 +122,12 @@ public enum ReviewRunner {
     public static func prepare(_ request: ReviewRequest, directory: URL, base: String) async throws -> ReviewPlan {
         // Fetches into the repository: one review of it at a time.
         try await RepositoryQueue.shared.run(directory) {
-            try await prepare(request, directory: directory, base: base, glab: locateGlab())
+            try await prepare(request, directory: directory, base: base, glab: CommandLineTool.locateGlab())
         }
     }
 
     static func prepare(_ request: ReviewRequest, directory: URL, base: String, glab: URL?) async throws -> ReviewPlan {
-        let git = try gitExecutable()
+        let git = try CommandLineTool.gitExecutable()
         _ = try await runGit(git, directory, ["rev-parse", "--show-toplevel"], failure: "请选择一个本地 Git 仓库。")
         let sourceBranch: String
         let targetBranch: String
@@ -139,7 +140,7 @@ public enum ReviewRunner {
         case .mergeRequest(let requestedProject, let iid):
             guard let project = try await originProject(git, directory),
                   requestedProject.map({ $0 == project }) ?? true else {
-                throw ReviewFailure("MR 与选中仓库的 origin 不匹配，请选择该 GitLab 项目的本地仓库。")
+                throw UserFacingError("MR 与选中仓库的 origin 不匹配，请选择该 GitLab 项目的本地仓库。")
             }
             let metadata = try await loadMR(project, iid: iid, directory: directory, glab: glab)
             sourceBranch = metadata.source_branch
@@ -197,12 +198,12 @@ public enum ReviewRunner {
         let head = string(try await runGit(git, directory, ["rev-parse", headRef], failure: "无法读取源提交。"))
         let target = string(try await runGit(git, directory, ["rev-parse", baseRef], failure: "无法读取目标提交。"))
         if let expectedSHA, expectedSHA != head {
-            throw ReviewFailure("MR 在检查期间更新了，请重新检查范围。")
+            throw UserFacingError("MR 在检查期间更新了，请重新检查范围。")
         }
         let behind = string(try await runGit(
             git, directory, ["rev-list", "--count", "\(head)..\(target)"], failure: "无法检查源分支是否基于目标分支。"
         ))
-        guard let count = Int(behind) else { throw ReviewFailure("无法读取目标分支的提交差异。") }
+        guard let count = Int(behind) else { throw UserFacingError("无法读取目标分支的提交差异。") }
         let mergeBase = string(try await runGit(
             git, directory, ["merge-base", target, head], failure: "源分支与目标分支没有可用的共同提交。"
         ))
@@ -210,8 +211,8 @@ public enum ReviewRunner {
             git, directory, ["diff", "--no-ext-diff", "--no-textconv", "--color=never", "--unified=8", mergeBase, head, "--"],
             failure: "无法读取代码差异。", timeout: 30
         )
-        guard !diff.isEmpty else { throw ReviewFailure("这次没有代码差异可审查。") }
-        guard diff.count <= 180_000 else { throw ReviewFailure("本次代码差异超过 180 KB，请拆小 MR 后再审查。") }
+        guard !diff.isEmpty else { throw UserFacingError("这次没有代码差异可审查。") }
+        guard diff.count <= 180_000 else { throw UserFacingError("本次代码差异超过 180 KB，请拆小 MR 后再审查。") }
         let commits = string(try await runGit(
             git, directory, ["log", "--oneline", "--no-decorate", "-n", "50", "\(mergeBase)..\(head)"],
             failure: "无法读取本次提交记录。"
@@ -223,7 +224,7 @@ public enum ReviewRunner {
     }
 
     public static func run(
-        _ plan: ReviewPlan, claude: URL, template: String, focus: String, model: ReviewModel
+        _ plan: ReviewPlan, claude: URL, template: String, focus: String, model: ClaudeModel
     ) async throws -> ReviewOutcome {
         try await run(plan, claude: claude, template: template, focus: focus, model: model, root: checkoutsRoot)
     }
@@ -231,9 +232,9 @@ public enum ReviewRunner {
     /// Runs Claude in the background in a checkout of its own. It may read the checkout
     /// (callers, data access) but cannot write, run commands or reach outside it.
     static func run(
-        _ plan: ReviewPlan, claude: URL, template: String, focus: String, model: ReviewModel = .recommended, root: URL
+        _ plan: ReviewPlan, claude: URL, template: String, focus: String, model: ClaudeModel = .recommended, root: URL
     ) async throws -> ReviewOutcome {
-        let git = try gitExecutable()
+        let git = try CommandLineTool.gitExecutable()
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let root = root.resolvingSymlinksInPath()
         let folder = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -295,7 +296,7 @@ public enum ReviewRunner {
     public static func discardCheckout(_ checkout: URL, repository: URL) async {
         let folder = checkout.deletingLastPathComponent()
         guard folder.deletingLastPathComponent().resolvingSymlinksInPath() == checkoutsRoot.resolvingSymlinksInPath(),
-              FileManager.default.fileExists(atPath: folder.path), let git = try? gitExecutable() else { return }
+              FileManager.default.fileExists(atPath: folder.path), let git = try? CommandLineTool.gitExecutable() else { return }
         if FileManager.default.fileExists(atPath: repository.path) {
             await RepositoryQueue.shared.run(repository) { await removeWorktree(git, repository, checkout) }
         }
@@ -348,17 +349,9 @@ public enum ReviewRunner {
         return rendered
     }
 
-    static func locateGlab() -> URL? {
-        let paths = [
-            "/opt/homebrew/bin/glab", "/usr/local/bin/glab",
-            FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/glab").path
-        ]
-        return paths.first(where: FileManager.default.isExecutableFile(atPath:)).map { URL(fileURLWithPath: $0) }
-    }
-
     private static func loadMR(_ project: ReviewProject, iid: Int, directory: URL, glab: URL?) async throws -> MergeRequest {
         guard let executable = glab else {
-            throw ReviewFailure(CommandLineTool.glabMissing(host: project.host))
+            throw UserFacingError(CommandLineTool.glabMissing(host: project.host))
         }
         let output = try? await ProcessRunner.run(
             executable, arguments: ["api", "--hostname", project.host, "projects/\(project.apiPath)/merge_requests/\(iid)"],
@@ -366,7 +359,7 @@ public enum ReviewRunner {
         )
         guard let output, output.exitCode == 0,
               let mr = try? JSONDecoder().decode(MergeRequest.self, from: output.standardOutput) else {
-            throw ReviewFailure("无法读取 MR。请检查公司网络和 glab 登录状态（\(project.host)）。")
+            throw UserFacingError("无法读取 MR。请检查公司网络和 glab 登录状态（\(project.host)）。")
         }
         return mr
     }
@@ -377,13 +370,6 @@ public enum ReviewRunner {
             failure: "当前仓库缺少 origin，请选择该 MR 对应的本地仓库。"
         )
         return ReviewProject(remote: string(origin))
-    }
-
-    static func gitExecutable() throws -> URL {
-        guard let path = GitSnapshot.gitCandidates.first(where: FileManager.default.isExecutableFile(atPath:)) else {
-            throw ReviewFailure("找不到 Git。请安装 Xcode 命令行工具或 Git。")
-        }
-        return URL(fileURLWithPath: path)
     }
 
     static func runGit(
@@ -400,7 +386,7 @@ public enum ReviewRunner {
                 let stderr = output?.standardError.split(whereSeparator: \.isNewline).suffix(3).joined(separator: " | ") ?? ""
                 log.error("git \(arguments.joined(separator: " ")) failed with \(output.map { "\($0.exitCode)" } ?? "no exit"): \(stderr)")
             }
-            throw ReviewFailure(failure)
+            throw UserFacingError(failure)
         }
         return output.standardOutput
     }

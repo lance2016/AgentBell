@@ -90,6 +90,7 @@ Claude Code ──钩子──► agent-bell-hook ──一行 JSON──► Uni
 agent-bell/
 ├── Package.swift
 ├── Sources/
+│   ├── BellSupport/       最底层的通用件：跑进程、登录 shell、路径、日志、找 git 和 glab，不认识会话、任务和审查
 │   ├── BellCore/          纯逻辑，不引用 AppKit/SwiftUI，全部可单测
 │   │   ├── Agents/        claude agents --json 的解析、找 claude、后台跑 Claude 的公共层、关闭会话
 │   │   ├── Desktop/       桌面角色和气泡的摆放、手势识别

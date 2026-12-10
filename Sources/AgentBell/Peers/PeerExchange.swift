@@ -1,5 +1,6 @@
 import AppKit
 import BellCore
+import BellSupport
 import BellUI
 import Observation
 import PeerChat
@@ -264,7 +265,7 @@ final class PeerExchange {
         do {
             try await messenger.send(payload, to: peer)
         } catch let failure as PeerError where failure.isFromOlderReceiver {
-            throw ReviewFailure("\(peer.name) 的 \(AppBrand.displayName) 版本太旧，还收不了\(what)，请对方更新到最新版")
+            throw UserFacingError("\(peer.name) 的 \(AppBrand.displayName) 版本太旧，还收不了\(what)，请对方更新到最新版")
         }
     }
 
@@ -287,7 +288,7 @@ final class PeerExchange {
 
     func sendNudge(_ target: NudgeTarget, to peer: PeerEndpoint) async throws {
         if let next = nextNudge(of: target.url, to: peer) {
-            throw ReviewFailure("\(NudgePolicy.waitText(until: next)) 之后才能再戳 \(peer.name)")
+            throw UserFacingError("\(NudgePolicy.waitText(until: next)) 之后才能再戳 \(peer.name)")
         }
         try await send(NudgePayload(mergeRequest: target.url, title: target.title, head: target.head), to: peer,
                        what: "戳一戳")

@@ -1,3 +1,4 @@
+import BellSupport
 import Foundation
 
 public enum ReviewRequest: Equatable, Sendable {
@@ -17,14 +18,14 @@ public enum ReviewRequest: Equatable, Sendable {
             else { return nil }
             return MergeRequestLink(project: repository, iid: iid)
         })
-        if requests.count > 1 { throw ReviewFailure("消息里有多个合并请求链接，请只保留要审查的一个。") }
+        if requests.count > 1 { throw UserFacingError("消息里有多个合并请求链接，请只保留要审查的一个。") }
         if let request = requests.first { return .mergeRequest(project: request.project, iid: request.iid) }
         let numberText = trimmed.hasPrefix("!") ? trimmed.dropFirst() : trimmed[...]
         if let iid = number(numberText) { return .mergeRequest(project: nil, iid: iid) }
         guard !trimmed.isEmpty, !trimmed.hasPrefix("-"), !trimmed.hasPrefix("!"),
               !trimmed.contains(where: { $0.isWhitespace }),
               !trimmed.contains(":") else {
-            throw ReviewFailure("请粘贴含完整 GitLab MR 链接的消息，或填写 !编号、分支名。")
+            throw UserFacingError("请粘贴含完整 GitLab MR 链接的消息，或填写 !编号、分支名。")
         }
         return .branch(trimmed)
     }
@@ -79,10 +80,4 @@ public struct ReviewProject: Hashable, Sendable {
     var apiPath: String {
         path.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~"))) ?? ""
     }
-}
-
-public struct ReviewFailure: LocalizedError, Sendable {
-    public let message: String
-    public init(_ message: String) { self.message = message }
-    public var errorDescription: String? { message }
 }

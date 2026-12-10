@@ -1,5 +1,6 @@
 import AppKit
 import BellCore
+import BellSupport
 import BellUI
 
 /// Requirements asked for in Feishu. `提需求 …` is tidied into a draft and answered with a

@@ -1,3 +1,4 @@
+import BellSupport
 import Foundation
 
 /// A task workspace's branch against origin, and what the task page does with it: commit,
@@ -121,7 +122,7 @@ public enum WorkspaceGit {
     /// Nil when `cwd` is not in a repository or git cannot be found. Reads only local
     /// state: origin is as the last fetch left it.
     public static func status(cwd: String) async -> Status? {
-        guard let git = try? ReviewRunner.gitExecutable() else { return nil }
+        guard let git = try? CommandLineTool.gitExecutable() else { return nil }
         let directory = URL(fileURLWithPath: cwd)
         func read(_ arguments: [String]) async -> String? {
             guard let output = await run(git, directory, ["--no-optional-locks"] + arguments, timeout: 5),
@@ -177,7 +178,7 @@ public enum WorkspaceGit {
 
     /// The last commit's message, to start an amend from.
     public static func lastMessage(cwd: String) async -> String {
-        guard let git = try? ReviewRunner.gitExecutable(),
+        guard let git = try? CommandLineTool.gitExecutable(),
               let output = await run(git, URL(fileURLWithPath: cwd), ["log", "-1", "--format=%B"], timeout: 5),
               output.exitCode == 0 else { return "" }
         return ReviewRunner.string(output.standardOutput)
@@ -190,7 +191,7 @@ public enum WorkspaceGit {
     @discardableResult
     public static func commit(cwd: String, message: String, amend: Bool,
                               shown: [GitSnapshot.FileChange]? = nil) async throws -> String {
-        let git = try ReviewRunner.gitExecutable()
+        let git = try CommandLineTool.gitExecutable()
         let directory = URL(fileURLWithPath: cwd)
         if let shown {
             guard let now = await GitSnapshot.load(cwd: cwd)?.changes else {
@@ -230,7 +231,7 @@ public enum WorkspaceGit {
     /// Folds what a check fixed in place into the last commit, message kept: tracked files
     /// only (`git add -u`), so nothing new comes along. Commit hooks run as in a terminal.
     public static func amendTrackedChanges(cwd: String) async throws {
-        let git = try ReviewRunner.gitExecutable()
+        let git = try CommandLineTool.gitExecutable()
         let directory = URL(fileURLWithPath: cwd)
         let environment = await LoginShell.environment()
         let staged = await run(git, directory, ["add", "-u"], environment: environment, timeout: 30)
@@ -258,7 +259,7 @@ public enum WorkspaceGit {
         guard changes.isEmpty else {
             throw Failure("工作区有未提交的改动，没有切换分支。先提交或暂存这些改动：", output: changes)
         }
-        let git = try ReviewRunner.gitExecutable()
+        let git = try CommandLineTool.gitExecutable()
         guard let output = await run(git, URL(fileURLWithPath: cwd), ["switch", branch], timeout: 30) else {
             throw Failure("切换超时或无法运行 git。")
         }
@@ -272,7 +273,7 @@ public enum WorkspaceGit {
     /// Fetches the branch from origin, then says what a push would send and, when the
     /// branches have split, what a force push would drop. Sends nothing.
     public static func preparePush(cwd: String) async throws -> PushPlan {
-        let git = try ReviewRunner.gitExecutable()
+        let git = try CommandLineTool.gitExecutable()
         let directory = URL(fileURLWithPath: cwd)
         guard let before = await status(cwd: cwd) else { throw Failure("这个目录已经不是 Git 仓库了。") }
         guard let branch = before.branch else { throw Failure("工作区不在任何分支上（detached HEAD），先切到要推送的分支。") }
@@ -347,7 +348,7 @@ public enum WorkspaceGit {
         }
         // Checked again here, so no plan can push a long-lived branch.
         if now.isProtected { throw Failure(protectedRefusal(plan.branch)) }
-        let git = try ReviewRunner.gitExecutable()
+        let git = try CommandLineTool.gitExecutable()
         let environment = await LoginShell.environment().merging(["GIT_TERMINAL_PROMPT": "0"]) { $1 }
         guard let output = await run(git, URL(fileURLWithPath: plan.directory), plan.arguments,
                                      environment: environment, timeout: 120) else {
@@ -396,7 +397,7 @@ public enum WorkspaceGit {
     /// Staged and unstaged changes to tracked files, one `git status --porcelain` line each;
     /// nil when git cannot be read.
     static func uncommittedChanges(root: String) async -> String? {
-        guard let git = try? ReviewRunner.gitExecutable(),
+        guard let git = try? CommandLineTool.gitExecutable(),
               let output = await run(git, URL(fileURLWithPath: root),
                                      ["--no-optional-locks", "status", "--porcelain", "--untracked-files=no"], timeout: 5),
               output.exitCode == 0 else { return nil }
@@ -404,7 +405,7 @@ public enum WorkspaceGit {
     }
 
     static func baseCommit(_ status: Status) async -> String? {
-        guard let target = status.defaultBranch, let git = try? ReviewRunner.gitExecutable(),
+        guard let target = status.defaultBranch, let git = try? CommandLineTool.gitExecutable(),
               let output = await run(git, URL(fileURLWithPath: status.root),
                                      ["merge-base", "HEAD", "refs/remotes/origin/" + target], timeout: 5),
               output.exitCode == 0 else { return nil }
@@ -487,67 +488,5 @@ public enum WorkspaceGit {
     public static func checkFailureMessage(_ output: String) -> String {
         guard let missing = CommandLineTool.missingCommand(in: output) else { return "推送前检查没通过，没有推送。" }
         return "推送前检查没通过：找不到命令 \(missing)。没有推送。"
-    }
-}
-
-/// The user's login shell, for commands written for a terminal: the repository's own
-/// check, and git hooks that call tools found only on the shell's PATH.
-public enum LoginShell {
-    static var shell: URL {
-        let path = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
-        return URL(fileURLWithPath: FileManager.default.isExecutableFile(atPath: path) ? path : "/bin/zsh")
-    }
-
-    /// `command` as typed, in an interactive login shell so the PATH matches a terminal.
-    public static func run(_ command: String, in directory: URL, environment extra: [String: String] = [:],
-                           timeout: TimeInterval) async throws -> ProcessOutput {
-        let environment = ProcessInfo.processInfo.environment.merging(extra) { $1 }
-        return try await ProcessRunner.run(shell, arguments: ["-ilc", command], environment: environment,
-                                           timeout: timeout, currentDirectory: directory)
-    }
-
-    /// This process's environment with the login shell's PATH, read once.
-    public static func environment() async -> [String: String] {
-        var environment = ProcessInfo.processInfo.environment
-        if let path = await loginPath.value { environment["PATH"] = path }
-        return environment
-    }
-
-    private static let marker = "__AGENTBELL_PATH__"
-    private static let loginPath = Task<String?, Never> {
-        let script = "printf '\(marker)%s\(marker)' \"$PATH\""
-        guard let output = try? await ProcessRunner.run(shell, arguments: ["-ilc", script], timeout: 10),
-              output.exitCode == 0 else { return nil }
-        return path(in: String(decoding: output.standardOutput, as: UTF8.self))
-    }
-
-    /// The proxy variables a terminal would have, read afresh each time. Only those names
-    /// are printed, so nothing else from the shell's environment is read.
-    public static func proxyVariables() async -> [String: String] {
-        let script = "printf '\(marker)'; for n in \(ClaudeProxy.names.joined(separator: " ")); do "
-            + #"v=$(printenv "$n") && printf '%s=%s\n' "$n" "$v"; done; "#
-            + "printf '\(marker)'"
-        guard let output = try? await ProcessRunner.run(shell, arguments: ["-ilc", script], timeout: 10),
-              output.exitCode == 0 else { return [:] }
-        return variables(in: String(decoding: output.standardOutput, as: UTF8.self))
-    }
-
-    /// `name=value` lines between the markers.
-    static func variables(in printed: String) -> [String: String] {
-        let parts = printed.components(separatedBy: marker)
-        guard parts.count >= 3 else { return [:] }
-        var variables: [String: String] = [:]
-        for line in parts[1].split(whereSeparator: \.isNewline) {
-            let pair = line.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
-            if pair.count == 2 { variables[String(pair[0])] = String(pair[1]) }
-        }
-        return variables
-    }
-
-    /// The PATH between the markers, whatever the shell's startup files printed around it.
-    static func path(in printed: String) -> String? {
-        let parts = printed.components(separatedBy: marker)
-        guard parts.count >= 3, !parts[1].isEmpty else { return nil }
-        return parts[1]
     }
 }

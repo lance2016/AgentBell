@@ -1,3 +1,4 @@
+import BellSupport
 import Foundation
 
 /// A summary of a task's work in one repository: what changed, why, and what was left
@@ -176,7 +177,7 @@ public enum TaskSummary {
     }
 
     /// Claude gets no tools: everything it needs is in its input.
-    public static func run(material: String, template: String, claude: URL, model: ReviewModel,
+    public static func run(material: String, template: String, claude: URL, model: ClaudeModel,
                            root: URL = sessionsRoot) async throws -> (answer: BackgroundClaude.Answer, workspace: URL) {
         let workspace = try BackgroundClaude.makeWorkspace(in: root)
         let text = template.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -208,10 +209,10 @@ public struct SummaryRun: Sendable, Equatable, Codable {
     public let sessionID: String?
     /// The folder the session ran in.
     public let workspace: String
-    public let model: ReviewModel
+    public let model: ClaudeModel
     public let at: Date
 
-    public init(sessionID: String?, workspace: String, model: ReviewModel, at: Date) {
+    public init(sessionID: String?, workspace: String, model: ClaudeModel, at: Date) {
         self.sessionID = sessionID
         self.workspace = workspace
         self.model = model
