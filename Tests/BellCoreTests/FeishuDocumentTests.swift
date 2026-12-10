@@ -31,6 +31,12 @@ struct FeishuDocumentTests {
         #expect(FeishuDocument.links(in: nil) == [])
     }
 
+    @Test func documentURLsAreKeptUpToTheTokenOnce() {
+        let text = "看 https://example.feishu.cn/docx/AbCd123?from=copy，还有 https://example.feishu.cn/docx/AbCd123 和 https://example.feishu.cn/sheets/Sh1"
+        #expect(FeishuDocument.documentURLs(in: text) == ["https://example.feishu.cn/docx/AbCd123"])
+        #expect(FeishuDocument.documentURLs(in: "没有链接") == [])
+    }
+
     @Test func argumentsNeedAURL() throws {
         let read = try FeishuDocument.link(arguments: #"{"url":" https://example.feishu.cn/docx/AbCd123 "}"#)
         #expect(read.link == .docx("AbCd123"))

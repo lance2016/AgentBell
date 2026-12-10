@@ -1236,6 +1236,8 @@ struct PanelView: View {
                     onRename: { try store.rename(session, to: $0) },
                     tasks: store.tasks,
                     taskActions: actions.tasks,
+                    requirements: store.requirements,
+                    requirementActions: actions.requirements,
                     host: store.hosts[session.id],
                     workBranch: store.workBranch(of: session.id, cwd: session.cwd),
                     feedbackFailed: state.feedbackFailed(for: session.id),

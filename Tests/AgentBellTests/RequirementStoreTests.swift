@@ -226,6 +226,40 @@ struct RequirementFlowStoreTests {
         #expect(store.requirement(feature.id)?.events.filter { $0.text == "方案通过" }.count == 1)
     }
 
+    @Test func aSessionWritesARequirementUp() throws {
+        let store = store()
+        let made = store.add(.untidied("导出报表"), status: .accepted, reporter: nil,
+                             source: RequirementSource(kind: .manual, capturedAt: Date(), capturedBy: RequirementStore.me),
+                             original: "要导出报表",
+                             actor: RequirementStore.me, event: "让 Claude 整理")
+        let doc = "https://example.feishu.cn/docx/AbCd123"
+        let documents = store.addDocuments([doc, doc], to: made.id)
+        #expect(documents == [IntakeBrief.Document(url: doc, file: "2-feishu-doc.md")])
+        #expect(store.addDocuments([doc], to: made.id).isEmpty)
+        #expect(store.addDocuments(["https://other.feishu.cn/docx/AbCd123"], to: made.id).isEmpty)
+        let kept = try #require(store.requirement(made.id)?.sources.last)
+        #expect(kept.kind == RequirementSource.Kind.feishuDoc && kept.link == doc && kept.snapshot == "2-feishu-doc.md")
+
+        let session = RequirementSession(id: "s1", directory: "/work/robot", startedAt: Date())
+        store.recordSession(session, of: made.id, event: "Claude 会话在整理")
+        store.recordSession(session, of: made.id, event: "Claude 会话在整理")
+        #expect(store.requirement(made.id)?.sessions.map(\.id) == ["s1"])
+        #expect(store.requirement(made.id)?.events.last?.text == "Claude 会话在整理，在 /work/robot")
+        #expect(store.requirements(withSession: "s1").map(\.id) == [made.id])
+
+        let written = try #require(try store.writeIntakeBrief(for: made.id, origin: .words("要导出报表"), documents: documents))
+        let brief = try String(contentsOf: written.brief, encoding: .utf8)
+        #expect(brief.hasPrefix("# 整理需求：导出报表"))
+        #expect(brief.contains(written.folder.appendingPathComponent("sources/2-feishu-doc.md").path))
+
+        // The session rewrites requirement.md; the store reads it back.
+        let document = written.folder.appendingPathComponent(RequirementArchive.documentName)
+        try Data("# 按月导出报表\n\n## 期望\n\n每月一号导出上月报表\n".utf8).write(to: document)
+        store.reload()
+        #expect(store.requirement(made.id)?.title == "按月导出报表")
+        #expect(store.requirement(made.id)?.body.expectation == "每月一号导出上月报表")
+    }
+
     @Test func tasksMadeFromAPlan() throws {
         let store = store()
         let tasks = TaskStore(root: root.appendingPathComponent("Tasks", isDirectory: true))

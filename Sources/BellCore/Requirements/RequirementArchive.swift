@@ -128,11 +128,16 @@ public struct RequirementArchive: Sendable {
 
     /// Keeps the original words of a source. Returns the file name to put in `snapshot`.
     public func writeSnapshot(_ text: String, of number: Int, index: Int, kind: RequirementSource.Kind) throws -> String {
-        let name = "\(index)-\(kind.rawValue.replacingOccurrences(of: ".", with: "-")).md"
+        let name = Self.snapshotName(index: index, kind: kind)
         let folder = folder(for: number).appendingPathComponent(Self.sourcesFolder, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Data(text.utf8).write(to: folder.appendingPathComponent(name), options: .atomic)
         return name
+    }
+
+    /// The file a source's original words are kept in: its place among the sources, then its kind.
+    public static func snapshotName(index: Int, kind: RequirementSource.Kind) -> String {
+        "\(index)-\(kind.rawValue.replacingOccurrences(of: ".", with: "-")).md"
     }
 
     public func remove(_ stored: StoredRequirement) throws {

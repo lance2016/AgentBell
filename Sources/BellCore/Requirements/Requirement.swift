@@ -290,8 +290,10 @@ public struct RequirementSource: Sendable, Equatable, Identifiable {
         public static let feishuMessage = Kind(rawValue: "feishu.message")
         /// Written in a Feishu document; details hold its revision and section.
         public static let feishuDoc = Kind(rawValue: "feishu.doc")
+        /// Talked over in a Claude session; details hold its `sessionID` and `directory`.
+        public static let claudeSession = Kind(rawValue: "claude.session")
 
-        public static let known: [Kind] = [.manual, .file, .feishuMessage, .feishuDoc]
+        public static let known: [Kind] = [.manual, .file, .feishuMessage, .feishuDoc, .claudeSession]
 
         public var title: String {
             switch self {
@@ -299,6 +301,7 @@ public struct RequirementSource: Sendable, Equatable, Identifiable {
             case .file: "文件"
             case .feishuMessage: "飞书消息"
             case .feishuDoc: "飞书文档"
+            case .claudeSession: "Claude 会话"
             default: rawValue
             }
         }
@@ -309,6 +312,7 @@ public struct RequirementSource: Sendable, Equatable, Identifiable {
             case .file: "doc.text"
             case .feishuMessage: "bubble.left"
             case .feishuDoc: "doc.richtext"
+            case .claudeSession: "terminal"
             default: "questionmark.square.dashed"
             }
         }

@@ -1,5 +1,6 @@
 import AppKit
 import BellCore
+import BellHooks
 import BellSupport
 import BellUI
 import QuickLinksFeature
@@ -63,6 +64,8 @@ final class PanelController {
     private var keyMonitor: Any?
     private var jumpTask: Task<Void, Never>?
     private var launchTask: Task<Void, Never>?
+    /// Sessions being turned into or joined to a requirement, while their transcript is read.
+    private var handingOver: Set<String> = []
     /// Whether the store counts this panel as open. A minimized window is not visible yet
     /// was never closed, so `isShown` alone would count it twice when it comes back.
     private var countedOpen = false
@@ -632,9 +635,16 @@ final class PanelController {
             ),
             requirements: RequirementActions(
                 analyze: { [weak self] in self?.startAnalysis($0, project: $1, feedback: $2) },
+                intake: { [weak self] in self?.startIntake($0, kind: $1, project: $2) },
                 resume: { [weak self] session in
                     self?.resume(TaskWorkspace(sessionID: session.id, directory: session.directory,
                                                project: ProjectInfo.lookup(cwd: session.directory), at: session.startedAt))
+                },
+                fromSession: { [weak self] in self?.makeRequirement(from: $0, kind: $1) },
+                join: { [weak self] in self?.joinRequirement($0, to: $1) },
+                open: { [weak self] in
+                    guard let self else { return }
+                    self.state.openRequirement($0, self.store)
                 }
             )
         )
@@ -946,6 +956,132 @@ final class PanelController {
             guard await launchClaude(executable: executable, directory: directory, extraArguments: arguments) else { return }
             store.requirements.recordSession(RequirementSession(id: sessionID, directory: directory, startedAt: Date()), of: id)
         }
+    }
+
+    // MARK: - Requirements written up by a session
+
+    /// A requirement from a few words typed in 麦麦: kept as they are, then a new session
+    /// reads them and the Feishu documents they name, writes the requirement up and talks
+    /// the plan over (`IntakeBrief`).
+    private func startIntake(_ words: String, kind: Requirement.Kind, project: String?) {
+        guard launchTask == nil else {
+            // The sheet is gone already: say so, or the words are lost without a word.
+            launchAlert("上一个会话还在打开，稍后再试。刚才写的话没有保存")
+            return
+        }
+        launchTask = Task {
+            defer { launchTask = nil }
+            guard case .ready(let executable) = store.claude,
+                  FileManager.default.isExecutableFile(atPath: executable.path) else {
+                launchAlert("请在 \(AppBrand.displayName) 设置中选择可用的 Claude Code 可执行文件。")
+                return
+            }
+            let chosen: String? = if let project {
+                await chooseNewSessionFolder(project: project)
+            } else {
+                chooseLaunchFolder(prompt: "开始整理")
+            }
+            guard let directory = chosen else { return }
+            let requirements = store.requirements
+            let title = ConversationText.firstLine(words, limit: ConversationText.maxTitleChars) ?? "未命名需求"
+            let source = RequirementSource(kind: .manual, capturedAt: Date(), capturedBy: RequirementStore.me, title: "在麦麦里输入")
+            let made = requirements.add(RequirementDraft(title: title, body: RequirementBody(background: words), kind: kind),
+                                        status: .accepted, reporter: nil, source: source, original: words,
+                                        actor: RequirementStore.me, event: "让 Claude 整理")
+            let documents = requirements.addDocuments(FeishuDocument.documentURLs(in: words), to: made.id)
+            let written: (brief: URL, folder: URL)
+            do {
+                guard let result = try requirements.writeIntakeBrief(for: made.id, origin: .words(words), documents: documents) else {
+                    requirements.remove(made.id)
+                    launchAlert("需求还没写进文件夹，没法写给会话的说明。看看需求页顶部有没有写入失败的提示")
+                    return
+                }
+                written = result
+            } catch {
+                requirements.remove(made.id)
+                launchAlert("没能写出给会话的说明：\(error.localizedDescription)")
+                return
+            }
+            let sessionID = UUID().uuidString.lowercased()
+            let arguments = AnalysisBrief.arguments(prompt: AnalysisBrief.prompt(briefPath: written.brief.path),
+                                                    sessionID: sessionID, folder: written.folder)
+            guard await launchClaude(executable: executable, directory: directory, extraArguments: arguments) else {
+                // No session to write it up: taken back, so trying again makes no second one.
+                requirements.remove(made.id)
+                return
+            }
+            state.openRequirement(made.id, store)
+            requirements.recordSession(RequirementSession(id: sessionID, directory: directory, startedAt: Date()),
+                                       of: made.id, event: "开 Claude 会话整理需求")
+        }
+    }
+
+    /// 转成需求: the session's conversation becomes a requirement, its words kept as the
+    /// source. 麦麦 cannot type into a running session, so the line asking it to write the
+    /// requirement and plan up is copied for pasting there.
+    private func makeRequirement(from session: Session, kind: Requirement.Kind) {
+        // A second click while the transcript is read would make a second requirement.
+        guard handingOver.insert(session.id).inserted else { return }
+        Task {
+            defer { handingOver.remove(session.id) }
+            let words = await userWords(of: session)
+            let requirements = store.requirements
+            let first = words.first ?? ""
+            let source = RequirementSource(kind: .claudeSession, capturedAt: Date(), capturedBy: RequirementStore.me,
+                                           title: session.title,
+                                           details: ["sessionID": session.id, "directory": session.cwd])
+            let original = words.joined(separator: "\n\n---\n\n")
+            let made = requirements.add(RequirementDraft(title: session.title, body: RequirementBody(background: first), kind: kind),
+                                        status: .accepted, reporter: nil, source: source, original: original,
+                                        actor: RequirementStore.me, event: "从 Claude 会话转成需求")
+            handOver(session, to: made.id, origin: .conversation, words: original, event: "关联 Claude 会话")
+        }
+    }
+
+    /// 加入需求: the session's discussion becomes the plan of a requirement already written.
+    private func joinRequirement(_ session: Session, to id: UUID) {
+        guard handingOver.insert(session.id).inserted else { return }
+        Task {
+            defer { handingOver.remove(session.id) }
+            let words = await userWords(of: session).joined(separator: "\n\n")
+            handOver(session, to: id, origin: .joined, words: words, event: "关联 Claude 会话")
+        }
+    }
+
+    /// Links the session, adds the documents it was pointed at, writes its brief and copies
+    /// the line to paste into it.
+    private func handOver(_ session: Session, to id: UUID, origin: IntakeBrief.Origin, words: String, event: String) {
+        let requirements = store.requirements
+        guard let code = requirements.requirement(id)?.code else { return }
+        // Writing its plan is taking it on, as linking a task is.
+        if requirements.requirement(id)?.status == .new { requirements.setStatus(.accepted, of: id) }
+        requirements.recordSession(RequirementSession(id: session.id, directory: session.cwd, startedAt: session.startedAt),
+                                   of: id, event: event)
+        let documents = requirements.addDocuments(FeishuDocument.documentURLs(in: words), to: id)
+        do {
+            guard let written = try requirements.writeIntakeBrief(for: id, origin: origin, documents: documents) else {
+                state.showFeedback("已关联 \(code)，但需求还没写进文件夹，没法写给会话的说明", for: session.id, failed: true)
+                return
+            }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(AnalysisBrief.prompt(briefPath: written.brief.path), forType: .string)
+            let what = origin == .joined ? "已关联 \(code)" : "已建需求 \(code)"
+            let back = session.isEnded ? "在终端恢复会话后粘贴发送" : "回到会话粘贴发送"
+            state.showFeedback("\(what)。给会话的话已复制，\(back)，它会写好需求和方案", for: session.id)
+        } catch {
+            state.showFeedback("已关联 \(code)，但没能写出给会话的说明：\(error.localizedDescription)", for: session.id, failed: true)
+        }
+    }
+
+    /// What the user said in the session, oldest first. Read off the main thread: a
+    /// transcript can run to megabytes.
+    private func userWords(of session: Session) async -> [String] {
+        let (id, cwd) = (session.id, session.cwd)
+        return await Task.detached {
+            guard let url = Transcript.locate(sessionID: id, cwd: cwd) else { return [String]() }
+            return Transcript.conversation(url).map { $0.prompt.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        }.value
     }
 
     // MARK: - Sessions for issues

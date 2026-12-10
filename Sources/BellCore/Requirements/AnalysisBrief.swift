@@ -29,20 +29,7 @@ public enum AnalysisBrief {
                 "3. 把结论写到 `\(plan)`，按下面的结构。写完告诉我，我在麦麦里看。之后我让你改，就直接改这个文件。",
                 "4. 不要修改 `requirement.md` 和 `requirement.json`。",
                 "",
-                "```",
-                "# 排查：\(requirement.title)",
-                "## 结论",
-                "一两句话：原因是什么，要不要改代码",
-                "## 现象和复现",
-                "## 原因",
-                "相关代码的位置和逻辑",
-                "## 修复建议",
-                "改哪里、怎么改；不用改代码就写为什么",
-                "## 拆分",
-                "要改代码时，每个修复任务一行：- 任务标题：范围",
-                "## 影响范围",
-                "```",
-            ]
+            ] + outline(requirement)
         } else {
             lines += [
                 "1. 先读需求和原话，再在工作目录里看相关代码。需求有不清楚、需要我确认的，先问我。",
@@ -50,24 +37,42 @@ public enum AnalysisBrief {
                 "3. 把技术方案写到 `\(plan)`，按下面的结构。写完告诉我，我在麦麦里看。之后我让你改，就直接改这个文件。",
                 "4. 不要修改 `requirement.md` 和 `requirement.json`。",
                 "",
-                "```",
-                "# 技术方案：\(requirement.title)",
-                "## 结论",
-                "一两句话：怎么做，改动大不大",
-                "## 现状",
-                "相关代码在哪，现在怎么工作",
-                "## 改动",
-                "按模块列出改哪些文件、怎么改",
-                "## 风险和待确认",
-                "## 拆分",
-                "每个开发任务一行：- 任务标题：范围。一个任务就写一行",
-                "## 验证",
-                "怎么测",
-                "```",
-            ]
+            ] + outline(requirement)
         }
         lines.append("")
         return lines.joined(separator: "\n")
+    }
+
+    /// What `plan.md` looks like, in a fenced block: a feature's technical plan or a bug's
+    /// findings, with `## 拆分` holding one task a line.
+    static func outline(_ requirement: Requirement) -> [String] {
+        let sections = requirement.kind == .bug ? [
+            "# 排查：\(requirement.title)",
+            "## 结论",
+            "一两句话：原因是什么，要不要改代码",
+            "## 现象和复现",
+            "## 原因",
+            "相关代码的位置和逻辑",
+            "## 修复建议",
+            "改哪里、怎么改；不用改代码就写为什么",
+            "## 拆分",
+            "要改代码时，每个修复任务一行：- 任务标题：范围",
+            "## 影响范围",
+        ] : [
+            "# 技术方案：\(requirement.title)",
+            "## 结论",
+            "一两句话：怎么做，改动大不大",
+            "## 现状",
+            "相关代码在哪，现在怎么工作",
+            "## 改动",
+            "按模块列出改哪些文件、怎么改",
+            "## 风险和待确认",
+            "## 拆分",
+            "每个开发任务一行：- 任务标题：范围。一个任务就写一行",
+            "## 验证",
+            "怎么测",
+        ]
+        return ["```"] + sections + ["```"]
     }
 
     /// The one line typed into the terminal.
