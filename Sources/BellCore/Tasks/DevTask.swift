@@ -228,9 +228,11 @@ public struct DevTask: Sendable, Equatable, Identifiable {
     }
 
     /// Adds the session; linking a session already here only refreshes what it records.
-    /// A directory with no session is added once.
+    /// A directory with no session is added once. A session means work has started, so a
+    /// task still 待开始 becomes 进行中; one the user paused or closed keeps its status.
     public func linking(_ workspace: TaskWorkspace) -> DevTask {
         var copy = self
+        if workspace.sessionID != nil, copy.status == .todo { copy.status = .inProgress }
         let same: (TaskWorkspace) -> Bool = workspace.sessionID == nil
             ? { $0.sessionID == nil && $0.cwd == workspace.cwd }
             : { $0.sessionID == workspace.sessionID }
