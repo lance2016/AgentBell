@@ -106,6 +106,42 @@ public enum WeeklyRunner {
         }
     }
 
+    /// Rewrites a finished report as `request` asks, usually shorter. Only the report is
+    /// sent, not the period's material: the request is about its form, and the user may
+    /// have edited it since. The run's folder is removed afterwards; the report keeps the
+    /// session that wrote it.
+    public static func revise(
+        report: String, request: String, kind: String, claude: URL, model: ReviewModel
+    ) async throws -> String {
+        try await revise(report: report, request: request, kind: kind, claude: claude, model: model,
+                         root: sessionsRoot)
+    }
+
+    static func revise(
+        report: String, request: String, kind: String, claude: URL, model: ReviewModel, root: URL
+    ) async throws -> String {
+        let workspace = try BackgroundClaude.makeWorkspace(in: root)
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let input = """
+        下面是一份已经写好的\(kind)，请按我的要求改写它。
+
+        要求：\(request.trimmingCharacters(in: .whitespacesAndNewlines))
+
+        不要编造\(kind)里没有的内容。保持原来的小节和编号格式，除非要求里另有说法。
+        最终回复只写改写后的\(kind)正文（Markdown），不要加开场白或说明。
+
+        ---
+
+        \(report)
+        """
+        let answer = try await BackgroundClaude.run(
+            purpose: kind == "周报" ? "weekly report revision" : "monthly report revision", claude: claude,
+            input: Data(input.utf8), inputFile: workspace.appendingPathComponent("revise-input.txt"),
+            in: workspace, tools: [], model: model, timeoutMessage: "Claude Code 改写\(kind)超时，请稍后重试。"
+        )
+        return answer.text
+    }
+
     /// Removes a report's session folder. Only folders `run` made are touched.
     public static func discardWorkspace(_ workspace: URL) {
         BackgroundClaude.discardWorkspace(workspace, root: sessionsRoot)

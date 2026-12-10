@@ -6,6 +6,8 @@ enum WeeklyPreference {
     static let template = "weekly.promptTemplate"
     static let monthlyTemplate = "weekly.monthlyTemplate"
     static let model = "weekly.model"
+    /// What 按要求重写 last asked for, offered again.
+    static let reviseRequest = "weekly.reviseRequest"
     private static let excludedKey = "weekly.excludedProjects"
     private static let offSourcesKey = "weekly.offSources"
 

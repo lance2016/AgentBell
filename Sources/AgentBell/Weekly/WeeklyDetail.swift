@@ -339,6 +339,14 @@ struct WeeklyReportDetail: View {
     @ViewState private var copied = false
     /// The last write failed: said once with an alert, then in the subtitle until one works.
     @ViewState private var saveFailed = false
+    @AppStorage(WeeklyPreference.reviseRequest) private var reviseRequest = "更简洁：每条一句话，只写做成了什么，去掉过程和细节。"
+    @ViewState private var asking = false
+    /// The record Claude is rewriting; editing waits until it is back.
+    @ViewState private var revisingID: String?
+    /// The text before the last rewrite of the record shown, to put back.
+    @ViewState private var original: String?
+
+    private var revising: Bool { revisingID == record.id }
 
     var body: some View {
         Group {
@@ -365,6 +373,12 @@ struct WeeklyReportDetail: View {
         }
         .navigationTitle(record.title)
         .navigationSubtitle(subtitle)
+        .sheet(isPresented: $asking) {
+            WeeklyReviseSheet(kind: record.period.kind, request: $reviseRequest) {
+                asking = false
+                revise()
+            }
+        }
         .task(id: record.id) { load() }
         .task(id: text) {
             do { try await Task.sleep(for: Self.saveDelay) } catch { return }
@@ -415,8 +429,9 @@ struct WeeklyReportDetail: View {
         }
         .pickerStyle(.segmented)
         .labelStyle(.titleOnly)
+        .labelsHidden()
         .help("预览排版，或直接修改 Markdown")
-        .disabled(missing)
+        .disabled(missing || revising)
     }
 
     @ViewBuilder private var reportActions: some View {
@@ -429,6 +444,9 @@ struct WeeklyReportDetail: View {
         }
         .help("复制周报的 Markdown 内容")
         .disabled(missing)
+        Button { asking = true } label: { Label("按要求重写…", systemImage: "wand.and.stars") }
+            .help("写下要求（比如更简洁），让 Claude 改写这份\(record.period.kind)")
+            .disabled(missing || revising)
         Button { WeeklyActions.reveal(record) } label: { Label("在访达中显示", systemImage: "folder") }
             .help("在访达中显示 report.md")
             .disabled(missing)
@@ -466,6 +484,18 @@ struct WeeklyReportDetail: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
+            if revising {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("Claude 正在按要求改写，写好后替换下面的内容…").foregroundStyle(.secondary)
+                }
+            } else if original != nil {
+                HStack(spacing: 8) {
+                    Text("已按要求改写。").foregroundStyle(.secondary)
+                    Button("恢复原稿", action: restore)
+                    Button("再改一次…") { asking = true }
+                }
+            }
         }
     }
 
@@ -475,6 +505,7 @@ struct WeeklyReportDetail: View {
         save()
         copied = false
         saveFailed = false
+        original = nil
         let report = archive.report(record)
         missing = report == nil
         text = report ?? ""
@@ -493,5 +524,79 @@ struct WeeklyReportDetail: View {
             if !saveFailed { WeeklyActions.alert("无法保存周报", error.localizedDescription) }
             saveFailed = true
         }
+    }
+
+    /// Sends the text as it stands, edits included, and writes the answer to the file
+    /// itself: the page may show another record, or be closed, by the time it is back.
+    private func revise() {
+        guard case .ready(let executable) = store.claude else {
+            WeeklyActions.alert("找不到 Claude Code", "请先在 \(AppBrand.displayName) 通用设置选择可用的 Claude。")
+            return
+        }
+        save()
+        mode = .preview
+        let target = record
+        let before = text
+        let request = reviseRequest
+        revisingID = target.id
+        Task {
+            do {
+                let revised = try await WeeklyRunner.revise(
+                    report: before, request: request, kind: target.period.kind, claude: executable, model: target.model
+                )
+                try archive.write(revised, to: target)
+                if loaded?.id == target.id {
+                    original = before
+                    text = revised
+                    saved = revised
+                }
+            } catch {
+                WeeklyActions.alert("\(target.period.kind)没改成", error.localizedDescription)
+            }
+            if revisingID == target.id { revisingID = nil }
+        }
+    }
+
+    /// Puts back the text from before the rewrite; autosave writes it.
+    private func restore() {
+        guard let original else { return }
+        text = original
+        self.original = nil
+        save()
+    }
+}
+
+/// Asks what to change in a report before Claude rewrites it. The request is kept for
+/// next time: it is usually the same, such as shorter.
+struct WeeklyReviseSheet: View {
+    let kind: String
+    @Binding var request: String
+    let start: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    private var canStart: Bool { !request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("按要求重写\(kind)").font(.title3.weight(.semibold))
+            Text("Claude 会按要求改写当前内容（包括你改过的地方），写好后替换原稿。不满意可以恢复原稿。")
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            TextField("要求", text: $request, prompt: Text("例如：更简洁，每条一句话"), axis: .vertical)
+                .lineLimit(3...6)
+                .textFieldStyle(.roundedBorder)
+                .labelsHidden()
+            HStack {
+                Spacer()
+                Button("取消") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("重写", action: start)
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!canStart)
+            }
+        }
+        .padding(20)
+        .frame(width: 420)
     }
 }

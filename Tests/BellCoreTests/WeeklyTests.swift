@@ -178,6 +178,29 @@ struct WeeklyTests {
         #expect(!FileManager.default.fileExists(atPath: outcome.workspace.appendingPathComponent("weekly-input.txt").path))
     }
 
+    @Test func revisesTheReportAsAskedAndLeavesNoFolder() async throws {
+        let root = try folder()
+        let claude = root.appendingPathComponent("claude")
+        try Data("""
+        #!/bin/sh
+        case " $* " in *" --tools  --disallowedTools "*) ;; *) exit 11 ;; esac
+        input=$(cat)
+        printf '%s' "$input" | grep -q '每条一句话' || exit 12
+        printf '%s' "$input" | grep -q '修好关闭会话，顺带重构了三个模块' || exit 13
+        printf '%s' "$input" | grep -q '月报' || exit 14
+        printf '%s' '{"is_error":false,"result":"1. 修好关闭会话","session_id":"revise-session"}'
+        """.utf8).write(to: claude)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: claude.path)
+        let sessions = root.appendingPathComponent("周报")
+
+        let revised = try await WeeklyRunner.revise(
+            report: "1. 修好关闭会话，顺带重构了三个模块", request: "  每条一句话  ", kind: "月报",
+            claude: claude, model: .recommended, root: sessions
+        )
+        #expect(revised == "1. 修好关闭会话")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: sessions.path).isEmpty)
+    }
+
     @Test func archiveKeepsEdits() throws {
         let archive = WeeklyArchive(root: try folder())
         let outcome = WeeklyOutcome(report: "初稿", sessionID: "s", workspace: URL(fileURLWithPath: "/tmp/w"))
