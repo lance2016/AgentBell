@@ -779,13 +779,9 @@ enum ToolPage: Hashable {
     case stats
     /// A page a feature brings, by its id; see Features.swift.
     case feature(String)
-    /// The pages of a package on this machine only; see LocalExtensions.swift.
-    case local
 
-    /// `local` only when this build has local pages.
     static var allCases: [ToolPage] {
         [.messages, .requirements, .stats] + Features.pages.map { .feature($0.id) }
-            + (LocalExtensions.pages.isEmpty ? [] : [.local])
     }
 
     /// Stored while the page is off in Settings › 工具.
@@ -795,7 +791,6 @@ enum ToolPage: Hashable {
         case .requirements: "requirements"
         case .stats: "stats"
         case let .feature(id): id
-        case .local: "local"
         }
     }
 
@@ -805,7 +800,6 @@ enum ToolPage: Hashable {
         case .requirements: "需求"
         case .stats: "数据"
         case let .feature(id): Features.page(id)?.title ?? id
-        case .local: LocalExtensions.title
         }
     }
 
@@ -815,7 +809,6 @@ enum ToolPage: Hashable {
         case .requirements: "list.bullet.clipboard"
         case .stats: "chart.bar.xaxis"
         case let .feature(id): Features.page(id)?.symbol ?? "questionmark.square"
-        case .local: LocalExtensions.symbol
         }
     }
 
@@ -826,7 +819,6 @@ enum ToolPage: Hashable {
         case .requirements: "手工录入、文件导入和飞书里提来的需求，记清来源，转成开发任务"
         case .stats: "每周、每月用 AI 开发的数据：提问、会话、并行、作息和 token"
         case let .feature(id): Features.page(id)?.note ?? ""
-        case .local: LocalExtensions.note
         }
     }
 

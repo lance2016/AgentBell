@@ -11,7 +11,7 @@ import ToolboxFeature
 enum Features {
     static let pages: [FeaturePage] = [
         QuickLinksPage.feature, CommandsPage.feature, ToolboxPage.feature, SecretsPage.feature, NetworkPage.feature,
-    ]
+    ] + (LocalExtensions.feature.map { [$0] } ?? [])
 
     static func page(_ id: String) -> FeaturePage? { pages.first { $0.id == id } }
 }
