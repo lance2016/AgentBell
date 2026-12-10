@@ -1,3 +1,4 @@
+import BellHooks
 import Foundation
 
 /// Pure state machine over polling results and hook events (DESIGN.md §3.4).

@@ -1,0 +1,43 @@
+import Foundation
+
+/// The short lines shown for a conversation: a session's title or question, and what a
+/// reply said, cut from the full text. Hook events and transcripts both use them.
+public enum ConversationText {
+    public static let maxTitleChars = 80
+    static let maxReplyChars = 160
+    /// A heading this short is a section label ("结论", "Summary"), not news.
+    static let maxLabelChars = 8
+
+    /// The first meaningful line, without Markdown marks, pasted-content tags,
+    /// `[Image #2]` placeholders or a closing period, cut to `limit`.
+    public static func firstLine(_ text: String, limit: Int) -> String? {
+        let line = text.split(separator: "\n")
+            .map { String($0).replacingOccurrences(of: #"\[(Image|Pasted text) #\d+[^\]]*\]"#, with: "", options: .regularExpression) }
+            .map { $0.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "#>-* ")) }
+            .first { !$0.isEmpty && !$0.hasPrefix("<") }
+        guard let line else { return nil }
+        let plain = line.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
+        var joined = plain.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        while let last = joined.last, "。.".contains(last) { joined.removeLast() }
+        guard !joined.isEmpty else { return nil }
+        return joined.count > limit ? String(joined.prefix(limit - 1)) + "…" : joined
+    }
+
+    /// A reply's first line, past a short section heading such as "## 结论", which
+    /// says little; the line under it says what happened.
+    public static func replyLine(_ text: String) -> String? {
+        let lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        if let first = lines.first, first.hasPrefix("#"),
+           first.trimmingCharacters(in: CharacterSet(charactersIn: "#* ")).count <= maxLabelChars,
+           let body = firstLine(lines.dropFirst().joined(separator: "\n"), limit: maxReplyChars) {
+            return body
+        }
+        return firstLine(text, limit: maxReplyChars)
+    }
+
+    /// One line, at most `limit` characters.
+    public static func clip(_ text: String, _ limit: Int) -> String {
+        let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return line.count > limit ? String(line.prefix(limit - 1)) + "…" : line
+    }
+}

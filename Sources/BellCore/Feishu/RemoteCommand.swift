@@ -1,3 +1,4 @@
+import BellSupport
 import Foundation
 
 /// The fixed commands a remote channel understands. Anything else is not a command: the

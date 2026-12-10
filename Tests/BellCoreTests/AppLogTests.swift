@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import BellCore
+@testable import BellSupport
 
 struct AppLogTests {
     private let utc = TimeZone(identifier: "UTC")!

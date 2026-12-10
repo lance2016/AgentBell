@@ -1,3 +1,4 @@
+import BellSupport
 import Foundation
 
 /// What AgentBell's own `claude -p` runs share: code review, weekly report, task summary.
@@ -19,7 +20,7 @@ public enum BackgroundClaude {
     ]
 
     /// dontAsk refuses anything not allowed up front. An empty `tools` allows none.
-    static func arguments(tools: [String], model: ReviewModel) -> [String] {
+    static func arguments(tools: [String], model: ClaudeModel) -> [String] {
         arguments(tools: tools, modelArguments: model.arguments)
     }
 
@@ -31,11 +32,11 @@ public enum BackgroundClaude {
     private static let log = AppLog("claude")
 
     /// Writes `input` to `inputFile`, runs Claude in `directory` with it on stdin and
-    /// removes the file again. Throws `ReviewFailure` with `timeoutMessage` on a timeout.
+    /// removes the file again. Throws `UserFacingError` with `timeoutMessage` on a timeout.
     /// - Parameter purpose: what the run is for, in the log ("review", "summary").
     public static func run(
         purpose: String, claude: URL, input: Data, inputFile: URL, in directory: URL, tools: [String],
-        model: ReviewModel, timeout: TimeInterval = 900, timeoutMessage: String
+        model: ClaudeModel, timeout: TimeInterval = 900, timeoutMessage: String
     ) async throws -> Answer {
         try await run(purpose: purpose, claude: claude, input: input, inputFile: inputFile, in: directory, tools: tools,
                       modelArguments: model.arguments, modelName: model == .recommended ? "default" : model.rawValue,
@@ -77,7 +78,7 @@ public enum BackgroundClaude {
                 currentDirectory: directory, inputFile: inputFile
             )
         } catch ProcessRunnerError.timedOut {
-            throw ReviewFailure(timeoutMessage)
+            throw UserFacingError(timeoutMessage)
         }
         if output.exitCode != 0 {
             let stderr = output.standardError.split(whereSeparator: \.isNewline).suffix(5).joined(separator: " | ")
@@ -93,24 +94,24 @@ public enum BackgroundClaude {
             let reason = output.standardError.split(whereSeparator: \.isNewline)
                 .map { $0.trimmingCharacters(in: .whitespaces) }.last { !$0.isEmpty }
             if let reason { throw failure(reporting: reason) }
-            if output.exitCode != 0 { throw ReviewFailure("Claude Code 异常退出（退出码 \(output.exitCode)），没有输出原因。") }
-            throw ReviewFailure("读不懂 Claude Code 的输出。请检查 CLI 版本。")
+            if output.exitCode != 0 { throw UserFacingError("Claude Code 异常退出（退出码 \(output.exitCode)），没有输出原因。") }
+            throw UserFacingError("读不懂 Claude Code 的输出。请检查 CLI 版本。")
         }
         let text = response.result?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if response.is_error {
             if !text.isEmpty { throw failure(reporting: text) }
-            if response.subtype == "error_max_turns" { throw ReviewFailure("Claude Code 达到最大轮数，还没写完。") }
-            throw ReviewFailure("Claude Code 出错（\(response.subtype ?? "原因不明")）。")
+            if response.subtype == "error_max_turns" { throw UserFacingError("Claude Code 达到最大轮数，还没写完。") }
+            throw UserFacingError("Claude Code 出错（\(response.subtype ?? "原因不明")）。")
         }
-        guard !text.isEmpty else { throw ReviewFailure("Claude Code 跑完了，但没有写出结果。可以重试一次。") }
+        guard !text.isEmpty else { throw UserFacingError("Claude Code 跑完了，但没有写出结果。可以重试一次。") }
         return Answer(text: text, sessionID: response.session_id)
     }
 
     /// What Claude Code reported, in Chinese when the request was refused by region.
-    static func failure(reporting reason: some StringProtocol) -> ReviewFailure {
+    static func failure(reporting reason: some StringProtocol) -> UserFacingError {
         ClaudeProxy.isRegionBlocked(reason)
-            ? ReviewFailure(ClaudeProxy.blockedMessage)
-            : ReviewFailure("Claude Code 出错：\(reason.prefix(300))")
+            ? UserFacingError(ClaudeProxy.blockedMessage)
+            : UserFacingError("Claude Code 出错：\(reason.prefix(300))")
     }
 
     /// A folder of its own under `root`, only the user can enter.

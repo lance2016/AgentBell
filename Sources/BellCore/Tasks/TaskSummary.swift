@@ -1,3 +1,5 @@
+import BellHooks
+import BellSupport
 import Foundation
 
 /// A summary of a task's work in one repository: what changed, why, and what was left
@@ -116,7 +118,7 @@ public enum TaskSummary {
         if !relevant.isEmpty {
             let issues = relevant.map { issue in
                 var line = "- \(TaskArchive.paddedNumber(issue.number)) \(issue.title)（\(issue.status.title)）"
-                if !issue.resolution.isEmpty { line += "：\(WeeklyMaterial.clip(issue.resolution, 200))" }
+                if !issue.resolution.isEmpty { line += "：\(ConversationText.clip(issue.resolution, 200))" }
                 return line
             }
             blocks.append((["## 已记录的问题"] + issues).joined(separator: "\n"))
@@ -130,8 +132,8 @@ public enum TaskSummary {
             if let branch = workspace.branch { heading += "（分支 \(branch)）" }
             let rounds = conversation.turns.map { turn in
                 let at = turn.at.map { formatter.string(from: $0) + " " } ?? ""
-                var round = "- \(at)问：\(WeeklyMaterial.clip(turn.prompt, promptLimit))"
-                if !turn.reply.isEmpty { round += "\n  答：\(WeeklyMaterial.clip(turn.reply, replyLimit))" }
+                var round = "- \(at)问：\(ConversationText.clip(turn.prompt, promptLimit))"
+                if !turn.reply.isEmpty { round += "\n  答：\(ConversationText.clip(turn.reply, replyLimit))" }
                 return round
             }
             blocks.append(([heading] + rounds).joined(separator: "\n"))
@@ -176,7 +178,7 @@ public enum TaskSummary {
     }
 
     /// Claude gets no tools: everything it needs is in its input.
-    public static func run(material: String, template: String, claude: URL, model: ReviewModel,
+    public static func run(material: String, template: String, claude: URL, model: ClaudeModel,
                            root: URL = sessionsRoot) async throws -> (answer: BackgroundClaude.Answer, workspace: URL) {
         let workspace = try BackgroundClaude.makeWorkspace(in: root)
         let text = template.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -208,10 +210,10 @@ public struct SummaryRun: Sendable, Equatable, Codable {
     public let sessionID: String?
     /// The folder the session ran in.
     public let workspace: String
-    public let model: ReviewModel
+    public let model: ClaudeModel
     public let at: Date
 
-    public init(sessionID: String?, workspace: String, model: ReviewModel, at: Date) {
+    public init(sessionID: String?, workspace: String, model: ClaudeModel, at: Date) {
         self.sessionID = sessionID
         self.workspace = workspace
         self.model = model

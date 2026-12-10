@@ -1,3 +1,4 @@
+import BellSupport
 import Foundation
 
 /// A speed test with macOS's own `networkQuality`: download and upload at once against

@@ -1,3 +1,4 @@
+import BellSupport
 import Foundation
 
 /// A project people may ask about from Feishu: a repository on this Mac and the branch
@@ -125,9 +126,9 @@ public enum ProjectQuestion {
                               root: URL = checkoutsRoot) async throws -> Answer {
         let directory = URL(fileURLWithPath: project.path, isDirectory: true)
         guard FileManager.default.fileExists(atPath: directory.appendingPathComponent(".git").path) else {
-            throw ReviewFailure("项目 \(project.name) 的目录不是 Git 仓库：\(project.path)")
+            throw UserFacingError("项目 \(project.name) 的目录不是 Git 仓库：\(project.path)")
         }
-        let git = try ReviewRunner.gitExecutable()
+        let git = try CommandLineTool.gitExecutable()
         let commit = try await fetch(project, git: git, directory: directory)
         let folder = try BackgroundClaude.makeWorkspace(in: root)
         let checkout = folder.appendingPathComponent(directory.lastPathComponent, isDirectory: true)

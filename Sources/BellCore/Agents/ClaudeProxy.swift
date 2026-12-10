@@ -1,3 +1,4 @@
+import BellSupport
 import Foundation
 
 /// The proxy AgentBell's own `claude -p` runs go through. An app opened from the Dock or
@@ -24,8 +25,7 @@ public enum ClaudeProxy {
         }
     }
 
-    static let names = ["https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY",
-                        "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY"]
+    static let names = LoginShell.proxyNames
 
     /// `typed` as a proxy URL, `http://` assumed when no scheme is given; nil unless it
     /// names a host and a port.

@@ -1,3 +1,4 @@
+import BellSupport
 import Foundation
 
 public enum ClaudeCLIError: Error, Sendable, Equatable {

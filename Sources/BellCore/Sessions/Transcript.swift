@@ -1,3 +1,4 @@
+import BellHooks
 import Foundation
 
 /// What a session's transcript says about it, taken from the end of the file only:
@@ -79,10 +80,6 @@ public enum Transcript {
     /// Claude Code writes its `ai-title` and `last-prompt` lines near the end; one
     /// attachment line can be large, so the tail is generous.
     static let tailBytes = 256 * 1024
-    static let maxTitleChars = 80
-    static let maxReplyChars = 160
-    /// A heading this short is a section label ("结论", "Summary"), not news.
-    static let maxLabelChars = 8
     static let maxTurns = 5
 
     public static var projectsDirectory: URL {
@@ -252,7 +249,7 @@ public enum Transcript {
     /// The prompt as typed, without image placeholders or pasted-content tags; nil when
     /// nothing readable is left, as for a slash command's wrapper.
     private static func fullPrompt(_ text: String) -> String? {
-        guard firstLine(text, limit: .max) != nil else { return nil }
+        guard ConversationText.firstLine(text, limit: .max) != nil else { return nil }
         let cleaned = text
             .replacingOccurrences(of: #"\[(Image|Pasted text) #\d+[^\]]*\]"#, with: "", options: .regularExpression)
             .replacingOccurrences(of: #"</?pasted_content[^>]*>"#, with: "", options: .regularExpression)
@@ -281,15 +278,15 @@ public enum Transcript {
             }
             switch type {
             case "ai-title":
-                if let title = (object["aiTitle"] as? String).flatMap({ firstLine($0, limit: maxTitleChars) }) {
+                if let title = (object["aiTitle"] as? String).flatMap({ ConversationText.firstLine($0, limit: ConversationText.maxTitleChars) }) {
                     summary.title = title
                 }
             case "custom-title":
-                if let title = (object["customTitle"] as? String).flatMap({ firstLine($0, limit: maxTitleChars) }) {
+                if let title = (object["customTitle"] as? String).flatMap({ ConversationText.firstLine($0, limit: ConversationText.maxTitleChars) }) {
                     summary.customTitle = title
                 }
             case "last-prompt":
-                if let prompt = (object["lastPrompt"] as? String).flatMap({ firstLine($0, limit: maxTitleChars) }) {
+                if let prompt = (object["lastPrompt"] as? String).flatMap({ ConversationText.firstLine($0, limit: ConversationText.maxTitleChars) }) {
                     summary.lastPrompt = prompt
                 }
             case "user":
@@ -299,7 +296,7 @@ public enum Transcript {
                     if summary.turns.count > maxTurns { summary.turns.removeFirst() }
                 }
             case "assistant":
-                if let reply = replyText(object).flatMap(replyLine) {
+                if let reply = replyText(object).flatMap(ConversationText.replyLine) {
                     summary.lastReply = reply
                     if !summary.turns.isEmpty { summary.turns[summary.turns.count - 1].reply = reply }
                 }
@@ -323,7 +320,7 @@ public enum Transcript {
     /// tool results, attachments, the compaction summary, slash-command output,
     /// background work waking the session, and the note an interruption leaves.
     private static func promptLine(_ object: [String: Any]) -> String? {
-        promptText(object).flatMap { firstLine($0, limit: maxTitleChars) }
+        promptText(object).flatMap { ConversationText.firstLine($0, limit: ConversationText.maxTitleChars) }
     }
 
     /// What the user typed on this line, as the conversation shows it; nil for every
@@ -359,32 +356,5 @@ public enum Transcript {
         return content.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
-    }
-
-    /// The first meaningful line, without Markdown marks, pasted-content tags,
-    /// `[Image #2]` placeholders or a closing period, cut to `limit`.
-    static func firstLine(_ text: String, limit: Int) -> String? {
-        let line = text.split(separator: "\n")
-            .map { String($0).replacingOccurrences(of: #"\[(Image|Pasted text) #\d+[^\]]*\]"#, with: "", options: .regularExpression) }
-            .map { $0.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "#>-* ")) }
-            .first { !$0.isEmpty && !$0.hasPrefix("<") }
-        guard let line else { return nil }
-        let plain = line.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
-        var joined = plain.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        while let last = joined.last, "。.".contains(last) { joined.removeLast() }
-        guard !joined.isEmpty else { return nil }
-        return joined.count > limit ? String(joined.prefix(limit - 1)) + "…" : joined
-    }
-
-    /// A reply's first line, past a short section heading such as "## 结论", which
-    /// says little; the line under it says what happened.
-    public static func replyLine(_ text: String) -> String? {
-        let lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
-        if let first = lines.first, first.hasPrefix("#"),
-           first.trimmingCharacters(in: CharacterSet(charactersIn: "#* ")).count <= maxLabelChars,
-           let body = firstLine(lines.dropFirst().joined(separator: "\n"), limit: maxReplyChars) {
-            return body
-        }
-        return firstLine(text, limit: maxReplyChars)
     }
 }

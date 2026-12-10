@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import BellCore
+@testable import BellSupport
 
 struct SessionBranchTests {
     private func output(_ exitCode: Int32, json: String = "", stderr: String = "") -> ProcessOutput {
@@ -86,6 +87,6 @@ struct SessionBranchTests {
         {"type":"user","uuid":"u2","message":{"content":"第二轮"}}
         {"type":"assistant","uuid":"r2","message":{"content":[{"type":"text","text":"也好"}]}}
         """
-        await #expect(throws: ReviewFailure.self) { try await create(transcript: transcript) }
+        await #expect(throws: UserFacingError.self) { try await create(transcript: transcript) }
     }
 }

@@ -1,6 +1,8 @@
+import BellSupport
 import Foundation
 import Testing
 @testable import BellCore
+@testable import BellHooks
 
 struct HookSettingsTests {
     let command = HookSettings.command(for: URL(fileURLWithPath: "/Users/me/Library/Application Support/AgentBell/bin/agent-bell-hook"))

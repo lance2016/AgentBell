@@ -1,3 +1,4 @@
+import BellSupport
 import Foundation
 
 /// Submits a task's summary as a GitLab merge request with `glab`. `check` only reads:
@@ -93,24 +94,24 @@ public enum MergeRequestPublisher {
     // MARK: - Check
 
     public static func check(directory: URL) async throws -> Check {
-        try await check(directory: directory, glab: ReviewRunner.locateGlab())
+        try await check(directory: directory, glab: CommandLineTool.locateGlab())
     }
 
     static func check(directory: URL, glab: URL?) async throws -> Check {
-        let git = try ReviewRunner.gitExecutable()
+        let git = try CommandLineTool.gitExecutable()
         func run(_ arguments: [String], _ failure: String, timeout: TimeInterval = 10) async throws -> String {
             ReviewRunner.string(try await ReviewRunner.runGit(git, directory, arguments, failure: failure, timeout: timeout))
         }
         _ = try await run(["rev-parse", "--show-toplevel"], "这个工作区已经不是 Git 仓库了。")
         let branch = try await run(["rev-parse", "--abbrev-ref", "HEAD"], "无法读取当前分支。")
         guard !branch.isEmpty, branch != "HEAD" else {
-            throw ReviewFailure("工作区不在任何分支上（detached HEAD），请先切到要提交的分支。")
+            throw UserFacingError("工作区不在任何分支上（detached HEAD），请先切到要提交的分支。")
         }
         guard let project = try await ReviewRunner.originProject(git, directory) else {
-            throw ReviewFailure("origin 不是可识别的 GitLab 地址。")
+            throw UserFacingError("origin 不是可识别的 GitLab 地址。")
         }
         guard let glab else {
-            throw ReviewFailure(CommandLineTool.glabMissing(host: project.host))
+            throw UserFacingError(CommandLineTool.glabMissing(host: project.host))
         }
         let uncommitted = try await run(["status", "--porcelain", "--untracked-files=no"], "无法读取工作区状态。")
         let head = try await run(["rev-parse", "HEAD"], "无法读取当前提交。")
@@ -131,7 +132,7 @@ public enum MergeRequestPublisher {
             belongs($0.web_url, to: project) && $0.source_branch == branch && $0.isFromSameProject
         }
         guard sameProject.count <= 1 else {
-            throw ReviewFailure("这个分支在 GitLab 上有多个打开的 MR。请先在 GitLab 上确认要更新哪一个。")
+            throw UserFacingError("这个分支在 GitLab 上有多个打开的 MR。请先在 GitLab 上确认要更新哪一个。")
         }
         let existing = sameProject.first.map {
             TaskMergeRequest(url: $0.web_url, sourceBranch: $0.source_branch, targetBranch: $0.target_branch, at: Date())
@@ -170,7 +171,7 @@ public enum MergeRequestPublisher {
               let count = Int(ReviewRunner.string(try await ReviewRunner.runGit(
                   git, directory, ["rev-list", "--count", "\(remote)..\(head)"], failure: "无法比较本地和 origin 的提交。"
               ))) else {
-            throw ReviewFailure("origin 上的 \(branch) 有本地没有的提交：可能是你修改过已经推送的提交，也可能是别人推的。请先在任务的工作区里点推送按钮查看（会先拉取 origin 的最新状态），自己的旧版本可以覆盖，别人的提交要先在终端合并，再提交 MR。")
+            throw UserFacingError("origin 上的 \(branch) 有本地没有的提交：可能是你修改过已经推送的提交，也可能是别人推的。请先在任务的工作区里点推送按钮查看（会先拉取 origin 的最新状态），自己的旧版本可以覆盖，别人的提交要先在终端合并，再提交 MR。")
         }
         return .ahead(count)
     }
@@ -180,7 +181,7 @@ public enum MergeRequestPublisher {
     /// Fetches the target from origin, then counts its commits the branch lacks. The fetch
     /// only moves `origin/<target>`; nothing local changes.
     public static func baseState(directory: URL, target: String) async throws -> BaseState {
-        let git = try ReviewRunner.gitExecutable()
+        let git = try CommandLineTool.gitExecutable()
         let tracking = "refs/remotes/origin/" + target
         _ = try await ReviewRunner.runGit(
             git, directory, ["fetch", "--no-tags", "origin", "+refs/heads/\(target):\(tracking)"],
@@ -189,7 +190,7 @@ public enum MergeRequestPublisher {
         let counted = ReviewRunner.string(try await ReviewRunner.runGit(
             git, directory, ["rev-list", "--count", "HEAD..\(tracking)"], failure: "无法比较当前分支和 \(target)。"
         ))
-        guard let behind = Int(counted) else { throw ReviewFailure("无法比较当前分支和 \(target)。") }
+        guard let behind = Int(counted) else { throw UserFacingError("无法比较当前分支和 \(target)。") }
         return behind == 0 ? .upToDate : .behind(behind)
     }
 
@@ -231,14 +232,14 @@ public enum MergeRequestPublisher {
 
     public static func publish(_ draft: Draft, check: Check, pending: PendingDelivery? = nil,
                                progress: @Sendable (DeliveryProgress) async -> Void = { _ in }) async throws -> TaskMergeRequest {
-        try await publish(draft, check: check, glab: ReviewRunner.locateGlab(), now: Date(),
+        try await publish(draft, check: check, glab: CommandLineTool.locateGlab(), now: Date(),
                           pending: pending, progress: progress)
     }
 
     static func publish(_ draft: Draft, check: Check, glab: URL?, now: Date, pending: PendingDelivery? = nil,
                         progress: @Sendable (DeliveryProgress) async -> Void = { _ in }) async throws -> TaskMergeRequest {
         guard let glab else {
-            throw ReviewFailure(CommandLineTool.glabMissing(host: check.project.host))
+            throw UserFacingError(CommandLineTool.glabMissing(host: check.project.host))
         }
         if let pending {
             await progress(.confirming)
@@ -252,7 +253,7 @@ public enum MergeRequestPublisher {
         }
 
         await progress(.checking)
-        let git = try ReviewRunner.gitExecutable()
+        let git = try CommandLineTool.gitExecutable()
         let head = ReviewRunner.string(try await ReviewRunner.runGit(
             git, check.directory, ["rev-parse", "HEAD"], failure: "无法读取当前提交。"
         ))
@@ -260,14 +261,14 @@ public enum MergeRequestPublisher {
             git, check.directory, ["rev-parse", "--abbrev-ref", "HEAD"], failure: "无法读取当前分支。"
         ))
         guard head == check.head, branch == check.branch else {
-            throw ReviewFailure("检查之后分支上有了新的提交或切换了分支，请重新检查后再提交。")
+            throw UserFacingError("检查之后分支上有了新的提交或切换了分支，请重新检查后再提交。")
         }
         // Before anything is fetched, pushed or sent: the form checks the same.
         if let refusal = sourceRefusal(branch: branch, target: draft.targetBranch, defaultBranch: check.defaultTarget) {
-            throw ReviewFailure(refusal)
+            throw UserFacingError(refusal)
         }
         if case .behind(let count) = try await baseState(directory: check.directory, target: draft.targetBranch) {
-            throw ReviewFailure("\(check.branch) 落后 origin/\(draft.targetBranch) \(count) 个提交，需要先 rebase：\n"
+            throw UserFacingError("\(check.branch) 落后 origin/\(draft.targetBranch) \(count) 个提交，需要先 rebase：\n"
                                 + rebaseCommand(target: draft.targetBranch))
         }
         // A preflight read prevents a stale form from making a second create. An MR
@@ -279,10 +280,10 @@ public enum MergeRequestPublisher {
             let oldTarget = try await matchingRequests(glab, project: check.project, source: check.branch,
                                                        target: existing.targetBranch, openOnly: true, in: check.directory)
             guard oldTarget.count == 1, oldTarget.first?.web_url == expected, known.isEmpty else {
-                throw ReviewFailure("GitLab 上的 MR 已变化。没有发起提交，请重新检查分支和目标后再试。")
+                throw UserFacingError("GitLab 上的 MR 已变化。没有发起提交，请重新检查分支和目标后再试。")
             }
         } else if known.count > 1 || known.first?.web_url != expected {
-            throw ReviewFailure("GitLab 上的 MR 已变化。没有发起提交，请重新检查分支和目标后再试。")
+            throw UserFacingError("GitLab 上的 MR 已变化。没有发起提交，请重新检查分支和目标后再试。")
         }
 
         // Re-read the remote branch rather than reusing the form's possibly stale
@@ -292,7 +293,7 @@ public enum MergeRequestPublisher {
             failure: "无法确认远端分支状态，请检查公司网络和 Git 权限。", timeout: 20
         )).split(whereSeparator: \.isWhitespace).first.map(String.init)
         if remote != head {
-            guard draft.pushFirst else { throw ReviewFailure("分支还没推送到 origin，勾选「先推送」后再提交。") }
+            guard draft.pushFirst else { throw UserFacingError("分支还没推送到 origin，勾选「先推送」后再提交。") }
             await progress(.pushing)
             let ref = "refs/heads/" + check.branch
             _ = try await ReviewRunner.runGit(
@@ -313,7 +314,7 @@ public enum MergeRequestPublisher {
                 git, check.directory, ["rev-parse", "refs/heads/" + check.branch], failure: "无法确认分支当前提交。"
             ))
             guard liveHead == check.head else {
-                throw ReviewFailure("分支在推送期间变了。本次尚未提交 MR，请重新检查。")
+                throw UserFacingError("分支在推送期间变了。本次尚未提交 MR，请重新检查。")
             }
         } catch {
             throw DeliveryFailure(message: error.localizedDescription, pushConfirmed: true, pending: nil)
@@ -330,7 +331,7 @@ public enum MergeRequestPublisher {
             timeout: 60, currentDirectory: check.directory
         )
         if let output, output.exitCode == 0 {
-            let printed = ReviewRunner.string(output.standardOutput) + "\n" + output.standardError
+            let printed = output.printed + "\n" + output.standardError
             if let url = mergeRequestURL(in: printed) ?? expected,
                belongs(url, to: check.project) {
                 var request = TaskMergeRequest(url: url, sourceBranch: check.branch, targetBranch: draft.targetBranch, at: now)
@@ -367,8 +368,8 @@ public enum MergeRequestPublisher {
 
     /// Read-only result check, even when local validation no longer passes.
     public static func verify(_ pending: PendingDelivery) async throws -> TaskMergeRequest? {
-        guard let glab = ReviewRunner.locateGlab() else {
-            throw ReviewFailure(CommandLineTool.glabMissing())
+        guard let glab = CommandLineTool.locateGlab() else {
+            throw UserFacingError(CommandLineTool.glabMissing())
         }
         return try await reconcile(pending, glab: glab, directory: FileManager.default.homeDirectoryForCurrentUser, now: .now)
     }
@@ -407,7 +408,7 @@ public enum MergeRequestPublisher {
         }
         guard !candidates.isEmpty else {
             if attempt.existingURL != nil {
-                throw ReviewFailure("查不到原来的 MR，无法确认是否更新。请在 GitLab 上核对，暂不会再次提交。")
+                throw UserFacingError("查不到原来的 MR，无法确认是否更新。请在 GitLab 上核对，暂不会再次提交。")
             }
             return nil
         }
@@ -416,7 +417,7 @@ public enum MergeRequestPublisher {
                 ? found.author?.username == attempt.username
                   && (found.created_at.flatMap(gitLabDate).map { $0 >= attempt.sentAt.addingTimeInterval(-2) } ?? false)
                 : !attempt.existingAlreadyMatched else {
-            throw ReviewFailure("GitLab 有同分支的 MR，但无法确认是本次提交的结果。请在 GitLab 上核对，暂不会再次提交。")
+            throw UserFacingError("GitLab 有同分支的 MR，但无法确认是本次提交的结果。请在 GitLab 上核对，暂不会再次提交。")
         }
         var request = TaskMergeRequest(url: found.web_url, sourceBranch: found.source_branch,
                                        targetBranch: found.target_branch, at: attempt.sentAt)
@@ -462,10 +463,10 @@ public enum MergeRequestPublisher {
     /// asked filled in. Only reads.
     public static func refreshed(_ mergeRequest: TaskMergeRequest) async throws -> TaskMergeRequest {
         guard case .mergeRequest(let project?, let iid) = try? ReviewRequest.parse(mergeRequest.url) else {
-            throw ReviewFailure("MR 链接不是可识别的 GitLab 地址。")
+            throw UserFacingError("MR 链接不是可识别的 GitLab 地址。")
         }
-        guard let glab = ReviewRunner.locateGlab() else {
-            throw ReviewFailure(CommandLineTool.glabMissing(host: project.host))
+        guard let glab = CommandLineTool.locateGlab() else {
+            throw UserFacingError(CommandLineTool.glabMissing(host: project.host))
         }
         let output = try? await ProcessRunner.run(
             glab, arguments: ["api", "--hostname", project.host, "projects/\(project.apiPath)/merge_requests/\(iid)"],
@@ -474,7 +475,7 @@ public enum MergeRequestPublisher {
         )
         guard let output, output.exitCode == 0, let (state, mergedAt) = state(fromAPI: output.standardOutput) else {
             log.error("glab api for MR !\(iid) failed: \(output?.standardError.split(whereSeparator: \.isNewline).last ?? "")")
-            throw ReviewFailure("查不到 MR 状态。请检查公司网络和 glab 登录状态（\(project.host)）。")
+            throw UserFacingError("查不到 MR 状态。请检查公司网络和 glab 登录状态（\(project.host)）。")
         }
         var next = mergeRequest
         next.state = state
@@ -551,7 +552,7 @@ public enum MergeRequestPublisher {
         )
         guard let output, output.exitCode == 0, let value = try? JSONDecoder().decode(T.self, from: output.standardOutput) else {
             log.error("glab api \(path) failed: \(output?.standardError.split(whereSeparator: \.isNewline).last ?? "")")
-            throw ReviewFailure("无法读取 GitLab 信息。请检查公司网络和 glab 登录状态（\(project.host)）。")
+            throw UserFacingError("无法读取 GitLab 信息。请检查公司网络和 glab 登录状态（\(project.host)）。")
         }
         return value
     }

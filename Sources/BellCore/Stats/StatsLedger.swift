@@ -1,3 +1,4 @@
+import BellSupport
 import Foundation
 
 /// AgentBell's own record of every session file it has read, kept after Claude Code or

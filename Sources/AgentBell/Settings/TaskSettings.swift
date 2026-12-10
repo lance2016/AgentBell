@@ -9,7 +9,7 @@ struct TaskSettings: View {
 
     @AppStorage(TaskPreference.folder) private var folder = ""
     @AppStorage(SummaryPreference.template) private var template = TaskSummary.defaultTemplate
-    @AppStorage(SummaryPreference.model) private var model = ReviewModel.recommended
+    @AppStorage(SummaryPreference.model) private var model = ClaudeModel.recommended
     @AppStorage(MergeRequestPreference.defaultReviewers) private var defaultReviewers = ""
     @ViewState private var confirmingReset = false
 
@@ -17,7 +17,7 @@ struct TaskSettings: View {
         Section("开发任务") {
             LabeledContent("模型") {
                 Picker("模型", selection: $model) {
-                    ForEach(ReviewModel.allCases, id: \.self) { Text($0.title).tag($0) }
+                    ForEach(ClaudeModel.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 .labelsHidden()
                 .fixedSize()

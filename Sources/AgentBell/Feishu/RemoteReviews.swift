@@ -1,4 +1,5 @@
 import BellCore
+import BellSupport
 import Foundation
 
 /// Code reviews asked for from Feishu, and Feishu cards for reviews that end. One asked
@@ -62,7 +63,7 @@ final class RemoteReviews {
                 await channel.reply(RemoteReview.running(request), to: message, outcome: "已经在审查")
                 return
             }
-            let model = ReviewModel(rawValue: UserDefaults.standard.string(forKey: ReviewPreference.model) ?? "") ?? .recommended
+            let model = ClaudeModel(rawValue: UserDefaults.standard.string(forKey: ReviewPreference.model) ?? "") ?? .recommended
             let id = reviews.start(request, message: text, directory: directory, model: model, focus: "", unlessReviewed: true)
             log.info("review \(AppLog.short(id)) started for message \(message.messageID)")
             let started = Task { () -> String? in

@@ -1,3 +1,4 @@
+import BellSupport
 import Foundation
 
 /// The project folder a session belongs to, and the branch checked out there.
@@ -44,11 +45,11 @@ public struct ProjectInfo: Sendable, Equatable, Codable {
     /// The search stops below `home`: a repository in the home folder is a dotfiles repo,
     /// and treating it as the project would lump every non-repo folder into one group.
     public static func lookup(
-        cwd: String, home: String = NSHomeDirectory(), reviews: String = ReviewRunner.checkoutsRoot.path,
-        reports: String = WeeklyRunner.sessionsRoot.path
+        cwd: String, home: String = NSHomeDirectory(), reviews: String = ReviewCheckout.root.path,
+        reports: String = WeeklyCheckout.root.path
     ) -> ProjectInfo {
         // Report sessions list together under 周报, each saying which week it covers.
-        if WeeklyRunner.isReportSession(cwd, root: reports) {
+        if WeeklyCheckout.isReportSession(cwd, root: reports) {
             let resolved = { (path: String) in URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path }
             let root = resolved(reports)
             let relative = resolved(cwd).dropFirst(root.count + 1)
@@ -66,7 +67,7 @@ public struct ProjectInfo: Sendable, Equatable, Codable {
                 }
                 if let gitDir = linkedGitDir(dotGitFile: dotGit, in: directory) {
                     let main = mainRoot(gitDir: gitDir)
-                    let review = main != nil && ReviewRunner.isReviewCheckout(directory, reviews: reviews)
+                    let review = main != nil && ReviewCheckout.isCheckout(directory, root: reviews)
                     return ProjectInfo(root: main ?? directory, branch: branch(gitDir: gitDir),
                                        worktree: main == nil ? nil : directory,
                                        review: review ? ReviewCheckout.read(checkout: directory) : nil)
@@ -116,7 +117,7 @@ public struct ProjectCheckout: Sendable, Equatable, Identifiable {
 
     public static func list(root: String) async -> [Self] {
         let fallback = Self(path: root, branch: ProjectInfo.lookup(cwd: root).branch)
-        if let git = GitSnapshot.gitCandidates.first(where: FileManager.default.isExecutableFile(atPath:)),
+        if let git = CommandLineTool.gitCandidates.first(where: FileManager.default.isExecutableFile(atPath:)),
            let result = try? await ProcessRunner.run(
                URL(fileURLWithPath: git),
                arguments: ["-C", root, "worktree", "list", "--porcelain", "-z"],

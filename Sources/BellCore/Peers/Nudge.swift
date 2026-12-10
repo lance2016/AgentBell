@@ -1,3 +1,4 @@
+import BellSupport
 import Foundation
 
 /// One 戳一戳, sent or received.
@@ -142,15 +143,15 @@ public struct NudgeTarget: Sendable, Equatable {
     /// Asks GitLab for the MR's reviewers and latest commit. Only reads.
     public static func load(_ url: String) async throws -> NudgeTarget {
         guard case .mergeRequest(let project?, let iid) = try? ReviewRequest.parse(url) else {
-            throw ReviewFailure("MR 链接不是可识别的 GitLab 地址。")
+            throw UserFacingError("MR 链接不是可识别的 GitLab 地址。")
         }
-        guard let glab = ReviewRunner.locateGlab() else {
-            throw ReviewFailure(CommandLineTool.glabMissing(host: project.host))
+        guard let glab = CommandLineTool.locateGlab() else {
+            throw UserFacingError(CommandLineTool.glabMissing(host: project.host))
         }
         guard let data = try? await AssignedReviews.run(glab, project.host,
                                                         "projects/\(project.apiPath)/merge_requests/\(iid)"),
               let target = decode(data) else {
-            throw ReviewFailure("查不到这个 MR 的审查人。请检查公司网络和 glab 登录状态（\(project.host)）。")
+            throw UserFacingError("查不到这个 MR 的审查人。请检查公司网络和 glab 登录状态（\(project.host)）。")
         }
         return target
     }

@@ -1,4 +1,5 @@
 @testable import BellCore
+import BellSupport
 import Foundation
 import Testing
 
@@ -96,7 +97,7 @@ struct ProjectQuestionTests {
     /// read-only tools; the user's commits, edits and worktrees stay as they were, and
     /// nothing is left behind.
     @Test func readsOriginsBranchWithoutTouchingTheUsersCheckout() async throws {
-        let gitPath = try #require(GitSnapshot.gitCandidates.first(where: FileManager.default.isExecutableFile(atPath:)))
+        let gitPath = try #require(CommandLineTool.gitCandidates.first(where: FileManager.default.isExecutableFile(atPath:)))
         let git = URL(fileURLWithPath: gitPath)
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let remote = root.appendingPathComponent("remote.git")
@@ -152,7 +153,7 @@ struct ProjectQuestionTests {
         #expect(try String(contentsOf: code, encoding: .utf8) == "local edits\n")
 
         // A branch origin does not have fails, and still leaves nothing behind.
-        await #expect(throws: ReviewFailure.self) {
+        await #expect(throws: UserFacingError.self) {
             try await ProjectQuestion.answer(.init(text: "问"), about: QuestionProject(name: "robot", path: repo.path, branch: "gone"),
                                              prompt: "P", claude: claude, root: questions)
         }

@@ -1,3 +1,4 @@
+import BellHooks
 import Foundation
 import Testing
 @testable import BellCore
@@ -52,16 +53,16 @@ struct TranscriptTests {
 
     @Test func firstLineIsCut() {
         let long = String(repeating: "字", count: 100)
-        #expect(Transcript.firstLine(long, limit: 80)?.count == 80)
-        #expect(Transcript.firstLine(long, limit: 80)?.hasSuffix("…") == true)
-        #expect(Transcript.firstLine("  \n<tag>\n- 列表项", limit: 80) == "列表项")
-        #expect(Transcript.firstLine("   ", limit: 80) == nil)
-        #expect(Transcript.replyLine("## 结论\n\n方案已经写完了。") == "方案已经写完了")
-        #expect(Transcript.replyLine("## 结论") == "结论")
-        #expect(Transcript.replyLine("## 已把参数改成可配置\n测试通过") == "已把参数改成可配置")
-        #expect(Transcript.firstLine("看这个 [Image #2] 列表", limit: 80) == "看这个 列表")
-        #expect(Transcript.firstLine("[Pasted text #1 +12 lines]", limit: 80) == nil)
-        #expect(Transcript.firstLine("已经提交并发布：v2.0.0-rc-2。", limit: 80) == "已经提交并发布：v2.0.0-rc-2")
+        #expect(ConversationText.firstLine(long, limit: 80)?.count == 80)
+        #expect(ConversationText.firstLine(long, limit: 80)?.hasSuffix("…") == true)
+        #expect(ConversationText.firstLine("  \n<tag>\n- 列表项", limit: 80) == "列表项")
+        #expect(ConversationText.firstLine("   ", limit: 80) == nil)
+        #expect(ConversationText.replyLine("## 结论\n\n方案已经写完了。") == "方案已经写完了")
+        #expect(ConversationText.replyLine("## 结论") == "结论")
+        #expect(ConversationText.replyLine("## 已把参数改成可配置\n测试通过") == "已把参数改成可配置")
+        #expect(ConversationText.firstLine("看这个 [Image #2] 列表", limit: 80) == "看这个 列表")
+        #expect(ConversationText.firstLine("[Pasted text #1 +12 lines]", limit: 80) == nil)
+        #expect(ConversationText.firstLine("已经提交并发布：v2.0.0-rc-2。", limit: 80) == "已经提交并发布：v2.0.0-rc-2")
     }
 
     @Test func slugMatchesClaudeCode() {

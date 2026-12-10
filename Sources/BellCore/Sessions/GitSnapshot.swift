@@ -1,3 +1,4 @@
+import BellSupport
 import Foundation
 
 /// What a session's working copy looks like right now, for the session detail. Read on
@@ -40,18 +41,9 @@ public struct GitSnapshot: Sendable, Equatable {
     public var changes: [FileChange] = []
     public var lastCommit: Commit?
 
-    /// Where `git` is, without touching `/usr/bin/git`: on a Mac without developer tools
-    /// that stub asks to install them.
-    static let gitCandidates = [
-        "/opt/homebrew/bin/git",
-        "/usr/local/bin/git",
-        "/Library/Developer/CommandLineTools/usr/bin/git",
-        "/Applications/Xcode.app/Contents/Developer/usr/bin/git",
-    ]
-
     /// Nil when `cwd` is not in a repository or git cannot be found.
     public static func load(cwd: String) async -> GitSnapshot? {
-        guard let git = gitCandidates.first(where: FileManager.default.isExecutableFile(atPath:)) else { return nil }
+        guard let git = CommandLineTool.gitCandidates.first(where: FileManager.default.isExecutableFile(atPath:)) else { return nil }
         let url = URL(fileURLWithPath: git)
         // No optional locks: a status taken while Claude runs git must not block it.
         let base = ["-C", cwd, "--no-optional-locks", "-c", "core.quotepath=off"]

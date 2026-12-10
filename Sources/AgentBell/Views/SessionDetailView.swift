@@ -1,5 +1,6 @@
 import AppKit
 import BellCore
+import BellHooks
 import BellUI
 import SwiftUI
 
@@ -870,7 +871,7 @@ private struct TurnCard: View {
 
     /// The reply in a line: past a short heading, without Markdown marks.
     private var outcome: String? {
-        standing?.text ?? Transcript.replyLine(turn.reply)
+        standing?.text ?? ConversationText.replyLine(turn.reply)
     }
 
     /// A cheap guess at whether there is more than the card shows; the button costs

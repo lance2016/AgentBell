@@ -1,5 +1,6 @@
 import AppKit
 import BellCore
+import BellSupport
 import BellUI
 import Observation
 
@@ -19,7 +20,7 @@ final class ReviewStore {
         let request: ReviewRequest
         let message: String
         let directory: URL
-        let model: ReviewModel
+        let model: ClaudeModel
         let focus: String
         /// Asked from Feishu: when a report already covers the MR's latest commit, it ends
         /// as `alreadyReviewed` instead of running again.
@@ -90,7 +91,7 @@ final class ReviewStore {
 
     /// Starts a review and returns its id. Several may run at once.
     @discardableResult
-    func start(_ request: ReviewRequest, message: String, directory: URL, model: ReviewModel, focus: String,
+    func start(_ request: ReviewRequest, message: String, directory: URL, model: ClaudeModel, focus: String,
                unlessReviewed: Bool = false) -> String {
         let job = Job(id: UUID().uuidString, request: request, message: message, directory: directory,
                       model: model, focus: focus, unlessReviewed: unlessReviewed, startedAt: Date(), stage: .preparing)
@@ -146,7 +147,7 @@ final class ReviewStore {
         tasks[job.id] = Task { [weak self] in
             do {
                 guard case .ready(let executable) = claude else {
-                    throw ReviewFailure("找不到 Claude Code。请先在 \(AppBrand.displayName) 通用设置选择可用的 Claude。")
+                    throw UserFacingError("找不到 Claude Code。请先在 \(AppBrand.displayName) 通用设置选择可用的 Claude。")
                 }
                 let plan = try await ReviewRunner.prepare(job.request, directory: job.directory, base: base)
                 try Task.checkCancellation()
@@ -156,7 +157,7 @@ final class ReviewStore {
                 }
                 if requireFreshBase && plan.behind > 0 {
                     self?.update(job.id) { $0.plan = plan }
-                    throw ReviewFailure("源分支落后目标分支 \(plan.behind) 个提交。请作者更新分支后重试，或在「审查设置」关闭这项检查。")
+                    throw UserFacingError("源分支落后目标分支 \(plan.behind) 个提交。请作者更新分支后重试，或在「审查设置」关闭这项检查。")
                 }
                 self?.update(job.id) {
                     $0.plan = plan

@@ -1,4 +1,5 @@
 import BellCore
+import BellSupport
 import Foundation
 import Observation
 
@@ -86,7 +87,7 @@ final class ProjectQuestions {
         guard let channel else { return }
         let answer: ProjectQuestion.Answer
         do {
-            guard let claude = claude?() else { throw ReviewFailure("这台 Mac 上找不到 Claude Code") }
+            guard let claude = claude?() else { throw UserFacingError("这台 Mac 上找不到 Claude Code") }
             answer = try await ProjectQuestion.answer(job.origin.question, about: job.project,
                                                       prompt: channel.chat.prompts.text(.projectAnalysis), claude: claude)
         } catch {

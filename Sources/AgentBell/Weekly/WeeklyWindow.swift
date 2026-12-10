@@ -12,7 +12,7 @@ final class WeeklyWindowState {
     var selection: Set<String> = []
     var period: WeeklyPeriod = .thisWeek
     /// Nil until the user picks one: the default from Settings applies.
-    var model: ReviewModel?
+    var model: ClaudeModel?
 }
 
 @MainActor

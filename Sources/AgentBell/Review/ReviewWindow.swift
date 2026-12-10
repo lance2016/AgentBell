@@ -13,7 +13,7 @@ final class ReviewWindowState {
     var message = ""
     var focus = ""
     /// Nil until the user picks one: the default from Settings applies.
-    var model: ReviewModel?
+    var model: ClaudeModel?
     /// The repository picked for the next review; nil matches one from what is reviewed.
     var repository: String?
     /// Shows a development task in the panel, after a report was hung on it.

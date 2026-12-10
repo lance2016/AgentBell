@@ -1,3 +1,4 @@
+import BellSupport
 import Foundation
 import Testing
 @testable import BellCore

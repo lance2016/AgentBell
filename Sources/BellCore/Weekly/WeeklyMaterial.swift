@@ -1,3 +1,5 @@
+import BellHooks
+import BellSupport
 import Foundation
 
 /// What a weekly report is written from: the rounds of the user's own Claude Code
@@ -127,8 +129,8 @@ public struct WeeklyMaterial: Sendable {
         if let branch = item.branch { heading += "（分支 \(branch)）" }
         let rounds = item.turns.map { turn in
             let at = turn.at.map { formatter.string(from: $0) + " " } ?? ""
-            var round = "- \(at)问：\(clip(turn.prompt, promptLimit))"
-            if !turn.reply.isEmpty { round += "\n  答：\(clip(turn.reply, replyLimit))" }
+            var round = "- \(at)问：\(ConversationText.clip(turn.prompt, promptLimit))"
+            if !turn.reply.isEmpty { round += "\n  答：\(ConversationText.clip(turn.reply, replyLimit))" }
             return round
         }
         return ([heading] + rounds).joined(separator: "\n")
@@ -142,11 +144,5 @@ public struct WeeklyMaterial: Sendable {
             return Item(root: item.root, project: item.project, branch: item.branch, title: item.title,
                         turns: turns, sessionID: item.sessionID)
         })
-    }
-
-    /// One line, at most `limit` characters.
-    static func clip(_ text: String, _ limit: Int) -> String {
-        let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        return line.count > limit ? String(line.prefix(limit - 1)) + "…" : line
     }
 }

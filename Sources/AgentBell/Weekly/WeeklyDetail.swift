@@ -65,13 +65,13 @@ struct NewWeeklyForm: View {
     /// A read older than this is done again when the report starts.
     private static let freshness: TimeInterval = 300
 
-    @AppStorage(WeeklyPreference.model) private var defaultModel = ReviewModel.recommended
+    @AppStorage(WeeklyPreference.model) private var defaultModel = ClaudeModel.recommended
     @ViewState private var read: Read?
     @ViewState private var problem: String?
     @ViewState private var excluded = WeeklyPreference.excludedProjects
     @ViewState private var sources = WeeklyPreference.sources
 
-    private var model: Binding<ReviewModel> {
+    private var model: Binding<ClaudeModel> {
         Binding(get: { state.model ?? defaultModel }, set: { state.model = $0 })
     }
 
@@ -123,7 +123,7 @@ struct NewWeeklyForm: View {
                 }
                 Section {
                     Picker("模型", selection: model) {
-                        ForEach(ReviewModel.allCases, id: \.self) { Text($0.title).tag($0) }
+                        ForEach(ClaudeModel.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
                 } footer: {
                     Text("会把勾选的素材交给所选模型整理：会话里的提问和每轮最后的回答、开发任务的小结和处理过的问题、审查记录。\(AppBrand.displayName) 发起的审查、周报和小结会话本身不算在会话记录里。")
