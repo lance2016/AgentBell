@@ -16,15 +16,15 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "doc.text.magnifyingglass",
-             title: "飞书机器人会读文档",
-             detail: "在闲聊里发飞书文档链接，模型读了再总结、回答，或直接整理成需求草稿。文档要先分享给机器人。"),
-        Item(symbol: "doc.richtext",
-             title: "从文档来的需求记清来源",
-             detail: "读完文档建的草稿，来源是「飞书文档」，带标题、链接和版本号。新权限「读飞书文档」只有「开发」角色默认带上。"),
-        Item(symbol: "slider.horizontal.3",
-             title: "提示词都能改",
-             detail: "人设、规则、每个工具的说明和参数、整理需求的提示词，都在「提示词和上下文」里改，随时恢复默认。"),
+        Item(symbol: "bell.badge",
+             title: "草稿没提交会私聊提醒",
+             detail: "飞书里的需求草稿一天没提交，机器人把草稿表单私聊发给提出人，在私聊里就能改、提交或取消。满 7 天自动撤回，也会私聊说一声。"),
+        Item(symbol: "arrow.triangle.2.circlepath",
+             title: "提需求的人知道进度",
+             detail: "需求被接受、完成或不做时私聊告诉提出人，发「我的需求」能看自己提过的需求做到哪了。"),
+        Item(symbol: "text.badge.checkmark",
+             title: "对话按 Markdown 显示，报告能按要求重写",
+             detail: "展开的回复按标题、列表、表格显示；周报月报可以让 Claude 按「写短一点」这类要求重写。"),
     ]
 }
 
