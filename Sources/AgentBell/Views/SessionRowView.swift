@@ -174,7 +174,7 @@ struct SessionRowView: View {
                 }
                 .padding(.leading, 6)
                 .padding(.trailing, 6 + innerInset)
-                .padding(.top, (compact ? 4 : 5) + innerInset)
+                .padding(.top, (compact ? 4 : 7) + innerInset)
                 // Shown on hover or selection, as UI_DESIGN.md §4.4 asks; the space stays so
                 // the time does not move. The row's own actions keep them reachable.
                 .opacity(hovered || selected ? 1 : 0)
@@ -238,11 +238,11 @@ struct SessionRowView: View {
     /// Lamp, then the title line, summary and meta. The field is 6 pt taller than the
     /// title, so the padding gives those back and the row keeps its height while renaming.
     private func rowContent<Title: View>(@ViewBuilder title: () -> Title) -> some View {
-        let padding: CGFloat = (compact ? 6 : 8) - (renaming ? 3 : 0)
+        let padding: CGFloat = (compact ? 6 : 10) - (renaming ? 3 : 0)
         return HStack(alignment: .top, spacing: BellLayout.rowGap) {
             // Centred on the title's line, whatever stands under it.
             LampView(kind: kind).padding(.top, renaming ? 5 : 2)
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
                 title()
                 summary
                 meta
@@ -339,7 +339,8 @@ struct SessionRowView: View {
                         .layoutPriority(1)
                 }
             }
-            .padding(.top, 1)
+            // With the stack's 4: 8 from the summary, as UI_DESIGN.md §4.4 asks.
+            .padding(.top, 4)
             .accessibilityHidden(true)
         }
     }

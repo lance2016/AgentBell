@@ -185,7 +185,8 @@ public enum BellLayout {
     public static let insetFill = Color.primary.opacity(0.045)
     /// Around a text box that has the focus.
     public static let focusRing = Color.accentColor.opacity(0.6)
-    /// One weight for every focus ring: fields, the list's row, a name being edited.
+    /// One weight for every focus ring: fields and a name being edited. A list row's ring
+    /// is thinner (`ListRowFocus`): its selection fill already marks it.
     public static let focusRingWidth: CGFloat = 2
 }
 
@@ -348,8 +349,10 @@ public struct ListRowFocus: ViewModifier {
     public func body(content: Content) -> some View {
         content.overlay {
             if focused {
+                // Hairline: the row's selection fill already marks it, the ring only says
+                // the keyboard is here.
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .strokeBorder(BellLayout.focusRing, lineWidth: BellLayout.focusRingWidth)
+                    .strokeBorder(BellLayout.focusRing, lineWidth: 1)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
