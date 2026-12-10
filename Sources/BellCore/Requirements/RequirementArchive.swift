@@ -20,6 +20,7 @@ public struct StoredRequirement: Sendable, Equatable {
 ///     R-0012/
 ///       requirement.md     title and body, plain Markdown, fine to edit anywhere
 ///       requirement.json   status, priority, who asked, sources, tasks, history
+///       plan.md            the technical plan or a bug's findings, written by a session
 ///       sources/           the original words of each source, as they were
 public struct RequirementArchive: Sendable {
     public let root: URL
@@ -27,6 +28,9 @@ public struct RequirementArchive: Sendable {
     let discard: @Sendable (URL) throws -> Void
 
     public static let documentName = "requirement.md"
+    /// The technical plan, or what looking into a bug found: written by the session, read
+    /// by the app, never written by it.
+    public static let planName = "plan.md"
     static let recordName = "requirement.json"
     public static let sourcesFolder = "sources"
     /// The last number handed out, so a requirement moved to the Trash never gives its
@@ -79,6 +83,12 @@ public struct RequirementArchive: Sendable {
             stored.append(StoredRequirement(requirement: requirement, folder: folder, document: document, record: record))
         }
         return Contents(requirements: stored, unreadable: unreadable, highestNumber: highest)
+    }
+
+    /// `plan.md`, or nil while there is none or it is blank.
+    public func plan(in folder: URL) -> String? {
+        let text = try? String(contentsOf: folder.appendingPathComponent(Self.planName), encoding: .utf8)
+        return text.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
     }
 
     /// The copy of a source's original words, or nil when there is none.
@@ -245,8 +255,8 @@ private struct RequirementRecord: Codable {
     }
 
     private enum Key: String, CaseIterable {
-        case id, number, status, priority, reporter, sources, taskIDs, events, rejectReason, needsTidying,
-             cardMessageIDs, remindedAt, createdAt, updatedAt
+        case id, number, kind, parentID, sessions, planDecision, status, priority, reporter, sources, taskIDs,
+             events, rejectReason, needsTidying, cardMessageIDs, remindedAt, createdAt, updatedAt
     }
 
     init(from decoder: Decoder) throws {
@@ -260,6 +270,11 @@ private struct RequirementRecord: Codable {
         }
         var requirement = Requirement(
             id: id, number: number, title: "",
+            kind: (try? value(.kind, String.self)).flatMap { $0 }.flatMap(Requirement.Kind.init(rawValue:)) ?? .feature,
+            parentID: try value(.parentID, UUID.self),
+            sessions: try value(.sessions, [RequirementSession].self) ?? [],
+            planDecision: (try? value(.planDecision, String.self)).flatMap { $0 }
+                .flatMap(Requirement.PlanDecision.init(rawValue:)),
             status: (try? value(.status, String.self)).flatMap { $0 }.flatMap(Requirement.Status.init(rawValue:)) ?? .new,
             priority: (try? value(.priority, DevTask.Priority.self)).flatMap { $0 } ?? .p2,
             reporter: try value(.reporter, RequirementPerson.self),
@@ -288,6 +303,10 @@ private struct RequirementRecord: Codable {
         let r = requirement
         try container.encode(r.id, forKey: AnyKey(Key.id.rawValue))
         try container.encode(r.number, forKey: AnyKey(Key.number.rawValue))
+        try container.encode(r.kind.rawValue, forKey: AnyKey(Key.kind.rawValue))
+        try container.encodeIfPresent(r.parentID, forKey: AnyKey(Key.parentID.rawValue))
+        if !r.sessions.isEmpty { try container.encode(r.sessions, forKey: AnyKey(Key.sessions.rawValue)) }
+        try container.encodeIfPresent(r.planDecision?.rawValue, forKey: AnyKey(Key.planDecision.rawValue))
         try container.encode(r.status.rawValue, forKey: AnyKey(Key.status.rawValue))
         try container.encode(r.priority, forKey: AnyKey(Key.priority.rawValue))
         try container.encodeIfPresent(r.reporter, forKey: AnyKey(Key.reporter.rawValue))

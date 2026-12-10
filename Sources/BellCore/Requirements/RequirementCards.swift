@@ -8,6 +8,7 @@ public enum RequirementForm {
     public static let create = "req_create"
     static let title = "title"
     static let priority = "priority"
+    static let kind = "kind"
 
     public enum Action: Equatable, Sendable {
         case submit, cancel, create
@@ -40,8 +41,12 @@ public enum RequirementForm {
         }
     }
 
-    static func fields(title: String, body: RequirementBody, priority: DevTask.Priority?) -> [FeishuCard.Form.Field] {
-        [.text(name: Self.title, label: "标题", value: title, placeholder: "一句话说清要什么", required: true)]
+    static func fields(title: String, body: RequirementBody, priority: DevTask.Priority?,
+                       kind: Requirement.Kind?) -> [FeishuCard.Form.Field] {
+        [.text(name: Self.title, label: "标题", value: title, placeholder: "一句话说清要什么", required: true),
+         .choice(name: Self.kind, label: "类型",
+                 options: [Requirement.Kind.feature, .bug].map { .init(value: $0.rawValue, title: $0.title) },
+                 selected: (kind == .bug ? Requirement.Kind.bug : .feature).rawValue)]
             + RequirementBody.Field.allCases.map { field in
                 .text(name: key(field), label: field.rawValue, value: body[field], placeholder: placeholder(field), multiline: true)
             }
@@ -62,7 +67,8 @@ public enum RequirementForm {
         let read = { (key: String) in (value[key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
         var body = RequirementBody()
         for field in RequirementBody.Field.allCases { body[field] = read(key(field)) }
-        return RequirementDraft(title: read(title), body: body, priority: DevTask.Priority(rawValue: read(priority)))
+        return RequirementDraft(title: read(title), body: body, priority: DevTask.Priority(rawValue: read(priority)),
+                                kind: RequirementDraft.kind(named: read(kind)))
     }
 }
 
@@ -126,7 +132,7 @@ public enum RequirementCards {
                    note: "不需要了就不用管它",
                    form: FeishuCard.Form(
                        fields: RequirementForm.fields(title: requirement.title, body: requirement.body,
-                                                      priority: requirement.priority),
+                                                      priority: requirement.priority, kind: requirement.kind),
                        buttons: [.init(name: RequirementForm.create, text: "重新提交", style: .primary)]))
     }
 
@@ -135,7 +141,7 @@ public enum RequirementCards {
                    note: "只有提出人能提交或取消。回复这张卡片发「确认」「取消」也行",
                    form: FeishuCard.Form(
                        fields: RequirementForm.fields(title: requirement.title, body: requirement.body,
-                                                      priority: requirement.priority),
+                                                      priority: requirement.priority, kind: requirement.kind),
                        buttons: [.init(name: RequirementForm.submit, text: "提交", style: .primary),
                                  .init(name: RequirementForm.cancel, text: "取消")]))
     }
@@ -152,7 +158,7 @@ public enum RequirementCards {
     public static let blankForm = FeishuCard(
         title: "提需求", tone: .blue, blocks: ["写清楚现在是什么情况、想要什么、怎样算做完。标题必填，其余能填多少填多少。"],
         note: "提交后进麦麦的需求页，开发会在那里评估",
-        form: FeishuCard.Form(fields: RequirementForm.fields(title: "", body: RequirementBody(), priority: nil),
+        form: FeishuCard.Form(fields: RequirementForm.fields(title: "", body: RequirementBody(), priority: nil, kind: nil),
                               buttons: [.init(name: RequirementForm.create, text: "提交", style: .primary)]))
 
     /// A submitted form that left the title empty.
@@ -160,7 +166,30 @@ public enum RequirementCards {
 
     public static func submitted(_ requirement: Requirement) -> FeishuCard {
         FeishuCard(title: "已提交 \(requirement.code)", tone: .green,
-                   blocks: ["**\(escape(requirement.title))**", "开发会在麦麦里评估，状态有变化时不会另行通知。"])
+                   blocks: ["**\(escape(requirement.title))**", "开发会在麦麦里评估，接受、完成或者不做时会私聊告诉你。"],
+                   note: "还想补充，直接回复这张卡片")
+    }
+
+    /// A reply to a submitted requirement, kept as a supplement of its own.
+    public static func supplementAdded(_ supplement: Requirement, to parent: Requirement) -> FeishuCard {
+        FeishuCard(title: "已记为补充 \(supplement.code)", tone: .green,
+                   blocks: ["补充给 **\(parent.code)** \(escape(parent.title))。开发评估后，会把它并进原需求，或者交给正在做的任务。"],
+                   note: "还想补充，回复这张卡片或原来那张都行")
+    }
+
+    /// A reply to a requirement turned down or withdrawn: nothing to add to.
+    public static func notSupplementable(_ requirement: Requirement) -> FeishuCard {
+        FeishuCard(title: "\(requirement.code) 已经是「\(requirement.status.title)」", tone: .grey,
+                   blocks: ["补充不会再记到这条需求上。还需要的话，发「提需求 内容」另提一条。"])
+    }
+
+    /// Words that thank or acknowledge rather than add anything, and replies with no text.
+    static let smallTalkWords = ["谢谢", "多谢", "感谢", "收到", "了解", "知道了", "辛苦了", "辛苦", "thanks", "thx"]
+
+    public static func isSmallTalk(_ reply: String) -> Bool {
+        let trimmed = reply.trimmingCharacters(in: CharacterSet(charactersIn: "。.!！~～，, ").union(.whitespacesAndNewlines))
+            .lowercased()
+        return trimmed.isEmpty || smallTalkWords.contains(trimmed)
     }
 
     public static func withdrawn(_ requirement: Requirement) -> FeishuCard {

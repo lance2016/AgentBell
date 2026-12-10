@@ -5,6 +5,15 @@ import CryptoKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// What the 需求 page asks of the panel: Claude sessions for plans and bugs.
+struct RequirementActions {
+    /// A new session on the requirement in a checkout of the project, or in a folder picked
+    /// when nil, told what was wrong with the last plan when there is feedback.
+    let analyze: (_ requirement: UUID, _ project: String?, _ feedback: String?) -> Void
+    /// Back to the session while it runs, resumed in a terminal after.
+    let resume: (RequirementSession) -> Void
+}
+
 /// 需求: what people asked for, each with where it came from. The list beside the open
 /// requirement; narrow, one at a time. New ones are typed in, pasted, imported from files,
 /// or come from Feishu.
@@ -14,8 +23,16 @@ struct RequirementsPage: View {
     let chat: FeishuChat
     @Binding var selection: UUID?
     let openTask: (UUID) -> Void
+    let actions: RequirementActions
+    /// Where a plan session can start, latest first.
+    let projects: [ProjectEntry]
+    /// Whether a session is running now.
+    let isLive: (String) -> Bool
 
     @State private var scope: Scope = .open
+    @State private var grouping: Grouping = .progress
+    @State private var query = ""
+    @FocusState private var searchFocused: Bool
     @State private var composing: Composer?
 
     /// Which requirements the list shows.
@@ -39,6 +56,22 @@ struct RequirementsPage: View {
             case .drafts: status == .draft
             case .closed: status == .done || status == .rejected || status == .withdrawn
             case .all: true
+            }
+        }
+    }
+
+    /// How the list is split into sections.
+    enum Grouping: String, CaseIterable, Identifiable {
+        case progress, reporter, source, kind
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .progress: "按进度"
+            case .reporter: "按提出人"
+            case .source: "按来源"
+            case .kind: "按类型"
             }
         }
     }
@@ -116,14 +149,49 @@ struct RequirementsPage: View {
         selection.flatMap(requirements.requirement)
     }
 
-    private var shown: [Requirement] {
-        requirements.requirements
-            .filter { scope.includes($0.status) }
+    private func stage(_ requirement: Requirement) -> RequirementStage {
+        RequirementWork.stage(of: requirement, requirements: requirements, tasks: tasks)
+    }
+
+    /// The requirements the scope and the search let through, in sections, those waiting
+    /// on the user first in each, then the latest changed.
+    private var sections: [(title: String, rows: [Requirement])] {
+        let stages = Dictionary(requirements.requirements.map { ($0.id, stage($0)) }, uniquingKeysWith: { first, _ in first })
+        let rows = requirements.requirements
+            .filter { scope.includes($0.status) && RequirementWork.matches($0, query) }
             .sorted { left, right in
-                if left.status == .new, right.status != .new { return true }
-                if right.status == .new, left.status != .new { return false }
-                return left.updatedAt > right.updatedAt
+                let (leftWaits, rightWaits) = (stages[left.id]?.waitsForMe == true, stages[right.id]?.waitsForMe == true)
+                return leftWaits != rightWaits ? leftWaits : left.updatedAt > right.updatedAt
             }
+        let keyed = rows.map { (section(of: $0, stage: stages[$0.id] ?? .triage), $0) }
+        var order: [(rank: Int, title: String)] = []
+        var groups: [String: [Requirement]] = [:]
+        for ((rank, title), requirement) in keyed {
+            if groups[title] == nil { order.append((rank, title)) }
+            groups[title, default: []].append(requirement)
+        }
+        return order.sorted { $0.rank != $1.rank ? $0.rank < $1.rank : $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+            .map { ($0.title, groups[$0.title] ?? []) }
+    }
+
+    /// Which section a requirement goes in, and where that section sits.
+    private func section(of requirement: Requirement, stage: RequirementStage) -> (Int, String) {
+        switch grouping {
+        case .progress:
+            if stage.waitsForMe { return (0, "等我处理") }
+            switch stage {
+            case .draft: return (2, "草稿")
+            case .done, .rejected, .withdrawn: return (3, "已关闭")
+            default: return (1, "在进行")
+            }
+        case .reporter:
+            let name = requirement.reporter?.name.trimmingCharacters(in: .whitespaces) ?? ""
+            return name.isEmpty ? (1, "没写提出人") : (0, name)
+        case .source:
+            return requirement.sources.first.map { (0, $0.summary) } ?? (1, "没有来源")
+        case .kind:
+            return (Requirement.Kind.allCases.firstIndex(of: requirement.kind) ?? 0, requirement.kind.title)
+        }
     }
 
     // MARK: List
@@ -140,23 +208,40 @@ struct RequirementsPage: View {
                 .labelsHidden()
                 .fixedSize()
                 .help("按状态筛选")
+                Picker("分组", selection: $grouping) {
+                    ForEach(Grouping.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .fixedSize()
+                .help("列表怎么分组")
                 Spacer(minLength: 0)
                 newMenu
             }
             .padding(.horizontal, 12)
             .frame(height: 44)
+            searchField
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
             Divider()
-            let rows = shown
-            if rows.isEmpty {
+            let sections = sections
+            if sections.isEmpty {
                 ScrollView {
                     emptyList.fillsPane()
                 }
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 2) {
-                        ForEach(rows) { requirement in
-                            RequirementRow(requirement: requirement, picked: requirement.id == selection) {
-                                selection = requirement.id
+                    LazyVStack(alignment: .leading, spacing: 2, pinnedViews: [.sectionHeaders]) {
+                        ForEach(sections, id: \.title) { section in
+                            Section {
+                                ForEach(section.rows) { requirement in
+                                    RequirementRow(requirement: requirement, stage: stage(requirement),
+                                                   picked: requirement.id == selection) {
+                                        selection = requirement.id
+                                    }
+                                }
+                            } header: {
+                                sectionHeader(section.title, count: section.rows.count)
                             }
                         }
                     }
@@ -164,6 +249,37 @@ struct RequirementsPage: View {
                 }
             }
         }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            SearchFieldIcon()
+            TextField("搜索", text: $query)
+                .textFieldStyle(.plain)
+                .focused($searchFocused)
+                .accessibilityLabel("搜索需求的编号、标题、内容或提出人")
+            if !query.isEmpty {
+                SearchClearButton {
+                    query = ""
+                    searchFocused = true
+                }
+            }
+        }
+        .modifier(SearchFieldSurface(focused: searchFocused))
+    }
+
+    private func sectionHeader(_ title: String, count: Int) -> some View {
+        HStack(spacing: 6) {
+            Text(title).font(.rowDetail).foregroundStyle(.secondary)
+            Text("\(count)").font(.rowMeta.monospacedDigit()).foregroundStyle(.tertiary)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 8)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.background)
+        .accessibilityAddTraits(.isHeader)
     }
 
     private var newMenu: some View {
@@ -183,7 +299,7 @@ struct RequirementsPage: View {
 
     private var emptyList: some View {
         VStack(spacing: 8) {
-            Text(scope == .open ? "没有进行中的需求" : "这里还没有需求")
+            Text(!query.isEmpty ? "没有匹配的需求" : scope == .open ? "没有进行中的需求" : "这里还没有需求")
                 .font(.rowTitle)
             Text("用「新建」手动填写、粘贴文字或导入文件。飞书里有「提需求」权限的人发「提需求 内容」，确认后也会出现在这里")
                 .font(.rowDetail)
@@ -205,7 +321,8 @@ struct RequirementsPage: View {
 
     private func detail(_ requirement: Requirement) -> some View {
         RequirementDetailView(requirement: requirement, requirements: requirements, tasks: tasks, chat: chat,
-                              openTask: openTask) {
+                              actions: actions, projects: projects, isLive: isLive,
+                              openTask: openTask, openRequirement: { selection = $0 }) {
             selection = nil
         }
         .id(requirement.id)
@@ -245,9 +362,11 @@ struct RequirementsPage: View {
     }
 }
 
-/// One line of the list: code, title and status, then where it came from, who and when.
+/// One line of the list: code, title and where it stands, then its kind, where it came
+/// from, who and when.
 private struct RequirementRow: View {
     let requirement: Requirement
+    let stage: RequirementStage
     let picked: Bool
     let open: () -> Void
 
@@ -262,9 +381,9 @@ private struct RequirementRow: View {
                         .font(.rowTitle)
                         .lineLimit(1)
                     Spacer(minLength: 4)
-                    Text(requirement.status.title)
+                    Text(stage.title(for: requirement.kind))
                         .font(.rowMeta)
-                        .foregroundStyle(requirement.status == .new ? Color.bellAccent : .secondary)
+                        .foregroundStyle(stage.waitsForMe ? Color.bellAccent : .secondary)
                 }
                 HStack(spacing: 4) {
                     if let source = requirement.sources.first {
@@ -290,9 +409,10 @@ private struct RequirementRow: View {
     }
 
     private var meta: String {
+        let kind = requirement.kind == .feature ? nil : requirement.kind.title
         let source = requirement.sources.first?.summary
         let who = requirement.reporter.flatMap { $0.name.isEmpty ? nil : $0.name }
         let when = requirement.createdAt.formatted(.relative(presentation: .named))
-        return [source, who, when].compactMap { $0 }.joined(separator: " · ")
+        return [kind, source, who, when].compactMap { $0 }.joined(separator: " · ")
     }
 }

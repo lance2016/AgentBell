@@ -34,11 +34,43 @@ public struct Requirement: Sendable, Equatable, Identifiable {
         public static let settable: [Status] = [.new, .accepted, .done, .rejected, .withdrawn]
     }
 
+    /// What kind of ask it is, which decides the way it goes once taken on.
+    public enum Kind: String, Sendable, CaseIterable, Codable {
+        /// Something new: a technical plan first, then tasks.
+        case feature
+        /// More about a requirement already in: merged into it, or an issue on its task.
+        case supplement
+        /// Something broken: looked into first, a task only when code has to change.
+        case bug
+
+        public var title: String {
+            switch self {
+            case .feature: "新需求"
+            case .supplement: "补充"
+            case .bug: "Bug"
+            }
+        }
+    }
+
+    /// What became of the technical plan.
+    public enum PlanDecision: String, Sendable, Codable {
+        /// Read and agreed: tasks may be made from it.
+        case approved
+        /// Too small to need one: tasks made straight away.
+        case skipped
+    }
+
     public let id: UUID
     /// `R-0001` onwards, unique in the folder.
     public let number: Int
     public var title: String
     public var body: RequirementBody
+    public var kind: Kind
+    /// For a supplement: the requirement it adds to.
+    public var parentID: UUID?
+    /// Claude sessions started to write its plan or look into the bug, oldest first.
+    public var sessions: [RequirementSession]
+    public var planDecision: PlanDecision?
     public var status: Status
     public var priority: DevTask.Priority
     /// Who asked for it, when known.
@@ -62,6 +94,8 @@ public struct Requirement: Sendable, Equatable, Identifiable {
     var extra: [String: JSONValue]
 
     public init(id: UUID = UUID(), number: Int, title: String, body: RequirementBody = RequirementBody(),
+                kind: Kind = .feature, parentID: UUID? = nil, sessions: [RequirementSession] = [],
+                planDecision: PlanDecision? = nil,
                 status: Status = .new, priority: DevTask.Priority = .p2, reporter: RequirementPerson? = nil,
                 sources: [RequirementSource] = [], taskIDs: [UUID] = [], events: [RequirementEvent] = [],
                 rejectReason: String = "", needsTidying: Bool = false, cardMessageIDs: [String] = [],
@@ -70,6 +104,10 @@ public struct Requirement: Sendable, Equatable, Identifiable {
         self.number = number
         self.title = title
         self.body = body
+        self.kind = kind
+        self.parentID = parentID
+        self.sessions = sessions
+        self.planDecision = planDecision
         self.status = status
         self.priority = priority
         self.reporter = reporter
@@ -98,6 +136,18 @@ public struct Requirement: Sendable, Equatable, Identifiable {
         status == .accepted && !tasks.isEmpty && tasks.allSatisfy(\.status.isClosed) && tasks.contains { $0.status == .done }
     }
 
+    /// The requirement with a supplement written into its 补充, under the supplement's code
+    /// and who asked, with a line in its history.
+    public func mergingSupplement(_ supplement: Requirement, at date: Date = Date()) -> Requirement {
+        let who = supplement.reporter.flatMap { $0.name.isEmpty ? nil : "，\($0.name)" } ?? ""
+        let block = (["补充 \(supplement.code)\(who)：\(supplement.title)", supplement.body.labeledText])
+            .filter { !$0.isEmpty }.joined(separator: "\n\n")
+        var next = self
+        next.body.notes = body.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? block : body.notes + "\n\n" + block
+        return next.noting("并入补充 \(supplement.code)", by: "我", at: date)
+    }
+
     public static func code(_ number: Int) -> String { String(format: "R-%04d", number) }
 
     /// `R-12`, `r-0012` or `12` back to 12.
@@ -113,6 +163,20 @@ public struct Requirement: Sendable, Equatable, Identifiable {
         next.events.append(RequirementEvent(at: date, by: actor, text: text))
         next.updatedAt = date
         return next
+    }
+}
+
+/// A Claude session started from a requirement, to write its plan or look into the bug.
+public struct RequirementSession: Sendable, Equatable, Codable, Identifiable {
+    public let id: String
+    /// Where it was started, and resumes.
+    public let directory: String
+    public let startedAt: Date
+
+    public init(id: String, directory: String, startedAt: Date) {
+        self.id = id
+        self.directory = directory
+        self.startedAt = startedAt
     }
 }
 
@@ -135,6 +199,14 @@ public struct RequirementBody: Sendable, Equatable {
     }
 
     public var isEmpty: Bool { background.isEmpty && expectation.isEmpty && acceptance.isEmpty && notes.isEmpty }
+
+    /// The parts that have text, each after its name: `背景：……`, a blank line between.
+    public var labeledText: String {
+        Field.allCases.compactMap { field -> String? in
+            let text = self[field].trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? nil : "\(field.rawValue)：\(text)"
+        }.joined(separator: "\n\n")
+    }
 
     /// The fields the model looks at, by their Chinese names, which are also the headings
     /// of `requirement.md`.

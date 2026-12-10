@@ -178,6 +178,13 @@ final class RemoteRequirements {
             await channel.reply(RequirementCards.unknownCard, to: message, outcome: "需求已删除")
             return
         }
+        // Submitted: more words are a supplement, from anyone who may ask for requirements.
+        if requirement.status != .draft, case .supplement(let addition) = RequirementCards.intent(of: text) {
+            // A picture, a sticker or a thank-you is not more of the requirement.
+            guard !RequirementCards.isSmallTalk(addition) else { return }
+            await supplement(requirement, with: addition, from: message)
+            return
+        }
         guard requirement.reporter?.feishuOpenID == message.senderID else {
             await channel.reply(RequirementCards.notReporter(requirement), to: message,
                                 outcome: "不是 \(requirement.code) 的提出人")
@@ -236,6 +243,34 @@ final class RemoteRequirements {
         }
     }
 
+    /// A reply to a submitted requirement's card, kept as a supplement of its own for the
+    /// developer to merge or hand to the task. A reply to a supplement's card adds to the
+    /// requirement that supplement is for.
+    private func supplement(_ requirement: Requirement, with addition: String, from message: RemoteMessage) async {
+        let parent: Requirement
+        if let parentID = requirement.parentID {
+            guard let found = store.requirement(parentID) else {
+                await channel.reply(RequirementCards.unknownCard, to: message, outcome: "原需求已删除")
+                return
+            }
+            parent = found
+        } else {
+            parent = requirement
+        }
+        guard [.new, .accepted].contains(parent.status) else {
+            await channel.reply(RequirementCards.notSupplementable(parent), to: message, outcome: "\(parent.code) 不再处理")
+            return
+        }
+        let reporter = person(message.senderID)
+        let source = await source(of: message, reporter: reporter)
+        let added = store.add(.untidied(addition), status: .new, parent: parent.id, reporter: reporter, source: source,
+                              original: addition, actor: Self.actor(reporter), event: "在飞书里回复 \(parent.code) 的卡片补充")
+        log.info("requirement supplement \(added.code) to \(parent.code) from \(message.senderID)")
+        await send(RequirementCards.supplementAdded(added, to: parent), about: added.id, to: message,
+                   outcome: "已记为 \(parent.code) 的补充 \(added.code)")
+        notify(added)
+    }
+
     /// Replies, and remembers the card so a reply to it finds the requirement again.
     /// False when it could not be sent.
     @discardableResult
@@ -290,6 +325,7 @@ final class RemoteRequirements {
             next.title = draft.title
             next.body = draft.body
             next.priority = draft.priority ?? stored.priority
+            if stored.kind != .supplement { next.kind = draft.kind ?? stored.kind }
             // The reporter wrote it as they want it.
             next.needsTidying = false
             return next == stored ? next : next.noting("在飞书卡片里改过", by: actor)

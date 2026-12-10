@@ -629,6 +629,13 @@ final class PanelController {
                 continueSummary: { [weak self] in self?.continueSummary($0) },
                 openSummary: { [weak self] in self?.openSummary?($0) },
                 reveal: { [weak self] in self?.revealDirectory($0) }
+            ),
+            requirements: RequirementActions(
+                analyze: { [weak self] in self?.startAnalysis($0, project: $1, feedback: $2) },
+                resume: { [weak self] session in
+                    self?.resume(TaskWorkspace(sessionID: session.id, directory: session.directory,
+                                               project: ProjectInfo.lookup(cwd: session.directory), at: session.startedAt))
+                }
             )
         )
     }
@@ -897,6 +904,47 @@ final class PanelController {
                 return
             }
             await launchClaude(executable: executable, directory: run.workspace, resumeSessionID: sessionID)
+        }
+    }
+
+    // MARK: - Sessions for requirements
+
+    /// A session that writes the requirement's plan, or looks into its bug, in a checkout
+    /// of `project` or a folder picked for it. The session id is chosen here, so the
+    /// requirement knows it at once.
+    private func startAnalysis(_ id: UUID, project: String?, feedback: String?) {
+        guard launchTask == nil, store.requirements.requirement(id) != nil else { return }
+        launchTask = Task {
+            defer { launchTask = nil }
+            guard case .ready(let executable) = store.claude,
+                  FileManager.default.isExecutableFile(atPath: executable.path) else {
+                launchAlert("请在 \(AppBrand.displayName) 设置中选择可用的 Claude Code 可执行文件。")
+                return
+            }
+            let chosen: String? = if let project {
+                await chooseNewSessionFolder(project: project)
+            } else {
+                chooseLaunchFolder(prompt: "开始分析")
+            }
+            guard let directory = chosen else { return }
+            let written: (brief: URL, folder: URL)
+            do {
+                guard let result = try store.requirements.writeBrief(
+                    for: id, directory: directory, branch: ProjectInfo.lookup(cwd: directory).branch, feedback: feedback
+                ) else {
+                    launchAlert("需求还没写进文件夹，没法写给会话的说明。看看需求页顶部有没有写入失败的提示")
+                    return
+                }
+                written = result
+            } catch {
+                launchAlert("没能写出给会话的说明：\(error.localizedDescription)")
+                return
+            }
+            let sessionID = UUID().uuidString.lowercased()
+            let arguments = AnalysisBrief.arguments(prompt: AnalysisBrief.prompt(briefPath: written.brief.path),
+                                                    sessionID: sessionID, folder: written.folder)
+            guard await launchClaude(executable: executable, directory: directory, extraArguments: arguments) else { return }
+            store.requirements.recordSession(RequirementSession(id: sessionID, directory: directory, startedAt: Date()), of: id)
         }
     }
 

@@ -81,6 +81,7 @@ public enum ChatPrompt: String, CaseIterable, Sendable {
             """
             {"type":"object","properties":{\
             "title":{"type":"string","description":"一句话标题，不超过 30 个字，说清要什么"},\
+            "kind":{"type":"string","enum":["feature","bug"],"description":"现有功能出错、不符合预期填 bug，要新增或改变功能填 feature"},\
             "background":{"type":"string","description":"背景或现象，没有就留空"},\
             "expectation":{"type":"string","description":"期望，没有就留空"},\
             "acceptance":{"type":"string","description":"验收标准，没有就留空"},\

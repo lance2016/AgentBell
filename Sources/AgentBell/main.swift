@@ -209,8 +209,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let remoteRequirements = RemoteRequirements(channel: store.feishu, store: store.requirements,
                                                     task: { [weak store] id in store?.tasks.task(id) }) { [weak store] requirement in
             let who = requirement.reporter?.name.isEmpty == false ? requirement.reporter!.name : "飞书里有人"
+            let what = switch requirement.kind {
+            case .feature: "提了需求 \(requirement.code)"
+            case .bug: "报了 Bug \(requirement.code)"
+            case .supplement: "补充了 " + (requirement.parentID.flatMap { store?.requirements.requirement($0)?.code } ?? "需求")
+            }
             store?.notifier.postBackground(.requirement, id: requirement.id.uuidString,
-                                           title: "\(who) 提了需求 \(requirement.code)", body: requirement.title, kind: .message)
+                                           title: "\(who) \(what)", body: requirement.title, kind: .message)
         }
         store.feishu.onRequirement = { [weak remoteRequirements] message, text, card in
             remoteRequirements?.handle(message, text: text, card: card)

@@ -17,15 +17,15 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "questionmark.bubble",
-             title: "在飞书里问项目",
-             detail: "引用一条消息再 @ 机器人，或发「问项目 …」。Claude Opus 5.5 读 origin 上的最新代码分析，答案先私聊给管理员。"),
-        Item(symbol: "checkmark.bubble",
-             title: "确认后才回复",
-             detail: "管理员点「发到群里」才回复对方；点「不发」对方什么也收不到。"),
-        Item(symbol: "folder.badge.gearshape",
-             title: "设置可以问的项目",
-             detail: "设置 › 飞书机器人 › 问项目：填项目名、本地仓库和分支，再给要用的人勾上「问项目」。"),
+        Item(symbol: "list.bullet.clipboard",
+             title: "需求按类型走",
+             detail: "新需求先出技术方案再建任务，Bug 先排查再决定改不改，补充并进原需求或交给它的任务。详情页顶部写着下一步做什么。"),
+        Item(symbol: "doc.text.magnifyingglass",
+             title: "方案页",
+             detail: "在需求上选一个项目开 Claude 会话，它读需求和代码，把方案写进 plan.md，不改代码。看完点「通过」，按方案的拆分建任务。"),
+        Item(symbol: "arrowshape.turn.up.left",
+             title: "飞书里回复卡片就是补充",
+             detail: "回复一张已提交的需求卡片，会记成这条需求的补充。需求列表可以搜索，按提出人、来源、类型分组。"),
     ]
 }
 
