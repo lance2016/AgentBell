@@ -160,7 +160,7 @@ public enum WorkspaceGit {
     }
 
     /// `origin/HEAD` when the clone set it, else main or master when origin has one.
-    private static func defaultBranch(_ read: (_ arguments: [String]) async -> String?) async -> String? {
+    static func defaultBranch(_ read: (_ arguments: [String]) async -> String?) async -> String? {
         if let head = await read(["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"]),
            head.hasPrefix("origin/") {
             return String(head.dropFirst("origin/".count))

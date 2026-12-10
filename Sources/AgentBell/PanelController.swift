@@ -738,13 +738,7 @@ final class PanelController {
 
             let directory: String?
             if let project {
-                let checkouts = await ProjectCheckout.list(root: project)
-                guard isShown else { return }
-                guard !checkouts.isEmpty else {
-                    launchAlert("找不到项目目录。可以从「新建会话」菜单重新选择文件夹。")
-                    return
-                }
-                directory = checkouts.count == 1 ? checkouts[0].path : chooseCheckout(checkouts, projectRoot: project)
+                directory = await chooseNewSessionFolder(project: project)
             } else {
                 directory = chooseLaunchFolder()
             }
@@ -799,7 +793,7 @@ final class PanelController {
                               let selected = chooseLaunchFolder(prompt: "恢复会话") else { return }
                         directory = selected
                     } else {
-                        guard let selected = chooseCheckout(
+                        guard case .checkout(let selected)? = chooseCheckout(
                             checkouts, projectRoot: workspace.projectRoot, title: "继续工作", message: reason, button: "恢复会话"
                         ) else { return }
                         directory = selected
@@ -977,14 +971,7 @@ final class PanelController {
             }
             let workspace: (directory: String, branch: String?)
             if let project {
-                let checkouts = await ProjectCheckout.list(root: project)
-                guard isShown else { return }
-                guard !checkouts.isEmpty else {
-                    launchAlert("找不到项目目录。可以从「新建会话」菜单重新选择文件夹。")
-                    return
-                }
-                let picked = checkouts.count == 1 ? checkouts[0].path : chooseCheckout(checkouts, projectRoot: project)
-                guard let picked else { return }
+                guard let picked = await chooseNewSessionFolder(project: project) else { return }
                 workspace = (picked, nil)
             } else {
                 guard let chosen = chooseWorkspace(of: task, in: nil) else { return }
@@ -1067,13 +1054,81 @@ final class PanelController {
         alert.window.collectionBehavior.insert([.canJoinAllSpaces, .fullScreenAuxiliary])
     }
 
+    /// Where a new session starts in `project`: one of its checkouts, or a worktree made
+    /// for new work. Checkouts on no branch, such as reviews', are left out.
+    private func chooseNewSessionFolder(project: String) async -> String? {
+        let checkouts = await ProjectCheckout.list(root: project)
+        guard isShown else { return nil }
+        guard !checkouts.isEmpty else {
+            launchAlert("找不到项目目录。可以从「新建会话」菜单重新选择文件夹。")
+            return nil
+        }
+        let root = Self.resolved(project)
+        let onBranch = checkouts.filter { !$0.isDetached || Self.resolved($0.path) == root }
+        let listed = onBranch.isEmpty ? checkouts : onBranch
+        guard let start = await NewWorktree.startPoint(projectRoot: project) else {
+            guard listed.count > 1 else { return listed.first?.path }
+            guard case .checkout(let path)? = chooseCheckout(listed, projectRoot: project) else { return nil }
+            return path
+        }
+        switch chooseCheckout(listed, projectRoot: project,
+                              message: "选择已有的工作目录，或为新功能新建一个 worktree。", offersNewWorktree: true) {
+        case .checkout(let path)?: return path
+        case .newWorktree?: return await createWorktree(project: project, from: start)
+        case nil: return nil
+        }
+    }
+
+    /// Asks for the new branch's name until the worktree is made or the user cancels.
+    private func createWorktree(project: String, from start: String) async -> String? {
+        let repository = URL(fileURLWithPath: project).lastPathComponent
+        var name = ""
+        var problem: String?
+        while true {
+            let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 400, height: 24))
+            field.stringValue = name
+            field.placeholderString = "例如 feat/voice-cut"
+            let alert = NSAlert()
+            alert.messageText = "新建 Worktree"
+            alert.informativeText = [
+                problem,
+                "从 \(start) 新建分支。worktree 放在主检出旁边，目录名是「\(repository)-分支名最后一段」。"
+            ].compactMap { $0 }.joined(separator: "\n\n")
+            alert.accessoryView = field
+            alert.addButton(withTitle: "新建并打开 Claude")
+            alert.addButton(withTitle: "取消")
+            alert.window.initialFirstResponder = field
+            dismiss()
+            NSApp.activate()
+            Self.showOnCurrentSpace(alert)
+            guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+            name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty else {
+                problem = "请填写分支名。"
+                continue
+            }
+            do {
+                return try await NewWorktree.create(branch: name, from: start, projectRoot: project)
+            } catch {
+                AppLog("launch").error("new worktree failed: \(error.localizedDescription)")
+                problem = error.localizedDescription
+            }
+        }
+    }
+
+    private enum CheckoutChoice {
+        case checkout(String)
+        case newWorktree
+    }
+
     private func chooseCheckout(
         _ checkouts: [ProjectCheckout],
         projectRoot: String,
         title: String = "新建会话",
         message: String = "选择已有的工作目录。会话将在该目录中的分支上启动。",
-        button: String = "打开 Claude"
-    ) -> String? {
+        button: String = "打开 Claude",
+        offersNewWorktree: Bool = false
+    ) -> CheckoutChoice? {
         let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 400, height: 28))
         let root = URL(fileURLWithPath: projectRoot).resolvingSymlinksInPath()
         for checkout in checkouts {
@@ -1082,6 +1137,13 @@ final class PanelController {
             let label = "\(kind) · \(url.lastPathComponent)"
             picker.addItem(withTitle: checkout.branch.map { "\(label) · \($0)" } ?? label)
             picker.lastItem?.toolTip = checkout.path
+        }
+        let newWorktreeItem = NSMenuItem(title: "新建 Worktree…", action: nil, keyEquivalent: "")
+        if offersNewWorktree {
+            // Added by hand, with no action: kept enabled like the checkouts above.
+            picker.autoenablesItems = false
+            picker.menu?.addItem(.separator())
+            picker.menu?.addItem(newWorktreeItem)
         }
         picker.selectItem(at: 0)
         let alert = NSAlert()
@@ -1093,9 +1155,10 @@ final class PanelController {
         dismiss()
         NSApp.activate()
         Self.showOnCurrentSpace(alert)
-        guard alert.runModal() == .alertFirstButtonReturn,
-              checkouts.indices.contains(picker.indexOfSelectedItem) else { return nil }
-        return checkouts[picker.indexOfSelectedItem].path
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        if picker.selectedItem === newWorktreeItem { return .newWorktree }
+        guard checkouts.indices.contains(picker.indexOfSelectedItem) else { return nil }
+        return .checkout(checkouts[picker.indexOfSelectedItem].path)
     }
 
     private func chooseLaunchFolder(prompt: String = "打开 Claude") -> String? {

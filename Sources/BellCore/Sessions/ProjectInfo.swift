@@ -110,6 +110,8 @@ public struct ProjectInfo: Sendable, Equatable, Codable {
 public struct ProjectCheckout: Sendable, Equatable, Identifiable {
     public let path: String
     public let branch: String?
+    /// On no branch: `branch` is then the short commit, as in review checkouts.
+    public var isDetached = false
     public var id: String { path }
 
     public static func list(root: String) async -> [Self] {
@@ -135,7 +137,8 @@ public struct ProjectCheckout: Sendable, Equatable, Identifiable {
             let branchPrefix = "branch refs/heads/"
             let branch = fields.first { $0.hasPrefix(branchPrefix) }?.dropFirst(branchPrefix.count)
             let commit = fields.first { $0.hasPrefix("HEAD ") }?.dropFirst(5).prefix(7)
-            return Self(path: String(first.dropFirst(9)), branch: (branch ?? commit).map(String.init))
+            return Self(path: String(first.dropFirst(9)), branch: (branch ?? commit).map(String.init),
+                        isDetached: branch == nil)
         }
     }
 
