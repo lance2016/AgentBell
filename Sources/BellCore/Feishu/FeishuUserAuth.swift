@@ -44,6 +44,8 @@ public enum FeishuUserAuth {
         case pending(slowDown: Bool)
         /// Refused, expired or broken: no use asking again with the same code.
         case failed(String)
+        /// The server did not answer for now (5xx, 429, or no JSON): ask again later.
+        case unavailable(String)
     }
 
     /// `POST /oauth/v1/device_authorization` on the accounts host.
@@ -96,6 +98,9 @@ public enum FeishuUserAuth {
             return .granted(Grant(accessToken: token, expiresAt: now.addingTimeInterval(TimeInterval(expiresIn)),
                                   refreshToken: refresh, refreshExpiresAt: now.addingTimeInterval(TimeInterval(refreshIn)),
                                   grantedAt: now))
+        }
+        if error.isEmpty && (status >= 500 || status == 429 || object.isEmpty) {
+            return .unavailable(describe(object, fallback: "HTTP \(status)"))
         }
         switch error {
         case "authorization_pending": return .pending(slowDown: false)
