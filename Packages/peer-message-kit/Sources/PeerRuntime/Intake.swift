@@ -70,6 +70,14 @@ struct Intake: PeerReceiving {
     let tally: Tally
     let advertised: AdvertisedKeys
     let seen: SeenMessages
+    /// The host the message came from, when known: the day's limits count it too, so
+    /// making up device ids does not make up new days.
+    var source: String?
+
+    /// What today's limits count this message against.
+    private func senders(_ header: PeerHeader) -> [String] {
+        [header.senderID ?? header.sender] + (source.map { ["host \($0)"] } ?? [])
+    }
 
     var blobs: PeerBlobStoring? { maxAttachment > 0 ? store : nil }
 
@@ -117,7 +125,7 @@ struct Intake: PeerReceiving {
         }
         try registration.check(envelope)
         let bytes = attachments.reduce(Int64(0)) { $0 + Int64($1.size) }
-        guard tally.allows(device, bytes: bytes) else {
+        guard senders(header).allSatisfy({ tally.allows($0, bytes: bytes) }) else {
             throw PeerError.refused("今天发得太多了，对方暂时不收", code: .limited)
         }
         return nil
@@ -130,8 +138,8 @@ struct Intake: PeerReceiving {
         // that broke off on the way does not use up the day.
         let header = envelope.header
         defer {
-            tally.record(header.senderID ?? header.sender,
-                         bytes: (header.attachments ?? []).reduce(Int64(0)) { $0 + Int64($1.size) })
+            let bytes = (header.attachments ?? []).reduce(Int64(0)) { $0 + Int64($1.size) }
+            for sender in senders(header) { tally.record(sender, bytes: bytes) }
         }
         try await registration.handle(envelope, store)
         seen.add(header)
@@ -195,25 +203,42 @@ final class Tally: @unchecked Sendable {
     }
 }
 
-/// Connections being served at once; more are turned away until one ends.
+/// Connections being served at once, in all and from one host; more are turned away
+/// until one ends, so one host cannot hold every place with slow connections.
 final class Gate: @unchecked Sendable {
-    private let limit: Int
-    private let lock = NSLock()
-    private var open = 0
-
-    init(limit: Int) {
-        self.limit = limit
+    enum Entry: Equatable {
+        case entered
+        /// Every place is taken.
+        case full
+        /// This host has all it may have.
+        case hostFull
     }
 
-    func enter() -> Bool {
+    private let limit: Int
+    private let perHost: Int
+    private let lock = NSLock()
+    private var open = 0
+    private var byHost: [String: Int] = [:]
+
+    init(limit: Int, perHost: Int) {
+        self.limit = limit
+        self.perHost = perHost
+    }
+
+    func enter(host: String?) -> Entry {
         lock.withLock {
-            guard open < limit else { return false }
+            if let host, byHost[host, default: 0] >= perHost { return .hostFull }
+            guard open < limit else { return .full }
             open += 1
-            return true
+            if let host { byHost[host, default: 0] += 1 }
+            return .entered
         }
     }
 
-    func leave() {
-        lock.withLock { open -= 1 }
+    func leave(host: String?) {
+        lock.withLock {
+            open -= 1
+            if let host { byHost[host] = byHost[host].flatMap { $0 > 1 ? $0 - 1 : nil } }
+        }
     }
 }

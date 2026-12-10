@@ -297,6 +297,32 @@ struct IntakeTests {
         #expect(reply.capabilities?.kinds == [Shout.kind])
     }
 
+    /// One host cannot take every place, however many connections it opens.
+    @Test func eachHostGetsOnlyAFewPlacesAtOnce() {
+        let gate = Gate(limit: 3, perHost: 2)
+        #expect(gate.enter(host: "10.0.0.9") == .entered)
+        #expect(gate.enter(host: "10.0.0.9") == .entered)
+        #expect(gate.enter(host: "10.0.0.9") == .hostFull)
+        #expect(gate.enter(host: "10.0.0.8") == .entered)
+        #expect(gate.enter(host: "10.0.0.7") == .full)
+        gate.leave(host: "10.0.0.9")
+        #expect(gate.enter(host: "10.0.0.9") == .entered)
+    }
+
+    /// A copy that makes up a new device id for each message still shares its host's day.
+    @Test func newDeviceIdsFromOneHostShareItsDay() async throws {
+        let registry = [Shout.kind: Registration(Shout.self, maxAttachments: 0) { _ in }]
+        var taking = intake(registry, identity: me, limits: PeerLimits(messagesPerDay: 2))
+        taking.source = "10.0.0.9"
+        #expect(try await exchange(shout(), with: taking) == .ok)
+        #expect(try await exchange(shout(), with: taking) == .ok)
+        await #expect(throws: PeerError.refused("今天发得太多了，对方暂时不收", code: .limited)) {
+            try await exchange(shout(), with: taking)
+        }
+        taking.source = "10.0.0.8"
+        #expect(try await exchange(shout(), with: taking) == .ok)
+    }
+
     @Test func aDayStartsTheCountAgain() {
         let tally = Tally(limits: PeerLimits(messagesPerDay: 1))
         let now = Date()

@@ -56,6 +56,9 @@ public final class Messenger {
     public static let level = 2
     /// Connections served at once.
     static let inboundLimit = 8
+    /// Of those, from one host: half, so a colleague sending a few pictures at once still
+    /// gets through, and one host never holds them all.
+    static let inboundPerHost = 4
     /// Waits before each further try of a `.retry` message.
     static let retryDelays: [Duration] = [.seconds(1), .seconds(3)]
     /// How often waiting messages are tried again while their receiver stays listed but
@@ -172,11 +175,19 @@ public final class Messenger {
                             maxAttachment: configuration.maxAttachment, capabilities: capabilities,
                             tally: Tally(limits: configuration.limits), advertised: advertisedKeys,
                             seen: seenMessages)
-        let gate = Gate(limit: Self.inboundLimit)
+        let gate = Gate(limit: Self.inboundLimit, perHost: Self.inboundPerHost)
         let listener: PeerListener
         do {
             listener = try PeerListener(type: configuration.serviceType, advert: advert(advertised), handler: { connection in
-                guard gate.enter() else {
+                let host = connection.remoteHost
+                switch gate.enter(host: host) {
+                case .entered:
+                    break
+                case .hostFull:
+                    // Not read from at all: the sender sees a broken connection, which a
+                    // waiting message takes as "try again later".
+                    return
+                case .full:
                     // Read what was sent first: closing on unread data resets the line,
                     // and the sender would see a broken connection rather than why.
                     _ = try? await connection.readFrame()
@@ -184,8 +195,10 @@ public final class Messenger {
                     if let data = try? busy.encoded() { try? await connection.writeFrame(data) }
                     return
                 }
-                await PeerDialogue.receive(over: connection, with: intake)
-                gate.leave()
+                var served = intake
+                served.source = host
+                await PeerDialogue.receive(over: connection, with: served)
+                gate.leave(host: host)
             }, onFailure: { [weak self] reason in
                 Task { @MainActor in self?.failed(reason) }
             })
