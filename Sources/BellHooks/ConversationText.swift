@@ -34,4 +34,10 @@ public enum ConversationText {
         }
         return firstLine(text, limit: maxReplyChars)
     }
+
+    /// One line, at most `limit` characters.
+    public static func clip(_ text: String, _ limit: Int) -> String {
+        let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return line.count > limit ? String(line.prefix(limit - 1)) + "…" : line
+    }
 }

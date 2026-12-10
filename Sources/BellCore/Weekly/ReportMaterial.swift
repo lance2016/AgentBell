@@ -1,3 +1,4 @@
+import BellHooks
 import Foundation
 
 /// Where a report's material comes from. All three are merged, not picked between.
@@ -133,7 +134,7 @@ public struct ReportMaterial: Sendable {
         let summary = task.combinedSummary
         if !summary.isEmpty {
             let written = max(1, task.deliveries.count { !$0.summary.isEmpty })
-            lines.append("小结：" + WeeklyMaterial.clip(summary, 1200 * written))
+            lines.append("小结：" + ConversationText.clip(summary, 1200 * written))
         }
         let closed = task.issues.filter { $0.closedAt.map(interval.contains) ?? false }
         if !closed.isEmpty {
@@ -141,7 +142,7 @@ public struct ReportMaterial: Sendable {
             lines += closed.map { issue in
                 var line = "- \(issue.title)（\(issue.status.title)）"
                 let how = issue.status == .dropped ? issue.reason : issue.resolution
-                if !how.isEmpty { line += "：\(WeeklyMaterial.clip(how, 200))" }
+                if !how.isEmpty { line += "：\(ConversationText.clip(how, 200))" }
                 return line
             }
         }
@@ -155,7 +156,7 @@ public struct ReportMaterial: Sendable {
         if !rounds.isEmpty {
             lines.append("评审：")
             lines += rounds.map { review in
-                "- \(review.title)：" + (review.isHandled ? "已处置，" + WeeklyMaterial.clip(review.disposition, 200) : "待处理")
+                "- \(review.title)：" + (review.isHandled ? "已处置，" + ConversationText.clip(review.disposition, 200) : "待处理")
             }
         }
         var blocks = [lines.joined(separator: "\n")]
@@ -170,7 +171,7 @@ public struct ReportMaterial: Sendable {
         let items = reviews.map { review in
             var line = "- \(formatter.string(from: review.finishedAt)) 审查 \(review.repository) \(review.range)"
             if let mr = review.mergeRequest { line += "，\(mr)" }
-            if !review.findings.isEmpty { line += "\n  结论：\(WeeklyMaterial.clip(review.findings, 300))" }
+            if !review.findings.isEmpty { line += "\n  结论：\(ConversationText.clip(review.findings, 300))" }
             return line
         }
         return (["## 我做的代码审查"] + items).joined(separator: "\n")

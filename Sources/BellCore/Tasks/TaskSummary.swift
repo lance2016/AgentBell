@@ -1,3 +1,4 @@
+import BellHooks
 import BellSupport
 import Foundation
 
@@ -117,7 +118,7 @@ public enum TaskSummary {
         if !relevant.isEmpty {
             let issues = relevant.map { issue in
                 var line = "- \(TaskArchive.paddedNumber(issue.number)) \(issue.title)（\(issue.status.title)）"
-                if !issue.resolution.isEmpty { line += "：\(WeeklyMaterial.clip(issue.resolution, 200))" }
+                if !issue.resolution.isEmpty { line += "：\(ConversationText.clip(issue.resolution, 200))" }
                 return line
             }
             blocks.append((["## 已记录的问题"] + issues).joined(separator: "\n"))
@@ -131,8 +132,8 @@ public enum TaskSummary {
             if let branch = workspace.branch { heading += "（分支 \(branch)）" }
             let rounds = conversation.turns.map { turn in
                 let at = turn.at.map { formatter.string(from: $0) + " " } ?? ""
-                var round = "- \(at)问：\(WeeklyMaterial.clip(turn.prompt, promptLimit))"
-                if !turn.reply.isEmpty { round += "\n  答：\(WeeklyMaterial.clip(turn.reply, replyLimit))" }
+                var round = "- \(at)问：\(ConversationText.clip(turn.prompt, promptLimit))"
+                if !turn.reply.isEmpty { round += "\n  答：\(ConversationText.clip(turn.reply, replyLimit))" }
                 return round
             }
             blocks.append(([heading] + rounds).joined(separator: "\n"))

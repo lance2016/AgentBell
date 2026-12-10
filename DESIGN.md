@@ -92,13 +92,15 @@ agent-bell/
 ├── Sources/
 │   ├── BellSupport/       最底层的通用件：跑进程、登录 shell、路径、日志、找 git 和 glab，不认识会话、任务和审查
 │   ├── BellHooks/         钩子事件的格式、socket 接收、settings.json 的连接和断开
-│   ├── BellCore/          纯逻辑，不引用 AppKit/SwiftUI，全部可单测
-│   │   ├── Agents/        claude agents --json 的解析、找 claude、后台跑 Claude 的公共层、关闭会话
+│   ├── BellCore/          纯逻辑，不引用 AppKit/SwiftUI，全部可单测；文件夹之间只从上往下引用：
+│   │                      Agents、Terminal 在下，然后是 Sessions、Tasks、Review，最上面是 Peers、Weekly
+│   │   ├── Agents/        claude agents --json 的解析、找 claude、后台跑 Claude 的公共层、选模型、代理
 │   │   ├── Desktop/       桌面角色和气泡的摆放、手势识别
-│   │   ├── Diagnostics/   运行日志、诊断报告
+│   │   ├── Diagnostics/   会话日志（运行日志和诊断报告在 BellSupport）
 │   │   ├── Notices/       通知种类、自己定的提醒、作息、法定假日、会议模式
 │   │   ├── Review/        代码审查：读请求、准备 worktree、跑审查、存档
-│   │   ├── Sessions/      SessionTracker（状态机）、Session 模型、会话记录、已关闭会话、文案
+│   │   ├── Sessions/      SessionTracker（状态机）、Session 模型、会话记录、已关闭会话、文案、关闭和分支会话、
+│   │   │                  认出麦麦自己开的审查和周报目录
 │   │   ├── Shortcuts/     全局快捷键
 │   │   ├── Tasks/         开发任务：模型、每个任务一个文件夹的读写、问题、小结、评审、时间节点、从 1.x 迁移
 │   │   ├── Terminal/      按进程号找所在应用和终端设备号、三种终端的脚本、VS Code 窗口
