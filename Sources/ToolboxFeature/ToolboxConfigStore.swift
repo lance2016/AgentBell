@@ -3,15 +3,15 @@ import Observation
 
 /// The toolbox settings in use: read once at launch, replaced by an import.
 @MainActor @Observable
-final class ToolboxConfigStore {
-    static let shared = ToolboxConfigStore()
+public final class ToolboxConfigStore {
+    public static let shared = ToolboxConfigStore()
 
-    private(set) var config = ToolboxConfig.load()
+    public private(set) var config = ToolboxConfig.load()
 
     var environments: [WorkerLogPath.Environment] { config?.workerLogs?.environments ?? [] }
 
     /// Replaces the settings with the file's; the message says what changed.
-    func importConfig(_ imported: ToolboxConfig) throws -> String {
+    public func importConfig(_ imported: ToolboxConfig) throws -> String {
         try imported.save()
         let replaced = config != nil
         config = imported

@@ -772,22 +772,38 @@ final class PanelState {
 
 /// The pages beside the sessions that are the same in every project: 消息 and 需求, then
 /// the tools. Neither of the first two is a tool, but they come and go the way tools do.
-enum ToolPage: String, CaseIterable {
+enum ToolPage: Hashable {
     case messages
     case requirements
     case stats
     case links
     case commands
-    case toolbox
     case secrets
-    case network
+    /// A page a feature brings, by its id; see Features.swift.
+    case feature(String)
     /// The pages of a package on this machine only; see LocalExtensions.swift.
     case local
 
     /// `local` only when this build has local pages.
     static var allCases: [ToolPage] {
-        [.messages, .requirements, .stats, .links, .commands, .toolbox, .secrets, .network]
+        // Until every tool is a feature, the features keep their old places between the
+        // built-in tools, and with them their shortcuts.
+        [.messages, .requirements, .stats, .links, .commands, .feature("toolbox"), .secrets, .feature("network")]
             + (LocalExtensions.pages.isEmpty ? [] : [.local])
+    }
+
+    /// Stored while the page is off in Settings › 工具.
+    var id: String {
+        switch self {
+        case .messages: "messages"
+        case .requirements: "requirements"
+        case .stats: "stats"
+        case .links: "links"
+        case .commands: "commands"
+        case .secrets: "secrets"
+        case let .feature(id): id
+        case .local: "local"
+        }
     }
 
     var title: String {
@@ -797,9 +813,8 @@ enum ToolPage: String, CaseIterable {
         case .stats: "数据"
         case .links: "快捷链接"
         case .commands: "常用命令"
-        case .toolbox: "工具箱"
         case .secrets: "密钥"
-        case .network: "网络"
+        case let .feature(id): Features.page(id)?.title ?? id
         case .local: LocalExtensions.title
         }
     }
@@ -811,9 +826,8 @@ enum ToolPage: String, CaseIterable {
         case .stats: "chart.bar.xaxis"
         case .links: "link"
         case .commands: "terminal"
-        case .toolbox: "briefcase"
         case .secrets: "key"
-        case .network: "network"
+        case let .feature(id): Features.page(id)?.symbol ?? "questionmark.square"
         case .local: LocalExtensions.symbol
         }
     }
@@ -826,9 +840,8 @@ enum ToolPage: String, CaseIterable {
         case .stats: "每周、每月用 AI 开发的数据：提问、会话、并行、作息和 token"
         case .links: "常用网站和服务，按环境一键打开"
         case .commands: "填好变量就能复制的终端命令和查询"
-        case .toolbox: "ID 转换、时间戳、JWT 解码等小工具"
         case .secrets: "API key 等密钥，验证指纹后查看"
-        case .network: "本机和出口 IP、连通性、DNS、测速，连不上时查出卡在哪"
+        case let .feature(id): Features.page(id)?.note ?? ""
         case .local: LocalExtensions.note
         }
     }

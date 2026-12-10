@@ -30,9 +30,15 @@ let package = Package(
             .product(name: "PeerWire", package: "peer-message-kit"),
             .product(name: "PeerTransport", package: "peer-message-kit"),
         ]),
+        // Features: each hands the app its pages and cards (BellUI's FeaturePage) and knows
+        // nothing of the app or of the other features.
+        .target(name: "ToolboxFeature", dependencies: ["BellCore", .product(name: "BellUI", package: "bell-ui-kit")]),
+        .target(name: "NetworkFeature", dependencies: ["BellCore", .product(name: "BellUI", package: "bell-ui-kit")]),
         // The menu bar app: status item, panel, notifications.
         .executableTarget(name: "AgentBell", dependencies: [
             "BellCore",
+            "ToolboxFeature",
+            "NetworkFeature",
             .product(name: "BellUI", package: "bell-ui-kit"),
             .product(name: "KeyVaultStore", package: "key-vault-kit"),
             .product(name: "PeerWire", package: "peer-message-kit"),

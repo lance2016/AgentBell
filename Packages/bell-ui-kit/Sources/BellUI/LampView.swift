@@ -1,24 +1,10 @@
-import BellCore
-import BellUI
 import SwiftUI
 
-enum LampKind: Equatable {
+/// What a lamp shows: a session's state, or how a check went.
+public enum LampKind: Equatable, Sendable {
     case waiting, working, background, completed, failed, interrupted, faint
 
-    init(_ session: Session) {
-        if session.isEnded { self = .faint; return }
-        switch session.state {
-        case .waiting: self = .waiting
-        case .working: self = .working
-        case .background: self = .background
-        case .completed: self = .completed
-        case .failed: self = .failed
-        case .interrupted: self = .interrupted
-        case .idle: self = .faint
-        }
-    }
-
-    var color: Color {
+    public var color: Color {
         switch self {
         case .waiting: return .amberLamp
         case .working, .background: return .blueLamp
@@ -34,12 +20,16 @@ enum LampKind: Equatable {
 /// round runs, a ring when there is nothing. Colour says which, and the filled ones also
 /// differ in a mark (none, a bar, a tick), so they read apart without it; with
 /// "Differentiate without colour" on, each state gets its own symbol instead.
-struct LampView: View {
+public struct LampView: View {
     let kind: LampKind
 
     @Environment(\.accessibilityDifferentiateWithoutColor) private var withoutColor
 
-    var body: some View {
+    public init(kind: LampKind) {
+        self.kind = kind
+    }
+
+    public var body: some View {
         Group {
             if withoutColor {
                 Image(systemName: symbol)

@@ -135,6 +135,9 @@ public enum BellLayout {
     public static let reportWidth: CGFloat = 820
     public static let sectionGap: CGFloat = 12
     public static let splitToolWidth: CGFloat = 800
+    /// The narrowest a card on the tool pages gets: their grids add a column whenever
+    /// another one this wide fits, instead of each page keeping its own breakpoints.
+    public static let toolCardMinWidth: CGFloat = 360
     /// Where a centred column of `maxWidth` starts in a pane this wide: the header uses
     /// it on both sides so its title and actions line up with the page below.
     public static func columnInset(paneWidth: CGFloat, maxWidth: CGFloat) -> CGFloat {

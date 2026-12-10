@@ -1,6 +1,7 @@
 import AppKit
 import BellCore
 import SwiftUI
+import ToolboxFeature
 import UniformTypeIdentifiers
 
 extension ToolSettingsArchive {

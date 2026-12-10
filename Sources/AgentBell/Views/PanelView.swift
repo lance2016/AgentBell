@@ -710,10 +710,13 @@ struct PanelView: View {
                     case .commands: CommandTemplatesPage(project: state.toolProject,
                                                          searchFocusRequest: state.linksSearchFocusRequest,
                                                          importFromFile: actions.openTransferSettings)
-                    case .toolbox: ToolboxPage(importConfig: actions.openTransferSettings)
                     case .secrets:
                         SecretsPage(vault: KeyVault.shared, visit: state.secretsVisit)
-                    case .network: NetworkPage()
+                    case let .feature(id):
+                        if let feature = Features.page(id) {
+                            FeatureCardsPage(page: feature,
+                                             context: FeatureContext(openTransferSettings: { actions.openTransferSettings() }))
+                        }
                     case .requirements:
                         RequirementsPage(requirements: store.requirements, tasks: store.tasks, chat: store.feishu.chat,
                                          selection: Bindable(state).requirementID,
