@@ -145,6 +145,22 @@ struct RequirementModelTests {
         #expect(Requirement.Status.allCases.filter(\.isOpen) == [.new, .accepted])
     }
 
+    @Test func acceptedWaitsToBeClosedOnceItsTasksAreFinished() {
+        let now = Date()
+        var done = DevTask(title: "导出", createdAt: now)
+        done.status = .done
+        var cancelled = DevTask(title: "导出旧版", createdAt: now)
+        cancelled.status = .cancelled
+        let open = DevTask(title: "导入", createdAt: now)
+        let accepted = Requirement(number: 1, title: "导出", status: .accepted, createdAt: now)
+        #expect(accepted.waitsToBeClosed(given: [done, cancelled]))
+        #expect(!accepted.waitsToBeClosed(given: [done, open]))
+        #expect(!accepted.waitsToBeClosed(given: [cancelled]))
+        #expect(!accepted.waitsToBeClosed(given: []))
+        let finished = Requirement(number: 2, title: "导出", status: .done, createdAt: now)
+        #expect(!finished.waitsToBeClosed(given: [done]))
+    }
+
     @Test func sourceSummary() {
         let source = RequirementSource(kind: .feishuDoc, capturedAt: Date(), capturedBy: "我", title: "登录改版 PRD")
         #expect(source.summary == "飞书文档 · 登录改版 PRD")

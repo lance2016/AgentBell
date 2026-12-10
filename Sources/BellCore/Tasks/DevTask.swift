@@ -271,6 +271,12 @@ public struct DevTask: Sendable, Equatable, Identifiable {
         return copy
     }
 
+    /// Nothing worked on yet: no session, issue, review or delivery. Throwing it away loses
+    /// only what was typed into it. A folder picked for it is not work.
+    public var isUntouched: Bool {
+        sessions.allSatisfy { $0.sessionID == nil } && issues.isEmpty && reviews.isEmpty && deliveries.isEmpty
+    }
+
     public func contains(sessionID: String) -> Bool {
         sessions.contains { $0.sessionID == sessionID }
     }

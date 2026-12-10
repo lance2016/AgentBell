@@ -109,6 +109,7 @@ struct TaskDetailView: View {
                     .accessibilityLabel("返回任务列表")
                 }
                 context
+                requirementLinks
             }
             HStack(alignment: .center, spacing: 10) {
                 title
@@ -137,6 +138,23 @@ struct TaskDetailView: View {
             .font(.rowDetail)
             .foregroundStyle(.secondary)
             .lineLimit(1)
+    }
+
+    /// The requirements it was made from or linked to, beside where it lives; each opens
+    /// its requirement.
+    private var requirementLinks: some View {
+        ForEach(store.requirements.requirements(linkedTo: task.id)) { requirement in
+            Button { state.openRequirement(requirement.id, store) } label: {
+                Label(requirement.title.isEmpty ? requirement.code : "\(requirement.code) \(requirement.title)",
+                      systemImage: "list.bullet.clipboard")
+                    .labelStyle(TightLabelStyle())
+                    .lineLimit(1)
+            }
+            .buttonStyle(.plain)
+            .font(.rowDetail)
+            .foregroundStyle(.secondary)
+            .help("打开需求 \(requirement.code)")
+        }
     }
 
     /// Named and renamed as a session is in its detail: the name with a faint pencil, the

@@ -35,6 +35,8 @@ final class TaskStore {
     @ObservationIgnored private var pendingSave: Task<Void, Never>?
     @ObservationIgnored private var watcher: FolderWatcher?
     @ObservationIgnored private let log = AppLog("tasks")
+    /// A task was deleted in the app, as it was just before.
+    @ObservationIgnored var onRemove: ((DevTask) -> Void)?
     private static let saveDelay: Duration = .milliseconds(500)
 
     var root: URL { archive.root }
@@ -332,6 +334,7 @@ final class TaskStore {
 
     /// The folder goes to the Trash.
     func remove(_ id: UUID) {
+        if let removed = task(id) { onRemove?(removed) }
         tasks.removeAll { $0.id == id }
         unsaved.remove(id)
         guard let previous = stored.removeValue(forKey: id) else { return }
