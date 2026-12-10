@@ -480,7 +480,7 @@ struct TaskFocusCard: View {
     }
 
     private func live(in directory: String) -> Session? {
-        task.workspaces.first { $0.cwd == directory }.flatMap(live)
+        task.workspaces.first { $0.workDirectory == directory }.flatMap(live)
     }
 
     /// The issues about the repository or the whole task, still to deal with.

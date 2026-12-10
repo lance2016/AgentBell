@@ -363,6 +363,9 @@ final class SessionStore {
                 logChanges(from: before.live)
                 save(ifChangedFrom: before)
             }
+            // Every poll, not only on a change: a session restored at launch may already
+            // have moved before the task was told.
+            tasks.follow(tracker.live.values)
             transcripts = transcripts.filter { tracker.live[$0.key] != nil }
             updateHosts()
             notifier.update(tracker.live)

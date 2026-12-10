@@ -111,6 +111,17 @@ final class TaskStore {
         markUnsaved(id)
     }
 
+    /// Moves each linked session's workspace to the worktree it now works in
+    /// (`DevTask.following`). Not an edit: the task keeps its update time and last change.
+    func follow(_ sessions: some Collection<Session>) {
+        for index in tasks.indices {
+            let next = sessions.reduce(tasks[index]) { $0.following($1) }
+            guard next != tasks[index] else { continue }
+            tasks[index] = next
+            markUnsaved(next.id)
+        }
+    }
+
     /// What GitLab said about a repository's MR. Not an edit: the task keeps its update
     /// time and last change. Dropped when the repository has moved on to another MR meanwhile.
     func recordMergeRequestState(_ mergeRequest: TaskMergeRequest, of key: DeliveryKey) {

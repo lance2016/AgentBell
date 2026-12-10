@@ -136,6 +136,9 @@ private struct MergeRequestForm: View {
 
     /// Why the submit button is greyed out, said beside it: the first thing to fix.
     private var blockedReason: String? {
+        if let refusal = MergeRequestPublisher.sourceRefusal(
+            branch: check.branch, target: target.trimmingCharacters(in: .whitespaces), defaultBranch: check.defaultTarget
+        ) { return refusal }
         if check.hasUncommittedChanges { return "工作区有未提交的改动，先提交再创建 MR" }
         if needsPush && !pushFirst { return "\(pushDetail)，勾选「先推送到 origin」后才能提交" }
         if delivery.summary.isEmpty {

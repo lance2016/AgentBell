@@ -123,7 +123,7 @@ struct WorkspaceGitTests {
         try await repo.git(["commit", "-q", "--amend", "-m", "base rewritten"])
         let plan = try await WorkspaceGit.preparePush(cwd: repo.clone.path)
         #expect(plan.force && plan.isProtected)
-        #expect(plan.refusal?.contains("不会强制推送") == true)
+        #expect(plan.refusal?.contains("不会推送") == true)
 
         // Even a plan that says nothing against it is checked again when pushing.
         let forced = WorkspaceGit.PushPlan(
@@ -132,6 +132,25 @@ struct WorkspaceGitTests {
         )
         let before = try await repo.git(["rev-parse", "main"], in: repo.remote)
         await #expect(throws: WorkspaceGit.Failure.self) { try await WorkspaceGit.push(forced) }
+        #expect(try await repo.git(["rev-parse", "main"], in: repo.remote) == before)
+    }
+
+    @Test func neverPushesMainEvenWhenItIsOnlyAhead() async throws {
+        let repo = try await Repository()
+        defer { repo.remove() }
+        try repo.write("straight to main\n", to: "app.txt")
+        try await repo.git(["commit", "-qam", "straight to main"])
+        let plan = try await WorkspaceGit.preparePush(cwd: repo.clone.path)
+        #expect(!plan.force && plan.isProtected)
+        #expect(plan.refusal?.contains("不会推送") == true)
+
+        // A plan that says nothing against it is refused when pushing all the same.
+        let forged = WorkspaceGit.PushPlan(
+            directory: plan.directory, branch: "main", head: plan.head, remoteHead: plan.remoteHead, force: false,
+            isProtected: false, outgoing: [], overwritten: [], fetchWarning: nil, refusal: nil
+        )
+        let before = try await repo.git(["rev-parse", "main"], in: repo.remote)
+        await #expect(throws: WorkspaceGit.Failure.self) { try await WorkspaceGit.push(forged) }
         #expect(try await repo.git(["rev-parse", "main"], in: repo.remote) == before)
     }
 

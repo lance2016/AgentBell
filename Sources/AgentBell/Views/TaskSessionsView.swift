@@ -118,7 +118,7 @@ struct TaskSessionsView: View {
         return VStack(alignment: .leading, spacing: 10) {
             workspaceFacts(workspace, live: live)
             latestSession(workspace, live: live)
-            WorkspaceGitBar(cwd: workspace.cwd, live: live, actions: actions)
+            WorkspaceGitBar(cwd: workspace.workDirectory, live: live, actions: actions)
             if !earlier.isEmpty { earlierSessions(earlier, in: workspace.cwd) }
         }
         .padding(12)
@@ -133,7 +133,7 @@ struct TaskSessionsView: View {
         let branch = branch(of: workspace)
         // Another session sharing the checkout may have switched it since.
         let movedTo = live.flatMap { $0.project.branch == branch ? nil : $0.project.branch ?? "游离 HEAD" }
-        let path = (workspace.cwd as NSString).abbreviatingWithTildeInPath
+        let path = (workspace.workDirectory as NSString).abbreviatingWithTildeInPath
         return HStack(alignment: .top, spacing: 8) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 10) {
@@ -144,8 +144,8 @@ struct TaskSessionsView: View {
                     if let branch { BranchTag(branch: branch) }
                 }
                 metaLine(path, symbol: "folder")
-                    .help(workspace.cwd)
-                    .accessibilityLabel("目录 \(workspace.cwd)")
+                    .help(workspace.workDirectory)
+                    .accessibilityLabel("目录 \(workspace.workDirectory)")
                 if let movedTo, let branch {
                     Label("目录现在检出的是 \(movedTo)", systemImage: "exclamationmark.triangle")
                         .labelStyle(TightLabelStyle())

@@ -3,7 +3,8 @@ import Foundation
 /// Submits a task's summary as a GitLab merge request with `glab`. `check` only reads:
 /// the branch, whether it is committed and pushed, the signed-in user and any open MR
 /// from the branch. `baseState` fetches the target to tell whether a rebase is needed.
-/// `publish` checks both again, and pushes only when the draft asks it to.
+/// `publish` checks both again, and pushes only when the draft asks it to. A long-lived
+/// branch is never the source (`sourceRefusal`): nothing is pushed or sent from it.
 public enum MergeRequestPublisher {
     public enum PushState: Sendable, Equatable {
         case pushed
@@ -261,6 +262,10 @@ public enum MergeRequestPublisher {
         guard head == check.head, branch == check.branch else {
             throw ReviewFailure("检查之后分支上有了新的提交或切换了分支，请重新检查后再提交。")
         }
+        // Before anything is fetched, pushed or sent: the form checks the same.
+        if let refusal = sourceRefusal(branch: branch, target: draft.targetBranch, defaultBranch: check.defaultTarget) {
+            throw ReviewFailure(refusal)
+        }
         if case .behind(let count) = try await baseState(directory: check.directory, target: draft.targetBranch) {
             throw ReviewFailure("\(check.branch) 落后 origin/\(draft.targetBranch) \(count) 个提交，需要先 rebase：\n"
                                 + rebaseCommand(target: draft.targetBranch))
@@ -333,6 +338,9 @@ public enum MergeRequestPublisher {
                 return request
             }
         }
+        // GitLab answered no: said along with the result check, which still runs because
+        // a write that failed late may have landed.
+        let refused = output.flatMap { $0.exitCode == 0 ? nil : WorkspaceGit.combined($0) }.flatMap { $0.isEmpty ? nil : $0 }
         await progress(.confirming)
         do {
             if let request = try await reconcile(attempt, glab: glab, directory: check.directory, now: .now) {
@@ -341,8 +349,20 @@ public enum MergeRequestPublisher {
         } catch {
             throw DeliveryFailure(message: error.localizedDescription, pushConfirmed: true, pending: attempt)
         }
-        throw DeliveryFailure(message: "暂未查到本次 MR。重试前会再次向 GitLab 核对，不会直接重复创建。",
-                              pushConfirmed: true, pending: attempt)
+        let message = refused.map { "GitLab 没有创建 MR，glab 的回复：\n\($0)\n重试前会再次向 GitLab 核对，不会直接重复创建。" }
+            ?? "暂未查到本次 MR。重试前会再次向 GitLab 核对，不会直接重复创建。"
+        throw DeliveryFailure(message: message, pushConfirmed: true, pending: attempt)
+    }
+
+    /// Why no MR can be made from `branch` into `target`: a long-lived branch as the source
+    /// (`WorkspaceGit.isProtected`), or the same branch on both sides.
+    public static func sourceRefusal(branch: String, target: String, defaultBranch: String) -> String? {
+        if WorkspaceGit.isProtected(branch, defaultBranch: defaultBranch) {
+            return "不能从 \(branch) 发起 MR：它是默认分支或长期分支，麦麦不会推送它，也不会用它当源分支。"
+                + "请先在新分支上提交（git switch -c feat/…），再提交 MR。"
+        }
+        if branch == target { return "源分支和目标分支是同一个分支（\(branch)），GitLab 不会创建这样的 MR。" }
+        return nil
     }
 
     /// Read-only result check, even when local validation no longer passes.

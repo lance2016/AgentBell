@@ -39,6 +39,74 @@ struct MergeRequestPublisherTests {
         #expect(!update.contains { $0.hasPrefix("--source-branch") })
     }
 
+    @Test func refusesAProtectedSourceOrTheSameBranchOnBothSides() {
+        let refusal = { MergeRequestPublisher.sourceRefusal(branch: $0, target: $1, defaultBranch: "develop") }
+        #expect(refusal("main", "main")?.contains("不能从 main 发起 MR") == true)
+        #expect(refusal("main", "feat/x")?.contains("不能从 main 发起 MR") == true)
+        #expect(refusal("develop", "main") != nil)
+        #expect(refusal("release/artc", "main") != nil)
+        #expect(refusal("feat/x", "feat/x")?.contains("同一个分支") == true)
+        #expect(refusal("feat/x", "main") == nil)
+    }
+
+    @Test func neverPushesMainOrMakesAnMRFromIt() async throws {
+        let repo = try await Repository()
+        defer { repo.remove() }
+        try repo.write("straight to main\n", to: "app.txt")
+        try await repo.git(["commit", "-qam", "straight to main"])
+        let calls = repo.root.appendingPathComponent("calls.txt")
+        let glab = try repo.fakeGlab("""
+        if [ "$1" = api ]; then
+          case "$4" in
+            user) printf '%s' '{"username":"me"}' ;;
+            'projects/platform%2Fteam%2Frobot') printf '%s' '{"default_branch":"main"}' ;;
+            *) printf '[]' ;;
+          esac
+          exit 0
+        fi
+        printf '%s\\n' "$@" >> '\(calls.path)'
+        """)
+        let check = try await MergeRequestPublisher.check(directory: repo.clone, glab: glab)
+        #expect(check.branch == "main")
+        #expect(check.push == .ahead(1))
+        let draft = MergeRequestPublisher.Draft(title: "TTS", description: "x", targetBranch: "main",
+                                                assignees: [], reviewers: [], pushFirst: true)
+        let before = try await repo.git(["rev-parse", "main"], in: repo.root.appendingPathComponent("remote.git"))
+        let error = await #expect(throws: ReviewFailure.self) {
+            try await MergeRequestPublisher.publish(draft, check: check, glab: glab, now: Date())
+        }
+        #expect(error?.message.contains("不能从 main 发起 MR") == true)
+        #expect(try await repo.git(["rev-parse", "main"], in: repo.root.appendingPathComponent("remote.git")) == before)
+        #expect(!FileManager.default.fileExists(atPath: calls.path))
+    }
+
+    @Test func saysWhatGitLabAnsweredWhenItMadeNoMR() async throws {
+        let repo = try await Repository()
+        defer { repo.remove() }
+        try await repo.git(["switch", "-q", "-c", "feat/x"])
+        try await repo.git(["push", "-q", "origin", "feat/x"])
+        let glab = try repo.fakeGlab("""
+        if [ "$1" = api ]; then
+          case "$4" in
+            user) printf '%s' '{"username":"me"}' ;;
+            'projects/platform%2Fteam%2Frobot') printf '%s' '{"default_branch":"main"}' ;;
+            *) printf '[]' ;;
+          esac
+          exit 0
+        fi
+        printf '%s\\n' 'POST merge_requests: 422 {message: [Branch conflict]}' >&2
+        exit 1
+        """)
+        let check = try await MergeRequestPublisher.check(directory: repo.clone, glab: glab)
+        let draft = MergeRequestPublisher.Draft(title: "TTS", description: "x", targetBranch: "main",
+                                                assignees: [], reviewers: [], pushFirst: false)
+        let failure = await #expect(throws: MergeRequestPublisher.DeliveryFailure.self) {
+            try await MergeRequestPublisher.publish(draft, check: check, glab: glab, now: Date())
+        }
+        #expect(failure?.message.contains("422") == true)
+        #expect(failure?.pending != nil)
+    }
+
     @Test func checksTheBranchThenPushesAndCreatesTheMR() async throws {
         let repo = try await Repository()
         defer { repo.remove() }

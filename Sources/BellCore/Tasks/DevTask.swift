@@ -211,13 +211,13 @@ public struct DevTask: Sendable, Equatable, Identifiable {
         return order.compactMap { latest[$0] }
     }
 
-    /// Each linked directory once, the one linked most recently first: where the work
-    /// is delivered from.
+    /// Each directory worked in once (`TaskWorkspace.workDirectory`), the one linked most
+    /// recently first: where the work is delivered from.
     public var recentDirectories: [String] {
         var latest: [String: (at: Date, index: Int)] = [:]
         for (index, session) in sessions.enumerated() {
-            if let current = latest[session.cwd], session.linkedAt < current.at { continue }
-            latest[session.cwd] = (session.linkedAt, index)
+            if let current = latest[session.workDirectory], session.linkedAt < current.at { continue }
+            latest[session.workDirectory] = (session.linkedAt, index)
         }
         return latest.sorted { ($0.value.at, $0.value.index) > ($1.value.at, $1.value.index) }.map(\.key)
     }
@@ -240,6 +240,15 @@ public struct DevTask: Sendable, Equatable, Identifiable {
             copy.sessions.append(workspace)
         }
         return copy.namingUnnamedDelivery(workspace.projectName)
+    }
+
+    /// Keeps up with the session's checkout (`Session.checkout`) when its agent moved the
+    /// work into another worktree, so the branch is read and delivered there. The rest of
+    /// what was recorded when it was linked stays.
+    public func following(_ session: Session) -> DevTask {
+        var copy = self
+        copy.sessions = sessions.map { $0.sessionID == session.id ? $0.following(session) : $0 }
+        return copy
     }
 
     /// Removes the directory with every session linked in it.
@@ -310,14 +319,19 @@ public struct TaskWorkspace: Sendable, Equatable, Codable, Identifiable {
     public var id: String { cwd }
     /// The repository root; for a linked worktree, the main repository.
     public let projectRoot: String
+    /// Where the session was launched: it resumes here.
     public let cwd: String
-    public let branch: String?
+    /// The worktree the session moved its work to (`Session.checkout`); nil while it
+    /// works where it was launched.
+    public private(set) var checkout: String?
+    public private(set) var branch: String?
     public let sessionID: String?
     public let linkedAt: Date
 
     public init(session: Session, at date: Date) {
         projectRoot = session.project.root
         cwd = session.cwd
+        checkout = session.checkout
         branch = session.project.branch
         sessionID = session.id
         linkedAt = date
@@ -342,6 +356,18 @@ public struct TaskWorkspace: Sendable, Equatable, Codable, Identifiable {
     }
 
     public var projectName: String { (projectRoot as NSString).lastPathComponent }
+
+    /// Where the work is: its branch is read, committed, pushed and sent from here.
+    public var workDirectory: String { checkout ?? cwd }
+
+    /// Only a move changes it: the branch is the moved-to checkout's.
+    func following(_ session: Session) -> TaskWorkspace {
+        guard session.checkout != checkout else { return self }
+        var copy = self
+        copy.checkout = session.checkout
+        copy.branch = session.project.branch
+        return copy
+    }
 
     /// Works from any terminal: it goes to the directory first. Nil without a session.
     public var resumeCommand: String? {

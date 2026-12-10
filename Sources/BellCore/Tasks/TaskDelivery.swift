@@ -89,7 +89,7 @@ extension DevTask {
 
     /// The repository's directories, the one linked most recently first.
     public func recentDirectories(in repository: String) -> [String] {
-        let inside = Set(sessions.filter { $0.projectName == repository }.map(\.cwd))
+        let inside = Set(sessions.filter { $0.projectName == repository }.map(\.workDirectory))
         return recentDirectories.filter(inside.contains)
     }
 

@@ -283,9 +283,6 @@ struct PushSheet: View {
     @ViewBuilder private func planView(_ plan: WorkspaceGit.PushPlan, failure: WorkspaceGit.Failure?) -> some View {
         GitSheetHeading(title: plan.force ? "强制推送" : "推送", detail: plan.directory)
         DestinationBox(lines: [("本地分支", plan.branch), ("推到", "origin/" + plan.branch)])
-        if plan.isProtected && plan.refusal == nil {
-            Note("\(plan.branch) 是默认分支或长期分支，直接推送会绕过 MR。", color: .amberText)
-        }
         if let warning = plan.fetchWarning { Note(warning, color: .amberText) }
         if !plan.outgoing.isEmpty {
             CommitList(title: "要推送的提交（\(plan.outgoing.count)）", commits: plan.outgoing, color: .primary)

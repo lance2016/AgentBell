@@ -27,6 +27,35 @@ struct DevTaskTests {
         #expect(workspace.resumeCommand == "cd '/work/robot-web-share' && claude --resume web-1")
     }
 
+    @Test func deliversFromTheWorktreeTheSessionMovedTo() throws {
+        // Launched in the main checkout on main, then moved into a worktree it made.
+        var moved = session("tts-1", cwd: "/work/robot", root: "/work/robot", branch: "main")
+        let task = DevTask(title: "记录 TTS", createdAt: now).linking(TaskWorkspace(session: moved, at: now))
+        #expect(task.recentDirectories == ["/work/robot"])
+
+        moved.checkout = "/work/robot-tts"
+        moved.project = ProjectInfo(root: "/work/robot", branch: "feat/tts", worktree: "/work/robot-tts")
+        let following = task.following(moved)
+        let workspace = try #require(following.workspaces.first)
+        // Resumed where it was launched, delivered from where the work is.
+        #expect(workspace.cwd == "/work/robot")
+        #expect(workspace.workDirectory == "/work/robot-tts")
+        #expect(workspace.branch == "feat/tts")
+        #expect(workspace.linkedAt == now)
+        #expect(following.recentDirectories == ["/work/robot-tts"])
+        #expect(following.recentDirectories(in: "robot") == ["/work/robot-tts"])
+        // A session the task does not hold changes nothing.
+        #expect(task.following(api) == task)
+        #expect(following.following(moved) == following)
+    }
+
+    @Test func readsWorkspacesSavedBeforeCheckoutsWereKept() throws {
+        let saved = #"{"projectRoot":"/work/robot","cwd":"/work/robot","branch":"main","sessionID":"s1","linkedAt":0}"#
+        let workspace = try JSONDecoder().decode(TaskWorkspace.self, from: Data(saved.utf8))
+        #expect(workspace.checkout == nil)
+        #expect(workspace.workDirectory == "/work/robot")
+    }
+
     @Test func resumeCommandQuotesDirectoryAndUnsafeID() {
         let odd = session("a b", cwd: "/work/it's here", root: "/work/x", branch: nil)
         #expect(TaskWorkspace(session: odd, at: now).resumeCommand

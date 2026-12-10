@@ -2,8 +2,10 @@ import Foundation
 
 /// A task workspace's branch against origin, and what the task page does with it: commit,
 /// push and force push. A push always goes to the branch of the same name on origin
-/// (`refs/heads/B:refs/heads/B`), never to whatever upstream the branch tracks, and a
-/// force push is refused for the default branch and the usual long-lived ones.
+/// (`refs/heads/B:refs/heads/B`), never to whatever upstream the branch tracks, and the
+/// default branch and the usual long-lived ones are never pushed at all: their changes
+/// come in through merge requests. GitLab's own branch protection lets maintainers push,
+/// so this is the floor for them too.
 public enum WorkspaceGit {
     public struct Status: Sendable, Equatable {
         public enum Sync: Sendable, Equatable {
@@ -106,7 +108,7 @@ public enum WorkspaceGit {
     }
 
     public static let listLimit = 20
-    /// Never force pushed, whatever origin's default branch is.
+    /// Never pushed, whatever origin's default branch is.
     static let longLived: Set<String> = ["main", "master", "develop", "dev", "trunk"]
 
     public static func isProtected(_ branch: String?, defaultBranch: String?) -> Bool {
@@ -301,6 +303,7 @@ public enum WorkspaceGit {
             refusal = pushRefusal(status, overwritten: overwritten, email: await userEmail(git, directory))
         } else {
             outgoing = await commits(git, directory, ["HEAD", "--not", "--remotes=origin"])
+            refusal = status.isProtected ? protectedRefusal(branch) : nil
         }
         return PushPlan(
             directory: cwd, branch: branch, head: head, remoteHead: status.remoteHead,
@@ -309,19 +312,21 @@ public enum WorkspaceGit {
         )
     }
 
-    /// Why the branch cannot be pushed from here: nothing to send, origin ahead, or a
-    /// force push that would hit a long-lived branch or someone else's commits.
+    static func protectedRefusal(_ branch: String) -> String {
+        "\(branch) 是默认分支或长期分支，麦麦不会推送它。请在新分支上提交（git switch -c feat/…），再提 MR 合进来。"
+    }
+
+    /// Why the branch cannot be pushed from here: a long-lived branch, nothing to send,
+    /// origin ahead, or a force push that would drop someone else's commits.
     static func pushRefusal(_ status: Status, overwritten: [Commit], email: String?) -> String? {
         let branch = status.branch ?? ""
+        if status.isProtected { return protectedRefusal(branch) }
         switch status.sync {
         case .synced:
             return "本地和 origin/\(branch) 一致，没有要推送的提交。"
         case .behind(let count):
             return "origin/\(branch) 比本地多 \(count) 个提交，本地没有新提交要推送。需要的话在终端运行 git pull --ff-only。"
         case .diverged:
-            if status.isProtected {
-                return "\(branch) 是默认分支或长期分支，这里不会强制推送它。请在终端处理。"
-            }
             let others = overwritten.filter { email == nil || $0.email.caseInsensitiveCompare(email ?? "") != .orderedSame }
             if !others.isEmpty {
                 let authors = Array(Set(others.map(\.author))).sorted().joined(separator: "、")
@@ -340,10 +345,8 @@ public enum WorkspaceGit {
         guard let now = await status(cwd: plan.directory), now.branch == plan.branch, now.head == plan.head else {
             throw Failure("分支在这期间有了变化（新提交或切换了分支），没有推送。请重新打开推送。")
         }
-        // Checked again here, so no plan can force a long-lived branch.
-        if plan.force && isProtected(plan.branch, defaultBranch: now.defaultBranch) {
-            throw Failure("\(plan.branch) 是默认分支或长期分支，这里不会强制推送它。")
-        }
+        // Checked again here, so no plan can push a long-lived branch.
+        if now.isProtected { throw Failure(protectedRefusal(plan.branch)) }
         let git = try ReviewRunner.gitExecutable()
         let environment = await LoginShell.environment().merging(["GIT_TERMINAL_PROMPT": "0"]) { $1 }
         guard let output = await run(git, URL(fileURLWithPath: plan.directory), plan.arguments,
