@@ -216,7 +216,7 @@ struct PanelView: View {
         if let toolPage = state.toolPage {
             // The list beside its detail fills the pane, as the tasks page does.
             if toolPage == .requirements { return nil }
-            return toolPage.hasProjectScope ? BellLayout.workspaceWidth : BellLayout.toolboxWidth
+            return toolPage.hasProjectScope || toolPage == .local ? BellLayout.workspaceWidth : BellLayout.toolboxWidth
         }
         if state.tasksVisible { return nil }
         if state.reportPage != nil {
@@ -717,6 +717,7 @@ struct PanelView: View {
                     case .messages:
                         MessagesPage(chat: store.chat, stickers: store.stickers, conversationID: Bindable(state).conversationID,
                                      openSettings: store.peers.openSettings, pasteRequest: state.chatPasteRequest)
+                    case .local: LocalExtensionsPage()
                     }
                 }
             } else if state.tasksVisible || state.canBrowse(store) || session != nil {

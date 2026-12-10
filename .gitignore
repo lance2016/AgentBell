@@ -3,3 +3,5 @@ build/
 .swiftpm/
 .DS_Store
 generated_images/
+# Pages kept on this machine only; see Package.swift.
+/LocalExtensions

@@ -70,6 +70,8 @@ if [ "$DRY_RUN" = 0 ]; then
   ! gh release view "$TAG" >/dev/null 2>&1 || fail "release $TAG already exists"
 fi
 
+# Pages kept on this machine only (LocalExtensions/, see Package.swift) stay out of what is uploaded.
+export AGENTBELL_PUBLIC_BUILD=1
 scripts/build-app.sh --no-launch
 APP="$ROOT/build/$APP_BASENAME"
 /bin/bash scripts/verify-release-package.sh "$APP"

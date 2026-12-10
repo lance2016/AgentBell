@@ -1,0 +1,50 @@
+import SwiftUI
+#if LOCAL_EXTENSIONS
+import AgentBellExtensions
+#endif
+
+/// Pages from a package kept on this machine only (see Package.swift). They show as one more
+/// tool; nothing in this repository says what they are.
+enum LocalExtensions {
+    struct Page: Identifiable, Sendable {
+        let id: String
+        let title: String
+        let symbol: String
+        let note: String
+        let view: @MainActor @Sendable () -> AnyView
+    }
+
+    static let pages: [Page] = {
+        #if LOCAL_EXTENSIONS
+        AgentBellExtensions.pages.map { Page(id: $0.id, title: $0.title, symbol: $0.symbol, note: $0.note, view: $0.view) }
+        #else
+        []
+        #endif
+    }()
+
+    /// A single page goes by its own name; several share one tool.
+    static var title: String { pages.count == 1 ? pages[0].title : "本地扩展" }
+    static var symbol: String { pages.count == 1 ? pages[0].symbol : "puzzlepiece.extension" }
+    static var note: String { pages.count == 1 ? pages[0].note : pages.map(\.title).joined(separator: "、") }
+}
+
+struct LocalExtensionsPage: View {
+    @State private var picked = LocalExtensions.pages.first?.id
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if LocalExtensions.pages.count > 1 {
+                Picker("本地扩展", selection: $picked) {
+                    ForEach(LocalExtensions.pages) { Text($0.title).tag(Optional($0.id)) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .padding(.vertical, 8)
+            }
+            if let page = LocalExtensions.pages.first(where: { $0.id == picked }) {
+                page.view()
+            }
+        }
+    }
+}

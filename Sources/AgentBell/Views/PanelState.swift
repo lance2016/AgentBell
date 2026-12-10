@@ -780,6 +780,14 @@ enum ToolPage: String, CaseIterable {
     case toolbox
     case secrets
     case network
+    /// The pages of a package on this machine only; see LocalExtensions.swift.
+    case local
+
+    /// `local` only when this build has local pages.
+    static var allCases: [ToolPage] {
+        [.messages, .requirements, .links, .commands, .toolbox, .secrets, .network]
+            + (LocalExtensions.pages.isEmpty ? [] : [.local])
+    }
 
     var title: String {
         switch self {
@@ -790,6 +798,7 @@ enum ToolPage: String, CaseIterable {
         case .toolbox: "工具箱"
         case .secrets: "密钥"
         case .network: "网络"
+        case .local: LocalExtensions.title
         }
     }
 
@@ -802,6 +811,7 @@ enum ToolPage: String, CaseIterable {
         case .toolbox: "briefcase"
         case .secrets: "key"
         case .network: "network"
+        case .local: LocalExtensions.symbol
         }
     }
 
@@ -815,6 +825,7 @@ enum ToolPage: String, CaseIterable {
         case .toolbox: "ID 转换、时间戳、JWT 解码等小工具"
         case .secrets: "API key 等密钥，验证指纹后查看"
         case .network: "本机和出口 IP、连通性、DNS、测速，连不上时查出卡在哪"
+        case .local: LocalExtensions.note
         }
     }
 
