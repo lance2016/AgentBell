@@ -1,6 +1,8 @@
+import BellCore
 import Foundation
 import Testing
 @testable import AgentBell
+@testable import QuickLinksFeature
 
 struct QuickLinkCatalogArchiveTests {
     private let fixture = Data("""
@@ -18,7 +20,7 @@ struct QuickLinkCatalogArchiveTests {
 
     @Test func teamArchivePreservesGroupsAndEveryEnvironment() throws {
         let original = try JSONDecoder().decode(QuickLinkCatalog.self, from: fixture)
-        let exported = try ToolSettingsArchive.jsonData(for: QuickLinkCatalogArchive(catalog: original))
+        let exported = try ArchiveJSON.data(for: QuickLinkCatalogArchive(catalog: original))
         let archive = try #require(try QuickLinkCatalogArchive.readIfCatalog(exported))
         #expect(archive.catalog == original)
         #expect(archive.catalog.groups.map(\.title) == ["Applications", "Shared"])

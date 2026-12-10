@@ -1,4 +1,5 @@
 import AppKit
+import BellUI
 import SwiftUI
 
 /// Settings › 工作流: the proxy their background runs share, then the things Claude runs for

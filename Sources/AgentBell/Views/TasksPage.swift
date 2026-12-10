@@ -1,4 +1,5 @@
 import BellCore
+import BellUI
 import SwiftUI
 
 /// What a task page and the session menus can do with tasks.
@@ -38,7 +39,7 @@ struct TasksPage: View {
     @FocusState private var addFocused: Bool
     @FocusState private var searchFocused: Bool
     @FocusState private var listFocused: Bool
-    @Environment(\.presentTaskOpenPanel) private var presentOpenPanel
+    @Environment(\.presentOpenPanel) private var presentOpenPanel
     /// The list's width, dragged at the divider and kept across launches.
     @AppStorage("tasks.listWidth") private var listWidth: Double = TaskSplitLayout.defaultWidth
     /// The width when the drag began; nil while not dragging.

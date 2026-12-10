@@ -1,4 +1,5 @@
 import BellCore
+import BellUI
 import SwiftUI
 
 /// GitLab users picked by searching the project's members: each one picked is a chip

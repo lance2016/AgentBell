@@ -1,5 +1,7 @@
 import AppKit
 import BellCore
+import BellUI
+import QuickLinksFeature
 import SwiftUI
 
 /// A borderless panel that can take keyboard focus without activating the app, and
@@ -87,7 +89,7 @@ final class PanelController {
     @discardableResult
     func searchCurrentPage() -> Bool {
         if state.tasksVisible && state.issueCapture == nil { state.focusTaskSearch() }
-        else if state.toolPage == .links || state.toolPage == .commands { state.focusLinksSearch() }
+        else if hasPageSearch { state.focusPageSearch() }
         else if state.reportPage != nil { return state.focusReportSearch() }
         else if state.toolPage == nil, !state.tasksVisible, state.reportPage == nil,
                 state.detailSession(store) == nil, state.canBrowse(store) {
@@ -108,12 +110,18 @@ final class PanelController {
     /// What `searchCurrentPage` acts on; the menu greys ⌘F elsewhere.
     var canSearchCurrentPage: Bool {
         if state.tasksVisible { return state.issueCapture == nil }
-        if state.toolPage == .links || state.toolPage == .commands { return true }
+        if hasPageSearch { return true }
         if state.reportPage != nil { return !state.showsReportDetail }
         return state.toolPage == nil && state.detailSession(store) == nil && state.canBrowse(store)
     }
 
     var canSearchGlobally: Bool { state.canBrowse(store) }
+
+    /// A feature page with its own search field is open.
+    private var hasPageSearch: Bool {
+        guard case let .feature(id) = state.toolPage else { return false }
+        return Features.page(id)?.searchable == true
+    }
 
     var canFocusSessionList: Bool {
         sessionPage && state.detailSession(store) == nil && state.canBrowse(store)
@@ -474,7 +482,7 @@ final class PanelController {
 
     private func didHide() {
         hiddenAt = Date()
-        KeyVault.shared.lock()
+        for page in Features.pages { page.panelDidHide?() }
         countOpen(false)
         removeMonitors()
         onVisibilityChange?(false)
@@ -633,10 +641,10 @@ final class PanelController {
             root.sidebarShown = { [weak self] shown in self?.showSplitSidebar(shown) }
         }
         return root
-            .environment(\.presentTaskOpenPanel) { [weak self] picker, complete in
+            .environment(\.presentOpenPanel) { [weak self] picker, complete in
                 self?.presentFilePanel(picker) { complete(picker.urls) }
             }
-            .environment(\.presentToolSavePanel) { [weak self] picker, complete in
+            .environment(\.presentSavePanel) { [weak self] picker, complete in
                 self?.presentFilePanel(picker) { if let url = picker.url { complete(url) } }
             }
     }
@@ -724,8 +732,9 @@ final class PanelController {
     }
 
     private func hidePopoverUnlessPresentingSheet() {
-        // The Touch ID prompt takes the focus, and its password button is a click outside.
-        guard !showingAttachedFilePanel, panel.attachedSheet == nil, !KeyVault.shared.isAuthenticating else { return }
+        // A prompt such as Touch ID takes the focus, and its password button is a click outside.
+        guard !showingAttachedFilePanel, panel.attachedSheet == nil,
+              !Features.pages.contains(where: { $0.holdsPanel?() == true }) else { return }
         hide()
     }
 

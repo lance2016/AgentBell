@@ -1,5 +1,6 @@
 import AppKit
 import BellCore
+import BellUI
 import SwiftUI
 
 /// One notification bubble with a status mark and a tail on the leading notice.

@@ -1,4 +1,5 @@
 import BellCore
+import BellUI
 import SwiftUI
 
 /// A member: the name and what they may do, two lines; the open_id is in the hover help.

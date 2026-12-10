@@ -1,4 +1,5 @@
 import AppKit
+import BellUI
 import SwiftUI
 
 /// The editor's text view, for the format buttons to act on its selection.

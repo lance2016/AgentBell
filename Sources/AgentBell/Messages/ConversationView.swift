@@ -1,5 +1,6 @@
 import AppKit
 import BellCore
+import BellUI
 import PeerChat
 import PeerTransport
 import PeerWire
@@ -37,7 +38,7 @@ struct ConversationView: View {
     @State private var choosingSticker = false
     /// The message the next text answers.
     @State private var replying: ChatMessage?
-    @Environment(\.presentTaskOpenPanel) private var presentOpenPanel
+    @Environment(\.presentOpenPanel) private var presentOpenPanel
 
     /// How many of the latest messages show at first, and how many more each time.
     static let page = 200
@@ -539,7 +540,7 @@ struct MessageBubble: View {
     let revoke: () -> Void
     let delete: () -> Void
 
-    @Environment(\.presentToolSavePanel) private var presentSavePanel
+    @Environment(\.presentSavePanel) private var presentSavePanel
 
     static let maxWidth: CGFloat = 480
 

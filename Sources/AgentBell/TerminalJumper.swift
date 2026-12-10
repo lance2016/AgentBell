@@ -1,5 +1,6 @@
 import AppKit
 import BellCore
+import BellUI
 import CoreServices
 
 /// Whether macOS lets AgentBell control a terminal (Automation).

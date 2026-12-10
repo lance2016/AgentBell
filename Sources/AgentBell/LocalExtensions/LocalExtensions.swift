@@ -1,3 +1,4 @@
+import BellUI
 import SwiftUI
 #if LOCAL_EXTENSIONS
 import AgentBellExtensions
@@ -22,10 +23,17 @@ enum LocalExtensions {
         #endif
     }()
 
-    /// A single page goes by its own name; several share one tool.
-    static var title: String { pages.count == 1 ? pages[0].title : "本地扩展" }
-    static var symbol: String { pages.count == 1 ? pages[0].symbol : "puzzlepiece.extension" }
-    static var note: String { pages.count == 1 ? pages[0].note : pages.map(\.title).joined(separator: "、") }
+    /// One more tool when this build has local pages: a single page goes by its own name,
+    /// several share one.
+    static let feature: FeaturePage? = pages.isEmpty ? nil : FeaturePage(
+        id: "local",
+        title: pages.count == 1 ? pages[0].title : "本地扩展",
+        symbol: pages.count == 1 ? pages[0].symbol : "puzzlepiece.extension",
+        note: pages.count == 1 ? pages[0].note : pages.map(\.title).joined(separator: "、"),
+        maxWidth: BellLayout.workspaceWidth
+    ) { _ in
+        LocalExtensionsPage()
+    }
 }
 
 struct LocalExtensionsPage: View {

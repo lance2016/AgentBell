@@ -1,5 +1,6 @@
 import AppKit
 import BellCore
+import BellUI
 import SwiftUI
 
 /// 提交: every change in the workspace (`git add -A`) as one commit on the branch it is

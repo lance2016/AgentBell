@@ -1,4 +1,5 @@
 import BellCore
+import BellUI
 import SwiftUI
 
 /// 提交前检查 in the MR form, run as soon as it opens: whether the branch holds the

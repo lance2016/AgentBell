@@ -1,5 +1,6 @@
 import AppKit
 import BellCore
+import BellUI
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -178,7 +179,7 @@ struct IssueSourceControl: View {
 struct AttachmentControls: View {
     let add: ([IssueAttachment]) -> Void
 
-    @Environment(\.presentTaskOpenPanel) private var presentOpenPanel
+    @Environment(\.presentOpenPanel) private var presentOpenPanel
     @State private var pasteFailed = false
 
     var body: some View {
@@ -208,22 +209,6 @@ struct AttachmentControls: View {
         panel.allowsMultipleSelection = true
         pasteFailed = false
         presentOpenPanel(panel) { urls in add(urls.map(IssueAttachment.file)) }
-    }
-}
-
-private enum TaskOpenPanelPresenter: EnvironmentKey {
-    static let defaultValue: @MainActor (NSOpenPanel, @escaping @MainActor ([URL]) -> Void) -> Void = { panel, complete in
-        panel.begin { response in
-            if response == .OK { complete(panel.urls) }
-        }
-    }
-}
-
-/// Present file pickers from the workspace or a standalone editor.
-extension EnvironmentValues {
-    var presentTaskOpenPanel: @MainActor (NSOpenPanel, @escaping @MainActor ([URL]) -> Void) -> Void {
-        get { self[TaskOpenPanelPresenter.self] }
-        set { self[TaskOpenPanelPresenter.self] = newValue }
     }
 }
 

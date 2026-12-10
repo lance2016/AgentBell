@@ -1,5 +1,6 @@
 import AppKit
 import BellCore
+import BellUI
 import Carbon.HIToolbox
 import SwiftUI
 

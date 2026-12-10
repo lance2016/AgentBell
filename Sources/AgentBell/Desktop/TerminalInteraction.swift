@@ -1,3 +1,4 @@
+import BellUI
 import SwiftUI
 
 /// The gestures and modes available in the desktop mascot guide.

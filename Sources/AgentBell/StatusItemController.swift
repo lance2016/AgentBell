@@ -1,5 +1,6 @@
 import AppKit
 import BellCore
+import BellUI
 import Observation
 
 /// The menu bar icon (UI_DESIGN.md §3). It never animates; the badge shape gives the state.

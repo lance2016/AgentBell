@@ -1,4 +1,5 @@
 import BellCore
+import BellUI
 import SwiftUI
 
 /// 数据: how much one worked with AI in a week or a month, read from the session

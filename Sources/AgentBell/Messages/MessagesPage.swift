@@ -1,4 +1,5 @@
 import BellCore
+import BellUI
 import PeerChat
 import PeerTransport
 import PeerWire

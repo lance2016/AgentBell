@@ -103,8 +103,18 @@ agent-bell/
 │   │   ├── Terminal/      按进程号找所在应用和终端设备号、三种终端的脚本、VS Code 窗口
 │   │   ├── Updates/       检查新版本、校验更新包签名
 │   │   └── Weekly/        周报和月报的时间范围、素材、生成
-│   ├── AgentBell/         应用本体：状态栏、面板、桌面角色、设置、通知、审查和周报窗口
+│   ├── QuickLinksFeature/ 快捷链接：个人链接、团队目录、单独的链接窗口
+│   ├── CommandsFeature/   常用命令模板
+│   ├── ToolboxFeature/    工具箱的卡片，交给外壳一份页面描述（BellUI 的 FeaturePage）
+│   ├── NetworkFeature/    网络页的卡片，同上
+│   ├── SecretsFeature/    密钥页：自己画整页，面板收起时上锁
+│   ├── AgentBell/         应用本体：状态栏、面板、桌面角色、设置、通知、审查和周报窗口；
+│   │                      Features/Features.swift 是功能登记表，侧栏、快捷键、「设置 › 工具」都读它
 │   └── agent-bell-hook/   钩子程序，只依赖 Foundation，启动要快
+├── Packages/              别的 App 也能引用的本地包
+│   ├── bell-ui-kit/       BellUI：颜色、字号、布局常量、卡片和各页面共用的小控件
+│   ├── key-vault-kit/     密钥库：模型、导入解析、钥匙串存储
+│   └── peer-message-kit/  局域网消息：报文、连接、收发、聊天
 ├── Tests/BellCoreTests/
 ├── scripts/
 │   ├── build-app.sh       编译、组装 .app、签名，可选装进「应用程序」；版本号写在这里

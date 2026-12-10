@@ -34,7 +34,8 @@ final class PanelState {
     private var selectionBeforeSearch: String?
     private var searchOrigin: (tasks: Bool, report: ReportPage?, tool: ToolPage?, detail: String?)?
     private(set) var taskSearchFocusRequest = false
-    private(set) var linksSearchFocusRequest = 0
+    /// ⌘F on a feature page with its own search field.
+    private(set) var pageSearchFocusRequest = 0
     private(set) var reportSearchFocusRequest = 0
     private(set) var sessionListFocusRequest = 0
     /// ⌃Tab and ⌃⇧Tab add +1 or -1; the open session detail moves its tab by the change.
@@ -54,8 +55,8 @@ final class PanelState {
         taskSearchFocusRequest = false
     }
 
-    func focusLinksSearch() {
-        linksSearchFocusRequest &+= 1
+    func focusPageSearch() {
+        pageSearchFocusRequest &+= 1
     }
 
     /// ⌘F on a report list. Not from a report or the new-report form, which ⌘F would leave.
@@ -243,9 +244,9 @@ final class PanelState {
 
     private(set) var toolPage: ToolPage?
     /// The tool page last open, where the narrow panel's single 工具 button returns.
-    private(set) var lastToolPage = ToolPage.links
-    /// Counts the panel coming back on the 密钥 page, whose view stays where it was.
-    private(set) var secretsVisit = 0
+    private(set) var lastToolPage = ToolPage.tools.first ?? .messages
+    /// Counts the panel coming back on a feature's page, whose view stays where it was.
+    private(set) var pageVisit = 0
     private(set) var toolProject: String?
 
     func selectToolProject(_ project: String?) { toolProject = project }
@@ -680,8 +681,8 @@ final class PanelState {
     /// - Returns: whether the page changed, so the list should take the keyboard.
     @discardableResult
     func reopen(_ store: SessionStore, keepingPlace: Bool) -> Bool {
-        // The vault locked when the panel went away; back on its page, it asks again.
-        defer { if toolPage == .secrets { secretsVisit &+= 1 } }
+        // The 密钥 page's vault locked when the panel went away; back on it, it asks again.
+        defer { if case .feature = toolPage { pageVisit &+= 1 } }
         guard keepingPlace else {
             resetSelection(store)
             return true
@@ -772,22 +773,25 @@ final class PanelState {
 
 /// The pages beside the sessions that are the same in every project: 消息 and 需求, then
 /// the tools. Neither of the first two is a tool, but they come and go the way tools do.
-enum ToolPage: String, CaseIterable {
+enum ToolPage: Hashable {
     case messages
     case requirements
     case stats
-    case links
-    case commands
-    case toolbox
-    case secrets
-    case network
-    /// The pages of a package on this machine only; see LocalExtensions.swift.
-    case local
+    /// A page a feature brings, by its id; see Features.swift.
+    case feature(String)
 
-    /// `local` only when this build has local pages.
     static var allCases: [ToolPage] {
-        [.messages, .requirements, .stats, .links, .commands, .toolbox, .secrets, .network]
-            + (LocalExtensions.pages.isEmpty ? [] : [.local])
+        [.messages, .requirements, .stats] + Features.pages.map { .feature($0.id) }
+    }
+
+    /// Stored while the page is off in Settings › 工具.
+    var id: String {
+        switch self {
+        case .messages: "messages"
+        case .requirements: "requirements"
+        case .stats: "stats"
+        case let .feature(id): id
+        }
     }
 
     var title: String {
@@ -795,12 +799,7 @@ enum ToolPage: String, CaseIterable {
         case .messages: "消息"
         case .requirements: "需求"
         case .stats: "数据"
-        case .links: "快捷链接"
-        case .commands: "常用命令"
-        case .toolbox: "工具箱"
-        case .secrets: "密钥"
-        case .network: "网络"
-        case .local: LocalExtensions.title
+        case let .feature(id): Features.page(id)?.title ?? id
         }
     }
 
@@ -809,12 +808,7 @@ enum ToolPage: String, CaseIterable {
         case .messages: "bubble.left.and.bubble.right"
         case .requirements: "list.bullet.clipboard"
         case .stats: "chart.bar.xaxis"
-        case .links: "link"
-        case .commands: "terminal"
-        case .toolbox: "briefcase"
-        case .secrets: "key"
-        case .network: "network"
-        case .local: LocalExtensions.symbol
+        case let .feature(id): Features.page(id)?.symbol ?? "questionmark.square"
         }
     }
 
@@ -824,17 +818,9 @@ enum ToolPage: String, CaseIterable {
         case .messages: "和局域网里的同事发消息"
         case .requirements: "手工录入、文件导入和飞书里提来的需求，记清来源，转成开发任务"
         case .stats: "每周、每月用 AI 开发的数据：提问、会话、并行、作息和 token"
-        case .links: "常用网站和服务，按环境一键打开"
-        case .commands: "填好变量就能复制的终端命令和查询"
-        case .toolbox: "ID 转换、时间戳、JWT 解码等小工具"
-        case .secrets: "API key 等密钥，验证指纹后查看"
-        case .network: "本机和出口 IP、连通性、DNS、测速，连不上时查出卡在哪"
-        case .local: LocalExtensions.note
+        case let .feature(id): Features.page(id)?.note ?? ""
         }
     }
-
-    /// Links and commands can belong to a project; the other pages are the same everywhere.
-    var hasProjectScope: Bool { self == .links || self == .commands }
 
     /// 消息, 需求 and 数据 are pages of their own; the rest are tools.
     var isTool: Bool { self != .messages && self != .requirements && self != .stats }

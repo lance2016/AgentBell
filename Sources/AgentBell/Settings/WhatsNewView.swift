@@ -1,4 +1,5 @@
 import AppKit
+import BellUI
 import SwiftUI
 
 /// What this version adds, opened from Settings › About. Update `items` with each release,

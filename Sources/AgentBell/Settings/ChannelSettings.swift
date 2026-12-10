@@ -1,4 +1,5 @@
 import BellCore
+import BellUI
 import SwiftUI
 
 /// 飞书机器人, in the order it is set up: the connection, requests waiting for an answer,

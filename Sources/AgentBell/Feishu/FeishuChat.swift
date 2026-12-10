@@ -1,4 +1,5 @@
 import BellCore
+import BellUI
 import Foundation
 import KeyVaultStore
 import Observation
