@@ -17,15 +17,15 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "bubble.left.and.bubble.right",
-             title: "多个飞书机器人",
-             detail: "换飞书企业时新旧两个机器人一起连着。每个机器人有自己的成员和申请记录，从哪个收到就用哪个回复。"),
-        Item(symbol: "person.badge.plus",
-             title: "申请表开通",
-             detail: "不在名单上的人收到一张申请表，自己填名字、勾想用的功能；管理员在卡片上点同意或拒绝。"),
-        Item(symbol: "text.bubble",
-             title: "会话行看得到问了什么",
-             detail: "宽列表里标题下面是你问的话和回答；点行上的任务标签直接打开任务。"),
+        Item(symbol: "questionmark.bubble",
+             title: "在飞书里问项目",
+             detail: "引用一条消息再 @ 机器人，或发「问项目 …」。Claude Opus 5.5 读 origin 上的最新代码分析，答案先私聊给管理员。"),
+        Item(symbol: "checkmark.bubble",
+             title: "确认后才回复",
+             detail: "管理员点「发到群里」才回复对方；点「不发」对方什么也收不到。"),
+        Item(symbol: "folder.badge.gearshape",
+             title: "设置可以问的项目",
+             detail: "设置 › 飞书机器人 › 问项目：填项目名、本地仓库和分支，再给要用的人勾上「问项目」。"),
     ]
 }
 
