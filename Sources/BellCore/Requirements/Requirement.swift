@@ -30,7 +30,7 @@ public struct Requirement: Sendable, Equatable, Identifiable {
         /// Still to be dealt with.
         public var isOpen: Bool { self == .new || self == .accepted }
 
-        /// What the user may set by hand; drafts only come and go through Feishu.
+        /// What the user may set by hand; a draft is made only in Feishu.
         public static let settable: [Status] = [.new, .accepted, .done, .rejected, .withdrawn]
     }
 
@@ -54,6 +54,8 @@ public struct Requirement: Sendable, Equatable, Identifiable {
     public var needsTidying: Bool
     /// Feishu cards sent about it, newest last: a reply to any of them is about it.
     public var cardMessageIDs: [String]
+    /// When its reporter was reminded in a direct chat that the draft waits for them.
+    public var remindedAt: Date?
     public let createdAt: Date
     public var updatedAt: Date
     /// Keys in `requirement.json` this version does not know, written back as they were.
@@ -63,7 +65,7 @@ public struct Requirement: Sendable, Equatable, Identifiable {
                 status: Status = .new, priority: DevTask.Priority = .p2, reporter: RequirementPerson? = nil,
                 sources: [RequirementSource] = [], taskIDs: [UUID] = [], events: [RequirementEvent] = [],
                 rejectReason: String = "", needsTidying: Bool = false, cardMessageIDs: [String] = [],
-                createdAt: Date, updatedAt: Date? = nil) {
+                remindedAt: Date? = nil, createdAt: Date, updatedAt: Date? = nil) {
         self.id = id
         self.number = number
         self.title = title
@@ -77,6 +79,7 @@ public struct Requirement: Sendable, Equatable, Identifiable {
         self.rejectReason = rejectReason
         self.needsTidying = needsTidying
         self.cardMessageIDs = cardMessageIDs
+        self.remindedAt = remindedAt
         self.createdAt = createdAt
         self.updatedAt = updatedAt ?? createdAt
         self.extra = [:]

@@ -245,7 +245,7 @@ private struct RequirementRecord: Codable {
 
     private enum Key: String, CaseIterable {
         case id, number, status, priority, reporter, sources, taskIDs, events, rejectReason, needsTidying,
-             cardMessageIDs, createdAt, updatedAt
+             cardMessageIDs, remindedAt, createdAt, updatedAt
     }
 
     init(from decoder: Decoder) throws {
@@ -268,6 +268,7 @@ private struct RequirementRecord: Codable {
             rejectReason: try value(.rejectReason, String.self) ?? "",
             needsTidying: try value(.needsTidying, Bool.self) ?? false,
             cardMessageIDs: try value(.cardMessageIDs, [String].self) ?? [],
+            remindedAt: try value(.remindedAt, Date.self),
             createdAt: createdAt,
             updatedAt: try value(.updatedAt, Date.self)
         )
@@ -295,6 +296,7 @@ private struct RequirementRecord: Codable {
         if !r.rejectReason.isEmpty { try container.encode(r.rejectReason, forKey: AnyKey(Key.rejectReason.rawValue)) }
         if r.needsTidying { try container.encode(true, forKey: AnyKey(Key.needsTidying.rawValue)) }
         if !r.cardMessageIDs.isEmpty { try container.encode(r.cardMessageIDs, forKey: AnyKey(Key.cardMessageIDs.rawValue)) }
+        try container.encodeIfPresent(r.remindedAt, forKey: AnyKey(Key.remindedAt.rawValue))
         try container.encode(r.createdAt, forKey: AnyKey(Key.createdAt.rawValue))
         try container.encode(r.updatedAt, forKey: AnyKey(Key.updatedAt.rawValue))
     }

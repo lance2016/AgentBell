@@ -67,17 +67,22 @@ struct RequirementStoreTests {
         #expect(store.requirement(requirement.id)?.title == "导出 ")
     }
 
-    @Test func staleDraftsAreWithdrawnAtLoad() throws {
+    @Test func expiredDraftsAreWithdrawnAndReturned() throws {
         let archive = RequirementArchive(root: root)
         let old = Requirement(number: 5, title: "老草稿", status: .draft,
-                              createdAt: Date().addingTimeInterval(-RequirementStore.draftLifetime - 60))
+                              createdAt: Date().addingTimeInterval(-DraftReminder.lifetime - 60))
         let fresh = Requirement(number: 6, title: "新草稿", status: .draft, createdAt: Date())
         try archive.write(old, previous: nil)
         try archive.write(fresh, previous: nil)
         let store = RequirementStore(root: root)
         store.load(watching: false)
-        #expect(store.requirement(number: 5)?.status == .withdrawn)
+        // Loading leaves them: the sweep withdraws them, so their reporters hear of it.
+        #expect(store.requirement(number: 5)?.status == .draft)
+        let withdrawn = store.withdrawExpiredDrafts()
+        #expect(withdrawn.map(\.number) == [5])
+        #expect(withdrawn.first?.status == .withdrawn)
         #expect(store.requirement(number: 6)?.status == .draft)
+        #expect(store.withdrawExpiredDrafts().isEmpty)
     }
 
     @Test func findsTheRequirementACardWasAbout() {

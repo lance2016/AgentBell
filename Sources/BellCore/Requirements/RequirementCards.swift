@@ -103,13 +103,49 @@ public enum RequirementCards {
             lines.append("没能自动整理（\(escape(failure))），先按原话填好了，改完再提交。")
         }
         if lines.isEmpty { lines.append("看看下面整理得对不对，改完点「提交」。") }
-        return FeishuCard(title: "需求草稿 \(requirement.code)", tone: .blue, blocks: [lines.joined(separator: "\n")],
-                          note: "只有提出人能提交或取消。回复这张卡片发「确认」「取消」也行",
-                          form: FeishuCard.Form(
-                              fields: RequirementForm.fields(title: requirement.title, body: requirement.body,
-                                                             priority: requirement.priority),
-                              buttons: [.init(name: RequirementForm.submit, text: "提交", style: .primary),
-                                        .init(name: RequirementForm.cancel, text: "取消")]))
+        return form(requirement, title: "需求草稿 \(requirement.code)", lead: lines.joined(separator: "\n"))
+    }
+
+    /// The draft again, in a direct chat a day after it was left: the reporter checks it and
+    /// submits it right here.
+    public static func reminder(_ requirement: Requirement) -> FeishuCard {
+        var lines = ["你 \(time(requirement.createdAt)) 提的需求还是草稿，开发那边还看不到。看看下面对不对，改完点「提交」；不要了点「取消」。"]
+        let missing = requirement.body.missing
+        if !missing.isEmpty {
+            lines.append("还缺：\(missing.map(\.rawValue).joined(separator: "、"))，能补就直接填上。")
+        }
+        lines.append("\(time(DraftReminder.withdrawsAt(requirement))) 前没提交，草稿会自动撤回。")
+        return form(requirement, title: "需求 \(requirement.code) 还没提交", lead: lines.joined(separator: "\n"))
+    }
+
+    /// A draft withdrawn after a week, told to its reporter. The form keeps what it said, so
+    /// one click files it again as a new requirement.
+    public static func expired(_ requirement: Requirement) -> FeishuCard {
+        FeishuCard(title: "需求 \(requirement.code) 已自动撤回", tone: .grey,
+                   blocks: ["**\(escape(requirement.title))** 的草稿放了 7 天没有提交，已经撤回。还需要的话，看看下面的内容，点「重新提交」会提一条新需求。"],
+                   note: "不需要了就不用管它",
+                   form: FeishuCard.Form(
+                       fields: RequirementForm.fields(title: requirement.title, body: requirement.body,
+                                                      priority: requirement.priority),
+                       buttons: [.init(name: RequirementForm.create, text: "重新提交", style: .primary)]))
+    }
+
+    private static func form(_ requirement: Requirement, title: String, lead: String) -> FeishuCard {
+        FeishuCard(title: title, tone: .blue, blocks: [lead],
+                   note: "只有提出人能提交或取消。回复这张卡片发「确认」「取消」也行",
+                   form: FeishuCard.Form(
+                       fields: RequirementForm.fields(title: requirement.title, body: requirement.body,
+                                                      priority: requirement.priority),
+                       buttons: [.init(name: RequirementForm.submit, text: "提交", style: .primary),
+                                 .init(name: RequirementForm.cancel, text: "取消")]))
+    }
+
+    /// 12月9日 17:05, in this Mac's time zone.
+    static func time(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "M月d日 HH:mm"
+        return formatter.string(from: date)
     }
 
     /// An empty form from the menu's 提需求: whoever submits it is the reporter.

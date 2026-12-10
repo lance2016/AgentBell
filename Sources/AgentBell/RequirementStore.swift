@@ -23,8 +23,6 @@ final class RequirementStore {
     /// A requirement's status changed in the app: before and after.
     @ObservationIgnored var onStatusChange: ((_ before: Requirement, _ after: Requirement) -> Void)?
     private static let saveDelay: Duration = .milliseconds(500)
-    /// A draft nobody confirmed for this long is withdrawn.
-    static let draftLifetime: TimeInterval = 7 * 24 * 3600
 
     /// 我 in a requirement's history.
     static let me = "我"
@@ -39,7 +37,6 @@ final class RequirementStore {
     /// watcher lives as long as the app; a store let go of earlier must not watch.
     func load(watching: Bool = true) {
         reload()
-        withdrawStaleDrafts()
         guard watching else { return }
         try? FileManager.default.createDirectory(at: archive.root, withIntermediateDirectories: true)
         watcher = FolderWatcher(folder: archive.root) { [weak self] in self?.reload() }
@@ -75,7 +72,6 @@ final class RequirementStore {
     @discardableResult
     func add(_ draft: RequirementDraft, status: Requirement.Status = .new, reporter: RequirementPerson?,
              source: RequirementSource, original: String?, actor: String, event: String) -> Requirement {
-        withdrawStaleDrafts()
         do {
             highestNumber = try archive.takeNumber(after: highestNumber)
         } catch {
@@ -237,15 +233,18 @@ final class RequirementStore {
         if next != requirements { requirements = next }
     }
 
-    private func withdrawStaleDrafts(now: Date = Date()) {
-        for requirement in requirements where requirement.status == .draft
-            && now.timeIntervalSince(requirement.createdAt) > Self.draftLifetime {
+    /// Withdraws the drafts left unsubmitted too long (`DraftReminder.lifetime`) and returns
+    /// them, so their reporters can be told.
+    @discardableResult
+    func withdrawExpiredDrafts(now: Date = Date()) -> [Requirement] {
+        let expired = requirements.filter { DraftReminder.isExpired($0, now: now) }
+        for requirement in expired {
             update(requirement.id) { current in
                 var next = current
                 next.status = .withdrawn
-                return next.noting("草稿 7 天没有确认，自动撤回", by: Self.bot)
+                return next.noting("草稿 7 天没有提交，自动撤回", by: Self.bot, at: now)
             }
         }
+        return expired.compactMap { requirement($0.id) }
     }
-
 }

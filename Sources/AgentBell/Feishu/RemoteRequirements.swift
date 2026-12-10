@@ -1,5 +1,5 @@
+import AppKit
 import BellCore
-import Foundation
 
 /// Requirements asked for in Feishu. `提需求 …` is tidied into a draft and answered with a
 /// card; the person who asked replies to it to confirm, cancel or add to it. Only that
@@ -21,6 +21,10 @@ final class RemoteRequirements {
     private var pendingNews: [UUID: (from: Requirement.Status, wait: Task<Void, Never>)] = [:]
     /// How long a change waits before its reporter hears of it.
     static let newsDelay: Duration = .seconds(30)
+    /// How often drafts left alone are looked at (see `DraftReminder`).
+    private static let sweepInterval: TimeInterval = 30 * 60
+    private var sweepTimer: Timer?
+    private var sweeping = false
 
     init(channel: FeishuChannel, store: RequirementStore, task: @escaping (UUID) -> DevTask?,
          notify: @escaping (Requirement) -> Void) {
@@ -58,6 +62,57 @@ final class RemoteRequirements {
         log.info("progress of \(requirement.code) (\(requirement.status.rawValue)) to \(openID): \(sent ? "sent" : "not sent")")
         guard sent else { return }
         store.update(id) { $0.noting("已私聊告诉提出人：\(requirement.status.title)", by: RequirementStore.bot) }
+    }
+
+    // MARK: Drafts left alone
+
+    /// Looks at drafts now and then, when the Mac wakes and shortly after launch.
+    func start() {
+        sweepTimer = Timer.scheduledTimer(withTimeInterval: Self.sweepInterval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.sweepSoon() }
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.sweepSoon() }
+        }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            self?.sweepSoon()
+        }
+    }
+
+    private func sweepSoon() {
+        Task { await sweep() }
+    }
+
+    /// Withdraws drafts a week old and tells their reporters; sends the draft itself to
+    /// reporters who left one for a day. A reminder that could not be sent is tried again
+    /// next time; a withdrawal notice is not.
+    func sweep(now: Date = Date()) async {
+        guard !sweeping else { return }
+        sweeping = true
+        defer { sweeping = false }
+        for requirement in store.withdrawExpiredDrafts(now: now) {
+            guard let openID = requirement.reporter?.feishuOpenID, !openID.isEmpty else { continue }
+            let sent = await channel.send(RequirementCards.expired(requirement), to: .person(openID),
+                                          outcome: "\(requirement.code) 草稿已自动撤回") != nil
+            log.info("expired draft \(requirement.code) told to \(openID): \(sent ? "sent" : "not sent")")
+            if sent { store.update(requirement.id) { $0.noting("已私聊告诉提出人：草稿已自动撤回", by: RequirementStore.bot) } }
+        }
+        for requirement in DraftReminder.due(store.requirements, now: now) {
+            guard let openID = requirement.reporter?.feishuOpenID,
+                  channel.capabilities(of: openID).contains(.requirements) else { continue }
+            guard let cardID = await channel.send(RequirementCards.reminder(requirement), to: .person(openID),
+                                                  outcome: "提醒提交 \(requirement.code)") else { continue }
+            log.info("reminded \(openID) of draft \(requirement.code)")
+            store.update(requirement.id) { current in
+                var next = current
+                next.cardMessageIDs.append(cardID)
+                next.remindedAt = now
+                return next.noting("草稿一天没有提交，已私聊提醒提出人", by: RequirementStore.bot)
+            }
+        }
     }
 
     func isCard(_ messageID: String) -> Bool {

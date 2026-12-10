@@ -228,6 +228,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                            title: "\(request.displayName) 申请开通飞书机器人",
                                            body: "在设置 › 飞书机器人里选角色同意，或拒绝", kind: .message)
         }
+        remoteRequirements.start()
         self.remoteRequirements = remoteRequirements
         store.peers.hasReviewed = { [weak reviews] mergeRequest, head in
             reviews?.records.contains { record in

@@ -74,6 +74,9 @@ struct RequirementDetailView: View {
                     Text("草稿：等提出人在飞书里确认")
                         .font(.rowDetail)
                         .foregroundStyle(.secondary)
+                    Button("直接提交") { requirements.setStatus(.new, of: requirement.id) }
+                        .controlSize(.small)
+                        .help("不等提出人，直接转成待评估。飞书卡片上再点提交会提示已经处理过")
                 } else {
                     Picker("状态", selection: Binding(get: { requirement.status }, set: { status in
                         requirements.setStatus(status, of: requirement.id, reason: requirement.rejectReason)
