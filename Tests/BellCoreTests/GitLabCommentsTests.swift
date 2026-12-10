@@ -3,6 +3,21 @@ import Testing
 @testable import BellCore
 
 struct GitLabCommentsTests {
+    /// What was posted is not wiped by the next post when the log does not read.
+    @Test func aLogThatDoesNotReadIsKeptAside() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let log = CommentLog(file: folder.appendingPathComponent("GitLab Comments.json"))
+        let damaged = Data("{\"r1\": {\"c1\"".utf8)
+        try damaged.write(to: log.file)
+        try log.add(["c2"], for: "r2")
+        #expect(log.load().keys.sorted() == ["r2"])
+        let aside = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.contains(".corrupted-") }
+        try #require(aside.count == 1)
+        #expect(try Data(contentsOf: folder.appendingPathComponent(aside[0])) == damaged)
+    }
+
     private let report = """
     ## Review
     - MR https://git.example.com/group/shop/-/merge_requests/12

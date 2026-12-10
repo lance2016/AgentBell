@@ -19,12 +19,18 @@ public enum SavedState {
         } catch CocoaError.fileReadNoSuchFile {
             return nil
         } catch {
-            let aside = file.appendingPathExtension("corrupted-\(Int(Date().timeIntervalSince1970))")
-            let moved = (try? FileManager.default.moveItem(at: file, to: aside)) != nil
-            log.error("\(file.lastPathComponent) did not read (\(error.localizedDescription)); "
-                      + (moved ? "kept as \(aside.lastPathComponent)" : "could not set it aside"))
+            setAside(file, after: error)
             return nil
         }
+    }
+
+    /// Renames a file that is there but does not read to `….corrupted-<time>`, so whatever
+    /// is saved next does not overwrite it.
+    static func setAside(_ file: URL, after error: Error) {
+        let aside = file.appendingPathExtension("corrupted-\(Int(Date().timeIntervalSince1970))")
+        let moved = (try? FileManager.default.moveItem(at: file, to: aside)) != nil
+        log.error("\(file.lastPathComponent) did not read (\(error.localizedDescription)); "
+                  + (moved ? "kept as \(aside.lastPathComponent)" : "could not set it aside"))
     }
 
     public static func save<Value: Encodable>(_ value: Value, to file: URL) throws {

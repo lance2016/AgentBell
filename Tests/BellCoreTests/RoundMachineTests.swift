@@ -480,7 +480,8 @@ struct SavedStateTests {
         #expect(SavedState.load([String: String].self, from: file) == nil)
         #expect(!FileManager.default.fileExists(atPath: file.path))
         let kept = try FileManager.default.contentsOfDirectory(atPath: folder.path)
-        #expect(kept.count == 1 && kept[0].hasPrefix("titles.json.corrupted"))
+        try #require(kept.count == 1)
+        #expect(kept[0].hasPrefix("titles.json.corrupted"))
         #expect(try Data(contentsOf: folder.appendingPathComponent(kept[0])) == Data("{\"a\": \"修按钮\"".utf8))
     }
 

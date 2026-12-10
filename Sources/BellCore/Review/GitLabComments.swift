@@ -178,11 +178,17 @@ public struct CommentLog: Sendable {
         self.file = file
     }
 
-    /// Candidate ids posted, with when, by review id.
+    /// Candidate ids posted, with when, by review id. A file that does not read is set
+    /// aside rather than overwritten by the next `add`.
     public func load() -> [String: [String: Date]] {
-        guard let data = try? Data(contentsOf: file),
-              let posted = try? PeerCoding.decoder.decode([String: [String: Date]].self, from: data) else { return [:] }
-        return posted
+        do {
+            return try PeerCoding.decoder.decode([String: [String: Date]].self, from: Data(contentsOf: file))
+        } catch CocoaError.fileReadNoSuchFile {
+            return [:]
+        } catch {
+            SavedState.setAside(file, after: error)
+            return [:]
+        }
     }
 
     @discardableResult
