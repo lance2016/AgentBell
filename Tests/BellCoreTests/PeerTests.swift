@@ -262,6 +262,13 @@ struct NudgeTests {
         let five = (1...5).map { note("张三", minutesAgo: Double($0 * 60), url: url.replacingOccurrences(of: "42", with: "\($0)")) }
         #expect(!NudgePolicy.rings(five, mergeRequest: url, from: "张三", now: now))
         #expect(NudgePolicy.rings(five, mergeRequest: url, from: "李四", now: now))
+        // A sender is their device: a new name each time still uses up the same day.
+        let renamed = (1...5).map {
+            NudgeNote(mergeRequest: url.replacingOccurrences(of: "42", with: "\($0)"), person: "名字\($0)", senderID: "D1",
+                      at: now.addingTimeInterval(Double(-$0 * 3600)))
+        }
+        #expect(!NudgePolicy.rings(renamed, mergeRequest: url, from: "D1", now: now))
+        #expect(NudgePolicy.rings(renamed, mergeRequest: url, from: "D2", now: now))
     }
 
     @Test func theLogKeepsOnlyTheLastDay() throws {

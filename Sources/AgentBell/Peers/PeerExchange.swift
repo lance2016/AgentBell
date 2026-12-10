@@ -307,8 +307,8 @@ final class PeerExchange {
         if let head = message.head, !head.isEmpty, hasReviewed(mergeRequest, head) {
             throw PeerError.refused("对方已经审过这个 MR 的最新提交", code: .alreadyReviewed)
         }
-        let rings = NudgePolicy.rings(nudges.received, mergeRequest: mergeRequest, from: message.sender)
-        let note = NudgeNote(mergeRequest: mergeRequest, person: message.sender, at: Date(), rang: rings)
+        let rings = NudgePolicy.rings(nudges.received, mergeRequest: mergeRequest, from: message.senderID ?? message.sender)
+        let note = NudgeNote(mergeRequest: mergeRequest, person: message.sender, senderID: message.senderID, at: Date(), rang: rings)
         do {
             nudges = try nudgeLog.add(received: note)
         } catch {
