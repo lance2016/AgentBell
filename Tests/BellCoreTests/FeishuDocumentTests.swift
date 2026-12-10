@@ -23,6 +23,14 @@ struct FeishuDocumentTests {
         #expect(throws: ChatFailure.self) { try FeishuDocument.link(url) }
     }
 
+    @Test func linksTheAskerWroteAreFoundInTheirText() {
+        let text = "帮我看看 https://example.feishu.cn/docx/AbCd123?from=copy 和 wiki https://example.larksuite.com/wiki/Wk9xYz，谢谢"
+        #expect(FeishuDocument.links(in: text) == [.docx("AbCd123"), .wiki("Wk9xYz")])
+        #expect(FeishuDocument.links(in: "没有链接") == [])
+        #expect(FeishuDocument.links(in: "https://example.com/docx/AbCd123") == [])
+        #expect(FeishuDocument.links(in: nil) == [])
+    }
+
     @Test func argumentsNeedAURL() throws {
         let read = try FeishuDocument.link(arguments: #"{"url":" https://example.feishu.cn/docx/AbCd123 "}"#)
         #expect(read.link == .docx("AbCd123"))

@@ -776,6 +776,12 @@ final class FeishuChannel {
         } catch {
             return documentFailure(error, for: message)
         }
+        // The asker's grant reads only what the asker pointed at: a link the model found in
+        // the chat or in another document could be someone else's way to reach their files.
+        guard FeishuDocument.links(in: message.text).contains(link) else {
+            log.warning("not reading \(link) as \(message.senderID): the link is not in their message")
+            return "读取失败：机器人没有这篇文档的权限。用提问人的授权读文档，只读他自己这条消息里贴出的链接；请他把链接直接发过来"
+        }
         guard let token = await documentGrants.token(for: message.senderID, client: client) else {
             return await askForGrant(message, client: client)
         }
