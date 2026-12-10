@@ -199,6 +199,8 @@ final class FeishuChannel {
     let chat = FeishuChat()
     /// 申请开通 and its approval.
     let access = RemoteAccess()
+    /// Questions about a project's code, and the projects that may be asked about.
+    let questions = ProjectQuestions()
 
     @ObservationIgnored private var gate = RemoteGate(allowed: [])
     @ObservationIgnored let log = AppLog("feishu")
@@ -210,6 +212,7 @@ final class FeishuChannel {
         self.groups = groups
         storedTarget = target
         access.channel = self
+        questions.channel = self
         makeTargetAdminIfNone()
         bots = Self.loadBots().map(makeBot)
     }
@@ -366,6 +369,7 @@ final class FeishuChannel {
             log.info("card action \(eventID) from \(click.operatorID) on \(click.messageID)")
             if let answer = access.handle(click) { return answer }
             if let answer = onRequirementCard?(click) { return answer }
+            if let answer = questions.handleCard(click) { return answer }
             if let command = MenuCommand.parse(click.value) { return menu(command, click) }
             return nil
         case .message(let message, let eventID):
@@ -438,6 +442,11 @@ final class FeishuChannel {
             onReview?(message, text)
             return
         }
+        if case .question(let text) = command {
+            log.info("audit: command question from \(message.senderID) in \(message.chatID)")
+            await ask(message, text: text)
+            return
+        }
         if needed == .chat {
             await smallTalk(message)
             return
@@ -507,6 +516,16 @@ final class FeishuChannel {
         }
     }
 
+    /// Takes the working mark away and puts nothing in its place.
+    func unmark(_ messageID: String, via botID: String, mark: String?) async {
+        guard let mark, let bot = bot(botID), !bot.reactionsRefused, let client = bot.client else { return }
+        do {
+            try await client.removeReaction(from: messageID, reaction: mark)
+        } catch {
+            noteReactionFailure(error, bot: bot)
+        }
+    }
+
     /// Swaps the working mark for done or failed.
     func settle(_ messageID: String, via botID: String, mark: String?, ok: Bool) async {
         guard let mark, let bot = bot(botID), !bot.reactionsRefused, let client = bot.client else { return }
@@ -548,12 +567,15 @@ final class FeishuChannel {
         guard let client = bot(message.bot)?.client else { return }
         let tools = RemoteChatTool.offered(to: capabilities(of: message.senderID))
             .filter { $0 != .createRequirement || draftRequirement != nil }
+            .filter { $0 != .askProject || !questions.projects.isEmpty }
         let card = AnswerCard(client: client, replyingTo: message.messageID)
         defer { documentsRead[message.messageID] = nil }
+        let quoted = await quotedText(message)
+        let text = (quoted.map { "（引用了一条消息）\n\($0)\n\n" } ?? "") + (message.text ?? "")
         do {
             let outcome = try await chat.converse(
-                message.text ?? "", in: message.chatID, label: chatLabel(message), tools: tools,
-                run: { call in await self.run(call, for: message, offered: tools, card: card) },
+                text, in: message.chatID, label: chatLabel(message), tools: tools, projects: questions.projects,
+                run: { call in await self.run(call, for: message, quoted: quoted, offered: tools, card: card) },
                 onText: { text in card.show(RemoteChat.cardText(text)) }
             )
             switch outcome {
@@ -579,7 +601,7 @@ final class FeishuChannel {
 
     /// One tool call of the model. Only tools offered to this sender run; what comes back
     /// goes to the model, which never sees ids beyond this chat's.
-    private func run(_ call: ChatToolCall, for message: RemoteMessage, offered: [RemoteChatTool],
+    private func run(_ call: ChatToolCall, for message: RemoteMessage, quoted: String?, offered: [RemoteChatTool],
                      card: AnswerCard) async -> FeishuChat.ToolResult {
         guard let tool = RemoteChatTool(rawValue: call.name), offered.contains(tool) else {
             log.warning("model asked for tool \(call.name.prefix(40)), not offered")
@@ -597,6 +619,54 @@ final class FeishuChannel {
             log.info("audit: requirement from \(message.senderID) in \(message.chatID), written down by the model")
             let code = await draftRequirement(message, draft, documentsRead[message.messageID])
             return .done("已整理成需求草稿 \(code)，见下面的卡片")
+        case .askProject:
+            let asked: ProjectQuestion.Call
+            do {
+                asked = try ProjectQuestion.call(arguments: call.arguments)
+            } catch {
+                return .reply("参数不对：\(FeishuChat.describe(error))")
+            }
+            let question = ProjectQuestion.Question(text: message.text ?? "", quoted: quoted, restated: asked.question)
+            switch await questions.ask(message, question: question, project: asked.project) {
+            case .accepted(let project): return .done(ProjectQuestion.acceptedNote(project))
+            case .refused(let reason): return .reply("没能交给分析：\(reason)")
+            }
+        }
+    }
+
+    /// `问项目 …`: straight to Claude, without small talk's model. The project is the only
+    /// one, or the one named first.
+    private func ask(_ message: RemoteMessage, text: String) async {
+        let quoted = await quotedText(message)
+        guard !text.isEmpty || quoted != nil else {
+            await reply(FeishuCard(title: "", tone: .grey, blocks: ["在「问项目」后面写上问题，或者引用一条消息再发「问项目」。"]),
+                        to: message, outcome: "问项目没写问题")
+            return
+        }
+        let first = text.split(whereSeparator: \.isWhitespace).first.map(String.init)
+        let named = questions.projects.first { $0.name.lowercased() == first?.lowercased() }?.name
+        let question = ProjectQuestion.Question(text: text, quoted: quoted)
+        let answer = switch await questions.ask(message, question: question, project: named) {
+        case .accepted(let project): ProjectQuestion.acceptedNote(project)
+        case .refused(let reason): "没能开始分析：\(reason)"
+        }
+        await reply(FeishuCard(title: "", tone: .grey, blocks: [answer]), to: message, outcome: "问项目已回复")
+    }
+
+    /// The message this one quotes, as `谁：内容`; nil when it quotes none or Feishu would
+    /// not give it (reading needs 获取单聊、群组消息).
+    private func quotedText(_ message: RemoteMessage) async -> String? {
+        guard let id = message.repliesTo, let bot = bot(message.bot), let client = bot.client else { return nil }
+        do {
+            guard let entry = try await client.message(id) else { return nil }
+            var who = entry.fromApp ? bot.info?.name ?? AppBrand.displayName : name(of: entry.senderID) ?? ""
+            if who.isEmpty, message.chatKind == .group {
+                who = (try? await client.memberNames(chatID: message.chatID))?[entry.senderID] ?? ""
+            }
+            return "\(who.isEmpty ? "…\(entry.senderID.suffix(6))" : who)：\(entry.text)"
+        } catch {
+            log.warning("quoted message \(id) unreadable: \(Self.describe(error))")
+            return nil
         }
     }
 
@@ -817,6 +887,7 @@ final class FeishuChannel {
         case .review: "review"
         case .requirement: "requirement"
         case .myRequirements: "myRequirements"
+        case .question: "question"
         case .none: "none"
         }
     }

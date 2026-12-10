@@ -219,6 +219,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             remoteRequirements?.statusChanged(from: before, to: after)
         }
         store.feishu.isRequirementCard = { [weak remoteRequirements] id in remoteRequirements?.isCard(id) ?? false }
+        // Questions about a project's code run the Claude Code sessions use.
+        store.feishu.questions.claude = { [weak store] () -> URL? in
+            guard case .ready(let url)? = store?.claude else { return nil }
+            return url
+        }
         store.feishu.onRequirementCard = { [weak remoteRequirements] click in remoteRequirements?.handleCard(click) }
         store.feishu.draftRequirement = { [weak remoteRequirements] message, draft, document in
             await remoteRequirements?.written(draft, from: message, document: document) ?? ""

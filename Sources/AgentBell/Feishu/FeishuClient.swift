@@ -56,6 +56,14 @@ actor FeishuClient {
         return (Array(entries.prefix(query.limit).reversed()), page != nil || entries.count > query.limit)
     }
 
+    /// One message by id; nil when Feishu has it as deleted.
+    func message(_ messageID: String) async throws -> ChatHistory.Entry? {
+        try await authorized { token in
+            let (data, status) = try await self.load(FeishuAPI.messageRequest(messageID, token: token))
+            return try FeishuAPI.parseMessages(data, status: status).entries.first
+        }
+    }
+
     /// Names of a group's people by open_id, at most `pages` pages of 100.
     func memberNames(chatID: String, pages: Int = 5) async throws -> [String: String] {
         var names: [String: String] = [:]

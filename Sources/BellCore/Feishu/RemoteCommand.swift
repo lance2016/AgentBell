@@ -20,6 +20,8 @@ public enum RemoteCommand: Equatable, Sendable {
     case requirement(String)
     /// `我的需求`: what the sender asked for and how far it got.
     case myRequirements
+    /// `问项目 …`: the text after the word, a question for Claude about a project's code.
+    case question(String)
     /// `/agent` followed by something it does not know.
     case unknown(String)
     /// Plain text, not addressed to `/agent`.
@@ -29,6 +31,7 @@ public enum RemoteCommand: Equatable, Sendable {
         let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
         guard let first = words.first?.lowercased() else { return .none }
         if let rest = requirementText(text) { return .requirement(rest) }
+        if let rest = Self.text(after: questionWord, in: text) { return .question(rest) }
         if text.trimmingCharacters(in: CharacterSet(charactersIn: "?？。.").union(.whitespacesAndNewlines)) == myRequirementsWord {
             return .myRequirements
         }
@@ -53,13 +56,18 @@ public enum RemoteCommand: Equatable, Sendable {
 
     static let requirementWord = "提需求"
     static let myRequirementsWord = "我的需求"
+    static let questionWord = "问项目"
 
     /// The text after `提需求` and any punctuation after it; nil when the text does not
     /// start with the word. Other ways of asking go to small talk, whose model decides.
     static func requirementText(_ text: String) -> String? {
+        self.text(after: requirementWord, in: text)
+    }
+
+    private static func text(after word: String, in text: String) -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.hasPrefix(requirementWord) else { return nil }
-        return String(trimmed.dropFirst(requirementWord.count))
+        guard trimmed.hasPrefix(word) else { return nil }
+        return String(trimmed.dropFirst(word.count))
             .trimmingCharacters(in: CharacterSet(charactersIn: ":：,，。.").union(.whitespacesAndNewlines))
     }
 
@@ -69,6 +77,7 @@ public enum RemoteCommand: Equatable, Sendable {
         case .list, .status, .sessions, .session: .sessions
         case .review: .review
         case .requirement, .myRequirements: .requirements
+        case .question: .projectQuestions
         case .help, .unknown, .none: nil
         }
     }
@@ -148,6 +157,8 @@ public struct RemoteReport: Sendable {
                 "**问这里聊过的事**　比如「总结今天的讨论」，模型先读这个聊天的消息再回答"
             case .documents:
                 "**发飞书文档链接**　让模型读了总结、回答，或从中整理需求；机器人没权限的文档，第一次会私聊你授权"
+            case .projectQuestions:
+                "**问项目代码相关的事**　引用一条消息再 @ 机器人问，或发「问项目 <问题>」；机器人读代码分析，确认后回复在原消息下面，要等几分钟"
             case .requirements:
                 "**提需求 <内容>**　整理成需求草稿卡片，直接在卡片上改好点「提交」；回复卡片说的话会让机器人补充进去。闲聊时直接说要提需求也行，也可以点下面的「提需求」按钮直接填表\n**我的需求**　看你提过的需求做到哪了：接受了没有、开发任务的进度和提测上线的日子；状态有变化也会私聊告诉你"
             }
@@ -186,8 +197,8 @@ public struct RemoteReport: Sendable {
 
     public func answer(_ command: RemoteCommand, about replied: String? = nil) -> FeishuCard {
         switch command {
-        // Reviews and requirements are answered by their own flows; asked here, they get the list.
-        case .help, .none, .review, .requirement, .myRequirements:
+        // Reviews, requirements and questions are answered by their own flows; asked here, they get the list.
+        case .help, .none, .review, .requirement, .myRequirements, .question:
             return FeishuCard(title: "AgentBell 能做什么", tone: .blue, blocks: [Self.helpText],
                               note: "只读：可以查看，不能操作会话")
         case .unknown(let word):
