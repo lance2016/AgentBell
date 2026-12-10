@@ -84,7 +84,7 @@ struct ChannelSettings: View {
         } footer: {
             let unattended = Set(requests.map(\.bot)).filter { bot in !feishu.people.contains { $0.bot == bot && $0.isAdmin } }
             if !unattended.isEmpty {
-                Text("没有管理员的机器人，申请只在这里出现。同意时打开「管理员」，以后的申请也会发到他的飞书")
+                Text("有的机器人还没有管理员，它收到的申请只会出现在这里。审批时打开「管理员」，以后的申请也会发到这位管理员的飞书")
             }
         }
     }
