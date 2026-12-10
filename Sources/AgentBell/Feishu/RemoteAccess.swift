@@ -49,22 +49,29 @@ final class RemoteAccess {
         history = Array(([AccessRecord(request: request, granted: granted, decidedBy: admin)] + history).prefix(Self.historyLimit))
         save()
         if let granted {
-            channel.allow(request.openID, name: name ?? request.name, capabilities: granted, isAdmin: isAdmin)
+            channel.allow(request.openID, bot: request.bot, name: name ?? request.name, capabilities: granted, isAdmin: isAdmin)
         }
         // What they can do now, sessions included for an admin, is what their card lists.
         let usable = granted.map { _ in channel.capabilities(of: request.openID) }
         log.info("audit: access request of \(request.openID) "
             + (granted.map { "granted \($0.sorted().map(\.rawValue).joined(separator: ","))" } ?? "refused") + " by \(admin)")
         Task {
-            await channel.reply(usable.map(AccessCards.granted) ?? AccessCards.refused, to: request.replyTo,
+            await channel.reply(usable.map(AccessCards.granted) ?? AccessCards.refused, to: request.replyTo, via: request.bot,
                                 outcome: granted == nil ? "申请开通被拒绝" : "已开通")
         }
         return true
     }
 
-    func clearHistory() {
-        history = []
+    /// Clears 申请记录, of one bot or of all.
+    func clearHistory(bot: String? = nil) {
+        history.removeAll { bot == nil || $0.request.bot == bot }
         save()
+    }
+
+    /// A bot was removed: its requests go too, nobody is left to answer them through.
+    func forget(bot: String) {
+        pending.removeAll { $0.bot == bot }
+        clearHistory(bot: bot)
     }
 
     private func apply(_ click: FeishuEvent.CardAction, channel: FeishuChannel) -> Data {
@@ -85,7 +92,7 @@ final class RemoteAccess {
         case .failure(let problem): return FeishuAPI.cardAnswer(toast: problem.toast, kind: .warning, card: nil)
         }
         let request = AccessRequest(openID: who, name: form.name, capabilities: form.capabilities, reason: form.reason,
-                                    replyTo: click.messageID)
+                                    replyTo: click.messageID, bot: click.bot)
         pending.append(request)
         save()
         log.info("audit: access request from \(who) in \(click.chatID) for \(form.capabilities.sorted().map(\.rawValue).joined(separator: ","))")
@@ -94,11 +101,11 @@ final class RemoteAccess {
     }
 
     private func answer(_ click: FeishuEvent.CardAction, request id: UUID, grant: Bool, channel: FeishuChannel) -> Data {
-        guard let admin = channel.people.first(where: { $0.id == click.operatorID && $0.isAdmin }) else {
+        guard let admin = channel.people.first(where: { $0.id == click.operatorID && $0.isAdmin && $0.bot == click.bot }) else {
             log.info("audit: denied an access decision to \(click.operatorID): not an admin")
             return FeishuAPI.cardAnswer(toast: "只有管理员能审批", kind: .error, card: nil)
         }
-        guard let request = pending.first(where: { $0.id == id }) else {
+        guard let request = pending.first(where: { $0.id == id && $0.bot == click.bot }) else {
             return FeishuAPI.cardAnswer(toast: "已经处理过了", kind: .info, card: AccessCards.alreadyDecided)
         }
         let name = admin.name.isEmpty ? "管理员" : admin.name
@@ -108,10 +115,11 @@ final class RemoteAccess {
                                     card: AccessCards.decided(request, granted: granted, by: name))
     }
 
-    /// Sends the approval card to every admin and tells this Mac.
+    /// Sends the approval card to every admin of the same bot, the only ones whose Feishu
+    /// can show the applicant, and tells this Mac.
     private func announce(_ request: AccessRequest, channel: FeishuChannel) async {
         onRequest?(request)
-        let admins = channel.people.filter(\.isAdmin)
+        let admins = channel.people.filter { $0.isAdmin && $0.bot == request.bot }
         if admins.isEmpty { log.info("no admin to send access request \(request.id) to: only Settings lists it") }
         for admin in admins {
             await channel.send(AccessCards.approval(request), to: .person(admin.id), outcome: "申请开通已发给管理员")
