@@ -154,24 +154,6 @@ final class FeishuChannel {
         var effective: Set<RemoteCapability> { RemoteCapability.effective(capabilities, isAdmin: isAdmin) }
     }
 
-    /// One line of 最近通信. Holds ids and outcomes, never the message's text.
-    struct Activity: Identifiable, Equatable {
-        enum Direction { case incoming, outgoing }
-
-        let id = UUID()
-        let at: Date
-        let direction: Direction
-        let messageID: String
-        let chatKind: RemoteMessage.ChatKind?
-        let chatID: String
-        let senderID: String?
-        let type: String
-        var outcome: String
-        var failed: Bool
-        /// From someone not on the allowlist: the row offers to add them.
-        var strangerID: String?
-    }
-
     /// What the channel reads of AgentBell: open and recent sessions, and the tasks. Set by
     /// the session store; the channel never changes any of it.
     @ObservationIgnored var readState: (() -> (live: [Session], recent: [Session], tasks: [DevTask]))?
@@ -206,10 +188,8 @@ final class FeishuChannel {
     @ObservationIgnored private var cardSessions: [String: String] = [:]
     @ObservationIgnored private var cardOrder: [String] = []
     @ObservationIgnored private var previousSessions: [String: Session]?
-    private static let activityLimit = 30
 
     private(set) var status: Status = .notConfigured
-    private(set) var activity: [Activity] = []
     private(set) var people: [Person] = FeishuChannel.loadPeople()
     private(set) var groups: [KnownChat]
     private var storedTarget: Destination?
@@ -343,11 +323,6 @@ final class FeishuChannel {
         }
         log.info("permissions of \(id): \(capabilities.sorted().map(\.rawValue).joined(separator: ","))")
         savePeople()
-        activity = activity.map { entry in
-            var entry = entry
-            if entry.strangerID == id { entry.strangerID = nil }
-            return entry
-        }
     }
 
     func remove(_ openID: String) {
@@ -355,32 +330,6 @@ final class FeishuChannel {
         savePeople()
         documentGrants.remove(openID)
         log.info("removed \(openID) from the allowlist")
-    }
-
-    /// The person's name in Feishu's contact directory. Needs `contact:user.base:readonly`.
-    func lookUpName(_ openID: String) async throws -> String {
-        guard let client = client ?? makeClient() else {
-            throw FeishuAPI.Failure(code: -1, message: "先填写应用凭证", retryable: false)
-        }
-        return try await client.userName(openID: openID.trimmingCharacters(in: .whitespacesAndNewlines))
-    }
-
-    /// People added before names were looked up, or whose lookup failed then: try again
-    /// once connected. A typed name is never replaced.
-    private func fillMissingNames() async {
-        for person in people where person.name.isEmpty {
-            let name: String
-            do {
-                name = try await lookUpName(person.id)
-            } catch {
-                log.warning("no name for \(person.id): \(Self.describe(error))")
-                continue
-            }
-            if let index = people.firstIndex(where: { $0.id == person.id }), people[index].name.isEmpty {
-                people[index].name = name
-            }
-        }
-        savePeople()
     }
 
     private func savePeople() {
@@ -449,13 +398,11 @@ final class FeishuChannel {
                               note: "发送时间 \(Date().formatted(date: .omitted, time: .standard))")
         do {
             let id = try await client.send(.card(card), to: target.recipient)
-            note(.outgoing, messageID: id, chatKind: target.chatKind, chatID: target.id, type: "interactive", outcome: "已发送")
+            log.info("test message sent to \(target.id) as \(id)")
             testResult = ("已发送，去飞书里看看", false)
         } catch {
             let reason = Self.describe(error)
             log.error("test message to \(target.id) failed: \(reason)")
-            note(.outgoing, messageID: "", chatKind: target.chatKind, chatID: target.id, type: "interactive",
-                 outcome: "发送失败：\(reason)", failed: true)
             testResult = ("发送失败：\(reason)", true)
             forgetIfGone(error, target)
         }
@@ -485,11 +432,8 @@ final class FeishuChannel {
             let verdict = gate.check(message, eventID: eventID)
             log.info("message \(message.messageID) from \(message.senderID) in \(message.chatID) "
                 + "(\(message.chatKind.rawValue), \(message.type), sent \(Int(message.sentAt.timeIntervalSince1970))): \(verdict.rawValue)")
-            // A redelivery adds no line: the first copy already has one.
+            // A redelivery was handled as its first copy.
             guard verdict != .duplicate else { return nil }
-            note(.incoming, messageID: message.messageID, chatKind: message.chatKind, chatID: message.chatID,
-                 senderID: message.senderID, type: message.type, outcome: Self.describe(verdict),
-                 failed: verdict == .rateLimited, stranger: verdict == .notAllowed ? message.senderID : nil)
             if verdict == .notAllowed { Task { await tellStranger(message) } }
             guard verdict == .accept else { return nil }
             // Groups are offered for session notices only where someone who may see them asked.
@@ -643,9 +587,8 @@ final class FeishuChannel {
         if let code = failure?.code, [99_991_672, 99_991_679].contains(code) { reactionsRefused = true }
     }
 
-    /// Someone not on the list @-ed the bot or wrote to it: tell them once a day, so a
-    /// colleague is not left wondering. The card's 申请开通 goes to the admins; 加入名单 in
-    /// 最近通信 still works. A message that arrived late is not answered.
+    /// Someone not on the list @-ed the bot or wrote to it: once a day they get the 申请开通
+    /// form, so a colleague is not left wondering. A message that arrived late is not answered.
     private func tellStranger(_ message: RemoteMessage, now: Date = Date()) async {
         guard now.timeIntervalSince(message.sentAt) <= gate.maxAge else { return }
         if let told = strangersTold[message.senderID], now.timeIntervalSince(told) < 24 * 3600 { return }
@@ -674,7 +617,7 @@ final class FeishuChannel {
             switch outcome {
             case .answer(let answer):
                 if await card.finish(RemoteChat.cardText(answer), summary: RemoteReport.clip(answer, 40)) {
-                    update(message.messageID, outcome: "已闲聊回复", failed: false)
+                    log.info("answered \(message.messageID) in a streaming card")
                 } else {
                     await reply(RemoteChat.card(answer), to: message.messageID,
                                 outcome: card.isOpen ? "已闲聊回复（流式卡片没写上）" : "已闲聊回复")
@@ -686,10 +629,8 @@ final class FeishuChannel {
         } catch {
             let reason = FeishuChat.describe(error)
             log.error("chat for \(message.messageID) failed: \(reason)")
-            if await card.finish(RemoteChat.failureText(reason), summary: "没能回答") {
-                update(message.messageID, outcome: "闲聊没回答：\(reason)", failed: true)
-            } else {
-                await reply(RemoteChat.failureCard(reason), to: message.messageID, outcome: "闲聊没回答：\(reason)", failed: true)
+            if await !card.finish(RemoteChat.failureText(reason), summary: "没能回答") {
+                await reply(RemoteChat.failureCard(reason), to: message.messageID, outcome: "闲聊没回答：\(reason)")
             }
         }
     }
@@ -848,20 +789,19 @@ final class FeishuChannel {
         return "群聊 · \(group.isEmpty ? "…\(message.chatID.suffix(6))" : group) · \(sender)"
     }
 
-    /// Replies under a message, in the chat it came from, and notes the outcome on that
-    /// message's 最近通信 line. A review's answers come later, but go the same way.
+    /// Replies under a message, in the chat it came from; the log notes the outcome. A
+    /// review's answers come later, but go the same way.
     /// Returns the reply's message id, nil when it could not be sent.
     @discardableResult
-    func reply(_ card: FeishuCard, to messageID: String, outcome: String, failed: Bool = false) async -> String? {
+    func reply(_ card: FeishuCard, to messageID: String, outcome: String) async -> String? {
         guard isSwitchedOn(outcome), let client = client ?? makeClient() else { return nil }
         do {
             let id = try await client.reply(.card(card), to: messageID)
-            update(messageID, outcome: outcome, failed: failed)
+            log.info("replied to \(messageID) as \(id): \(outcome)")
             return id
         } catch {
             let reason = Self.describe(error)
             log.error("reply to \(messageID) failed: \(reason)")
-            update(messageID, outcome: "回复失败：\(reason)", failed: true)
             return nil
         }
     }
@@ -876,21 +816,18 @@ final class FeishuChannel {
         return true
     }
 
-    /// A new message to a person or a group, noted in 最近通信. Returns its id, nil when it
+    /// A new message to a person or a group, noted in the log. Returns its id, nil when it
     /// could not be sent.
     @discardableResult
     func send(_ card: FeishuCard, to destination: Destination, outcome: String) async -> String? {
         guard isSwitchedOn(outcome), let client = client ?? makeClient() else { return nil }
         do {
             let id = try await client.send(.card(card), to: destination.recipient)
-            note(.outgoing, messageID: id, chatKind: destination.chatKind, chatID: destination.id, type: "interactive",
-                 outcome: outcome)
+            log.info("sent a card to \(destination.id) as \(id): \(outcome)")
             return id
         } catch {
             let reason = Self.describe(error)
-            log.error("card to \(destination.id) failed: \(reason)")
-            note(.outgoing, messageID: "", chatKind: destination.chatKind, chatID: destination.id, type: "interactive",
-                 outcome: "没发出：\(reason)", failed: true)
+            log.error("card to \(destination.id) failed: \(reason) (\(outcome))")
             return nil
         }
     }
@@ -959,13 +896,9 @@ final class FeishuChannel {
             let id = try await client.send(.card(card), to: target.recipient)
             remember(card: id, session: session.id)
             log.info("pushed \(kind.rawValue) notice for session \(AppLog.short(session.id)) as \(id)")
-            note(.outgoing, messageID: id, chatKind: target.chatKind, chatID: target.id, type: "interactive",
-                 outcome: "会话提醒已发出")
         } catch {
             let reason = Self.describe(error)
             log.error("push for session \(AppLog.short(session.id)) failed: \(reason)")
-            note(.outgoing, messageID: "", chatKind: target.chatKind, chatID: target.id, type: "interactive",
-                 outcome: "会话提醒没发出：\(reason)", failed: true)
             forgetIfGone(error, target)
         }
     }
@@ -981,13 +914,9 @@ final class FeishuChannel {
         do {
             let id = try await client.send(.card(card), to: target.recipient)
             log.info("pushed a review card as \(id)")
-            note(.outgoing, messageID: id, chatKind: target.chatKind, chatID: target.id, type: "interactive",
-                 outcome: "审查结果已发出")
         } catch {
             let reason = Self.describe(error)
             log.error("review card push failed: \(reason)")
-            note(.outgoing, messageID: "", chatKind: target.chatKind, chatID: target.id, type: "interactive",
-                 outcome: "审查结果没发出：\(reason)", failed: true)
             forgetIfGone(error, target)
         }
     }
@@ -1053,7 +982,6 @@ final class FeishuChannel {
             status = .connected(since: since, bot: bot?.name)
             reactionsRefused = false
             if bot == nil { Task { await loadBot() } }
-            if people.contains(where: { $0.name.isEmpty }) { Task { await fillMissingNames() } }
             if groups.contains(where: { ($0.name ?? "").isEmpty }) { Task { await fillGroupNames() } }
         }
     }
@@ -1074,19 +1002,6 @@ final class FeishuChannel {
 
     private func refreshIdleStatus() {
         status = isConfigured ? .disconnected : .notConfigured
-    }
-
-    private func note(_ direction: Activity.Direction, messageID: String, chatKind: RemoteMessage.ChatKind?, chatID: String,
-                      senderID: String? = nil, type: String, outcome: String, failed: Bool = false, stranger: String? = nil) {
-        let entry = Activity(at: Date(), direction: direction, messageID: messageID, chatKind: chatKind, chatID: chatID,
-                             senderID: senderID, type: type, outcome: outcome, failed: failed, strangerID: stranger)
-        activity = Array(([entry] + activity).prefix(Self.activityLimit))
-    }
-
-    private func update(_ messageID: String, outcome: String, failed: Bool) {
-        guard let index = activity.firstIndex(where: { $0.direction == .incoming && $0.messageID == messageID }) else { return }
-        activity[index].outcome = outcome
-        activity[index].failed = failed
     }
 
     private func rememberGroup(_ chatID: String) {
@@ -1150,18 +1065,6 @@ final class FeishuChannel {
         switch chat.kind {
         case .group: return (groups, .group(chat.id))
         case .direct: return (groups, chat.person.map(Destination.person))
-        }
-    }
-
-    static func describe(_ verdict: RemoteGate.Verdict) -> String {
-        switch verdict {
-        case .accept: "已收到"
-        case .duplicate: "重复投递，已忽略"
-        case .notAllowed: "不在白名单，已忽略"
-        case .notMentioned: "没有 @ 机器人，已忽略"
-        case .unsupported: "不支持的消息类型，已忽略"
-        case .rateLimited: "发得太频繁，已忽略"
-        case .stale: "发出超过 2 分钟才送到，已忽略"
         }
     }
 

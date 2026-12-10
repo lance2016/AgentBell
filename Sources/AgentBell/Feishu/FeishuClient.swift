@@ -32,14 +32,6 @@ actor FeishuClient {
         }
     }
 
-    /// A person's name, from the contact directory.
-    func userName(openID: String) async throws -> String {
-        try await authorized { token in
-            let (data, status) = try await self.load(FeishuAPI.userRequest(openID: openID, token: token))
-            return try FeishuAPI.parseUserName(data, status: status)
-        }
-    }
-
     func chatName(chatID: String) async throws -> String {
         try await authorized { token in
             let (data, status) = try await self.load(FeishuAPI.chatRequest(chatID: chatID, token: token))

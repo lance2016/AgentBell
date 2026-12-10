@@ -152,7 +152,7 @@ public struct ChatAnswer: Equatable, Sendable {
     }
 }
 
-/// Why a model request gave no answer, in words for 最近通信 and the reply card.
+/// Why a model request gave no answer, in words for the log and the reply card.
 public struct ChatFailure: Error, Equatable, Sendable {
     public let message: String
 

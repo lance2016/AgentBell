@@ -62,37 +62,3 @@ public enum RemoteCapability: String, CaseIterable, Codable, Sendable, Comparabl
         capabilities.sorted().map(\.title).joined(separator: " · ")
     }
 }
-
-/// A ready-made set of permissions to start from when adding someone; they are tuned after.
-/// Only the set is stored, never the role, so changing a role later changes nobody.
-public enum RemoteRole: String, CaseIterable, Sendable, Identifiable {
-    case developer
-    case tester
-    case chatOnly
-
-    public var id: String { rawValue }
-
-    public var title: String {
-        switch self {
-        case .developer: "开发"
-        case .tester: "测试和产品"
-        case .chatOnly: "只闲聊"
-        }
-    }
-
-    public var capabilities: Set<RemoteCapability> {
-        switch self {
-        case .developer: Set(RemoteCapability.grantable)
-        case .tester: [.requirements, .chat]
-        case .chatOnly: [.chat]
-        }
-    }
-
-    /// The role whose set this is exactly, if any.
-    public static func matching(_ capabilities: Set<RemoteCapability>) -> RemoteRole? {
-        allCases.first { $0.capabilities == capabilities }
-    }
-
-    /// What a new person starts with: nothing until a role is picked.
-    public static let initial: Set<RemoteCapability> = []
-}

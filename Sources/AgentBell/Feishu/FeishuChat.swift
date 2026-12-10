@@ -78,15 +78,15 @@ final class FeishuChat {
     var rounds: Int { memory.rounds }
     var idleMinutes: Int { Int(memory.idle / 60) }
 
-    /// Saves the prompts and how much each chat remembers. A prompt left as its default, or
-    /// blank, is not stored, so a later default reaches it. A smaller number of rounds
-    /// applies to what is kept already.
-    func saveContext(prompts texts: [ChatPrompt: String], rounds: Int, idleMinutes: Int) {
+    /// Saves rewritten prompts; the others keep what they had. A prompt left as its
+    /// default, or blank, is not stored, so a later default reaches it.
+    func savePrompts(_ texts: [ChatPrompt: String]) {
         let defaults = UserDefaults.standard
-        var custom: [ChatPrompt: String] = [:]
-        for prompt in ChatPrompt.allCases {
-            let trimmed = (texts[prompt] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        var custom = prompts.custom
+        for (prompt, text) in texts {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty || trimmed == prompt.defaultText(name: prompts.name) {
+                custom[prompt] = nil
                 defaults.removeObject(forKey: Key.prompt(prompt))
             } else {
                 custom[prompt] = trimmed
@@ -94,11 +94,16 @@ final class FeishuChat {
             }
         }
         prompts = ChatPrompts(name: prompts.name, custom: custom)
+        log.info("chat prompts saved: \(custom.count) custom")
+    }
+
+    /// How much each chat remembers. A smaller number of rounds applies to what is kept already.
+    func saveMemory(rounds: Int, idleMinutes: Int) {
         memory.rounds = rounds
         memory.idle = TimeInterval(idleMinutes * 60)
-        defaults.set(rounds, forKey: Key.rounds)
-        defaults.set(idleMinutes, forKey: Key.idleMinutes)
-        log.info("chat context saved: \(custom.count) custom prompts, \(rounds) rounds, \(idleMinutes) min")
+        UserDefaults.standard.set(rounds, forKey: Key.rounds)
+        UserDefaults.standard.set(idleMinutes, forKey: Key.idleMinutes)
+        log.info("chat memory saved: \(rounds) rounds, \(idleMinutes) min")
     }
 
     func forget(_ chat: String) {
