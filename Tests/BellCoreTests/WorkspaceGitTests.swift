@@ -11,6 +11,18 @@ struct WorkspaceGitTests {
         #expect(!WorkspaceGit.isProtected("fix/builtin-skill-seed-once", defaultBranch: "main"))
     }
 
+    @Test func showsCheckOutputWithoutColorCodesOrBlankRuns() {
+        let printed = "\u{1B}[31mERROR\u{1B}[39m: gitstatus failed\n\n\n  \nzsh:1: command not found: pre-commit"
+        #expect(WorkspaceGit.readable(printed) == "ERROR: gitstatus failed\n\nzsh:1: command not found: pre-commit")
+        #expect(WorkspaceGit.readable("one\n\ntwo") == "one\n\ntwo")
+    }
+
+    @Test func namesTheCommandACheckCouldNotFind() {
+        #expect(WorkspaceGit.checkFailureMessage("zsh:1: command not found: pre-commit")
+                == "推送前检查没通过：找不到命令 pre-commit。没有推送。")
+        #expect(WorkspaceGit.checkFailureMessage("ruff check failed") == "推送前检查没通过，没有推送。")
+    }
+
     @Test func readsThePathBetweenTheMarkers() {
         let printed = "welcome!\n__AGENTBELL_PATH__/opt/homebrew/bin:/usr/bin__AGENTBELL_PATH__"
         #expect(LoginShell.path(in: printed) == "/opt/homebrew/bin:/usr/bin")
