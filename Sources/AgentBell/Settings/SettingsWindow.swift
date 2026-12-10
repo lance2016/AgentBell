@@ -587,7 +587,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .tools: "侧栏里放哪些工具，工具箱和网络页显示哪些卡片"
         case .channels: "在飞书里查看会话、收会话提醒，只听名单里的人"
         case .transfer: "把快捷链接、常用命令和工具箱配置存成文件，换电脑或发给同事"
-        case .diagnostics: "检查 Claude Code、会话事件、终端定位和权限。测试只在点按钮后运行"
+        case .diagnostics: "检查 Claude Code、会话事件、命令行工具、终端定位和权限。测试只在点按钮后运行"
         case .about: "版本、更新和数据"
         }
     }

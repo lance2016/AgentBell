@@ -29,6 +29,8 @@ struct ConnectionDiagnostics: View {
     @AppStorage(Notifier.Key.system) private var systemNotices = true
     @ViewState private var noticeResult: String?
     @ViewState private var jumpResult: String?
+    /// Where each tool was found; nil until the first check is done.
+    @ViewState private var tools: [CommandLineTool: String]?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -52,6 +54,22 @@ struct ConnectionDiagnostics: View {
                     } label: {
                         Text("会话事件")
                         Text(hookStatus)
+                    }
+                }
+                Section("命令行工具") {
+                    ForEach(CommandLineTool.allCases, id: \.self) { tool in
+                        LabeledContent {
+                            if let tools, tools[tool] == nil {
+                                let commands = tool.setupCommands(installed: false)
+                                HStack(alignment: .top, spacing: 6) {
+                                    Text(commands).font(.toolCode).textSelection(.enabled)
+                                    CopyReportButton(report: commands, compact: true, prefixed: false)
+                                }
+                            }
+                        } label: {
+                            Text(tool.name)
+                            Text(toolStatus(tool))
+                        }
                     }
                 }
                 Section("终端定位") {
@@ -177,10 +195,22 @@ struct ConnectionDiagnostics: View {
         }
     }
 
+    private func toolStatus(_ tool: CommandLineTool) -> String {
+        guard let tools else { return "正在检查…" }
+        guard let path = tools[tool] else { return "没找到。\(tool.purpose)" }
+        return "已找到 \(path)。\(tool.purpose)"
+    }
+
     private func refresh() async {
         cli = .checking
         model.refresh()
         store.hooks.refresh()
+        var found: [CommandLineTool: String] = [:]
+        for tool in CommandLineTool.allCases {
+            if let url = await tool.locate() { found[tool] = url.path }
+        }
+        guard !Task.isCancelled else { return }
+        tools = found
         await store.notifier.refresh()
         guard !Task.isCancelled else { return }
         guard case .ready(let executable) = store.claude else {

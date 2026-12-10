@@ -145,7 +145,7 @@ public struct NudgeTarget: Sendable, Equatable {
             throw ReviewFailure("MR 链接不是可识别的 GitLab 地址。")
         }
         guard let glab = ReviewRunner.locateGlab() else {
-            throw ReviewFailure("需要 GitLab CLI（glab）：安装后用 glab auth login 登录公司 GitLab。")
+            throw ReviewFailure(CommandLineTool.glabMissing(host: project.host))
         }
         guard let data = try? await AssignedReviews.run(glab, project.host,
                                                         "projects/\(project.apiPath)/merge_requests/\(iid)"),

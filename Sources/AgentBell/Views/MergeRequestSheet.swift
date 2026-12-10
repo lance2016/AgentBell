@@ -29,10 +29,13 @@ struct MergeRequestSheet: View {
                 }
             case .failed(let directory, let text):
                 message {
-                    Text(text)
-                        .foregroundStyle(Color.bellRed)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(text)
+                            .foregroundStyle(Color.bellRed)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                        ToolSetupHint(message: text)
+                    }
                 } buttons: {
                     Button("取消") { mergeRequests.close(key) }
                         .keyboardShortcut(.cancelAction)

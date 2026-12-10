@@ -178,7 +178,7 @@ public enum GitLabComments {
 
     private static func locate() throws -> URL {
         guard let glab = ReviewRunner.locateGlab() else {
-            throw ReviewFailure("需要 GitLab CLI（glab）：安装后用 glab auth login 登录公司 GitLab。")
+            throw ReviewFailure(CommandLineTool.glabMissing())
         }
         return glab
     }

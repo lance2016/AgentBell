@@ -94,7 +94,7 @@ public enum AssignedReviews {
     /// there. Only reads.
     public static func fetch() async throws -> (requests: [AssignedMergeRequest], usernames: [String]) {
         guard let glab = ReviewRunner.locateGlab() else {
-            throw ReviewFailure("需要 GitLab CLI（glab）：安装后用 glab auth login 登录公司 GitLab。")
+            throw ReviewFailure(CommandLineTool.glabMissing())
         }
         let hosts = configFiles.lazy
             .compactMap { try? String(contentsOf: $0, encoding: .utf8) }
