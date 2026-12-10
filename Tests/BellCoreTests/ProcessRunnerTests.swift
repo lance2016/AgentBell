@@ -21,4 +21,17 @@ struct ProcessRunnerTests {
         #expect(output.exitCode == 0)
         #expect(String(decoding: output.standardOutput, as: UTF8.self) == "done\n")
     }
+
+    @Test func runningPastTheTimeoutThrowsTimedOut() async {
+        await #expect(throws: ProcessRunnerError.timedOut) {
+            try await ProcessRunner.run(URL(fileURLWithPath: "/bin/sleep"), arguments: ["5"], timeout: 0.3)
+        }
+    }
+
+    /// A crash or a kill from elsewhere is a failed run with its signal as the exit
+    /// code, not a timeout.
+    @Test func aChildEndedByASignalIsNotATimeout() async throws {
+        let output = try await ProcessRunner.run(shell, arguments: ["-c", "kill -SEGV $$"])
+        #expect(output.exitCode == SIGSEGV)
+    }
 }

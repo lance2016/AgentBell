@@ -73,7 +73,7 @@ public enum ProcessRunner {
         }
         handle.attach(process)
 
-        let killer = DispatchWorkItem { [process] in stop(process) }
+        let killer = DispatchWorkItem { handle.timeOut() }
         DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: killer)
 
         // Both pipes drain as data comes, so a child filling one cannot block on it. The
@@ -92,7 +92,9 @@ public enum ProcessRunner {
         }
         let out = outBox.data
 
-        if process.terminationReason == .uncaughtSignal {
+        // Only our own timer makes a timeout: a crash or a kill from elsewhere is a failed
+        // run, its signal in the exit code.
+        if process.terminationReason == .uncaughtSignal && handle.didTimeOut {
             throw ProcessRunnerError.timedOut
         }
         return ProcessOutput(
@@ -138,6 +140,9 @@ private final class ProcessHandle: @unchecked Sendable {
     private let lock = NSLock()
     private var process: Process?
     private var cancelled = false
+    private var timedOut = false
+
+    var didTimeOut: Bool { lock.withLock { timedOut } }
 
     func attach(_ process: Process) {
         lock.withLock {
@@ -150,6 +155,15 @@ private final class ProcessHandle: @unchecked Sendable {
         lock.withLock {
             cancelled = true
             if let process { ProcessRunner.stop(process) }
+        }
+    }
+
+    /// The timeout ran out: stops the child, and the run says so.
+    func timeOut() {
+        lock.withLock {
+            guard let process, process.isRunning else { return }
+            timedOut = true
+            ProcessRunner.stop(process)
         }
     }
 }
