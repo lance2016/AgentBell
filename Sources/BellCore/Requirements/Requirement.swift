@@ -91,6 +91,13 @@ public struct Requirement: Sendable, Equatable, Identifiable {
     /// fields from before the reporter added to them.
     public func isNewestCard(_ messageID: String) -> Bool { cardMessageIDs.last == messageID }
 
+    /// Taken on, and every task made from it or linked to it is over, at least one done:
+    /// it waits for the user to call it finished. Not done by itself, since finishing tells
+    /// the person who asked.
+    public func waitsToBeClosed(given tasks: [DevTask]) -> Bool {
+        status == .accepted && !tasks.isEmpty && tasks.allSatisfy(\.status.isClosed) && tasks.contains { $0.status == .done }
+    }
+
     public static func code(_ number: Int) -> String { String(format: "R-%04d", number) }
 
     /// `R-12`, `r-0012` or `12` back to 12.

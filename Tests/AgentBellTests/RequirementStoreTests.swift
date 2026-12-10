@@ -52,6 +52,33 @@ struct RequirementStoreTests {
         #expect(current.events.map(\.text) == ["手工录入", "转成开发任务「导出 CSV」", "状态改为「不做」：重复"])
     }
 
+    @Test func aDeletedTaskIsForgottenWithANote() throws {
+        let store = RequirementStore(root: root)
+        store.load(watching: false)
+        let requirement = store.add(.untidied("导出"), reporter: nil, source: source(), original: nil,
+                                    actor: RequirementStore.me, event: "手工录入")
+        let task = UUID()
+        store.link(task: task, title: "导出 CSV", to: requirement.id, made: true)
+        store.forget(task: task, title: "导出 CSV")
+        let current = try #require(store.requirement(requirement.id))
+        #expect(current.taskIDs.isEmpty)
+        #expect(current.status == .accepted)
+        #expect(current.events.last?.text == "开发任务「导出 CSV」已删除")
+        // A task it never had leaves it alone.
+        store.forget(task: UUID(), title: "别的")
+        #expect(store.requirement(requirement.id)?.events.count == current.events.count)
+    }
+
+    @Test func removingATaskTellsWhoListens() {
+        let tasks = TaskStore(root: root.appendingPathComponent("Tasks", isDirectory: true))
+        var removed: [String] = []
+        tasks.onRemove = { removed.append($0.title) }
+        let task = tasks.add(title: "导出 CSV")
+        tasks.remove(task!.id)
+        tasks.remove(UUID())
+        #expect(removed == ["导出 CSV"])
+    }
+
     @Test func readingBackWhatWasWrittenKeepsTheTypedText() throws {
         let store = RequirementStore(root: root)
         store.load(watching: false)
