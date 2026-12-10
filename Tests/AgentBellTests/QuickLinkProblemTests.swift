@@ -1,5 +1,5 @@
 import Testing
-@testable import AgentBell
+@testable import QuickLinksFeature
 
 struct QuickLinkProblemTests {
     private func link(_ destinations: [(String, String)]) -> QuickLink {

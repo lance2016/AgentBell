@@ -1,6 +1,8 @@
 import AppKit
 import BellCore
 import BellUI
+import CommandsFeature
+import QuickLinksFeature
 import SwiftUI
 import ToolboxFeature
 import UniformTypeIdentifiers
@@ -305,7 +307,7 @@ struct ToolSettingsTransferPane: View {
 
     private func export(_ value: some Encodable, as filename: String, detail: String? = nil) {
         do {
-            let data = try ToolSettingsArchive.jsonData(for: value)
+            let data = try ArchiveJSON.data(for: value)
             guard data.count <= Self.maximumSize else { throw TemplateArchiveError.tooLarge }
             let picker = NSSavePanel()
             picker.allowedContentTypes = [.json]

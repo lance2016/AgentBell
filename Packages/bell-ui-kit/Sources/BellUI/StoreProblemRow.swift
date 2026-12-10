@@ -1,26 +1,9 @@
 import AppKit
-import BellUI
 import SwiftUI
-
-/// A tool's saved file that no longer reads: kept beside it under a new name, so starting
-/// over loses nothing the user could still recover by hand.
-enum StoreBackup {
-    /// Renames `file` to "<name> (unreadable <time>).<ext>" in the same folder.
-    static func moveAside(_ file: URL, at date: Date = Date()) -> Bool {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyyMMdd-HHmmss"
-        let name = file.deletingPathExtension().lastPathComponent
-        let backup = file.deletingLastPathComponent()
-            .appendingPathComponent("\(name) (unreadable \(formatter.string(from: date)))")
-            .appendingPathExtension(file.pathExtension)
-        return (try? FileManager.default.moveItem(at: file, to: backup)) != nil
-    }
-}
 
 /// The error of a tool page's store, with the way out when its file is unreadable:
 /// see the file, or back it up and start empty.
-struct StoreProblemRow: View {
+public struct StoreProblemRow: View {
     let message: String
     let file: URL
     let unreadable: Bool
@@ -28,7 +11,14 @@ struct StoreProblemRow: View {
 
     @ViewState private var confirmingReset = false
 
-    var body: some View {
+    public init(message: String, file: URL, unreadable: Bool, reset: @escaping () -> Void) {
+        self.message = message
+        self.file = file
+        self.unreadable = unreadable
+        self.reset = reset
+    }
+
+    public var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             InlineError(message)
             if unreadable {

@@ -1,5 +1,7 @@
 import BellUI
+import CommandsFeature
 import NetworkFeature
+import QuickLinksFeature
 import SecretsFeature
 import SwiftUI
 import ToolboxFeature
@@ -7,7 +9,9 @@ import ToolboxFeature
 /// The pages features bring. The only place that names them: the sidebar, the shortcuts,
 /// Settings › 工具 and the page itself all read this list.
 enum Features {
-    static let pages: [FeaturePage] = [ToolboxPage.feature, SecretsPage.feature, NetworkPage.feature]
+    static let pages: [FeaturePage] = [
+        QuickLinksPage.feature, CommandsPage.feature, ToolboxPage.feature, SecretsPage.feature, NetworkPage.feature,
+    ]
 
     static func page(_ id: String) -> FeaturePage? { pages.first { $0.id == id } }
 }

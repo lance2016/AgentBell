@@ -1,8 +1,9 @@
+import BellCore
 import Foundation
 import Observation
 
-struct QuickLink: TemplateTransferItem, Equatable {
-    static let archiveKind = "agentbell.quick-links"
+public struct QuickLink: TemplateTransferItem, Equatable {
+    public static let archiveKind = "agentbell.quick-links"
     struct Destination: Codable, Identifiable, Equatable {
         var id = UUID()
         var environment = ""
@@ -35,10 +36,10 @@ struct QuickLink: TemplateTransferItem, Equatable {
         }
     }
 
-    var id = UUID()
+    public var id = UUID()
     var name = ""
     /// ProjectInfo.root, shared by the main checkout and linked worktrees.
-    var project: String?
+    public var project: String?
     var destinations: [Destination] = [Destination()]
     var icon: Icon = .website
     var symbol = "link"
@@ -54,7 +55,7 @@ struct QuickLink: TemplateTransferItem, Equatable {
         icon == .website && other.icon == .website && iconURLs == other.iconURLs
     }
 
-    var validated: Self? {
+    public var validated: Self? {
         var link = self
         link.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         for index in link.destinations.indices {
@@ -85,7 +86,7 @@ struct QuickLink: TemplateTransferItem, Equatable {
         return same.count > 1 ? "环境名重复了" : nil
     }
 
-    func duplicates(_ other: Self) -> Bool {
+    public func duplicates(_ other: Self) -> Bool {
         name == other.name && project == other.project
             && destinations.count == other.destinations.count
             && destinations.allSatisfy { destination in
@@ -99,8 +100,8 @@ struct QuickLink: TemplateTransferItem, Equatable {
 
 @MainActor
 @Observable
-final class QuickLinkStore {
-    private(set) var links: [QuickLink] = []
+public final class QuickLinkStore {
+    public private(set) var links: [QuickLink] = []
     private(set) var error: String?
     @ObservationIgnored let file: URL
     /// The saved file could not be read; nothing is written over it until it is reset.
@@ -145,7 +146,7 @@ final class QuickLinkStore {
         error = nil
     }
 
-    func importArchive(_ archive: TemplateArchive<QuickLink>, project: String?) throws -> TemplateImportResult {
+    public func importArchive(_ archive: TemplateArchive<QuickLink>, project: String?) throws -> TemplateImportResult {
         let merge = try archive.merge(with: links, project: project)
         if merge.result.added > 0 && !write(merge.items) { throw TemplateArchiveError.cannotSave }
         return merge.result

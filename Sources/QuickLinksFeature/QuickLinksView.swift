@@ -2,11 +2,15 @@ import AppKit
 import BellUI
 import SwiftUI
 
-struct QuickLinksButton: View {
+public struct QuickLinksButton: View {
     let project: String?
     @State private var showing = false
 
-    var body: some View {
+    public init(project: String?) {
+        self.project = project
+    }
+
+    public var body: some View {
         Button {
             showing.toggle()
         } label: {
@@ -139,7 +143,35 @@ private struct LauncherFrame: ViewModifier {
     }
 }
 
-struct QuickLinksPage: View {
+/// 快捷链接: websites and services, opened per environment, for 通用 or one project, beside
+/// the team's catalog.
+public enum QuickLinksPage {
+    public static let feature = FeaturePage(
+        id: "links", title: "快捷链接", symbol: "link", note: "常用网站和服务，按环境一键打开",
+        maxWidth: BellLayout.workspaceWidth, searchable: true,
+        storedProjects: { QuickLinksWindow.shared.store.links.compactMap(\.project) }
+    ) { context in
+        QuickLinksPageView(context: context)
+    }
+}
+
+private struct QuickLinksPageView: View {
+    let context: FeatureContext
+    /// The team catalog is the same in every project; the scope only narrows my links.
+    @State private var showsCatalog = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ProjectScopeBar(project: context.project, projects: context.projects,
+                            fixedNote: showsCatalog ? "团队目录不分项目" : nil, select: context.selectProject)
+            QuickLinksList(project: context.project, searchFocusRequest: context.searchFocusRequest) {
+                showsCatalog = $0
+            }
+        }
+    }
+}
+
+private struct QuickLinksList: View {
     private struct EditRequest: Identifiable {
         let id = UUID()
         let link: QuickLink?

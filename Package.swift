@@ -34,6 +34,8 @@ let package = Package(
         // nothing of the app or of the other features.
         .target(name: "ToolboxFeature", dependencies: ["BellCore", .product(name: "BellUI", package: "bell-ui-kit")]),
         .target(name: "NetworkFeature", dependencies: ["BellCore", .product(name: "BellUI", package: "bell-ui-kit")]),
+        .target(name: "QuickLinksFeature", dependencies: ["BellCore", .product(name: "BellUI", package: "bell-ui-kit")]),
+        .target(name: "CommandsFeature", dependencies: ["BellCore", .product(name: "BellUI", package: "bell-ui-kit")]),
         .target(name: "SecretsFeature", dependencies: [
             .product(name: "BellUI", package: "bell-ui-kit"),
             .product(name: "KeyVaultCore", package: "key-vault-kit"),
@@ -42,6 +44,8 @@ let package = Package(
         // The menu bar app: status item, panel, notifications.
         .executableTarget(name: "AgentBell", dependencies: [
             "BellCore",
+            "QuickLinksFeature",
+            "CommandsFeature",
             "ToolboxFeature",
             "NetworkFeature",
             "SecretsFeature",
@@ -59,7 +63,8 @@ let package = Package(
         .testTarget(name: "BellCoreTests", dependencies: ["BellCore"]),
         // Tests the real macOS navigation state with fixtures; never launches the app.
         .testTarget(name: "AgentBellTests", dependencies: [
-            "AgentBell", "BellCore", .product(name: "BellUI", package: "bell-ui-kit"),
+            "AgentBell", "BellCore", "QuickLinksFeature", "CommandsFeature",
+            .product(name: "BellUI", package: "bell-ui-kit"),
         ]),
     ]
 )

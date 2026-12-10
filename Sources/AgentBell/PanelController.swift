@@ -1,6 +1,7 @@
 import AppKit
 import BellCore
 import BellUI
+import QuickLinksFeature
 import SwiftUI
 
 /// A borderless panel that can take keyboard focus without activating the app, and
@@ -88,7 +89,7 @@ final class PanelController {
     @discardableResult
     func searchCurrentPage() -> Bool {
         if state.tasksVisible && state.issueCapture == nil { state.focusTaskSearch() }
-        else if state.toolPage == .links || state.toolPage == .commands { state.focusLinksSearch() }
+        else if hasPageSearch { state.focusPageSearch() }
         else if state.reportPage != nil { return state.focusReportSearch() }
         else if state.toolPage == nil, !state.tasksVisible, state.reportPage == nil,
                 state.detailSession(store) == nil, state.canBrowse(store) {
@@ -109,12 +110,18 @@ final class PanelController {
     /// What `searchCurrentPage` acts on; the menu greys ⌘F elsewhere.
     var canSearchCurrentPage: Bool {
         if state.tasksVisible { return state.issueCapture == nil }
-        if state.toolPage == .links || state.toolPage == .commands { return true }
+        if hasPageSearch { return true }
         if state.reportPage != nil { return !state.showsReportDetail }
         return state.toolPage == nil && state.detailSession(store) == nil && state.canBrowse(store)
     }
 
     var canSearchGlobally: Bool { state.canBrowse(store) }
+
+    /// A feature page with its own search field is open.
+    private var hasPageSearch: Bool {
+        guard case let .feature(id) = state.toolPage else { return false }
+        return Features.page(id)?.searchable == true
+    }
 
     var canFocusSessionList: Bool {
         sessionPage && state.detailSession(store) == nil && state.canBrowse(store)

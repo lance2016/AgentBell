@@ -3,6 +3,7 @@ import BellUI
 import Foundation
 import Testing
 @testable import AgentBell
+@testable import QuickLinksFeature
 
 struct ToolScopeTests {
     @Test func catalogBadgeFollowsTheActualDestination() throws {
@@ -67,7 +68,7 @@ struct ToolScopeTests {
         #expect(project.links == nil, "unpicked")
         #expect(project.commands?.count == 1)
         #expect(project.toolbox == nil, "session log settings are general only")
-        let text = String(decoding: try ToolSettingsArchive.jsonData(for: project), as: UTF8.self)
+        let text = String(decoding: try ArchiveJSON.data(for: project), as: UTF8.self)
         #expect(!text.contains("/Users/someone"), "no local path leaves the computer")
 
         let nothing = ToolSettingsArchive.selection(links: [], commands: [], toolbox: nil, project: nil,

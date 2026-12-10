@@ -9,6 +9,21 @@ extension CommandTemplate.Kind {
     var copyTitle: String { self == .terminal ? "复制命令" : "复制查询" }
 }
 
+/// 常用命令: terminal commands and queries with variables to fill in, for 通用 or one project.
+public enum CommandsPage {
+    public static let feature = FeaturePage(
+        id: "commands", title: "常用命令", symbol: "terminal", note: "填好变量就能复制的终端命令和查询",
+        maxWidth: BellLayout.workspaceWidth, searchable: true,
+        storedProjects: { CommandTemplateStore.shared.templates.compactMap(\.project) }
+    ) { context in
+        VStack(spacing: 0) {
+            ProjectScopeBar(project: context.project, projects: context.projects, select: context.selectProject)
+            CommandTemplatesPage(project: context.project, searchFocusRequest: context.searchFocusRequest,
+                                 importFromFile: context.openTransferSettings)
+        }
+    }
+}
+
 struct CommandTemplatesPage: View {
     let project: String?
     /// ⌘F on this page: moves focus to its search field.

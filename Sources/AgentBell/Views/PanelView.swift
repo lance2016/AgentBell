@@ -1,5 +1,6 @@
 import BellCore
 import BellUI
+import QuickLinksFeature
 import SwiftUI
 
 struct PanelActions {
@@ -63,11 +64,8 @@ struct PanelView: View {
     @AppStorage("sidebar.projectsFolded") var projectsFolded = false
     @AppStorage(ReviewBadge.key) private var showsReviewBadge = true
     @Environment(\.accessibilityReduceMotion) var reduceMotion
-    @Environment(\.presentOpenPanel) private var presentProjectPicker
     @FocusState private var searchFocused: Bool
     enum ListFocus: Hashable { case sessionList, sidebar }
-    /// Whether 快捷链接 shows the team catalog, which the personal tool scope does not narrow.
-    @State private var linksShowCatalog = false
     @FocusState var listFocus: ListFocus?
     /// The session list's own width, which decides how much a row says.
     @State private var listWidth: CGFloat = 0
@@ -221,7 +219,7 @@ struct PanelView: View {
             // The list beside its detail fills the pane, as the tasks page does.
             if toolPage == .requirements { return nil }
             if case let .feature(id) = toolPage { return Features.page(id)?.maxWidth ?? BellLayout.toolboxWidth }
-            return toolPage.hasProjectScope || toolPage == .local ? BellLayout.workspaceWidth : BellLayout.toolboxWidth
+            return toolPage == .local ? BellLayout.workspaceWidth : BellLayout.toolboxWidth
         }
         if state.tasksVisible { return nil }
         if state.reportPage != nil {
@@ -628,73 +626,16 @@ struct PanelView: View {
         .help("跨项目查看待确认和失败的会话")
     }
 
-    private var toolScopeBar: some View {
-        let known = state.projects(store) + state.olderProjects(store)
-        let stored = QuickLinksWindow.shared.store.links.compactMap(\.project)
-            + CommandTemplateStore.shared.templates.compactMap(\.project)
-        let selected = state.toolProject.map { [$0] } ?? []
-        let paths = Set(known.map(\.id) + stored + selected).sorted {
-            $0.localizedStandardCompare($1) == .orderedAscending
-        }
-        let names = Dictionary(grouping: paths, by: { ($0 as NSString).lastPathComponent })
-        return WorkspaceColumnScope {
-            if state.toolPage == .links && linksShowCatalog {
-                // The team catalog is the same in every project; the scope only narrows my links.
-                Label("团队目录不分项目", systemImage: "globe")
-                    .font(.rowDetail)
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel("工具范围：团队目录不分项目")
-            } else {
-                HStack(spacing: 8) {
-                    Text("个人工具范围").font(.rowDetail).foregroundStyle(.secondary)
-                    Menu {
-                        Picker("个人工具范围", selection: Binding(
-                            get: { state.toolProject },
-                            set: { state.selectToolProject($0) }
-                        )) {
-                            Label("通用", systemImage: "globe").tag(String?.none)
-                            if !paths.isEmpty {
-                                Section("项目") {
-                                    ForEach(paths, id: \.self) { path in
-                                        let name = (path as NSString).lastPathComponent
-                                        Text((names[name]?.count ?? 0) > 1 ? (path as NSString).abbreviatingWithTildeInPath : name)
-                                            .tag(Optional(path))
-                                    }
-                                }
-                            }
-                        }
-                        .pickerStyle(.inline)
-                        Divider()
-                        Button("选择项目根目录…", systemImage: "folder.badge.plus", action: chooseToolProject)
-                    } label: {
-                        if let project = state.toolProject {
-                            Label("项目 · \((project as NSString).lastPathComponent)", systemImage: "folder")
-                                .lineLimit(1).truncationMode(.middle)
-                        } else {
-                            Label("通用", systemImage: "globe")
-                        }
-                    }
-                    .menuStyle(.borderlessButton)
-                    .accessibilityLabel("个人工具范围")
-                    .accessibilityValue(state.toolProject.map { "项目 \(($0 as NSString).lastPathComponent)" } ?? "通用")
-                    Spacer(minLength: 0)
-                }
-            }
-        }
-    }
-
-    private func chooseToolProject() {
-        let picker = NSOpenPanel()
-        picker.title = "选择项目根目录"
-        picker.prompt = "使用此项目"
-        picker.canChooseFiles = false
-        picker.canChooseDirectories = true
-        picker.allowsMultipleSelection = false
-        presentProjectPicker(picker) { urls in
-            if let root = urls.first?.standardizedFileURL.path {
-                state.selectToolProject(root)
-            }
-        }
+    /// What a feature page is told: the tools' project, the projects to offer for it, and
+    /// the host's requests.
+    private var featureContext: FeatureContext {
+        let known = (state.projects(store) + state.olderProjects(store)).map(\.id)
+        let stored = Features.pages.flatMap { $0.storedProjects?() ?? [] }
+        return FeatureContext(
+            openTransferSettings: { actions.openTransferSettings() }, visit: state.pageVisit,
+            searchFocusRequest: state.pageSearchFocusRequest, project: state.toolProject,
+            projects: known + stored, selectProject: { state.selectToolProject($0) }
+        )
     }
 
     private var contentPane: some View {
@@ -702,19 +643,10 @@ struct PanelView: View {
         return Group {
             if let page = state.toolPage {
                 VStack(spacing: 0) {
-                    if page.hasProjectScope { toolScopeBar }
                     switch page {
-                    case .links:
-                        QuickLinksPage(project: state.toolProject, searchFocusRequest: state.linksSearchFocusRequest) {
-                            linksShowCatalog = $0
-                        }
-                    case .commands: CommandTemplatesPage(project: state.toolProject,
-                                                         searchFocusRequest: state.linksSearchFocusRequest,
-                                                         importFromFile: actions.openTransferSettings)
                     case let .feature(id):
                         if let feature = Features.page(id) {
-                            FeaturePageView(page: feature, context: FeatureContext(
-                                openTransferSettings: { actions.openTransferSettings() }, visit: state.pageVisit))
+                            FeaturePageView(page: feature, context: featureContext)
                         }
                     case .requirements:
                         RequirementsPage(requirements: store.requirements, tasks: store.tasks, chat: store.feishu.chat,

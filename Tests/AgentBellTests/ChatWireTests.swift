@@ -42,7 +42,6 @@ struct ChatWireTests {
         #expect(ToolPage.allCases.first == .messages)
         #expect(!ToolPage.tools.contains(.messages) && !ToolPage.tools.contains(.requirements)
             && !ToolPage.tools.contains(.stats) && ToolPage.tools.count == ToolPage.allCases.count - 3)
-        #expect(!ToolPage.messages.hasProjectScope)
     }
 
     @Test func chatTimesReadTheWayAChatSaysThem() throws {

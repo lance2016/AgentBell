@@ -1,6 +1,7 @@
 import Foundation
 
-protocol TemplateTransferItem: Codable, Identifiable where ID == UUID {
+/// Something a tool page saves that travels in an exported file: quick links, commands.
+public protocol TemplateTransferItem: Codable, Identifiable where ID == UUID {
     static var archiveKind: String { get }
     var id: UUID { get set }
     var project: String? { get set }
@@ -8,12 +9,12 @@ protocol TemplateTransferItem: Codable, Identifiable where ID == UUID {
     func duplicates(_ other: Self) -> Bool
 }
 
-struct TemplateImportResult {
-    let added: Int
-    let skipped: Int
-    let projectItemsMovedToGeneral: Int
+public struct TemplateImportResult {
+    public let added: Int
+    public let skipped: Int
+    public let projectItemsMovedToGeneral: Int
 
-    var message: String {
+    public var message: String {
         var lines = ["已导入 \(added) 条"]
         if skipped > 0 { lines.append("跳过 \(skipped) 条重复内容") }
         if projectItemsMovedToGeneral > 0 {
@@ -23,10 +24,10 @@ struct TemplateImportResult {
     }
 }
 
-enum TemplateArchiveError: LocalizedError {
+public enum TemplateArchiveError: LocalizedError {
     case wrongKind, unsupportedVersion, invalidItem(Int), cannotSave, tooLarge
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .wrongKind: "无法识别这个工具配置文件。"
         case .unsupportedVersion: "这个文件使用了当前版本无法读取的格式。"
@@ -37,7 +38,7 @@ enum TemplateArchiveError: LocalizedError {
     }
 }
 
-struct TemplateArchive<Item: TemplateTransferItem>: Codable {
+public struct TemplateArchive<Item: TemplateTransferItem>: Codable {
     private struct Entry: Codable {
         let projectScoped: Bool
         let item: Item
@@ -47,7 +48,7 @@ struct TemplateArchive<Item: TemplateTransferItem>: Codable {
     private let kind: String
     private let entries: [Entry]
 
-    init(items: [Item]) {
+    public init(items: [Item]) {
         version = 1
         kind = Item.archiveKind
         entries = items.map { item in
@@ -57,7 +58,7 @@ struct TemplateArchive<Item: TemplateTransferItem>: Codable {
         }
     }
 
-    static func decode(_ data: Data) throws -> Self {
+    public static func decode(_ data: Data) throws -> Self {
         let decoder = JSONDecoder()
         let header = try decoder.decode(TemplateArchiveHeader.self, from: data)
         guard header.kind == Item.archiveKind else { throw TemplateArchiveError.wrongKind }
@@ -65,15 +66,15 @@ struct TemplateArchive<Item: TemplateTransferItem>: Codable {
         return try decoder.decode(Self.self, from: data)
     }
 
-    var count: Int { entries.count }
+    public var count: Int { entries.count }
 
-    func validateItems() throws {
+    public func validateItems() throws {
         for (index, entry) in entries.enumerated() where entry.item.validated == nil {
             throw TemplateArchiveError.invalidItem(index + 1)
         }
     }
 
-    func merge(with existing: [Item], project: String?) throws -> (items: [Item], result: TemplateImportResult) {
+    public func merge(with existing: [Item], project: String?) throws -> (items: [Item], result: TemplateImportResult) {
         var updated = existing
         var ids = Set(existing.map(\.id))
         var skipped = 0
@@ -100,4 +101,24 @@ struct TemplateArchive<Item: TemplateTransferItem>: Codable {
 private struct TemplateArchiveHeader: Decodable {
     let version: Int
     let kind: String
+}
+
+/// How every tool settings file is written: indented, keys sorted and slashes left plain,
+/// so a file reads and compares well.
+public enum ArchiveJSON {
+    public static func data(for value: some Encodable) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return try encoder.encode(value)
+    }
+}
+
+extension CommandTemplate: TemplateTransferItem {
+    public static let archiveKind = "agentbell.command-templates"
+
+    public func duplicates(_ other: Self) -> Bool {
+        var comparable = other
+        comparable.id = id
+        return self == comparable
+    }
 }

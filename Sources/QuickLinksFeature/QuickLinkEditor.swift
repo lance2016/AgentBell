@@ -187,14 +187,14 @@ struct QuickLinkEditor: View {
 }
 
 @MainActor
-final class QuickLinksWindow {
-    static let shared = QuickLinksWindow()
-    let store = QuickLinkStore()
-    let catalogStore = QuickLinkCatalogStore()
+public final class QuickLinksWindow {
+    public static let shared = QuickLinksWindow()
+    public let store = QuickLinkStore()
+    public let catalogStore = QuickLinkCatalogStore()
     var catalog: QuickLinkCatalog? { catalogStore.catalog }
     private var window: NSWindow?
 
-    func show(project: String?) {
+    public func show(project: String?) {
         show(project: project, personalLinks: false)
     }
 

@@ -11,10 +11,24 @@ public struct FeatureContext {
     /// Bumped each time the host's panel comes back on this page: the view stays where it
     /// was, so `onAppear` does not run again.
     public let visit: Int
+    /// Bumped by ⌘F on a page with its own search field, which then takes the focus.
+    public let searchFocusRequest: Int
+    /// The project the tool pages are looking at, nil for 通用. One for all of them, so
+    /// moving between pages keeps it; it starts as the project in front.
+    public let project: String?
+    /// The projects worth offering in a `ProjectScopeBar`: the host's own and every
+    /// project that some page saved items for.
+    public let projects: [String]
+    public let selectProject: @MainActor (String?) -> Void
 
-    public init(openTransferSettings: @escaping @MainActor () -> Void, visit: Int) {
+    public init(openTransferSettings: @escaping @MainActor () -> Void, visit: Int, searchFocusRequest: Int,
+                project: String?, projects: [String], selectProject: @escaping @MainActor (String?) -> Void) {
         self.openTransferSettings = openTransferSettings
         self.visit = visit
+        self.searchFocusRequest = searchFocusRequest
+        self.project = project
+        self.projects = projects
+        self.selectProject = selectProject
     }
 }
 
@@ -67,6 +81,10 @@ public struct FeaturePage: Identifiable, Sendable {
     /// While this says yes, a click outside does not put the host's panel away: a system
     /// prompt this feature asked for has the focus.
     public let holdsPanel: (@MainActor @Sendable () -> Bool)?
+    /// Has its own search field: ⌘F goes to it, through `FeatureContext.searchFocusRequest`.
+    public let searchable: Bool
+    /// The projects this page saved items for, offered on every page's project picker.
+    public let storedProjects: (@MainActor @Sendable () -> [String])?
 
     /// The cards Settings can turn off one by one; none on a page that draws itself.
     public var cards: [FeatureCard] {
@@ -84,11 +102,15 @@ public struct FeaturePage: Identifiable, Sendable {
         self.maxWidth = BellLayout.toolboxWidth
         self.panelDidHide = nil
         self.holdsPanel = nil
+        self.searchable = false
+        self.storedProjects = nil
     }
 
     /// A page that draws itself.
     public init(id: String, title: String, symbol: String, note: String,
                 maxWidth: CGFloat = BellLayout.toolboxWidth,
+                searchable: Bool = false,
+                storedProjects: (@MainActor @Sendable () -> [String])? = nil,
                 panelDidHide: (@MainActor @Sendable () -> Void)? = nil,
                 holdsPanel: (@MainActor @Sendable () -> Bool)? = nil,
                 content: @escaping @MainActor @Sendable (FeatureContext) -> some View) {
@@ -100,5 +122,7 @@ public struct FeaturePage: Identifiable, Sendable {
         self.maxWidth = maxWidth
         self.panelDidHide = panelDidHide
         self.holdsPanel = holdsPanel
+        self.searchable = searchable
+        self.storedProjects = storedProjects
     }
 }

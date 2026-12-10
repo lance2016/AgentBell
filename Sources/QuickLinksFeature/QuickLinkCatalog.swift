@@ -1,7 +1,8 @@
+import BellCore
 import Foundation
 import Observation
 
-struct QuickLinkCatalog: Codable, Equatable {
+public struct QuickLinkCatalog: Codable, Equatable {
     enum Environment: String, CaseIterable, Identifiable {
         case dev, test, pre, prod
 
@@ -50,14 +51,14 @@ struct QuickLinkCatalog: Codable, Equatable {
         }
     }
 
-    struct Group: Codable, Equatable {
+    public struct Group: Codable, Equatable {
         let title: String
         let entries: [Entry]
     }
 
-    let title: String
+    public let title: String
     let portal: String
-    let groups: [Group]
+    public let groups: [Group]
 
     var portalURL: URL? { QuickLink.Destination(address: portal).url }
 
@@ -81,21 +82,21 @@ struct QuickLinkCatalog: Codable, Equatable {
 }
 
 /// Transport catalogs separately from personal links, keeping the directory's full structure.
-struct QuickLinkCatalogArchive: Codable {
+public struct QuickLinkCatalogArchive: Codable {
     static let kind = "agentbell.quick-link-catalog"
     static let version = 1
 
     let kind: String
     let version: Int
-    let catalog: QuickLinkCatalog
+    public let catalog: QuickLinkCatalog
 
-    init(catalog: QuickLinkCatalog) {
+    public init(catalog: QuickLinkCatalog) {
         kind = Self.kind
         version = Self.version
         self.catalog = catalog
     }
 
-    static func readIfCatalog(_ data: Data) throws -> Self? {
+    public static func readIfCatalog(_ data: Data) throws -> Self? {
         struct Header: Decodable {
             let kind: String
             let version: Int?
@@ -116,14 +117,14 @@ struct QuickLinkCatalogArchive: Codable {
 }
 
 extension QuickLinkCatalog {
-    var entryCount: Int { groups.reduce(0) { $0 + $1.entries.count } }
+    public var entryCount: Int { groups.reduce(0) { $0 + $1.entries.count } }
 }
 
 /// Shared catalogs are an explicit local override. The built-in copy remains intact
 /// and a new app bundle cannot overwrite a catalog installed by the user.
 @MainActor @Observable
-final class QuickLinkCatalogStore {
-    private(set) var catalog: QuickLinkCatalog?
+public final class QuickLinkCatalogStore {
+    public private(set) var catalog: QuickLinkCatalog?
     private let directory: URL
 
     init(bundle: Bundle = .main, directory: URL = .applicationSupportDirectory.appending(path: "AgentBell")) {
@@ -134,8 +135,8 @@ final class QuickLinkCatalogStore {
         catalog = imported?.catalog ?? builtIn
     }
 
-    func install(_ archive: QuickLinkCatalogArchive) throws {
-        let data = try ToolSettingsArchive.jsonData(for: archive)
+    public func install(_ archive: QuickLinkCatalogArchive) throws {
+        let data = try ArchiveJSON.data(for: archive)
         guard try QuickLinkCatalogArchive.readIfCatalog(data) != nil else { throw TemplateArchiveError.wrongKind }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try data.write(to: directory.appending(path: "Imported Quick Link Catalog.json"), options: .atomic)

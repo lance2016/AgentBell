@@ -103,6 +103,8 @@ agent-bell/
 │   │   ├── Terminal/      按进程号找所在应用和终端设备号、三种终端的脚本、VS Code 窗口
 │   │   ├── Updates/       检查新版本、校验更新包签名
 │   │   └── Weekly/        周报和月报的时间范围、素材、生成
+│   ├── QuickLinksFeature/ 快捷链接：个人链接、团队目录、单独的链接窗口
+│   ├── CommandsFeature/   常用命令模板
 │   ├── ToolboxFeature/    工具箱的卡片，交给外壳一份页面描述（BellUI 的 FeaturePage）
 │   ├── NetworkFeature/    网络页的卡片，同上
 │   ├── SecretsFeature/    密钥页：自己画整页，面板收起时上锁

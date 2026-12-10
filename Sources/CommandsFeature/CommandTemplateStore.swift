@@ -2,21 +2,11 @@ import BellCore
 import Foundation
 import Observation
 
-extension CommandTemplate: TemplateTransferItem {
-    static let archiveKind = "agentbell.command-templates"
-
-    func duplicates(_ other: Self) -> Bool {
-        var comparable = other
-        comparable.id = id
-        return self == comparable
-    }
-}
-
 @MainActor
 @Observable
-final class CommandTemplateStore {
-    static let shared = CommandTemplateStore()
-    private(set) var templates: [CommandTemplate] = []
+public final class CommandTemplateStore {
+    public static let shared = CommandTemplateStore()
+    public private(set) var templates: [CommandTemplate] = []
     private(set) var error: String?
     @ObservationIgnored let file: URL
     /// The saved file could not be read; nothing is written over it until it is reset.
@@ -71,7 +61,7 @@ final class CommandTemplateStore {
         error = nil
     }
 
-    func importArchive(_ archive: TemplateArchive<CommandTemplate>, project: String?) throws -> TemplateImportResult {
+    public func importArchive(_ archive: TemplateArchive<CommandTemplate>, project: String?) throws -> TemplateImportResult {
         let merge = try archive.merge(with: templates, project: project)
         if merge.result.added > 0 && !write(merge.items) { throw TemplateArchiveError.cannotSave }
         return merge.result

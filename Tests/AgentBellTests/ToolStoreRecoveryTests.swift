@@ -1,7 +1,8 @@
 import BellCore
 import Foundation
 import Testing
-@testable import AgentBell
+@testable import CommandsFeature
+@testable import QuickLinksFeature
 
 @MainActor
 struct ToolStoreRecoveryTests {

@@ -1,5 +1,6 @@
 import BellCore
 import Foundation
+import QuickLinksFeature
 
 /// A portable bundle of the same configurations that older versions exported individually.
 struct ToolSettingsArchive: Encodable {
@@ -40,12 +41,6 @@ struct ToolSettingsArchive: Encodable {
         default:
             throw TemplateArchiveError.wrongKind
         }
-    }
-
-    static func jsonData(for value: some Encodable) throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        return try encoder.encode(value)
     }
 
     private static func field(_ key: String, in fields: [String: Any]) throws -> Data? {
