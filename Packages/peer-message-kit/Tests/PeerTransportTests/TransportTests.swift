@@ -108,6 +108,26 @@ struct TransportTests {
         #expect(PeerBrowser.endpoint(name: "a", txt: ["id": "D4", "st": "x"], at: endpoint)?.extras == [:])
     }
 
+    @Test func theSigningKeyIsAdvertisedAndTwoKeysForOneDeviceConflict() {
+        let endpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: 1)
+        let key = PeerSigner().publicKey
+        let advert = PeerAdvert(name: "a", deviceID: "D1", avatar: "🦦", level: 2, publicKey: key)
+        #expect(advert.txt.dictionary["pk"] == key)
+        #expect(PeerBrowser.endpoint(name: "a", txt: ["id": "D1", "pk": key], at: endpoint)?.advertisedKey == .key(key))
+        // A copy from before keys were advertised, or one that is not a key, says nothing.
+        #expect(PeerBrowser.endpoint(name: "a", txt: ["id": "D1"], at: endpoint)?.advertisedKey == AdvertisedKey.none)
+        #expect(PeerBrowser.endpoint(name: "a", txt: ["id": "D1", "pk": "x"], at: endpoint)?.advertisedKey == AdvertisedKey.none)
+        #expect(PeerBrowser.endpoint(name: "a", txt: ["id": "D1", "pk": "x"], at: endpoint)?.extras == [:])
+        // One device on two interfaces is listed once; two keys under one id are a conflict.
+        let one = PeerEndpoint(name: "a", deviceID: "D1", advertisedKey: .key(key), endpoint: endpoint)
+        let other = PeerEndpoint(name: "a", deviceID: "D1", advertisedKey: .key(PeerSigner().publicKey), endpoint: endpoint)
+        let old = PeerEndpoint(name: "a", deviceID: "D1", endpoint: endpoint)
+        #expect(PeerBrowser.merged([one, one]).map(\.advertisedKey) == [.key(key)])
+        #expect(PeerBrowser.merged([old, one]).map(\.advertisedKey) == [.key(key)])
+        #expect(PeerBrowser.merged([one, other]).map(\.advertisedKey) == [.conflicting])
+        #expect(PeerBrowser.merged([one, other, one]).map(\.advertisedKey) == [.conflicting])
+    }
+
     @Test func namesSharedByTwoColleaguesAreToldApart() {
         let endpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: 1)
         let a = PeerEndpoint(name: "认真的水獭", deviceID: "3F7A-1", avatar: "🦦", endpoint: endpoint)

@@ -90,10 +90,39 @@ struct IntakeTests {
     private let me = identity()
 
     private func intake(_ registry: [PeerKindName: Registration], identity: PeerIdentity? = nil,
-                        limits: PeerLimits = PeerLimits(), maxAttachment: Int = 1 << 20) -> Intake {
+                        limits: PeerLimits = PeerLimits(), maxAttachment: Int = 1 << 20,
+                        advertised: AdvertisedKeys = AdvertisedKeys()) -> Intake {
         Intake(registry: registry, store: PeerBlobStore(root: scratchFolder("intake")), identity: identity ?? me,
                maxAttachment: maxAttachment, capabilities: PeerCapabilities(level: 2, kinds: Array(registry.keys), maxAttachment: maxAttachment),
-               tally: Tally(limits: limits))
+               tally: Tally(limits: limits), advertised: advertised)
+    }
+
+    @Test func aFirstKeyMustBeTheOneTheDeviceAdvertises() async throws {
+        let registry = [Shout.kind: Registration(Shout.self, maxAttachments: 0) { _ in }]
+        let advertised = AdvertisedKeys()
+        let taking = intake(registry, identity: me, advertised: advertised)
+        let colleague = UUID().uuidString
+        let real = PeerSigner()
+        let endpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: 1)
+        advertised.update([PeerEndpoint(name: "b", deviceID: colleague, advertisedKey: .key(real.publicKey), endpoint: endpoint)])
+        // Someone using the colleague's id with their own key is turned down, and nothing is kept.
+        await #expect(throws: PeerError.refused("这台设备的身份和它在局域网里广播的不一致", code: .unverified)) {
+            try await exchange(shout(from: colleague), with: taking)
+        }
+        #expect(me.knownKey(of: colleague) == nil)
+        #expect(try await exchange(shout(from: colleague, signer: real), with: taking) == .ok)
+        #expect(me.knownKey(of: colleague) == real.publicKey)
+        // Two keys advertised under one id: neither is taken first.
+        let contested = UUID().uuidString
+        advertised.update([PeerEndpoint(name: "c", deviceID: contested, advertisedKey: .conflicting, endpoint: endpoint)])
+        await #expect(throws: PeerError.refused("局域网里不止一台设备自称是对方，先不收", code: .unverified)) {
+            try await exchange(shout(from: contested), with: taking)
+        }
+        #expect(me.knownKey(of: contested) == nil)
+        // Not advertised (away, or a copy from before keys were advertised): the first key is kept.
+        let away = UUID().uuidString
+        #expect(try await exchange(shout(from: away), with: taking) == .ok)
+        #expect(me.knownKey(of: away) != nil)
     }
 
     private func exchange(_ envelope: PeerEnvelope, with intake: Intake) async throws -> PeerReply {

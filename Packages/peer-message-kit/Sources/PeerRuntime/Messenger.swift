@@ -61,6 +61,7 @@ public final class Messenger {
     public private(set) var status: Status = .off
     /// The others on the network, without this copy.
     public private(set) var peers: [PeerEndpoint] = []
+    @ObservationIgnored private let advertisedKeys = AdvertisedKeys()
     /// Messages waiting for their receiver, oldest first.
     public private(set) var queued: [PeerQueued] = []
 
@@ -161,7 +162,7 @@ public final class Messenger {
         let deviceID = configuration.identity.deviceID
         let intake = Intake(registry: registry, store: blobs, identity: configuration.identity,
                             maxAttachment: configuration.maxAttachment, capabilities: capabilities,
-                            tally: Tally(limits: configuration.limits))
+                            tally: Tally(limits: configuration.limits), advertised: advertisedKeys)
         let gate = Gate(limit: Self.inboundLimit)
         let listener: PeerListener
         do {
@@ -221,7 +222,8 @@ public final class Messenger {
 
     private func advert(_ advertised: Advertised) -> PeerAdvert {
         PeerAdvert(name: advertised.name, deviceID: configuration.identity.deviceID, avatar: advertised.avatar,
-                   level: Self.level, presence: advertised.presence, extras: advertised.extras)
+                   level: Self.level, presence: advertised.presence, publicKey: configuration.identity.signer.publicKey,
+                   extras: advertised.extras)
     }
 
     private func stopNetwork() {
@@ -234,6 +236,7 @@ public final class Messenger {
         port = nil
         ownEndpoint = nil
         peers = []
+        advertisedKeys.update([])
         capabilityCache = [:]
     }
 
@@ -244,6 +247,7 @@ public final class Messenger {
         let present = Set(others.map(\.deviceID))
         capabilityCache = capabilityCache.filter { present.contains($0.key) }
         peers = others
+        advertisedKeys.update(others)
         flushAll()
         ownEndpoint = endpoints.first { $0.deviceID == deviceID }?.endpoint
         // Browsing waits while the network is down, as just after login; results again
@@ -260,6 +264,22 @@ public final class Messenger {
     // MARK: - Finding
 
     public func peer(_ deviceID: String) -> PeerEndpoint? { peers.first { $0.deviceID == deviceID } }
+
+    /// The device now advertises a key other than the one kept for it: its messages are
+    /// turned down until the user trusts it again. Someone else took its id first, or the
+    /// colleague set their Mac up again.
+    public func keyChanged(_ deviceID: String) -> Bool {
+        guard let kept = identity.knownKey(of: deviceID), case .key(let advertised) = peer(deviceID)?.advertisedKey
+        else { return false }
+        return advertised != kept
+    }
+
+    /// Forgets the kept key, so the device's next message, signed with the key it
+    /// advertises, is taken.
+    public func trustAgain(_ deviceID: String) {
+        identity.forgetKey(of: deviceID)
+        log("trusting \(deviceID) again: its kept key is forgotten")
+    }
 
     /// This copy, for a message to itself: through Bonjour once it lists itself, which
     /// also shows it can be found, else straight to its port.
