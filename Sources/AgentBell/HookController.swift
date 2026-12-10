@@ -1,4 +1,5 @@
 import BellCore
+import BellHooks
 import BellSupport
 import BellUI
 import Foundation

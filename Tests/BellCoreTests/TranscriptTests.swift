@@ -1,3 +1,4 @@
+import BellHooks
 import Foundation
 import Testing
 @testable import BellCore

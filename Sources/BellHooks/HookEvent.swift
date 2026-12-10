@@ -154,7 +154,7 @@ public struct HookEvent: Codable, Sendable, Equatable {
         return nil
     }
 
-    static func isSafeID(_ id: String) -> Bool {
+    public static func isSafeID(_ id: String) -> Bool {
         (1...64).contains(id.count) && id.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
     }
 

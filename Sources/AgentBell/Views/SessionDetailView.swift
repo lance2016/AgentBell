@@ -1,5 +1,6 @@
 import AppKit
 import BellCore
+import BellHooks
 import BellUI
 import SwiftUI
 

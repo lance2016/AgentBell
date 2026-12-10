@@ -91,11 +91,11 @@ agent-bell/
 ├── Package.swift
 ├── Sources/
 │   ├── BellSupport/       最底层的通用件：跑进程、登录 shell、路径、日志、找 git 和 glab，不认识会话、任务和审查
+│   ├── BellHooks/         钩子事件的格式、socket 接收、settings.json 的连接和断开
 │   ├── BellCore/          纯逻辑，不引用 AppKit/SwiftUI，全部可单测
 │   │   ├── Agents/        claude agents --json 的解析、找 claude、后台跑 Claude 的公共层、关闭会话
 │   │   ├── Desktop/       桌面角色和气泡的摆放、手势识别
 │   │   ├── Diagnostics/   运行日志、诊断报告
-│   │   ├── Hooks/         钩子事件的格式、socket 接收、settings.json 的连接和断开
 │   │   ├── Notices/       通知种类、自己定的提醒、作息、法定假日、会议模式
 │   │   ├── Review/        代码审查：读请求、准备 worktree、跑审查、存档
 │   │   ├── Sessions/      SessionTracker（状态机）、Session 模型、会话记录、已关闭会话、文案
@@ -111,7 +111,7 @@ agent-bell/
 │   ├── SecretsFeature/    密钥页：自己画整页，面板收起时上锁
 │   ├── AgentBell/         应用本体：状态栏、面板、桌面角色、设置、通知、审查和周报窗口；
 │   │                      Features/Features.swift 是功能登记表，侧栏、快捷键、「设置 › 工具」都读它
-│   └── agent-bell-hook/   钩子程序，只依赖 Foundation，启动要快
+│   └── agent-bell-hook/   钩子程序，只链接 BellHooks 和 BellSupport，启动要快
 ├── Packages/              别的 App 也能引用的本地包
 │   ├── bell-ui-kit/       BellUI：颜色、字号、布局常量、卡片和各页面共用的小控件
 │   ├── key-vault-kit/     密钥库：模型、导入解析、钥匙串存储

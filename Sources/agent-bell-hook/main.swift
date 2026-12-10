@@ -1,4 +1,4 @@
-import BellCore
+import BellHooks
 import Foundation
 
 // Claude Code runs this for each hook event (DESIGN.md §3.3). It reads the event from
