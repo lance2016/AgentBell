@@ -853,7 +853,7 @@ final class FeishuChannel {
     /// Returns the reply's message id, nil when it could not be sent.
     @discardableResult
     func reply(_ card: FeishuCard, to messageID: String, outcome: String, failed: Bool = false) async -> String? {
-        guard let client = client ?? makeClient() else { return nil }
+        guard isSwitchedOn(outcome), let client = client ?? makeClient() else { return nil }
         do {
             let id = try await client.reply(.card(card), to: messageID)
             update(messageID, outcome: outcome, failed: failed)
@@ -866,11 +866,21 @@ final class FeishuChannel {
         }
     }
 
+    /// Switched off, the bot writes nothing, though the credentials would still let it: a
+    /// requirement's progress or an approval made on the Mac stays on the Mac.
+    private func isSwitchedOn(_ outcome: String) -> Bool {
+        guard isEnabled else {
+            log.info("not sent, the bot is switched off: \(outcome)")
+            return false
+        }
+        return true
+    }
+
     /// A new message to a person or a group, noted in 最近通信. Returns its id, nil when it
     /// could not be sent.
     @discardableResult
     func send(_ card: FeishuCard, to destination: Destination, outcome: String) async -> String? {
-        guard let client = client ?? makeClient() else { return nil }
+        guard isSwitchedOn(outcome), let client = client ?? makeClient() else { return nil }
         do {
             let id = try await client.send(.card(card), to: destination.recipient)
             note(.outgoing, messageID: id, chatKind: destination.chatKind, chatID: destination.id, type: "interactive",
