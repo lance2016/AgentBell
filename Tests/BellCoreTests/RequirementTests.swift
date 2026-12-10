@@ -20,6 +20,14 @@ struct RequirementArchiveTests {
         return requirement
     }
 
+    @Test func onlyTheNewestDraftCardSubmits() {
+        var requirement = sample()
+        #expect(!requirement.isNewestCard("om_card1"))
+        requirement.cardMessageIDs = ["om_card1", "om_card2"]
+        #expect(requirement.isNewestCard("om_card2"))
+        #expect(!requirement.isNewestCard("om_card1"))
+    }
+
     @Test func writesAndReadsBack() throws {
         let requirement = sample()
         let stored = try archive.write(requirement, previous: nil)

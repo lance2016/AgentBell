@@ -273,6 +273,10 @@ final class RemoteRequirements {
         guard requirement.status == .draft else {
             return FeishuAPI.cardAnswer(toast: "已经处理过了", kind: .info, card: RequirementCards.closed(requirement))
         }
+        // Submitting an older draft card would put back what the reporter has added since.
+        if action != .cancel, !requirement.isNewestCard(click.messageID) {
+            return FeishuAPI.cardAnswer(toast: "这是旧的草稿卡，请在最新的那张上提交", kind: .warning, card: nil)
+        }
         let actor = Self.actor(requirement.reporter)
         log.info("audit: requirement form \(action) for \(requirement.code) from \(who)")
         if action == .cancel {
