@@ -22,9 +22,12 @@ public struct RemoteMessage: Equatable, Sendable {
     public let sentAt: Date
     /// The message this one answers, when it was sent as a reply.
     public let repliesTo: String?
+    /// The App ID of the bot it came to: answers go out through that bot.
+    public let bot: String
 
     public init(messageID: String, chatID: String, chatKind: ChatKind, senderID: String, type: String,
-                text: String?, mentionsBot: Bool, sentAt: Date, repliesTo: String? = nil) {
+                text: String?, mentionsBot: Bool, sentAt: Date, repliesTo: String? = nil, bot: String = "") {
+        self.bot = bot
         self.messageID = messageID
         self.chatID = chatID
         self.chatKind = chatKind
@@ -64,9 +67,12 @@ public enum FeishuEvent: Equatable, Sendable {
         public let name: String
         /// Each field by name; a multiple choice joined with commas.
         public let formValue: [String: String]
+        /// The App ID of the bot whose card it was.
+        public let bot: String
 
         public init(operatorID: String, messageID: String, chatID: String, value: [String: String],
-                    name: String = "", formValue: [String: String] = [:]) {
+                    name: String = "", formValue: [String: String] = [:], bot: String = "") {
+            self.bot = bot
             self.operatorID = operatorID
             self.messageID = messageID
             self.chatID = chatID
@@ -95,7 +101,7 @@ public enum FeishuEvent: Equatable, Sendable {
             }
             return .cardAction(CardAction(operatorID: operatorID, messageID: messageID, chatID: event.context?.open_chat_id ?? "",
                                           value: event.action?.value ?? [:], name: event.action?.name ?? "",
-                                          formValue: event.action?.formValue ?? [:]),
+                                          formValue: event.action?.formValue ?? [:], bot: appID),
                                eventID: header.event_id ?? messageID)
         }
         guard header.event_type == "im.message.receive_v1" else {
@@ -120,7 +126,8 @@ public enum FeishuEvent: Equatable, Sendable {
         let sentAt = message.create_time.flatMap(Double.init).map { Date(timeIntervalSince1970: $0 / 1000) } ?? Date()
         return .message(RemoteMessage(messageID: messageID, chatID: chatID, chatKind: kind, senderID: senderID,
                                       type: type, text: text, mentionsBot: kind == .direct || !botKeys.isEmpty,
-                                      sentAt: sentAt, repliesTo: message.parent_id.flatMap { $0.isEmpty ? nil : $0 }),
+                                      sentAt: sentAt, repliesTo: message.parent_id.flatMap { $0.isEmpty ? nil : $0 },
+                                      bot: appID),
                         eventID: header.event_id ?? messageID)
     }
 

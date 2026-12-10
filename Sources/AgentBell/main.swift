@@ -224,9 +224,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // 申请开通 from Feishu waits in Settings; the bubble says so.
         store.feishu.access.onRequest = { [weak store] request in
-            store?.notifier.postBackground(.access, id: request.id.uuidString,
-                                           title: "\(request.name) 申请开通飞书机器人",
-                                           body: "想用：\(RemoteCapability.summary(request.capabilities))。在设置 › 飞书机器人里处理", kind: .message)
+            guard let store else { return }
+            let via = store.feishu.bots.count > 1 ? store.feishu.bot(request.bot).map { "经 \($0.title) · " } ?? "" : ""
+            store.notifier.postBackground(.access, id: request.id.uuidString,
+                                          title: "\(request.name) 申请开通飞书机器人",
+                                          body: via + "想用：\(RemoteCapability.summary(request.capabilities))。在设置 › 飞书机器人里处理",
+                                          kind: .message)
         }
         remoteRequirements.start()
         self.remoteRequirements = remoteRequirements

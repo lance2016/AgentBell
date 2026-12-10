@@ -38,6 +38,8 @@ struct PersonRow: View {
 /// Someone who submitted 申请开通: the name they typed, what they want, when and why.
 struct AccessRequestRow: View {
     let request: AccessRequest
+    /// The bot it came through, named only when there is more than one.
+    let via: String?
     let refuse: () -> Void
     let approve: () -> Void
 
@@ -49,7 +51,7 @@ struct AccessRequestRow: View {
                     Text("自填").font(.rowDetail).foregroundStyle(.tertiary)
                 }
                 .help(request.openID)
-                Text("想用 \(RemoteCapability.summary(request.capabilities)) · "
+                Text((via.map { "经 \($0) · " } ?? "") + "想用 \(RemoteCapability.summary(request.capabilities)) · "
                     + request.requestedAt.formatted(date: .abbreviated, time: .shortened))
                     .font(.rowDetail)
                     .foregroundStyle(.secondary)
@@ -130,6 +132,14 @@ struct MemberEditor: View {
         }
     }
 
+    /// The bot this person talks to.
+    private var botID: String {
+        switch mode {
+        case .edit(let id): feishu.people.first { $0.id == id }?.bot ?? ""
+        case .approve(let request): request.bot
+        }
+    }
+
     private var isApproving: Bool {
         if case .approve = mode { return true }
         return false
@@ -140,6 +150,9 @@ struct MemberEditor: View {
             Section {
                 TextField("名字", text: $name, prompt: Text("飞书里的名字"))
                 LabeledContent("open_id") { OpenIDText(id: openID) }
+                if feishu.bots.count > 1, let bot = feishu.bot(botID) {
+                    LabeledContent("机器人", value: bot.title)
+                }
             } footer: {
                 if case .approve(let request) = mode {
                     SheetNote(request.reason.isEmpty ? "名字是对方自己填的，飞书里的审批卡片会显示他的真实头像和姓名"
@@ -198,7 +211,7 @@ struct MemberEditor: View {
     private func save() {
         switch mode {
         case .edit:
-            feishu.allow(openID, name: name, capabilities: capabilities, isAdmin: isAdmin)
+            feishu.allow(openID, bot: botID, name: name, capabilities: capabilities, isAdmin: isAdmin)
         case .approve(let request):
             guard feishu.access.decide(request.id, granted: capabilities, name: name, isAdmin: isAdmin,
                                        by: AppBrand.displayName) else {
@@ -225,16 +238,19 @@ struct MemberEditor: View {
 /// Requests answered so far, newest first: who, what they got, who decided and when.
 struct AccessHistorySheet: View {
     let access: RemoteAccess
+    /// The bot whose requests these are.
+    let bot: String
 
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        let history = access.history.filter { $0.request.bot == bot }
         SettingsSheet(title: "申请记录", scrolls: true) {
             Section {
-                if access.history.isEmpty {
+                if history.isEmpty {
                     Text("还没有处理过的申请").foregroundStyle(.secondary)
                 }
-                ForEach(access.history) { record in
+                ForEach(history) { record in
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
                             Text(record.request.name).help(record.request.openID)
@@ -251,8 +267,8 @@ struct AccessHistorySheet: View {
                 SheetNote("最多留最近 \(RemoteAccess.historyLimit) 条，只存在这台 Mac 上")
             }
         } buttons: {
-            Button("清空记录", role: .destructive) { access.clearHistory() }
-                .disabled(access.history.isEmpty)
+            Button("清空记录", role: .destructive) { access.clearHistory(bot: bot) }
+                .disabled(history.isEmpty)
             Spacer()
             Button("完成") { dismiss() }
                 .keyboardShortcut(.defaultAction)
