@@ -469,6 +469,21 @@ struct SavedStateTests {
         #expect(SavedState.load([Session].self, from: folder.appendingPathComponent("missing.json")) == nil)
     }
 
+    /// A file that does not read is set aside, not left for the next save to overwrite:
+    /// the names given to sessions would be gone for good.
+    @Test func aFileThatDoesNotReadIsKeptAside() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("titles.json")
+        try Data("{\"a\": \"修按钮\"".utf8).write(to: file)
+        #expect(SavedState.load([String: String].self, from: file) == nil)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        let kept = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        #expect(kept.count == 1 && kept[0].hasPrefix("titles.json.corrupted"))
+        #expect(try Data(contentsOf: folder.appendingPathComponent(kept[0])) == Data("{\"a\": \"修按钮\"".utf8))
+    }
+
     @Test func sessionsClosedWhileTheAppWasOffLandInRecent() {
         var tracker = SessionTracker()
         tracker.applyPoll([record("kept"), record("closed")], at: t0, project: project) { _ in

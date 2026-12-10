@@ -8,10 +8,23 @@ public enum SavedState {
     /// Names given to sessions in AgentBell, by session id.
     public static var titlesFile: URL { BellPaths.supportDirectory.appendingPathComponent("titles.json") }
 
-    /// Nil when there is no file or it cannot be read: polling fills in.
+    private static let log = AppLog("state")
+
+    /// Nil when there is no file or it cannot be read: polling fills in. A file that is
+    /// there but does not read is renamed `….corrupted-<time>` first, so the next save
+    /// does not overwrite what it held, such as the names given to sessions.
     public static func load<Value: Decodable>(_ type: Value.Type, from file: URL) -> Value? {
-        guard let data = try? Data(contentsOf: file) else { return nil }
-        return try? JSONDecoder().decode(type, from: data)
+        do {
+            return try JSONDecoder().decode(type, from: Data(contentsOf: file))
+        } catch CocoaError.fileReadNoSuchFile {
+            return nil
+        } catch {
+            let aside = file.appendingPathExtension("corrupted-\(Int(Date().timeIntervalSince1970))")
+            let moved = (try? FileManager.default.moveItem(at: file, to: aside)) != nil
+            log.error("\(file.lastPathComponent) did not read (\(error.localizedDescription)); "
+                      + (moved ? "kept as \(aside.lastPathComponent)" : "could not set it aside"))
+            return nil
+        }
     }
 
     public static func save<Value: Encodable>(_ value: Value, to file: URL) throws {
