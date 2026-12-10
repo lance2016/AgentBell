@@ -175,6 +175,9 @@ struct SessionRowView: View {
                 .padding(.leading, 6)
                 .padding(.trailing, 6 + innerInset)
                 .padding(.top, (compact ? 4 : 5) + innerInset)
+                // Shown on hover or selection, as UI_DESIGN.md §4.4 asks; the space stays so
+                // the time does not move. The row's own actions keep them reachable.
+                .opacity(hovered || selected ? 1 : 0)
             }
         }
         .background(selected ? BellLayout.selectionFill : hovered ? BellLayout.controlFill : .clear, in: shape)
@@ -211,15 +214,17 @@ struct SessionRowView: View {
         }
     }
 
-    /// The row keeps one visible entry point for the rest of its actions.
+    /// The row keeps one entry point for the rest of its actions, shown on hover or selection.
     private var moreMenu: some View {
         MoreMenu(label: "更多操作：\(session.title)") { commands(showingKeys: false) }
     }
 
     /// "等你 · 3 分钟前": the state in words beside the lamp's colour, then how long. A
-    /// compact row keeps the state in words even when time has to give up its space.
+    /// compact row keeps the state in words even when time has to give up its space. An
+    /// idle row writes only the time: its hollow lamp already says there is nothing to do.
     private var statusAndTime: Text {
         let time = Text(now.relativeLabel(since: Copy.since(session)))
+        if !statusPending && !session.isEnded && session.state == .idle { return time }
         let label = statusPending ? "待确认" : Copy.statusWord(session)
         let color: Color = switch kind {
         case .waiting: .amberText
@@ -274,7 +279,7 @@ struct SessionRowView: View {
                             }
                         }
                         .font(.rowDetail)
-                        .foregroundStyle(summaryColor(line, answersQuestion: lines.count > 1))
+                        .foregroundStyle(summaryColor(line))
                         .lineLimit(1)
                         .truncationMode(.tail)
                     }
@@ -283,12 +288,12 @@ struct SessionRowView: View {
         }
     }
 
-    /// The question stays quiet. Under it, the answer is one step darker so the two
-    /// lines never read as one wrapped sentence; only what it waits for takes the amber.
-    private func summaryColor(_ line: Copy.Summary, answersQuestion: Bool) -> Color {
-        if line.asked { return .secondary }
-        if kind == .waiting { return .amberText }
-        return answersQuestion ? .primary : .secondary
+    /// Both lines sit below the title, which keeps the only primary text. The question is
+    /// one step lighter than the answer so the two never read as one wrapped sentence;
+    /// only what it waits for takes the amber.
+    private func summaryColor(_ line: Copy.Summary) -> AnyShapeStyle {
+        if line.asked { return AnyShapeStyle(.tertiary) }
+        return kind == .waiting ? AnyShapeStyle(Color.amberText) : AnyShapeStyle(.secondary)
     }
 
     /// Task, project and checkout context each appear only when there is something to show.
@@ -317,18 +322,20 @@ struct SessionRowView: View {
                 if let project {
                     MetaChip(text: project, symbol: "folder", highlight: highlight)
                 }
-                if let worktree {
+                if let worktree, branch == nil {
                     MetaChip(text: "Worktree", symbol: "rectangle.stack", helpText: worktree)
-                        .padding(.horizontal, 6)
-                        .background(.secondary.opacity(0.09), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                         .fixedSize()
                 }
                 if let branch {
-                    // Moved off: a warning sign besides the colour, for those who cannot tell amber.
-                    MetaChip(text: branch, symbol: movedTo == nil ? "arrow.triangle.branch" : "exclamationmark.triangle",
+                    // In a worktree the branch takes the worktree's icon instead of a chip of its
+                    // own. Moved off: a warning sign besides the colour, for those who cannot tell amber.
+                    let symbol = movedTo != nil ? "exclamationmark.triangle"
+                        : worktree != nil ? "rectangle.stack" : "arrow.triangle.branch"
+                    MetaChip(text: branch, symbol: symbol,
                              monospaced: true,
-                             color: movedTo == nil ? .branchText : .amberText, highlight: highlight,
-                             helpText: movedTo.map { "目录现在检出的是 \($0)，回到会话时会提示切回 \(branch)" })
+                             color: movedTo == nil ? .secondary : .amberText, highlight: highlight,
+                             helpText: movedTo.map { "目录现在检出的是 \($0)，回到会话时会提示切回 \(branch)" }
+                                ?? worktree.map { "\(branch)\nWorktree：\($0)" })
                         .layoutPriority(1)
                 }
             }
@@ -339,7 +346,7 @@ struct SessionRowView: View {
 }
 
 /// An item in the row's meta line: text with its icon, so it never reads as a button
-/// and never takes the lamps' colours. Quiet, except the branch in its own colour.
+/// and never takes the lamps' colours. Quiet, amber only for a branch the checkout moved off.
 private struct MetaChip: View {
     let text: String
     let symbol: String
