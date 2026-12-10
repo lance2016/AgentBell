@@ -502,6 +502,22 @@ private struct PersonEditor: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                if !isNew, let granted = feishu.documentGrants.grantedAt[openID] {
+                    Section {
+                        LabeledContent("读文档授权") {
+                            HStack {
+                                Text(granted.formatted(date: .abbreviated, time: .shortened) + " 授权")
+                                    .foregroundStyle(.secondary)
+                                Button("撤销") { feishu.documentGrants.remove(openID) }
+                            }
+                        }
+                    } footer: {
+                        Text("机器人没权限的文档，会用这个人自己的身份读，只在他本人提问时用。撤销会删掉这台 Mac 上存的授权")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
             .formStyle(.grouped)
             .scrollDisabled(true)

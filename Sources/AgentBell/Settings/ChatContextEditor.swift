@@ -123,7 +123,7 @@ struct ChatContextEditor: View {
         case .readMessages:
             return common + "。只能读提问所在的这个群或私聊，一次最多 \(ChatHistory.maxLimit) 条"
         case .readDocument:
-            return common + "。以机器人应用的身份读，文档要先分享给机器人；只读新版文档，一次最多 \(FeishuDocument.textLimit) 字"
+            return common + "。先以机器人应用的身份读，没权限时用提问人自己的授权读，没授权就私聊发授权链接；只读新版文档，一次最多 \(FeishuDocument.textLimit) 字"
         case .createRequirement:
             return common + "。记需求草稿和发「提需求」一样，要提出人确认"
         }

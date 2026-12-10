@@ -8,17 +8,56 @@ import Foundation
 final class RemoteRequirements {
     private let channel: FeishuChannel
     private let store: RequirementStore
+    /// The development task by id, for how far a requirement got.
+    private let task: (UUID) -> DevTask?
     /// Tells the user a requirement came in.
     private let notify: (Requirement) -> Void
     private let log = AppLog("feishu")
     /// Requirements a supplement is being tidied for: one at a time each, so two quick
     /// replies never tidy the same old text and lose one another.
     private var busy: Set<UUID> = []
+    /// Status changes waiting to be told, by requirement, with the status before the first
+    /// of them: a slip corrected within the wait is never sent.
+    private var pendingNews: [UUID: (from: Requirement.Status, wait: Task<Void, Never>)] = [:]
+    /// How long a change waits before its reporter hears of it.
+    static let newsDelay: Duration = .seconds(30)
 
-    init(channel: FeishuChannel, store: RequirementStore, notify: @escaping (Requirement) -> Void) {
+    init(channel: FeishuChannel, store: RequirementStore, task: @escaping (UUID) -> DevTask?,
+         notify: @escaping (Requirement) -> Void) {
         self.channel = channel
         self.store = store
+        self.task = task
         self.notify = notify
+    }
+
+    /// `我的需求`: the requirements this person asked for in Feishu.
+    func list(for openID: String) -> FeishuCard {
+        RequirementProgress.list(store.requirements.filter { $0.reporter?.feishuOpenID == openID }, tasks: task)
+    }
+
+    /// A status changed in the app. When it ends up somewhere worth telling, the person who
+    /// asked for it hears in a direct chat, after a short wait.
+    func statusChanged(from before: Requirement, to after: Requirement) {
+        guard after.reporter?.feishuOpenID?.isEmpty == false else { return }
+        let from = pendingNews[after.id]?.from ?? before.status
+        pendingNews[after.id]?.wait.cancel()
+        let wait = Task { [weak self] in
+            try? await Task.sleep(for: Self.newsDelay)
+            guard !Task.isCancelled else { return }
+            await self?.tell(after.id, from: from)
+        }
+        pendingNews[after.id] = (from, wait)
+    }
+
+    private func tell(_ id: UUID, from: Requirement.Status) async {
+        pendingNews[id] = nil
+        guard let requirement = store.requirement(id), let openID = requirement.reporter?.feishuOpenID,
+              RequirementProgress.isNews(from: from, to: requirement.status) else { return }
+        let card = RequirementProgress.notice(requirement, tasks: requirement.taskIDs.compactMap(task))
+        let sent = await channel.send(card, to: .person(openID), outcome: "需求 \(requirement.code) 的进展") != nil
+        log.info("progress of \(requirement.code) (\(requirement.status.rawValue)) to \(openID): \(sent ? "sent" : "not sent")")
+        guard sent else { return }
+        store.update(id) { $0.noting("已私聊告诉提出人：\(requirement.status.title)", by: RequirementStore.bot) }
     }
 
     func isCard(_ messageID: String) -> Bool {

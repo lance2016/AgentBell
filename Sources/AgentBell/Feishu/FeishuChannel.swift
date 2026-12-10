@@ -190,11 +190,15 @@ final class FeishuChannel {
     /// A requirement the small-talk model wrote down: stores it as a draft, replies with its
     /// card and returns its code. `document` is the one read for it, if any. Offered as a
     /// tool only while set.
+    /// `我的需求`: the card listing what this open_id asked for.
+    @ObservationIgnored var myRequirements: ((_ openID: String) -> FeishuCard)?
     @ObservationIgnored var draftRequirement: ((_ message: RemoteMessage, _ draft: RequirementDraft,
                                                 _ document: FeishuDocument.Info?) async -> String)?
     /// The document small talk last read while answering a message, by its message id: a
     /// requirement drafted after it records it as the source.
     @ObservationIgnored private var documentsRead: [String: FeishuDocument.Info] = [:]
+    /// People who let the bot read documents as them; Settings lists and removes them.
+    let documentGrants = DocumentGrants()
     /// Strangers told once that they have no permission, by open_id: one notice a day each.
     @ObservationIgnored private var strangersTold: [String: Date] = [:]
     /// The session each pushed card was about, by the card's message id: a reply to the
@@ -349,6 +353,7 @@ final class FeishuChannel {
     func remove(_ openID: String) {
         people.removeAll { $0.id == openID }
         savePeople()
+        documentGrants.remove(openID)
         log.info("removed \(openID) from the allowlist")
     }
 
@@ -527,6 +532,11 @@ final class FeishuChannel {
             return
         }
 
+        if command == .myRequirements, let card = myRequirements?(message.senderID) {
+            log.info("audit: command myRequirements from \(message.senderID) in \(message.chatID)")
+            await reply(card, to: message.messageID, outcome: "已回复我的需求")
+            return
+        }
         if needed == .requirements {
             log.info("audit: requirement from \(message.senderID) in \(message.chatID)")
             // 提需求 starts a new one even under a card; anything else under one is about it.
@@ -591,6 +601,10 @@ final class FeishuChannel {
             return FeishuAPI.cardAnswer(toast: "已私聊发给你", kind: .info, card: nil)
         case .requirement:
             Task { await reply(RequirementCards.blankForm, to: click.messageID, outcome: "已回复菜单 \(command.rawValue)") }
+            return nil
+        case .myRequirements:
+            guard let card = myRequirements?(click.operatorID) else { return nil }
+            Task { await reply(card, to: click.messageID, outcome: "已回复菜单 \(command.rawValue)") }
             return nil
         }
     }
@@ -742,7 +756,8 @@ final class FeishuChannel {
     }
 
     /// The text of the document the model was given a link to; or why it could not be read,
-    /// for the model to pass on.
+    /// for the model to pass on. Read as the app first; a document not shared with it is
+    /// read as the asker, once they have agreed, and never as anyone else.
     private func readDocument(_ arguments: String, for message: RemoteMessage, card: AnswerCard) async -> String {
         let link: FeishuDocument.Link
         let url: String
@@ -755,27 +770,67 @@ final class FeishuChannel {
         card.show("正在读飞书文档…")
         log.info("audit: \(message.senderID) had the model read a document in \(message.chatID): \(link)")
         do {
-            let read = try await client.document(link, url: url)
-            documentsRead[message.messageID] = read.info
-            log.info("read document \(read.info.id), \(read.text.count) characters")
-            return FeishuDocument.text(read.info, content: read.text)
+            return try await fetchDocument(link, url: url, userToken: nil, client: client, for: message)
+        } catch where Self.isDenied(error) {
+            log.info("the app may not read that document; trying as \(message.senderID)")
         } catch {
-            let reason = Self.describe(error)
-            log.error("reading a document for \(message.messageID) failed: \(reason)")
-            return "读取失败：" + Self.documentFailure(error, reason: reason)
+            return documentFailure(error, for: message)
+        }
+        guard let token = await documentGrants.token(for: message.senderID, client: client) else {
+            return await askForGrant(message, client: client)
+        }
+        do {
+            return try await fetchDocument(link, url: url, userToken: token, client: client, for: message)
+        } catch where Self.isDenied(error) {
+            return "读取失败：提问人自己也没有这篇文档的权限。请文档所有者给他开权限，或把机器人应用加为协作者"
+        } catch let failure as FeishuAPI.Failure where [99_991_668, 99_991_677].contains(failure.code) {
+            documentGrants.remove(message.senderID)
+            return "读取失败：提问人的授权失效了，再问一次会重新私聊发授权链接"
+        } catch {
+            return documentFailure(error, for: message)
         }
     }
 
-    /// Feishu's refusals in words the asker can act on.
-    private static func documentFailure(_ error: Error, reason: String) -> String {
+    private func fetchDocument(_ link: FeishuDocument.Link, url: String, userToken: String?, client: FeishuClient,
+                               for message: RemoteMessage) async throws -> String {
+        let read = try await client.document(link, url: url, userToken: userToken)
+        documentsRead[message.messageID] = read.info
+        log.info("read document \(read.info.id) as \(userToken == nil ? "the app" : message.senderID), \(read.text.count) characters")
+        return FeishuDocument.text(read.info, content: read.text)
+    }
+
+    /// Sends the asker a link to let the bot read as them, in a direct chat only: whoever
+    /// agrees on it is checked to be them.
+    private func askForGrant(_ message: RemoteMessage, client: FeishuClient) async -> String {
+        let person = message.senderID
+        do {
+            let sent = try await documentGrants.ask(person, client: client) { [weak self] card in
+                await self?.send(card, to: .person(person), outcome: "文档授权")
+            }
+            return "读取失败：机器人没有这篇文档的权限。" + (sent ? "已经私聊给提问人发了授权链接" : "之前已经私聊给提问人发过授权链接")
+                + "：授权机器人用他自己的身份读文档后，再问一次就行。也可以请文档所有者把机器人应用加为协作者"
+        } catch {
+            log.error("asking \(person) for a document grant failed: \(Self.describe(error))")
+            return "读取失败：机器人没有这篇文档的权限，也没能发出授权链接（\(Self.describe(error))）。"
+                + "请文档所有者把机器人应用加为协作者"
+        }
+    }
+
+    /// The document is there but not for this caller.
+    private static func isDenied(_ error: Error) -> Bool {
+        [1_770_032, 1_770_002, 131_006].contains((error as? FeishuAPI.Failure)?.code)
+    }
+
+    /// Feishu's other refusals in words the asker can act on.
+    private func documentFailure(_ error: Error, for message: RemoteMessage) -> String {
+        let reason = Self.describe(error)
+        log.error("reading a document for \(message.messageID) failed: \(reason)")
         switch (error as? FeishuAPI.Failure)?.code {
         case 99_991_672, 99_991_679:
-            "机器人应用缺少读文档的权限（查看新版文档 docx:document:readonly、查看知识库 wiki:wiki:readonly），"
+            return "读取失败：机器人应用缺少读文档的权限（查看新版文档 docx:document:readonly、查看知识库 wiki:wiki:readonly），"
                 + "请管理员在飞书开放平台开通后发布新版本"
-        case 1_770_032, 1_770_002, 131_006:
-            "机器人没有这篇文档的权限。请文档所有者在文档右上角「…」里把机器人应用加为协作者（知识库页面要加到知识库成员里）"
         default:
-            reason
+            return "读取失败：\(reason)"
         }
     }
 
@@ -853,6 +908,7 @@ final class FeishuChannel {
         case .unknown(let word): "unknown \(word.prefix(20))"
         case .review: "review"
         case .requirement: "requirement"
+        case .myRequirements: "myRequirements"
         case .none: "none"
         }
     }

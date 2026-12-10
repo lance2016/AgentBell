@@ -127,7 +127,7 @@ struct PrivateSessionsTests {
         #expect(direct.buttons.compactMap { MenuCommand.parse($0.value) }.contains(.list))
         let group = RemoteReport.helpCard(for: admin, inGroup: true)
         #expect(!group.blocks.joined().contains("/agent list"))
-        #expect(group.buttons.compactMap { MenuCommand.parse($0.value) } == [.requirement])
+        #expect(group.buttons.compactMap { MenuCommand.parse($0.value) } == [.requirement, .myRequirements])
         #expect(group.note?.contains("私聊") == true)
     }
 

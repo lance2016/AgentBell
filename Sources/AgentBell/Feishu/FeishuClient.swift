@@ -81,8 +81,15 @@ actor FeishuClient {
     }
 
     /// A document's title, revision and plain text. A wiki page is followed to the document
-    /// it holds; anything but a docx there is refused.
-    func document(_ link: FeishuDocument.Link, url: String) async throws -> (info: FeishuDocument.Info, text: String) {
+    /// it holds; anything but a docx there is refused. Read as the app, or as the person
+    /// whose `userToken` it is.
+    func document(_ link: FeishuDocument.Link, url: String, userToken: String? = nil) async throws
+        -> (info: FeishuDocument.Info, text: String) {
+        // A user's token is not the app's to renew: a stale one just fails.
+        func call<T: Sendable>(_ body: @Sendable (String) async throws -> T) async throws -> T {
+            if let userToken { return try await body(userToken) }
+            return try await authorized(body)
+        }
         let id: String
         let wikiTitle: String
         switch link {
@@ -90,7 +97,7 @@ actor FeishuClient {
             id = token
             wikiTitle = ""
         case .wiki(let token):
-            let node = try await authorized { auth in
+            let node = try await call { auth in
                 let (data, status) = try await self.load(FeishuAPI.wikiNodeRequest(token: token, auth: auth))
                 return try FeishuAPI.parseWikiNode(data, status: status)
             }
@@ -98,16 +105,39 @@ actor FeishuClient {
             id = node.token
             wikiTitle = node.title
         }
-        let meta = try await authorized { [id] token in
+        let meta = try await call { [id] token in
             let (data, status) = try await self.load(FeishuAPI.documentRequest(id: id, token: token))
             return try FeishuAPI.parseDocument(data, status: status)
         }
-        let text = try await authorized { [id] token in
+        let text = try await call { [id] token in
             let (data, status) = try await self.load(FeishuAPI.documentTextRequest(id: id, token: token))
             return try FeishuAPI.parseDocumentText(data, status: status)
         }
         let title = meta.title.isEmpty ? wikiTitle : meta.title
         return (FeishuDocument.Info(id: id, title: title.isEmpty ? "未命名文档" : title, url: url, revision: meta.revision), text)
+    }
+
+    /// A link for one person to let the app read documents as them.
+    func deviceAuthorization() async throws -> FeishuUserAuth.DeviceCode {
+        let (data, status) = try await load(FeishuUserAuth.deviceAuthorizationRequest(appID: appID, appSecret: appSecret))
+        return try FeishuUserAuth.parseDeviceAuthorization(data, status: status)
+    }
+
+    /// Whether that person has agreed yet.
+    func pollDeviceToken(_ code: String) async throws -> FeishuUserAuth.TokenReply {
+        let (data, status) = try await load(FeishuUserAuth.deviceTokenRequest(appID: appID, appSecret: appSecret, deviceCode: code))
+        return FeishuUserAuth.parseToken(data, status: status)
+    }
+
+    func refreshUserToken(_ refreshToken: String) async throws -> FeishuUserAuth.TokenReply {
+        let (data, status) = try await load(FeishuUserAuth.refreshRequest(appID: appID, appSecret: appSecret, refreshToken: refreshToken))
+        return FeishuUserAuth.parseToken(data, status: status)
+    }
+
+    /// The open_id a user token belongs to.
+    func openID(ofUserToken token: String) async throws -> String {
+        let (data, status) = try await load(FeishuUserAuth.userInfoRequest(token: token))
+        return try FeishuUserAuth.parseOpenID(data, status: status)
     }
 
     /// A new message. Returns its message id.

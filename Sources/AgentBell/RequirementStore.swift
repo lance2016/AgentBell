@@ -20,6 +20,8 @@ final class RequirementStore {
     @ObservationIgnored private var pendingSave: Task<Void, Never>?
     @ObservationIgnored private var watcher: FolderWatcher?
     @ObservationIgnored private let log = AppLog("requirements")
+    /// A requirement's status changed in the app: before and after.
+    @ObservationIgnored var onStatusChange: ((_ before: Requirement, _ after: Requirement) -> Void)?
     private static let saveDelay: Duration = .milliseconds(500)
     /// A draft nobody confirmed for this long is withdrawn.
     static let draftLifetime: TimeInterval = 7 * 24 * 3600
@@ -124,8 +126,10 @@ final class RequirementStore {
         var next = change(requirements[index])
         guard next != requirements[index] else { return }
         next.updatedAt = Date()
+        let before = requirements[index]
         requirements[index] = next
         markUnsaved(id)
+        if before.status != next.status { onStatusChange?(before, next) }
     }
 
     func setStatus(_ status: Requirement.Status, of id: UUID, by actor: String = me, reason: String = "") {

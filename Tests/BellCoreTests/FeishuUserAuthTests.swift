@@ -1,0 +1,88 @@
+import Foundation
+import Testing
+@testable import BellCore
+
+struct FeishuUserAuthTests {
+    private func body(_ request: URLRequest) -> String {
+        String(data: request.httpBody ?? Data(), encoding: .utf8) ?? ""
+    }
+
+    @Test func deviceAuthorizationAsksForDocumentScopesWithBasicAuth() {
+        let request = FeishuUserAuth.deviceAuthorizationRequest(appID: "cli_test", appSecret: "s+cret")
+        #expect(request.url?.absoluteString == "https://accounts.feishu.cn/oauth/v1/device_authorization")
+        #expect(request.httpMethod == "POST")
+        #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/x-www-form-urlencoded")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Basic " + Data("cli_test:s+cret".utf8).base64EncodedString())
+        let form = body(request)
+        #expect(form.contains("client_id=cli_test"))
+        #expect(form.contains("scope=docx:document:readonly%20wiki:wiki:readonly%20offline_access"))
+    }
+
+    @Test func pollingSendsTheDeviceCodeAndEncodesPlus() {
+        let form = body(FeishuUserAuth.deviceTokenRequest(appID: "cli_test", appSecret: "a+b", deviceCode: "dc"))
+        #expect(form.contains("grant_type=urn:ietf:params:oauth:grant-type:device_code"))
+        #expect(form.contains("device_code=dc"))
+        #expect(form.contains("client_secret=a%2Bb"))
+        let refresh = FeishuUserAuth.refreshRequest(appID: "cli_test", appSecret: "s", refreshToken: "rt")
+        #expect(refresh.url?.absoluteString == "https://accounts.feishu.cn/oauth/v3/token")
+        let json = (try? JSONSerialization.jsonObject(with: refresh.httpBody ?? Data())) as? [String: String]
+        #expect(json == ["grant_type": "refresh_token", "refresh_token": "rt", "client_id": "cli_test", "client_secret": "s"])
+    }
+
+    @Test func deviceAuthorizationReplyGivesTheLink() throws {
+        let reply = Data(#"{"device_code":"dc","user_code":"ABCD","verification_uri":"https://example.test/verify","verification_uri_complete":"https://example.test/verify?code=ABCD","expires_in":300,"interval":5}"#.utf8)
+        let code = try FeishuUserAuth.parseDeviceAuthorization(reply, status: 200)
+        #expect(code == FeishuUserAuth.DeviceCode(deviceCode: "dc", url: "https://example.test/verify?code=ABCD", expiresIn: 300, interval: 5))
+        let refused = Data(#"{"error":"invalid_client","error_description":"app secret wrong"}"#.utf8)
+        #expect(throws: FeishuAPI.Failure.self) { try FeishuUserAuth.parseDeviceAuthorization(refused, status: 400) }
+    }
+
+    @Test func tokenRepliesBecomeGrantsOrWaits() throws {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let ok = Data(#"{"access_token":"at","expires_in":7200,"refresh_token":"rt","refresh_token_expires_in":2592000,"token_type":"Bearer"}"#.utf8)
+        guard case .granted(let grant) = FeishuUserAuth.parseToken(ok, status: 200, now: now) else {
+            Issue.record("expected a grant")
+            return
+        }
+        #expect(grant.accessToken == "at" && grant.refreshToken == "rt")
+        #expect(grant.expiresAt == now.addingTimeInterval(7200))
+        #expect(grant.refreshExpiresAt == now.addingTimeInterval(2_592_000))
+        #expect(grant.isUsable(at: now) && !grant.isUsable(at: now.addingTimeInterval(7000)))
+        #expect(grant.canRefresh(at: now.addingTimeInterval(7000)) && !grant.canRefresh(at: now.addingTimeInterval(2_592_000)))
+        func reply(_ error: String) -> FeishuUserAuth.TokenReply {
+            FeishuUserAuth.parseToken(Data(#"{"error":"\#(error)"}"#.utf8), status: 400)
+        }
+        #expect(reply("authorization_pending") == .pending(slowDown: false))
+        #expect(reply("slow_down") == .pending(slowDown: true))
+        #expect(reply("access_denied") == .failed("对方拒绝了授权"))
+        #expect(reply("expired_token") == .failed("授权链接过期了"))
+        #expect(reply("invalid_grant") == .failed("invalid_grant"))
+    }
+
+    @Test func aGrantWithoutRefreshTokenEndsWithTheAccessToken() {
+        let now = Date(timeIntervalSince1970: 0)
+        let reply = FeishuUserAuth.parseToken(Data(#"{"access_token":"at","expires_in":600}"#.utf8), status: 200, now: now)
+        guard case .granted(let grant) = reply else {
+            Issue.record("expected a grant")
+            return
+        }
+        #expect(!grant.canRefresh(at: now))
+    }
+
+    @Test func userInfoNamesTheOwner() throws {
+        let request = FeishuUserAuth.userInfoRequest(token: "ut")
+        #expect(request.url?.path == "/open-apis/authen/v1/user_info")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer ut")
+        let reply = Data(#"{"code":0,"data":{"open_id":"ou_test","name":"测试员"}}"#.utf8)
+        #expect(try FeishuUserAuth.parseOpenID(reply, status: 200) == "ou_test")
+        #expect(throws: FeishuAPI.Failure.self) { try FeishuUserAuth.parseOpenID(Data(#"{"code":0,"data":{}}"#.utf8), status: 200) }
+    }
+
+    @Test func theRequestCardLinksAndSaysWhatIsAsked() {
+        let card = DocumentGrantCards.request(url: "https://example.test/verify", minutes: 5)
+        let text = card.blocks.joined(separator: "\n")
+        #expect(text.contains("(https://example.test/verify)"))
+        #expect(text.contains("5 分钟"))
+        #expect(card.note?.contains("不能改") == true)
+    }
+}

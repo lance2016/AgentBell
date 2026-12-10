@@ -204,13 +204,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         reviews.onEnd = { [weak remoteReviews] job, ending in remoteReviews?.ended(job, ending) }
         self.remoteReviews = remoteReviews
         // Requirements asked for in Feishu.
-        let remoteRequirements = RemoteRequirements(channel: store.feishu, store: store.requirements) { [weak store] requirement in
+        let remoteRequirements = RemoteRequirements(channel: store.feishu, store: store.requirements,
+                                                    task: { [weak store] id in store?.tasks.task(id) }) { [weak store] requirement in
             let who = requirement.reporter?.name.isEmpty == false ? requirement.reporter!.name : "飞书里有人"
             store?.notifier.postBackground(.requirement, id: requirement.id.uuidString,
                                            title: "\(who) 提了需求 \(requirement.code)", body: requirement.title, kind: .message)
         }
         store.feishu.onRequirement = { [weak remoteRequirements] message, text, card in
             remoteRequirements?.handle(message, text: text, card: card)
+        }
+        store.feishu.myRequirements = { [weak remoteRequirements] openID in remoteRequirements?.list(for: openID) ?? RequirementProgress.list([], tasks: { _ in nil }) }
+        store.requirements.onStatusChange = { [weak remoteRequirements] before, after in
+            remoteRequirements?.statusChanged(from: before, to: after)
         }
         store.feishu.isRequirementCard = { [weak remoteRequirements] id in remoteRequirements?.isCard(id) ?? false }
         store.feishu.onRequirementCard = { [weak remoteRequirements] click in remoteRequirements?.handleCard(click) }

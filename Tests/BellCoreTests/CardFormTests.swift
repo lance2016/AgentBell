@@ -86,9 +86,9 @@ struct CardFormTests {
 
     @Test func helpOffersButtonsForWhatThePersonMayUse() {
         let developer = RemoteReport.helpCard(for: Set(RemoteCapability.allCases))
-        #expect(developer.buttons.compactMap { MenuCommand.parse($0.value) } == [.list, .status, .requirement])
+        #expect(developer.buttons.compactMap { MenuCommand.parse($0.value) } == [.list, .status, .requirement, .myRequirements])
         let tester = RemoteReport.helpCard(for: [.requirements, .chat])
-        #expect(tester.buttons.compactMap { MenuCommand.parse($0.value) } == [.requirement])
+        #expect(tester.buttons.compactMap { MenuCommand.parse($0.value) } == [.requirement, .myRequirements])
         #expect(RemoteReport.helpCard(for: [.chat]).buttons.isEmpty)
         #expect(MenuCommand.requirement.capability == .requirements)
         #expect(MenuCommand.parse(["action": "menu", "command": "rm"]) == nil)

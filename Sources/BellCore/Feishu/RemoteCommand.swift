@@ -18,6 +18,8 @@ public enum RemoteCommand: Equatable, Sendable {
     case review(String)
     /// `提需求 …`: the text after the word, tidied into a requirement draft.
     case requirement(String)
+    /// `我的需求`: what the sender asked for and how far it got.
+    case myRequirements
     /// `/agent` followed by something it does not know.
     case unknown(String)
     /// Plain text, not addressed to `/agent`.
@@ -27,6 +29,9 @@ public enum RemoteCommand: Equatable, Sendable {
         let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
         guard let first = words.first?.lowercased() else { return .none }
         if let rest = requirementText(text) { return .requirement(rest) }
+        if text.trimmingCharacters(in: CharacterSet(charactersIn: "?？。.").union(.whitespacesAndNewlines)) == myRequirementsWord {
+            return .myRequirements
+        }
         if ["help", "帮助", "/help"].contains(first), words.count == 1 { return .help }
         guard first == "/agent" else { return text.contains(Self.mergeRequestMarker) ? .review(text) : .none }
         guard words.count > 1 else { return .help }
@@ -47,6 +52,7 @@ public enum RemoteCommand: Equatable, Sendable {
     static let mergeRequestMarker = "/-/merge_requests/"
 
     static let requirementWord = "提需求"
+    static let myRequirementsWord = "我的需求"
 
     /// The text after `提需求` and any punctuation after it; nil when the text does not
     /// start with the word. Other ways of asking go to small talk, whose model decides.
@@ -62,7 +68,7 @@ public enum RemoteCommand: Equatable, Sendable {
         switch self {
         case .list, .status, .sessions, .session: .sessions
         case .review: .review
-        case .requirement: .requirements
+        case .requirement, .myRequirements: .requirements
         case .help, .unknown, .none: nil
         }
     }
@@ -74,19 +80,21 @@ public enum MenuCommand: String, CaseIterable, Sendable {
     case status
     /// A blank requirement form.
     case requirement
+    case myRequirements
 
     public var title: String {
         switch self {
         case .list: "现在的会话"
         case .status: "状态"
         case .requirement: "提需求"
+        case .myRequirements: "我的需求"
         }
     }
 
     public var capability: RemoteCapability {
         switch self {
         case .list, .status: .sessions
-        case .requirement: .requirements
+        case .requirement, .myRequirements: .requirements
         }
     }
 
@@ -139,9 +147,9 @@ public struct RemoteReport: Sendable {
             case .chatHistory:
                 "**问这里聊过的事**　比如「总结今天的讨论」，模型先读这个聊天的消息再回答"
             case .documents:
-                "**发飞书文档链接**　让模型读了总结、回答，或从中整理需求；文档要先分享给机器人"
+                "**发飞书文档链接**　让模型读了总结、回答，或从中整理需求；机器人没权限的文档，第一次会私聊你授权"
             case .requirements:
-                "**提需求 <内容>**　整理成需求草稿卡片，直接在卡片上改好点「提交」；回复卡片说的话会让机器人补充进去。闲聊时直接说要提需求也行，也可以点下面的「提需求」按钮直接填表"
+                "**提需求 <内容>**　整理成需求草稿卡片，直接在卡片上改好点「提交」；回复卡片说的话会让机器人补充进去。闲聊时直接说要提需求也行，也可以点下面的「提需求」按钮直接填表\n**我的需求**　看你提过的需求做到哪了：接受了没有、开发任务的进度和提测上线的日子；状态有变化也会私聊告诉你"
             }
         }.joined(separator: "\n")
     }
@@ -178,8 +186,8 @@ public struct RemoteReport: Sendable {
 
     public func answer(_ command: RemoteCommand, about replied: String? = nil) -> FeishuCard {
         switch command {
-        // A review is answered by the review flow; asked here, it gets the list.
-        case .help, .none, .review, .requirement:
+        // Reviews and requirements are answered by their own flows; asked here, they get the list.
+        case .help, .none, .review, .requirement, .myRequirements:
             return FeishuCard(title: "AgentBell 能做什么", tone: .blue, blocks: [Self.helpText],
                               note: "只读：可以查看，不能操作会话")
         case .unknown(let word):

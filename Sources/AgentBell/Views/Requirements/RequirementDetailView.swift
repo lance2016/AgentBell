@@ -59,6 +59,9 @@ struct RequirementDetailView: View {
 
     // MARK: Header
 
+    /// Asked for in Feishu: the reporter hears of status changes there.
+    private var fromFeishu: Bool { requirement.reporter?.feishuOpenID?.isEmpty == false }
+
     private var header: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
@@ -78,6 +81,7 @@ struct RequirementDetailView: View {
                         ForEach(Requirement.Status.settable, id: \.self) { Text($0.title).tag($0) }
                     }
                     .fixedSize()
+                    .help(fromFeishu ? "改成已接受、已完成或不做，30 秒后私聊告诉提出人；这期间改回去就不发" : "")
                 }
                 Picker("优先级", selection: Binding(get: { requirement.priority }, set: { priority in
                     change { $0 = $0.noting("优先级改为 \(priority.title)", by: RequirementStore.me); $0.priority = priority }
@@ -93,7 +97,7 @@ struct RequirementDetailView: View {
             if requirement.status == .rejected {
                 TextField("不做的原因", text: Binding(get: { requirement.rejectReason },
                                                 set: { reason in change { $0.rejectReason = reason } }),
-                          prompt: Text("比如：重复、不合理、以后再说"))
+                          prompt: Text(fromFeishu ? "会一起发给提出人，比如：重复、以后再说" : "比如：重复、不合理、以后再说"))
                     .textFieldStyle(.roundedBorder)
             }
         }
