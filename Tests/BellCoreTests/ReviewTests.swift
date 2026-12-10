@@ -165,6 +165,12 @@ struct ReviewTests {
 
         await ReviewRunner.pruneCheckouts(git, repo, root: reviews)
         #expect(FileManager.default.fileExists(atPath: outcome.checkout.path))
+        // Work left in an old checkout, such as a resumed session's edits, keeps it.
+        let edit = outcome.checkout.appendingPathComponent("wip.txt")
+        try "wip".write(to: edit, atomically: true, encoding: .utf8)
+        await ReviewRunner.pruneCheckouts(git, repo, root: reviews, now: Date().addingTimeInterval(4 * 24 * 3600))
+        #expect(FileManager.default.fileExists(atPath: edit.path))
+        try FileManager.default.removeItem(at: edit)
         await ReviewRunner.pruneCheckouts(git, repo, root: reviews, now: Date().addingTimeInterval(4 * 24 * 3600))
         #expect(!FileManager.default.fileExists(atPath: outcome.checkout.deletingLastPathComponent().path))
         #expect(try await command(["worktree", "list", "--porcelain"], in: repo) == original)
