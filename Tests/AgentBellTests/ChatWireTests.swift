@@ -41,7 +41,7 @@ struct ChatWireTests {
     @Test func messagesSitBesideTheToolsInTheSidebarsOrder() {
         #expect(ToolPage.allCases.first == .messages)
         #expect(!ToolPage.tools.contains(.messages) && !ToolPage.tools.contains(.requirements)
-            && ToolPage.tools.count == ToolPage.allCases.count - 2)
+            && !ToolPage.tools.contains(.stats) && ToolPage.tools.count == ToolPage.allCases.count - 3)
         #expect(!ToolPage.messages.hasProjectScope)
     }
 

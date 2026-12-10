@@ -326,6 +326,12 @@ public enum Transcript {
         promptText(object).flatMap { firstLine($0, limit: maxTitleChars) }
     }
 
+    /// What the user typed on this line, as the conversation shows it; nil for every
+    /// other line filed as a user line.
+    static func typedPrompt(_ object: [String: Any]) -> String? {
+        promptText(object).flatMap(fullPrompt)
+    }
+
     private static func promptText(_ object: [String: Any]) -> String? {
         guard object["isMeta"] as? Bool != true, object["isCompactSummary"] as? Bool != true,
               let message = object["message"] as? [String: Any]

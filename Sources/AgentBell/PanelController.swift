@@ -178,8 +178,14 @@ final class PanelController {
         }
     }
 
-    /// The pages ⌘6 onwards open: 消息, then the tools. 需求 has ⌘3, beside 开发任务.
-    static let shortcutPages = ToolPage.allCases.filter { $0 != .requirements }
+    /// 数据, from the 显示 menu: the one page there without a shortcut.
+    func showStatsPage() {
+        state.showToolPage(.stats, store)
+    }
+
+    /// The pages ⌘6 onwards open: 消息, then the tools. 需求 has ⌘3, beside 开发任务;
+    /// 数据 has none, so adding it moved no one's shortcut.
+    static let shortcutPages = ToolPage.allCases.filter { $0 != .requirements && $0 != .stats }
     /// The number of the first of `shortcutPages`; below it are the work pages, always shown.
     static let firstToolShortcut = 6
 

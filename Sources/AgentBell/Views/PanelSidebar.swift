@@ -2,9 +2,11 @@ import BellCore
 import SwiftUI
 
 extension PanelView {
-    /// The pages, the cross-project inbox first, and the project list above the settings
-    /// button. Search is in the content header. Folded, each item is its icon alone, a
-    /// project its initial, and the name shows on hover.
+    /// The pages, the cross-project inbox first, then the tools and the projects, all in
+    /// one scrolling column as in Finder's sidebar, so a short window still reaches every
+    /// one; settings stay at the bottom. The 工具 and 项目 headings fold their groups.
+    /// Search is in the content header. Folded, each item is its icon alone, a project its
+    /// initial, and the name shows on hover.
     func sidebar(compact: Bool, canToggle: Bool) -> some View {
         let projectGroups = state.sidebarProjectGroups(store)
         let attentionPicked = state.needsAttentionOnly && !state.showsResults
@@ -16,51 +18,61 @@ extension PanelView {
             ? nil : state.detailSession(store)?.project.root ?? state.pickedEntry(store)?.id
         let visibleProjects = projectGroups.visible(olderExpanded: state.olderProjectsExpanded)
         let keyboardProject = visibleProjects.first { $0.id == picked }?.id ?? visibleProjects.first?.id
-        let canFocusProjects = state.canNavigateSidebarProjects && keyboardProject != nil
+        // Folded to icons the headings are rules: nothing to click, so every group shows.
+        let showsTools = compact || !toolsFolded
+        let showsProjects = compact || !projectsFolded
+        let canFocusProjects = state.canNavigateSidebarProjects && keyboardProject != nil && showsProjects
 
         return VStack(alignment: .leading, spacing: 0) {
-            VStack(spacing: 2) {
-                sidebarAttention(picked: attentionPicked, compact: compact)
-                sidebarTasks(picked: tasksPicked, compact: compact)
-                sidebarRequirements(picked: state.toolPage == .requirements, compact: compact)
-                sidebarReport(.reviews, picked: reportPicked == .reviews, compact: compact)
-                sidebarReport(.weekly, picked: reportPicked == .weekly, compact: compact)
-                sidebarMessages(picked: state.toolPage == .messages, compact: compact)
-            }
-            .padding(.horizontal, 10)
-            .padding(.top, 12)
             ScrollViewReader { proxy in
-                // The tools scroll with the projects: in a short window the pages above
-                // stay put and the projects keep more than a row.
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
+                        VStack(spacing: 2) {
+                            sidebarAttention(picked: attentionPicked, compact: compact)
+                            sidebarTasks(picked: tasksPicked, compact: compact)
+                            sidebarRequirements(picked: state.toolPage == .requirements, compact: compact)
+                            sidebarReport(.reviews, picked: reportPicked == .reviews, compact: compact)
+                            sidebarReport(.weekly, picked: reportPicked == .weekly, compact: compact)
+                            sidebarPage(ToolPage.stats.title, symbol: ToolPage.stats.symbol, count: 0,
+                                        picked: state.toolPage == .stats, compact: compact, note: ToolPage.stats.note) {
+                                state.showToolPage(.stats, store)
+                            }
+                            sidebarMessages(picked: state.toolPage == .messages, compact: compact)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.top, 12)
                         // The tools apart from the pages about work, then the projects,
                         // each under its own heading.
                         let tools = ToolVisibility.shared.visibleTools
-                        if !tools.isEmpty { sidebarHeading("工具", compact: compact) }
-                        VStack(spacing: 2) {
-                            ForEach(tools, id: \.self) { page in
-                                sidebarPage(page.title, symbol: page.symbol, count: 0, picked: state.toolPage == page,
-                                            compact: compact, note: page.note) {
-                                    state.showToolPage(page, store)
+                        if !tools.isEmpty { sidebarHeading("工具", compact: compact, folded: $toolsFolded) }
+                        if showsTools {
+                            VStack(spacing: 2) {
+                                ForEach(tools, id: \.self) { page in
+                                    sidebarPage(page.title, symbol: page.symbol, count: 0, picked: state.toolPage == page,
+                                                compact: compact, note: page.note) {
+                                        state.showToolPage(page, store)
+                                    }
                                 }
                             }
+                            .padding(.horizontal, 10)
+                            .accessibilityElement(children: .contain)
+                            .accessibilityLabel("工具")
                         }
-                        .padding(.horizontal, 10)
-                        .accessibilityElement(children: .contain)
-                        .accessibilityLabel("工具")
-                        sidebarHeading("项目", compact: compact)
-                        VStack(spacing: 2) {
-                            ForEach(projectGroups.active) { project in
-                                sidebarProject(project, picked: picked, keyboardProject: keyboardProject,
-                                               compact: compact, showCount: true)
+                        sidebarHeading("项目", compact: compact, folded: $projectsFolded)
+                        if showsProjects {
+                            VStack(spacing: 2) {
+                                ForEach(projectGroups.active) { project in
+                                    sidebarProject(project, picked: picked, keyboardProject: keyboardProject,
+                                                   compact: compact, showCount: true)
+                                }
+                                olderProjects(projectGroups.older, picked: picked, keyboardProject: keyboardProject, compact: compact)
                             }
-                            olderProjects(projectGroups.older, picked: picked, keyboardProject: keyboardProject, compact: compact)
+                            .padding(.horizontal, 10)
+                            .accessibilityElement(children: .contain)
+                            .accessibilityLabel("项目")
                         }
-                        .padding(.horizontal, 10)
-                        .accessibilityElement(children: .contain)
-                        .accessibilityLabel("项目")
                     }
+                    .padding(.bottom, 8)
                 }
                 .background(alignment: .topLeading) {
                     ListKeyboardTarget(enabled: canFocusProjects)
@@ -118,22 +130,41 @@ extension PanelView {
         }
     }
 
-    /// A group's name, closer to its items than to the group above. Folded, a rule
-    /// stands in for it.
-    @ViewBuilder private func sidebarHeading(_ title: String, compact: Bool) -> some View {
+    /// A group's name, closer to its items than to the group above; a click folds the
+    /// group under it, as a Finder sidebar section does, and the arrow says which way it
+    /// is. With the sidebar folded to icons, a rule stands in for it.
+    @ViewBuilder private func sidebarHeading(_ title: String, compact: Bool, folded: Binding<Bool>) -> some View {
         if compact {
             Divider()
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
         } else {
-            Text(title)
-                .font(.system(size: 11, weight: .semibold))
+            Button {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { folded.wrappedValue.toggle() }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(title)
+                        .font(.system(size: 11, weight: .semibold))
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .rotationEffect(.degrees(folded.wrappedValue ? 0 : 90))
+                        .accessibilityHidden(true)
+                    Spacer(minLength: 0)
+                }
                 .foregroundStyle(.secondary)
-                .padding(.horizontal, 18)
-                .padding(.top, 12)
-                .padding(.bottom, 4)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, 8)
+                .frame(height: 24)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(BellButtonStyle(radius: BellLayout.rowRadius))
+            .padding(.horizontal, 10)
+            .padding(.top, 8)
+            .padding(.bottom, 2)
+            .accessibilityLabel(title)
+            .accessibilityValue(folded.wrappedValue ? "已收起" : "已展开")
+            .accessibilityHint(folded.wrappedValue ? "展开\(title)" : "收起\(title)")
+            .accessibilityAddTraits(.isHeader)
+            .help(folded.wrappedValue ? "展开\(title)" : "收起\(title)")
         }
     }
 

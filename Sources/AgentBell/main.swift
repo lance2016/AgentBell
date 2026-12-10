@@ -443,6 +443,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let item = view.addItem(withTitle: title, action: #selector(showWorkspacePage(_:)), keyEquivalent: key)
             item.tag = index + 1
             item.target = self
+            // 数据 sits under 周报, as in the sidebar, without a shortcut of its own.
+            if title == ReportPage.weekly.title {
+                view.addItem(withTitle: ToolPage.stats.title, action: #selector(showStatsPage), keyEquivalent: "").target = self
+            }
         }
         view.addItem(.separator())
         view.addItem(withTitle: "显示下一个标签", action: #selector(showNextDetailTab), keyEquivalent: "\t")
@@ -505,6 +509,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func captureWorkspaceIssue() { activeWorkspace?.captureIssue() }
     @objc private func showWorkspaceDetail() { activeWorkspace?.showSelectedDetail() }
     @objc private func showWorkspacePage(_ sender: NSMenuItem) { activeWorkspace?.showPage(sender.tag) }
+    @objc private func showStatsPage() { activeWorkspace?.showStatsPage() }
     @objc private func showNextDetailTab() { activeWorkspace?.cycleDetailTab(by: 1) }
     @objc private func showPreviousDetailTab() { activeWorkspace?.cycleDetailTab(by: -1) }
     @objc private func toggleWorkspaceSidebar() { activeWorkspace?.toggleSidebar() }
@@ -554,6 +559,7 @@ extension AppDelegate: NSMenuItemValidation {
                 && PanelController.toolPage(forShortcut: menuItem.tag) == nil
             menuItem.isHidden = turnedOff
             return workspace != nil && !turnedOff
+        case #selector(showStatsPage): return workspace != nil
         case #selector(showNextDetailTab), #selector(showPreviousDetailTab):
             return workspace?.canCycleDetailTab == true
         case #selector(toggleWorkspaceSidebar):

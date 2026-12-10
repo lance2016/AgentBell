@@ -775,6 +775,7 @@ final class PanelState {
 enum ToolPage: String, CaseIterable {
     case messages
     case requirements
+    case stats
     case links
     case commands
     case toolbox
@@ -785,7 +786,7 @@ enum ToolPage: String, CaseIterable {
 
     /// `local` only when this build has local pages.
     static var allCases: [ToolPage] {
-        [.messages, .requirements, .links, .commands, .toolbox, .secrets, .network]
+        [.messages, .requirements, .stats, .links, .commands, .toolbox, .secrets, .network]
             + (LocalExtensions.pages.isEmpty ? [] : [.local])
     }
 
@@ -793,6 +794,7 @@ enum ToolPage: String, CaseIterable {
         switch self {
         case .messages: "消息"
         case .requirements: "需求"
+        case .stats: "数据"
         case .links: "快捷链接"
         case .commands: "常用命令"
         case .toolbox: "工具箱"
@@ -806,6 +808,7 @@ enum ToolPage: String, CaseIterable {
         switch self {
         case .messages: "bubble.left.and.bubble.right"
         case .requirements: "list.bullet.clipboard"
+        case .stats: "chart.bar.xaxis"
         case .links: "link"
         case .commands: "terminal"
         case .toolbox: "briefcase"
@@ -820,6 +823,7 @@ enum ToolPage: String, CaseIterable {
         switch self {
         case .messages: "和局域网里的同事发消息"
         case .requirements: "手工录入、文件导入和飞书里提来的需求，记清来源，转成开发任务"
+        case .stats: "每周、每月用 AI 开发的数据：提问、会话、并行、作息和 token"
         case .links: "常用网站和服务，按环境一键打开"
         case .commands: "填好变量就能复制的终端命令和查询"
         case .toolbox: "ID 转换、时间戳、JWT 解码等小工具"
@@ -832,8 +836,8 @@ enum ToolPage: String, CaseIterable {
     /// Links and commands can belong to a project; the other pages are the same everywhere.
     var hasProjectScope: Bool { self == .links || self == .commands }
 
-    /// 消息 and 需求 are pages of their own; the rest are tools.
-    var isTool: Bool { self != .messages && self != .requirements }
+    /// 消息, 需求 and 数据 are pages of their own; the rest are tools.
+    var isTool: Bool { self != .messages && self != .requirements && self != .stats }
 
     /// The tools, under their own heading and behind the narrow panel's 工具 button.
     static var tools: [ToolPage] { allCases.filter(\.isTool) }

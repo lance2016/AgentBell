@@ -57,6 +57,9 @@ struct PanelView: View {
     /// The sidebar folded to its icons, kept across launches; ⌃⌘S in the menu flips it too.
     static let sidebarCollapsedKey = "sidebarCollapsed"
     @AppStorage(PanelView.sidebarCollapsedKey) var sidebarCollapsed = false
+    /// The sidebar's 工具 and 项目 groups folded under their headings, kept across launches.
+    @AppStorage("sidebar.toolsFolded") var toolsFolded = false
+    @AppStorage("sidebar.projectsFolded") var projectsFolded = false
     @AppStorage(ReviewBadge.key) private var showsReviewBadge = true
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.presentTaskOpenPanel) private var presentProjectPicker
@@ -714,6 +717,8 @@ struct PanelView: View {
                         RequirementsPage(requirements: store.requirements, tasks: store.tasks, chat: store.feishu.chat,
                                          selection: Bindable(state).requirementID,
                                          openTask: { state.openTask($0) })
+                    case .stats:
+                        StatsPage(stats: store.stats, tasks: store.tasks, reviews: reviews)
                     case .messages:
                         MessagesPage(chat: store.chat, stickers: store.stickers, conversationID: Bindable(state).conversationID,
                                      openSettings: store.peers.openSettings, pasteRequest: state.chatPasteRequest)
@@ -1364,9 +1369,10 @@ struct PanelView: View {
         .frame(height: 40)
     }
 
+    /// The pages that carry a count stay in the row; the rest are behind 更多, so the
+    /// row fits the narrow panel however many pages there are.
     private func footerItems(compact: Bool) -> some View {
-        let onTool = state.toolPage?.isTool == true
-        return HStack(spacing: 4) {
+        HStack(spacing: 4) {
             if compact {
                 toolButton("设置", symbol: "gearshape", note: "打开设置（⌘,）", action: actions.openSettings)
             } else {
@@ -1376,36 +1382,47 @@ struct PanelView: View {
             tasksButton(compact: compact)
             requirementsButton(compact: compact)
             reportButton(.reviews, compact: compact)
-            reportButton(.weekly, compact: compact)
             messagesButton(compact: compact)
-            // One way into the tools; their header switches between them. Gone when every
-            // tool is turned off in Settings › 工具.
-            if let reopen = ToolVisibility.shared.reopenable(state.lastToolPage) {
-                toolsButton(reopen, onTool: onTool, compact: compact)
-            }
+            footerMore(compact: compact)
         }
     }
 
-    private func toolsButton(_ page: ToolPage, onTool: Bool, compact: Bool) -> some View {
-        HStack(spacing: 4) {
-            Rectangle()
-                .fill(BellLayout.hairline)
-                .frame(width: 1, height: 14)
-                .padding(.horizontal, 3)
-                .accessibilityHidden(true)
-            Button { state.showToolPage(page, store) } label: {
-                Label("工具", systemImage: "wrench.and.screwdriver")
-                    .labelStyle(TightLabelStyle())
-                    .fixedSize()
-                    .padding(.horizontal, compact ? 6 : 8)
-                    .frame(height: BellLayout.controlHeight)
-                    .background(onTool ? BellLayout.selectionFill : .clear,
-                                in: RoundedRectangle(cornerRadius: BellLayout.controlRadius))
+    /// 周报, 数据 and the tools. A weekly report being written shows as a number beside
+    /// it, as on 周报's own button before; the button is marked while one of them is open.
+    private func footerMore(compact: Bool) -> some View {
+        let tools = ToolVisibility.shared.visibleTools
+        let running = runningCount(.weekly)
+        let onPage = state.reportPage == .weekly || state.toolPage == .stats || state.toolPage?.isTool == true
+        return Menu {
+            Button(ReportPage.weekly.title, systemImage: ReportPage.weekly.symbol) { state.showReportPage(.weekly) }
+            Button(ToolPage.stats.title, systemImage: ToolPage.stats.symbol) { state.showToolPage(.stats, store) }
+            if !tools.isEmpty {
+                Section("工具") {
+                    ForEach(tools, id: \.self) { page in
+                        Button(page.title, systemImage: page.symbol) { state.showToolPage(page, store) }
+                    }
+                }
             }
-            .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
-            .accessibilityAddTraits(onTool ? .isSelected : [])
-            .help("快捷链接、常用命令和工具箱")
+        } label: {
+            HStack(spacing: 4) {
+                Label("更多", systemImage: "ellipsis.circle").labelStyle(TightLabelStyle())
+                if running > 0 { Text("\(running)").monospacedDigit() }
+            }
+            .font(.rowDetail)
+            .fixedSize()
+            .padding(.horizontal, compact ? 4 : 8)
+            .frame(height: BellLayout.controlHeight)
+            .background(onPage ? BellLayout.selectionFill : .clear,
+                        in: RoundedRectangle(cornerRadius: BellLayout.controlRadius))
         }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
+        .fixedSize()
+        .accessibilityLabel("更多页面")
+        .accessibilityValue(running > 0 ? "周报 \(running) 个进行中" : "")
+        .accessibilityAddTraits(onPage ? .isSelected : [])
+        .help("周报、数据和工具")
     }
 
     /// The way into Settings, its shortcut shown as a keycap rather than in a tooltip.

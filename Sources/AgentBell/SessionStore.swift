@@ -31,6 +31,8 @@ final class SessionStore {
     @ObservationIgnored let updates = UpdateChecker()
     @ObservationIgnored let tasks = TaskStore()
     @ObservationIgnored let requirements = RequirementStore()
+    /// The 数据 page's ledger and figures.
+    @ObservationIgnored let stats = StatsStore()
     @ObservationIgnored let peers = PeerExchange()
     /// Feishu as a remote channel: its connection, settings and recent traffic.
     @ObservationIgnored let feishu = FeishuChannel()
@@ -194,6 +196,7 @@ final class SessionStore {
         tasks.load()
         requirements.load()
         mergeRequests.startWatching()
+        stats.startWatching()
         tracker.restore(
             SavedState.load([String: HookState].self, from: SavedState.roundsFile) ?? [:],
             sessions: SavedState.load([Session].self, from: SavedState.sessionsFile) ?? [],

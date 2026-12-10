@@ -75,9 +75,6 @@ final class ToolVisibility {
 
     var visibleTools: [ToolPage] { ToolPage.tools.filter(isShown) }
 
-    /// The page to go back to when the one last open has been turned off.
-    func reopenable(_ last: ToolPage) -> ToolPage? { isShown(last) ? last : visibleTools.first }
-
     func set(_ page: ToolPage, shown: Bool) {
         hiddenPages = shown ? hiddenPages.subtracting([page.rawValue]) : hiddenPages.union([page.rawValue])
         defaults.set(hiddenPages.sorted(), forKey: Self.pagesKey)
