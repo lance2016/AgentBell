@@ -179,7 +179,7 @@ struct GitLabCommentSheet: View {
                 Button("完成") { done(postedIDs) }.keyboardShortcut(.defaultAction)
             } else {
                 Button("取消") { done([]) }.keyboardShortcut(.cancelAction).disabled(isPublishing)
-                Button(isPublishing ? "正在发布…" : chosen.isEmpty ? "发布" : "发布 \(chosen.count) 条") { publish() }
+                Button(isPublishing ? "正在发布…" : chosen.isEmpty ? "发布" : "发布 \(chosen.count) 条") { Task { await publish() } }
                     .buttonStyle(.borderedProminent)
                     .disabled(chosen.isEmpty || isPublishing || (target?.pendingDrafts ?? 1) > 0)
             }
@@ -199,21 +199,21 @@ struct GitLabCommentSheet: View {
         }
     }
 
-    private func publish() {
+    /// Async like `load()`: writing `@State` from inside a `Task` closure does not compile
+    /// with Swift 6.4 ("self is immutable").
+    private func publish() async {
         guard case .ready(let target) = phase else { return }
         let candidates = GitLabComments.candidates(report: report, reviewedHead: record.head, target: target)
             .filter { chosen.contains($0.id) }
         phase = .publishing(target)
         publishError = nil
-        Task {
-            do {
-                let onLines = try await GitLabComments.publish(candidates, to: target)
-                postedIDs = candidates.map(\.id)
-                phase = .published(count: candidates.count, onLines: onLines)
-            } catch {
-                publishError = error.localizedDescription
-                phase = .ready(target)
-            }
+        do {
+            let onLines = try await GitLabComments.publish(candidates, to: target)
+            postedIDs = candidates.map(\.id)
+            phase = .published(count: candidates.count, onLines: onLines)
+        } catch {
+            publishError = error.localizedDescription
+            phase = .ready(target)
         }
     }
 }
