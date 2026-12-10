@@ -585,7 +585,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .permissions: "\(AppBrand.displayName) 用到的 macOS 权限，以及没开时会少什么"
         case .workflows: "后台任务的代理，以及开发任务、代码审查和周报的做法"
         case .tools: "侧栏里放哪些工具，工具箱和网络页显示哪些卡片"
-        case .channels: "在飞书里查看会话、收会话提醒，只听名单里的人"
+        case .channels: "同事在飞书里审代码、提需求、闲聊，只理开通了的人"
         case .transfer: "把快捷链接、常用命令和工具箱配置存成文件，换电脑或发给同事"
         case .diagnostics: "检查 Claude Code、会话事件、命令行工具、终端定位和权限。测试只在点按钮后运行"
         case .about: "版本、更新和数据"

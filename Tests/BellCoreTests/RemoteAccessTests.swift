@@ -4,7 +4,8 @@ import Testing
 
 struct RemoteAccessTests {
     private static let request = AccessRequest(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!,
-                                               openID: "ou_stranger", name: "测试小王", replyTo: "om_card",
+                                               openID: "ou_stranger", name: "测试小王", capabilities: [.chat, .requirements],
+                                               reason: "想提需求", replyTo: "om_card",
                                                requestedAt: Date(timeIntervalSince1970: 1_800_000_000))
 
     @Test func buttonsBecomeAnActionRow() throws {
@@ -32,12 +33,12 @@ struct RemoteAccessTests {
         let payload = """
         {"schema":"2.0","header":{"event_id":"e1","event_type":"card.action.trigger","app_id":"cli_a"},
          "event":{"operator":{"open_id":"ou_admin"},"token":"c-1",
-                  "action":{"tag":"button","value":{"action":"grant","request":"x","role":"tester"}},
+                  "action":{"tag":"button","value":{"action":"grant","request":"x"}},
                   "host":"im_message","context":{"open_message_id":"om_1","open_chat_id":"oc_1"}}}
         """
         let event = try FeishuEvent.parse(Data(payload.utf8), appID: "cli_a", botOpenID: nil)
         #expect(event == .cardAction(FeishuEvent.CardAction(operatorID: "ou_admin", messageID: "om_1", chatID: "oc_1",
-                                                             value: ["action": "grant", "request": "x", "role": "tester"]),
+                                                             value: ["action": "grant", "request": "x"]),
                                      eventID: "e1"))
     }
 
@@ -67,26 +68,74 @@ struct RemoteAccessTests {
         #expect(toastOnly["card"] == nil)
     }
 
-    @Test func strangerCardOffersToApply() {
+    @Test func strangerCardIsAnApplicationForm() throws {
         let card = AccessCards.stranger(appName: "麦麦")
-        #expect(card.buttons.map(\.value) == [["action": "apply"]])
-        #expect(AccessAction.parse(card.buttons[0].value) == .apply)
+        let form = try #require(card.form)
+        #expect(form.buttons.map(\.name) == [AccessForm.submit])
+        let names = form.fields.map { field -> String in
+            switch field {
+            case .text(let name, _, _, _, _, _), .choice(let name, _, _, _), .choices(let name, _, _, _, _): name
+            }
+        }
+        #expect(names == ["name", "capabilities", "reason"])
+        // Sessions are never on offer: they are the admins' alone.
+        let wanted = try #require(form.fields.compactMap { field -> [FeishuCard.Form.Option]? in
+            if case .choices(_, _, let options, _, _) = field { options } else { nil }
+        }.first)
+        #expect(wanted.map(\.value) == RemoteCapability.grantable.map(\.rawValue))
     }
 
-    @Test func approvalCardOffersEachRoleAndRefusal() {
-        let card = AccessCards.approval(Self.request)
-        let actions = card.buttons.map { AccessAction.parse($0.value) }
-        #expect(actions == RemoteRole.allCases.map { .grant(Self.request.id, $0) } + [.deny(Self.request.id)])
-        #expect(card.note?.contains("测试小王") == true)
-        // Feishu draws the name and avatar itself, even when the contact lookup failed.
-        #expect(card.blocks.joined().contains("<person id='ou_stranger'"))
+    @Test func aMultipleChoiceIsAMultiSelect() throws {
+        let card = FeishuCard(title: "t", tone: .blue, blocks: [], form: FeishuCard.Form(
+            fields: [.choices(name: "capabilities", label: "想用的功能", options: [.init(value: "chat", title: "闲聊")],
+                              selected: ["chat"], required: true)],
+            buttons: [.init(name: AccessForm.submit, text: "申请开通")]))
+        let body = try #require(card.json["body"] as? [String: Any])
+        let form = try #require((body["elements"] as? [[String: Any]])?.first { $0["tag"] as? String == "form" })
+        let select = try #require((form["elements"] as? [[String: Any]])?.first { $0["name"] as? String == "capabilities" })
+        #expect(select["tag"] as? String == "multi_select_static")
+        #expect(select["selected_values"] as? [String] == ["chat"])
+        #expect(select["required"] as? Bool == true)
+    }
+
+    @Test func readsTheApplicationForm() throws {
+        let read = try AccessForm.read(["name": " 小王 ", "capabilities": "chat,requirements,sessions,bogus", "reason": "提需求"]).get()
+        #expect(read.name == "小王")
+        // Sessions cannot be asked for, and unknown values are dropped.
+        #expect(read.capabilities == [.chat, .requirements])
+        #expect(read.reason == "提需求")
     }
 
     @Test(arguments: [
-        ["action": "grant", "request": "nope", "role": "tester"],
-        ["action": "grant", "request": "00000000-0000-0000-0000-000000000001", "role": "boss"],
-        ["action": "deny"],
-        ["action": "rm"],
+        (["capabilities": "chat"], AccessForm.Problem.noName),
+        (["name": "  ", "capabilities": "chat"], .noName),
+        (["name": "小王"], .nothingWanted),
+        (["name": "小王", "capabilities": "sessions"], .nothingWanted),
+    ])
+    func anIncompleteFormIsRefused(_ value: [String: String], _ problem: AccessForm.Problem) {
+        guard case .failure(let found) = AccessForm.read(value) else {
+            Issue.record("accepted \(value)")
+            return
+        }
+        #expect(found == problem)
+    }
+
+    @Test func approvalCardShowsTheWishesAndTwoAnswers() {
+        let card = AccessCards.approval(Self.request)
+        #expect(card.buttons.map { AccessAction.parse($0.value) } == [.grant(Self.request.id), .deny(Self.request.id)])
+        let text = card.blocks.joined()
+        // Feishu draws the real name and avatar; the typed one sits beside it.
+        #expect(text.contains("<person id='ou_stranger'"))
+        #expect(text.contains("自填：测试小王"))
+        #expect(text.contains("闲聊 · 提需求"))
+        #expect(text.contains("想提需求"))
+    }
+
+    @Test(arguments: [
+        ["action": "grant", "request": "nope"],
+        ["action": "grant"],
+        ["action": "apply"],
+        ["action": "rm", "request": "00000000-0000-0000-0000-000000000001"],
         [:],
     ])
     func unreadableActionsAreIgnored(_ value: [String: String]) {
@@ -95,14 +144,23 @@ struct RemoteAccessTests {
 
     @Test func decidedCardsHaveNoButtons() {
         #expect(AccessCards.applied.buttons.isEmpty)
-        #expect(AccessCards.decided(Self.request, role: .tester, by: "管理员").buttons.isEmpty)
-        #expect(AccessCards.decided(Self.request, role: nil, by: "管理员").buttons.isEmpty)
-        #expect(AccessCards.granted(.tester).blocks.joined().contains("提需求"))
+        let granted = AccessCards.decided(Self.request, granted: [.chat], by: "管理员")
+        #expect(granted.buttons.isEmpty && granted.blocks.joined().contains("闲聊"))
+        #expect(AccessCards.decided(Self.request, granted: nil, by: "管理员").buttons.isEmpty)
+        #expect(AccessCards.granted([.requirements]).blocks.joined().contains("提需求"))
+    }
+
+    @Test func aRequestNeverCarriesSessions() {
+        let request = AccessRequest(openID: "ou_x", name: "x", capabilities: [.sessions, .chat], replyTo: "om")
+        #expect(request.capabilities == [.chat])
     }
 
     @Test func requestsSurviveARoundTrip() throws {
         let data = try JSONEncoder().encode([Self.request])
         #expect(try JSONDecoder().decode([AccessRequest].self, from: data) == [Self.request])
+        let record = AccessRecord(request: Self.request, granted: [.chat], decidedBy: "管理员",
+                                  decidedAt: Date(timeIntervalSince1970: 1_800_000_100))
+        #expect(try JSONDecoder().decode([AccessRecord].self, from: JSONEncoder().encode([record])) == [record])
     }
 }
 
@@ -114,9 +172,8 @@ struct PrivateSessionsTests {
         #expect(RemoteCapability.effective([], isAdmin: false).isEmpty)
     }
 
-    @Test func noRoleOrGrantIncludesSessions() {
+    @Test func noGrantIncludesSessions() {
         #expect(!RemoteCapability.grantable.contains(.sessions))
-        #expect(RemoteRole.allCases.allSatisfy { !$0.capabilities.contains(.sessions) })
         #expect(!RemoteCapability.legacy.contains(.sessions))
     }
 

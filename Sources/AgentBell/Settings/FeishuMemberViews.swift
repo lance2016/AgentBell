@@ -1,0 +1,268 @@
+import BellCore
+import SwiftUI
+
+/// A member: the name and what they may do, two lines; the open_id is in the hover help.
+/// An info button opens the editor, as System Settings' user rows do.
+struct PersonRow: View {
+    let person: FeishuChannel.Person
+    let edit: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                if person.name.isEmpty {
+                    OpenIDText(id: person.id)
+                } else {
+                    Text(person.name).help(person.id)
+                }
+                Text(Self.summary(person))
+                    .font(.rowDetail)
+                    .foregroundStyle(person.effective.isEmpty ? Color.bellRed : .secondary)
+            }
+            Spacer(minLength: 8)
+            Button(action: edit) {
+                Image(systemName: "info.circle")
+            }
+            .buttonStyle(.borderless)
+            .help("编辑成员")
+            .accessibilityLabel(person.name.isEmpty ? "编辑成员" : "编辑 \(person.name)")
+        }
+    }
+
+    static func summary(_ person: FeishuChannel.Person) -> String {
+        let granted = person.capabilities.isEmpty ? "没有勾选功能" : RemoteCapability.summary(person.capabilities)
+        return person.isAdmin ? "管理员 · \(granted)" : granted
+    }
+}
+
+/// Someone who submitted 申请开通: the name they typed, what they want, when and why.
+struct AccessRequestRow: View {
+    let request: AccessRequest
+    let refuse: () -> Void
+    let approve: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(request.name)
+                    Text("自填").font(.rowDetail).foregroundStyle(.tertiary)
+                }
+                .help(request.openID)
+                Text("想用 \(RemoteCapability.summary(request.capabilities)) · "
+                    + request.requestedAt.formatted(date: .abbreviated, time: .shortened))
+                    .font(.rowDetail)
+                    .foregroundStyle(.secondary)
+                if !request.reason.isEmpty {
+                    Text(request.reason)
+                        .font(.rowDetail)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                OpenIDText(id: request.openID)
+            }
+            Spacer(minLength: 8)
+            Button("拒绝", action: refuse)
+            Button("同意…", action: approve)
+        }
+    }
+}
+
+/// An open_id: monospaced, muted, shortened in the middle, whole when selected or hovered.
+struct OpenIDText: View {
+    let id: String
+
+    var body: some View {
+        Text(id)
+            .font(.system(size: 11, design: .monospaced))
+            .foregroundStyle(.tertiary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .textSelection(.enabled)
+            .help(id)
+    }
+}
+
+/// One sheet for a member, opened either to change someone on the list or to agree to a
+/// request: the name, the features ticked one by one, and whether they are an admin.
+struct MemberEditor: View {
+    enum Mode: Identifiable {
+        case edit(String)
+        case approve(AccessRequest)
+
+        var id: String {
+            switch self {
+            case .edit(let openID): "edit-\(openID)"
+            case .approve(let request): "approve-\(request.id)"
+            }
+        }
+    }
+
+    let feishu: FeishuChannel
+    let mode: Mode
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String
+    @State private var capabilities: Set<RemoteCapability>
+    @State private var isAdmin: Bool
+    @State private var gone = false
+
+    init(feishu: FeishuChannel, mode: Mode) {
+        self.feishu = feishu
+        self.mode = mode
+        switch mode {
+        case .edit(let openID):
+            let person = feishu.people.first { $0.id == openID }
+            _name = State(initialValue: person?.name ?? "")
+            _capabilities = State(initialValue: person?.capabilities ?? [])
+            _isAdmin = State(initialValue: person?.isAdmin ?? false)
+        case .approve(let request):
+            _name = State(initialValue: request.name)
+            _capabilities = State(initialValue: request.capabilities)
+            _isAdmin = State(initialValue: false)
+        }
+    }
+
+    private var openID: String {
+        switch mode {
+        case .edit(let id): id
+        case .approve(let request): request.openID
+        }
+    }
+
+    private var isApproving: Bool {
+        if case .approve = mode { return true }
+        return false
+    }
+
+    var body: some View {
+        SettingsSheet(title: isApproving ? "同意开通" : "编辑成员") {
+            Section {
+                TextField("名字", text: $name, prompt: Text("飞书里的名字"))
+                LabeledContent("open_id") { OpenIDText(id: openID) }
+            } footer: {
+                if case .approve(let request) = mode {
+                    SheetNote(request.reason.isEmpty ? "名字是对方自己填的，飞书里的审批卡片会显示他的真实头像和姓名"
+                        : "申请说明：\(request.reason)")
+                }
+            }
+            Section("功能") {
+                ForEach(RemoteCapability.grantable, id: \.self) { capability in
+                    Toggle(isOn: binding(for: capability)) {
+                        Text(capability.title)
+                        Text(note(for: capability))
+                    }
+                }
+            }
+            Section {
+                Toggle(isOn: $isAdmin) {
+                    Text("管理员")
+                    Text("在私聊里看会话和任务状态、收会话提醒，并审批别人的申请")
+                }
+            }
+            if gone {
+                Section { InlineError("这个申请已经在飞书里处理过了，结果见申请记录") }
+            }
+            if !isApproving, let granted = feishu.documentGrants.grantedAt[openID] {
+                Section {
+                    LabeledContent("读文档授权") {
+                        HStack {
+                            Text(granted.formatted(date: .abbreviated, time: .shortened) + " 授权")
+                                .foregroundStyle(.secondary)
+                            Button("撤销") { feishu.documentGrants.remove(openID) }
+                        }
+                    }
+                } footer: {
+                    SheetNote("机器人读不了的文档，用他自己的身份读，只在他本人提问时用")
+                }
+            }
+        } buttons: {
+            if !isApproving {
+                // No confirmation: they can apply again.
+                Button("移除成员", role: .destructive) {
+                    feishu.remove(openID)
+                    dismiss()
+                }
+            }
+            Spacer()
+            Button("取消", role: .cancel) { dismiss() }
+                .keyboardShortcut(.cancelAction)
+            Button(isApproving ? "同意开通" : "保存") { save() }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled((capabilities.isEmpty && !isAdmin) || gone)
+                .help(capabilities.isEmpty && !isAdmin ? "至少勾选一项功能，或设为管理员" : "")
+        }
+    }
+
+    private func save() {
+        switch mode {
+        case .edit:
+            feishu.allow(openID, name: name, capabilities: capabilities, isAdmin: isAdmin)
+        case .approve(let request):
+            guard feishu.access.decide(request.id, granted: capabilities, name: name, isAdmin: isAdmin,
+                                       by: AppBrand.displayName) else {
+                gone = true
+                return
+            }
+        }
+        dismiss()
+    }
+
+    private func binding(for capability: RemoteCapability) -> Binding<Bool> {
+        Binding(get: { capabilities.contains(capability) }, set: { on in
+            if on { capabilities.insert(capability) } else { capabilities.remove(capability) }
+        })
+    }
+
+    /// The capability's note, and a hint when the feature behind it is off.
+    private func note(for capability: RemoteCapability) -> String {
+        if capability == .chat, !feishu.chat.isActive { return capability.note + "。闲聊还没开启" }
+        return capability.note
+    }
+}
+
+/// Requests answered so far, newest first: who, what they got, who decided and when.
+struct AccessHistorySheet: View {
+    let access: RemoteAccess
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        SettingsSheet(title: "申请记录", scrolls: true) {
+            Section {
+                if access.history.isEmpty {
+                    Text("还没有处理过的申请").foregroundStyle(.secondary)
+                }
+                ForEach(access.history) { record in
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(record.request.name).help(record.request.openID)
+                            Text(record.granted == nil ? "已拒绝" : "已开通")
+                                .font(.rowDetail)
+                                .foregroundStyle(.secondary)
+                        }
+                        Text(Self.detail(record))
+                            .font(.rowDetail)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } footer: {
+                SheetNote("最多留最近 \(RemoteAccess.historyLimit) 条，只存在这台 Mac 上")
+            }
+        } buttons: {
+            Button("清空记录", role: .destructive) { access.clearHistory() }
+                .disabled(access.history.isEmpty)
+            Spacer()
+            Button("完成") { dismiss() }
+                .keyboardShortcut(.defaultAction)
+        }
+        .frame(height: 480)
+    }
+
+    static func detail(_ record: AccessRecord) -> String {
+        let what = record.granted.map { $0.isEmpty ? "没有勾选功能" : RemoteCapability.summary($0) }
+            ?? "想用 \(RemoteCapability.summary(record.request.capabilities))"
+        return "\(what) · \(record.decidedBy) · \(record.decidedAt.formatted(date: .abbreviated, time: .shortened))"
+    }
+}

@@ -271,12 +271,7 @@ struct RemoteCapabilityTests {
         #expect(RemoteReport.deniedCard(.review).blocks.joined().contains("审查代码"))
     }
 
-    @Test func rolesAreJustSets() {
-        // Sessions are the admins' alone: no role grants them.
-        #expect(RemoteRole.developer.capabilities == Set(RemoteCapability.grantable))
-        #expect(RemoteRole.matching([.chat, .requirements]) == .tester)
-        #expect(RemoteRole.matching([.chat, .review]) == nil)
-        #expect(RemoteRole.initial.isEmpty)
+    @Test func capabilitiesReadInASteadyOrder() {
         #expect(RemoteCapability.legacy == [.review, .chat])
         #expect(RemoteCapability.summary([.requirements, .sessions]) == "查看会话 · 提需求")
     }

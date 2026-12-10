@@ -249,8 +249,6 @@ struct RemoteChatTests {
         #expect(RemoteChatTool.offered(to: [.chat, .requirements]) == [.createRequirement])
         #expect(RemoteChatTool.offered(to: Set(RemoteCapability.allCases)) == [.readMessages, .readDocument, .createRequirement])
         #expect(RemoteChatTool.offered(to: [.chat, .documents]) == [.readDocument])
-        #expect(!RemoteRole.tester.capabilities.contains(.chatHistory))
-        #expect(RemoteRole.developer.capabilities.contains(.documents))
     }
 
     @Test func aPersonaReplacesOnlyThePersona() {

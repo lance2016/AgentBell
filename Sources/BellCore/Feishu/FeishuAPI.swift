@@ -35,7 +35,6 @@ public enum FeishuAPI {
         case 99_991_672, 99_991_679: "应用缺少这项权限，在飞书开放平台开通后发布新版本"
         case 230_002: "机器人不在这个群里"
         case 230_013: "对方不在应用的可用范围内"
-        case 41050: "这个人不在应用的通讯录权限范围内，到开放平台「权限管理」的通讯录权限范围里加上"
         case 99_991_400: "请求太频繁，稍后再试"
         case 1_000_040_350: "这个应用的长连接数已到上限，先断开别处的连接"
         default: nil
@@ -316,21 +315,6 @@ extension FeishuAPI {
         return (try? JSONSerialization.data(withJSONObject: answer, options: [.sortedKeys])) ?? Data("{}".utf8)
     }
 
-    /// `GET /open-apis/contact/v3/users/{open_id}`: a person's name. Needs the
-    /// `contact:user.base:readonly` permission and the person inside the app's contact range.
-    public static func userRequest(openID: String, token: String) -> URLRequest {
-        let id = openID.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "_-"))) ?? openID
-        return request("GET", "open-apis/contact/v3/users/\(id)", query: ["user_id_type": "open_id"], token: token)
-    }
-
-    public static func parseUserName(_ data: Data, status: Int) throws -> String {
-        let user = try parseReply(data, status: status)["user"] as? [String: Any]
-        guard let name = user?["name"] as? String, !name.isEmpty else {
-            throw Failure(code: -1, message: "飞书没有返回名字，可能缺少通讯录权限", retryable: false)
-        }
-        return name
-    }
-
     /// A group the bot is in. Needs the app's 获取群组信息 permission.
     public static func chatRequest(chatID: String, token: String) -> URLRequest {
         let id = chatID.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "_-"))) ?? chatID
@@ -375,6 +359,8 @@ public struct FeishuCard: Equatable, Sendable {
             case text(name: String, label: String, value: String, placeholder: String = "", multiline: Bool = false,
                       required: Bool = false)
             case choice(name: String, label: String, options: [Option], selected: String?)
+            /// Several options at once; comes back joined with commas.
+            case choices(name: String, label: String, options: [Option], selected: [String], required: Bool = false)
         }
 
         public struct Option: Equatable, Sendable {
@@ -428,6 +414,12 @@ public struct FeishuCard: Equatable, Sendable {
                                                                            "value": $0.value] }]
                     if let selected { select["initial_option"] = selected }
                     // A select has no label of its own.
+                    return [["tag": "markdown", "content": label, "text_size": "notation"], select]
+                case .choices(let name, let label, let options, let selected, let required):
+                    let select: [String: Any] = ["tag": "multi_select_static", "name": name, "width": "fill",
+                                                 "required": required, "selected_values": selected,
+                                                 "options": options.map { ["text": ["tag": "plain_text", "content": $0.title],
+                                                                           "value": $0.value] }]
                     return [["tag": "markdown", "content": label, "text_size": "notation"], select]
                 }
             }
