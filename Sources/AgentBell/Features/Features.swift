@@ -23,7 +23,8 @@ struct FeaturePageView: View {
 
     var body: some View {
         switch page.content {
-        case let .cards(cards, layout): FeatureCardsPage(cards: cards, layout: layout, context: context)
+        case let .cards(cards, layout):
+            FeatureCardsPage(cards: cards, layout: layout, maxWidth: page.maxWidth, context: context)
         case let .view(content): content(context)
         }
     }
@@ -34,12 +35,13 @@ struct FeaturePageView: View {
 private struct FeatureCardsPage: View {
     let cards: [FeatureCard]
     let layout: FeaturePage.CardLayout
+    let maxWidth: CGFloat
     let context: FeatureContext
     private let visibility = ToolVisibility.shared
 
     var body: some View {
         let cards = cards.filter { visibility.isShown(card: $0.id) }
-        WorkspacePage(maxWidth: BellLayout.toolboxWidth) { width in
+        WorkspacePage(maxWidth: maxWidth) { width in
             ScrollView {
                 VStack(spacing: 0) {
                     switch layout {

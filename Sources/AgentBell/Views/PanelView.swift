@@ -628,13 +628,15 @@ struct PanelView: View {
 
     /// What a feature page is told: the tools' project, the projects to offer for it, and
     /// the host's requests.
-    private var featureContext: FeatureContext {
-        let known = (state.projects(store) + state.olderProjects(store)).map(\.id)
-        let stored = Features.pages.flatMap { $0.storedProjects?() ?? [] }
+    private func featureContext(for page: FeaturePage) -> FeatureContext {
+        // Only a page that saves items for projects offers a picker; the others leave
+        // every page's store unread.
+        let projects = page.storedProjects == nil ? [] : (state.projects(store) + state.olderProjects(store)).map(\.id)
+            + Features.pages.flatMap { $0.storedProjects?() ?? [] }
         return FeatureContext(
             openTransferSettings: { actions.openTransferSettings() }, visit: state.pageVisit,
             searchFocusRequest: state.pageSearchFocusRequest, project: state.toolProject,
-            projects: known + stored, selectProject: { state.selectToolProject($0) }
+            projects: projects, selectProject: { state.selectToolProject($0) }
         )
     }
 
@@ -646,7 +648,8 @@ struct PanelView: View {
                     switch page {
                     case let .feature(id):
                         if let feature = Features.page(id) {
-                            FeaturePageView(page: feature, context: featureContext)
+                            // Each page its own view, so one page's scroll position never carries to the next.
+                            FeaturePageView(page: feature, context: featureContext(for: feature)).id(id)
                         }
                     case .requirements:
                         RequirementsPage(requirements: store.requirements, tasks: store.tasks, chat: store.feishu.chat,

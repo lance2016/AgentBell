@@ -7,7 +7,8 @@ struct FeatureRegistryTests {
     /// The ids are what Settings › 工具 stored for pages and cards turned off, before the
     /// pages were features: a changed id would bring a card back that someone turned off.
     @Test func featureIdsMatchWhatSettingsStored() {
-        #expect(Features.pages.map(\.id) == ["links", "commands", "toolbox", "secrets", "network"])
+        // Pages kept on this machine follow the built-in ones, when this build has them.
+        #expect(Features.pages.prefix(5).map(\.id) == ["links", "commands", "toolbox", "secrets", "network"])
         #expect(Features.page("toolbox")?.cards.map(\.id) == ["workerLog", "idConverter", "timestamp", "jwt"])
         #expect(Features.page("network")?.cards.map(\.id)
             == ["localNetwork", "connectivity", "dnsCompare", "devSites", "proxy", "speedTest", "ports"])

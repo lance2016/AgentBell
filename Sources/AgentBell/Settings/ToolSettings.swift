@@ -21,7 +21,7 @@ struct ToolSettings: View {
             } footer: {
                 Text("关掉的页面从侧栏和「显示」菜单里拿掉，它的快捷键不再起作用，其他页面的快捷键不变")
             }
-            ForEach(Features.pages) { cards(on: $0) }
+            ForEach(Features.pages.filter { !$0.cards.isEmpty }) { cards(on: $0) }
         }
     }
 
