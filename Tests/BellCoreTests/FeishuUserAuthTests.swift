@@ -59,6 +59,18 @@ struct FeishuUserAuthTests {
         #expect(reply("invalid_grant") == .failed("invalid_grant"))
     }
 
+    /// The server failing for a while is not the person's grant ending: it is kept.
+    @Test func aServerThatDoesNotAnswerIsNotARefusal() {
+        #expect(FeishuUserAuth.parseToken(Data("<html>bad gateway</html>".utf8), status: 502) == .unavailable("HTTP 502"))
+        #expect(FeishuUserAuth.parseToken(Data(#"{"msg":"busy"}"#.utf8), status: 503) == .unavailable("busy"))
+        #expect(FeishuUserAuth.parseToken(Data(#"{"msg":"slow down"}"#.utf8), status: 429) == .unavailable("slow down"))
+        #expect(FeishuUserAuth.parseToken(Data(), status: 200) == .unavailable("HTTP 200"))
+        // An answer that refuses is still a refusal, whatever its status.
+        #expect(FeishuUserAuth.parseToken(Data(#"{"code":20037,"error":"invalid_grant"}"#.utf8), status: 500) == .failed("invalid_grant"))
+        #expect(FeishuUserAuth.parseToken(Data(#"{"code":20037,"msg":"refresh token expired"}"#.utf8), status: 400)
+                == .failed("refresh token expired"))
+    }
+
     @Test func aGrantWithoutRefreshTokenEndsWithTheAccessToken() {
         let now = Date(timeIntervalSince1970: 0)
         let reply = FeishuUserAuth.parseToken(Data(#"{"access_token":"at","expires_in":600}"#.utf8), status: 200, now: now)

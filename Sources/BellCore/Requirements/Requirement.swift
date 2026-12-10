@@ -87,6 +87,10 @@ public struct Requirement: Sendable, Equatable, Identifiable {
 
     public var code: String { Self.code(number) }
 
+    /// Whether `messageID` is the last card sent about it: an older draft card still shows
+    /// fields from before the reporter added to them.
+    public func isNewestCard(_ messageID: String) -> Bool { cardMessageIDs.last == messageID }
+
     public static func code(_ number: Int) -> String { String(format: "R-%04d", number) }
 
     /// `R-12`, `r-0012` or `12` back to 12.

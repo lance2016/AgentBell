@@ -776,6 +776,12 @@ final class FeishuChannel {
         } catch {
             return documentFailure(error, for: message)
         }
+        // The asker's grant reads only what the asker pointed at: a link the model found in
+        // the chat or in another document could be someone else's way to reach their files.
+        guard FeishuDocument.links(in: message.text).contains(link) else {
+            log.warning("not reading \(link) as \(message.senderID): the link is not in their message")
+            return "读取失败：机器人没有这篇文档的权限。用提问人的授权读文档，只读他自己这条消息里贴出的链接；请他把链接直接发过来"
+        }
         guard let token = await documentGrants.token(for: message.senderID, client: client) else {
             return await askForGrant(message, client: client)
         }
@@ -847,7 +853,7 @@ final class FeishuChannel {
     /// Returns the reply's message id, nil when it could not be sent.
     @discardableResult
     func reply(_ card: FeishuCard, to messageID: String, outcome: String, failed: Bool = false) async -> String? {
-        guard let client = client ?? makeClient() else { return nil }
+        guard isSwitchedOn(outcome), let client = client ?? makeClient() else { return nil }
         do {
             let id = try await client.reply(.card(card), to: messageID)
             update(messageID, outcome: outcome, failed: failed)
@@ -860,11 +866,21 @@ final class FeishuChannel {
         }
     }
 
+    /// Switched off, the bot writes nothing, though the credentials would still let it: a
+    /// requirement's progress or an approval made on the Mac stays on the Mac.
+    private func isSwitchedOn(_ outcome: String) -> Bool {
+        guard isEnabled else {
+            log.info("not sent, the bot is switched off: \(outcome)")
+            return false
+        }
+        return true
+    }
+
     /// A new message to a person or a group, noted in 最近通信. Returns its id, nil when it
     /// could not be sent.
     @discardableResult
     func send(_ card: FeishuCard, to destination: Destination, outcome: String) async -> String? {
-        guard let client = client ?? makeClient() else { return nil }
+        guard isSwitchedOn(outcome), let client = client ?? makeClient() else { return nil }
         do {
             let id = try await client.send(.card(card), to: destination.recipient)
             note(.outgoing, messageID: id, chatKind: destination.chatKind, chatID: destination.id, type: "interactive",
@@ -1047,6 +1063,8 @@ final class FeishuChannel {
         guard let client else { return }
         do {
             let info = try await client.botInfo()
+            // Reconnected with other credentials meanwhile: this is another app's bot.
+            guard self.client === client else { return }
             bot = info
             if case .connected(let since, _) = status { status = .connected(since: since, bot: info.name) }
         } catch {

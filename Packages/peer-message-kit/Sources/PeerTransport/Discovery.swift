@@ -12,25 +12,30 @@ public struct PeerAdvert: Sendable, Equatable {
     public static let levelKey = "pv"
     /// What the person is doing; absent for plain online.
     public static let presenceKey = "st"
-    static let ownKeys: Set<String> = [deviceKey, avatarKey, levelKey, presenceKey]
+    /// The device's signing key, so a first message can be checked against it.
+    public static let publicKeyKey = "pk"
+    static let ownKeys: Set<String> = [deviceKey, avatarKey, levelKey, presenceKey, publicKeyKey]
 
     public let name: String
     public let deviceID: String
     public let avatar: String
     public let level: Int
     public let presence: PeerPresence?
+    /// Base64 of the device's signing key.
+    public let publicKey: String?
     /// Up to an app, such as digests that recognise a colleague. Each key and value
     /// together stay under 255 bytes.
     public let extras: [String: String]
 
     public init(name: String, deviceID: String, avatar: String, level: Int, presence: PeerPresence? = nil,
-                extras: [String: String] = [:]) {
+                publicKey: String? = nil, extras: [String: String] = [:]) {
         precondition(Self.ownKeys.isDisjoint(with: extras.keys), "an extra TXT key reuses one of the package's")
         self.name = name
         self.deviceID = deviceID
         self.avatar = avatar
         self.level = level
         self.presence = presence
+        self.publicKey = publicKey
         self.extras = extras
     }
 
@@ -40,8 +45,20 @@ public struct PeerAdvert: Sendable, Equatable {
         entries[Self.avatarKey] = avatar
         entries[Self.levelKey] = String(level)
         entries[Self.presenceKey] = presence?.rawValue
+        entries[Self.publicKeyKey] = publicKey
         return NWTXTRecord(entries)
     }
+}
+
+/// The signing key a device advertises. Bonjour is not authenticated, so this only
+/// narrows who can claim a device first: someone has to advertise it alone, and the
+/// device itself, when it is on, shows up as a conflict.
+public enum AdvertisedKey: Sendable, Equatable {
+    /// Not advertised: a copy from before keys were advertised.
+    case none
+    case key(String)
+    /// Two adverts under one device id carry different keys.
+    case conflicting
 }
 
 /// A copy on the network with receiving on.
@@ -54,20 +71,27 @@ public struct PeerEndpoint: Sendable, Equatable, Identifiable {
     public let level: Int
     /// Nil for plain online.
     public let presence: PeerPresence?
+    public let advertisedKey: AdvertisedKey
     /// Their app's own TXT entries.
     public let extras: [String: String]
     public let endpoint: NWEndpoint
     public var id: String { deviceID }
 
     public init(name: String, deviceID: String, avatar: String? = nil, level: Int = 1, presence: PeerPresence? = nil,
-                extras: [String: String] = [:], endpoint: NWEndpoint) {
+                advertisedKey: AdvertisedKey = .none, extras: [String: String] = [:], endpoint: NWEndpoint) {
         self.name = name
         self.deviceID = deviceID
         self.avatar = avatar
         self.level = level
         self.presence = presence
+        self.advertisedKey = advertisedKey
         self.extras = extras
         self.endpoint = endpoint
+    }
+
+    func withAdvertisedKey(_ key: AdvertisedKey) -> PeerEndpoint {
+        PeerEndpoint(name: name, deviceID: deviceID, avatar: avatar, level: level, presence: presence,
+                     advertisedKey: key, extras: extras, endpoint: endpoint)
     }
 
     /// The name, with the start of its device id after it when another colleague has
@@ -108,16 +132,36 @@ public final class PeerBrowser: @unchecked Sendable {
         browser.cancel()
     }
 
-    /// A device on several interfaces is listed once.
     static func peers(in results: Set<NWBrowser.Result>) -> [PeerEndpoint] {
-        var seen: Set<String> = []
-        return results.compactMap { result -> PeerEndpoint? in
+        merged(results.compactMap { result -> PeerEndpoint? in
             guard case .service(let name, _, _, _) = result.endpoint,
                   case .bonjour(let txt) = result.metadata else { return nil }
             return endpoint(name: name, txt: txt.dictionary, at: result.endpoint)
+        })
+    }
+
+    /// A device on several interfaces is listed once; when its adverts carry different
+    /// keys, its key is `.conflicting`.
+    static func merged(_ endpoints: [PeerEndpoint]) -> [PeerEndpoint] {
+        var byDevice: [String: PeerEndpoint] = [:]
+        var order: [String] = []
+        for found in endpoints {
+            guard let kept = byDevice[found.deviceID] else {
+                byDevice[found.deviceID] = found
+                order.append(found.deviceID)
+                continue
+            }
+            switch (kept.advertisedKey, found.advertisedKey) {
+            case (.none, .key), (.key, .conflicting):
+                byDevice[found.deviceID] = kept.withAdvertisedKey(found.advertisedKey)
+            case (.key(let a), .key(let b)) where a != b:
+                byDevice[found.deviceID] = kept.withAdvertisedKey(.conflicting)
+            default:
+                break
+            }
         }
-        .filter { seen.insert($0.deviceID).inserted }
-        .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        return order.compactMap { byDevice[$0] }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     /// Nil without a device id.
@@ -126,9 +170,10 @@ public final class PeerBrowser: @unchecked Sendable {
         // One way of writing a device id, as headers carry it.
         let id = UUID(uuidString: raw)?.uuidString ?? raw
         let level = txt[PeerAdvert.levelKey].flatMap(Int.init).map { max(1, $0) } ?? 1
+        let key = txt[PeerAdvert.publicKeyKey].flatMap { PeerSigner.isPublicKey($0) ? AdvertisedKey.key($0) : nil } ?? .none
         return PeerEndpoint(name: name, deviceID: id, avatar: txt[PeerAdvert.avatarKey].flatMap(PeerProfile.avatar),
                             level: level, presence: txt[PeerAdvert.presenceKey].flatMap(PeerPresence.init(rawValue:)),
-                            extras: txt.filter { !PeerAdvert.ownKeys.contains($0.key) }, endpoint: endpoint)
+                            advertisedKey: key, extras: txt.filter { !PeerAdvert.ownKeys.contains($0.key) }, endpoint: endpoint)
     }
 }
 

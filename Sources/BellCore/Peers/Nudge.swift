@@ -5,13 +5,17 @@ public struct NudgeNote: Sendable, Equatable, Codable {
     public let mergeRequest: String
     /// Sent: the colleague's device id. Received: the sender's name.
     public let person: String
+    /// Received: the sender's device id, which their caps go by: a name can change.
+    /// Nil in notes from before it was kept.
+    public let senderID: String?
     public let at: Date
     /// Received: whether it rang, or was only counted. Sent: always true.
     public let rang: Bool
 
-    public init(mergeRequest: String, person: String, at: Date, rang: Bool = true) {
+    public init(mergeRequest: String, person: String, senderID: String? = nil, at: Date, rang: Bool = true) {
         self.mergeRequest = mergeRequest
         self.person = person
+        self.senderID = senderID
         self.at = at
         self.rang = rang
     }
@@ -68,14 +72,15 @@ public enum NudgePolicy {
         return calendar.isDate(next, inSameDayAs: now) ? time : "明天 " + time
     }
 
-    /// Whether a nudge of `mergeRequest` from `sender` rings now, or is only counted.
+    /// Whether a nudge of `mergeRequest` from `sender` (their device id, else their name)
+    /// rings now, or is only counted.
     public static func rings(_ received: [NudgeNote], mergeRequest: String, from sender: String,
                              now: Date = Date()) -> Bool {
         let rung = recent(received, now: now).filter(\.rang)
         if rung.contains(where: { same($0.mergeRequest, mergeRequest) && now.timeIntervalSince($0.at) < cooldown }) {
             return false
         }
-        return rung.filter { $0.person == sender }.count < ringsPerSender
+        return rung.filter { ($0.senderID ?? $0.person) == sender }.count < ringsPerSender
     }
 
     static func recent(_ notes: [NudgeNote], now: Date) -> [NudgeNote] {

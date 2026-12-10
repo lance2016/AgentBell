@@ -33,10 +33,13 @@ public final class Messenger {
         public var outbox: URL?
         /// How long a message waits before it is given up.
         public var outboxLifetime: Duration
+        /// Where the ids of messages kept lately are remembered, so one sent again is not
+        /// taken twice; nil remembers them only while running.
+        public var seen: URL?
 
         public init(serviceType: String, identity: PeerIdentity, attachments: URL, compatibility: [String: String] = [:],
                     maxAttachment: Int = 20 << 20, limits: PeerLimits = PeerLimits(), outbox: URL? = nil,
-                    outboxLifetime: Duration = .seconds(7 * 86_400)) {
+                    outboxLifetime: Duration = .seconds(7 * 86_400), seen: URL? = nil) {
             self.serviceType = serviceType
             self.identity = identity
             self.attachments = attachments
@@ -45,6 +48,7 @@ public final class Messenger {
             self.limits = limits
             self.outbox = outbox
             self.outboxLifetime = outboxLifetime
+            self.seen = seen
         }
     }
 
@@ -52,6 +56,9 @@ public final class Messenger {
     public static let level = 2
     /// Connections served at once.
     static let inboundLimit = 8
+    /// Of those, from one host: half, so a colleague sending a few pictures at once still
+    /// gets through, and one host never holds them all.
+    static let inboundPerHost = 4
     /// Waits before each further try of a `.retry` message.
     static let retryDelays: [Duration] = [.seconds(1), .seconds(3)]
     /// How often waiting messages are tried again while their receiver stays listed but
@@ -61,6 +68,11 @@ public final class Messenger {
     public private(set) var status: Status = .off
     /// The others on the network, without this copy.
     public private(set) var peers: [PeerEndpoint] = []
+    @ObservationIgnored private let advertisedKeys = AdvertisedKeys()
+    /// Longer than a message may wait in a sender's outbox, so a late one still counts as new.
+    @ObservationIgnored private lazy var seenMessages = SeenMessages(
+        file: configuration.seen,
+        retention: TimeInterval(configuration.outboxLifetime.components.seconds) + 86_400)
     /// Messages waiting for their receiver, oldest first.
     public private(set) var queued: [PeerQueued] = []
 
@@ -161,12 +173,21 @@ public final class Messenger {
         let deviceID = configuration.identity.deviceID
         let intake = Intake(registry: registry, store: blobs, identity: configuration.identity,
                             maxAttachment: configuration.maxAttachment, capabilities: capabilities,
-                            tally: Tally(limits: configuration.limits))
-        let gate = Gate(limit: Self.inboundLimit)
+                            tally: Tally(limits: configuration.limits), advertised: advertisedKeys,
+                            seen: seenMessages)
+        let gate = Gate(limit: Self.inboundLimit, perHost: Self.inboundPerHost)
         let listener: PeerListener
         do {
             listener = try PeerListener(type: configuration.serviceType, advert: advert(advertised), handler: { connection in
-                guard gate.enter() else {
+                let host = connection.remoteHost
+                switch gate.enter(host: host) {
+                case .entered:
+                    break
+                case .hostFull:
+                    // Not read from at all: the sender sees a broken connection, which a
+                    // waiting message takes as "try again later".
+                    return
+                case .full:
                     // Read what was sent first: closing on unread data resets the line,
                     // and the sender would see a broken connection rather than why.
                     _ = try? await connection.readFrame()
@@ -174,8 +195,10 @@ public final class Messenger {
                     if let data = try? busy.encoded() { try? await connection.writeFrame(data) }
                     return
                 }
-                await PeerDialogue.receive(over: connection, with: intake)
-                gate.leave()
+                var served = intake
+                served.source = host
+                await PeerDialogue.receive(over: connection, with: served)
+                gate.leave(host: host)
             }, onFailure: { [weak self] reason in
                 Task { @MainActor in self?.failed(reason) }
             })
@@ -221,7 +244,8 @@ public final class Messenger {
 
     private func advert(_ advertised: Advertised) -> PeerAdvert {
         PeerAdvert(name: advertised.name, deviceID: configuration.identity.deviceID, avatar: advertised.avatar,
-                   level: Self.level, presence: advertised.presence, extras: advertised.extras)
+                   level: Self.level, presence: advertised.presence, publicKey: configuration.identity.signer.publicKey,
+                   extras: advertised.extras)
     }
 
     private func stopNetwork() {
@@ -234,6 +258,7 @@ public final class Messenger {
         port = nil
         ownEndpoint = nil
         peers = []
+        advertisedKeys.update([])
         capabilityCache = [:]
     }
 
@@ -244,6 +269,7 @@ public final class Messenger {
         let present = Set(others.map(\.deviceID))
         capabilityCache = capabilityCache.filter { present.contains($0.key) }
         peers = others
+        advertisedKeys.update(others)
         flushAll()
         ownEndpoint = endpoints.first { $0.deviceID == deviceID }?.endpoint
         // Browsing waits while the network is down, as just after login; results again
@@ -260,6 +286,22 @@ public final class Messenger {
     // MARK: - Finding
 
     public func peer(_ deviceID: String) -> PeerEndpoint? { peers.first { $0.deviceID == deviceID } }
+
+    /// The device now advertises a key other than the one kept for it: its messages are
+    /// turned down until the user trusts it again. Someone else took its id first, or the
+    /// colleague set their Mac up again.
+    public func keyChanged(_ deviceID: String) -> Bool {
+        guard let kept = identity.knownKey(of: deviceID), case .key(let advertised) = peer(deviceID)?.advertisedKey
+        else { return false }
+        return advertised != kept
+    }
+
+    /// Forgets the kept key, so the device's next message, signed with the key it
+    /// advertises, is taken.
+    public func trustAgain(_ deviceID: String) {
+        identity.forgetKey(of: deviceID)
+        log("trusting \(deviceID) again: its kept key is forgotten")
+    }
 
     /// This copy, for a message to itself: through Bonjour once it lists itself, which
     /// also shows it can be found, else straight to its port.

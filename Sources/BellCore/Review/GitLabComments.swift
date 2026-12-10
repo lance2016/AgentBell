@@ -98,24 +98,59 @@ public enum GitLabComments {
         let base = "projects/\(target.project.apiPath)/merge_requests/\(target.iid)/draft_notes"
         var made: [Int] = []
         var onLines = 0
+        var publishing = false
         do {
             for candidate in chosen {
-                if let position = candidate.position,
-                   let id = try? await create(candidate.note, at: position, target, glab, base) {
-                    made.append(id)
-                    onLines += 1
-                } else {
-                    made.append(try await create(candidate.note, at: nil, target, glab, base))
+                if let position = candidate.position {
+                    do {
+                        made.append(try await create(candidate.note, at: position, target, glab, base))
+                        onLines += 1
+                        continue
+                    } catch is ReviewFailure {
+                        // GitLab answered and would not place it on the line: a thread instead.
+                        // A timeout is not an answer, and the draft may exist.
+                    }
                 }
+                made.append(try await create(candidate.note, at: nil, target, glab, base))
             }
+            publishing = true
             _ = try await post(glab, target.project.host, base + "/bulk_publish", body: [:])
         } catch {
-            for id in made {
-                _ = try? await AssignedReviews.run(glab, target.project.host, base + "/\(id)", method: "DELETE")
+            // A publish that timed out may have gone through: the drafts left tell.
+            let remaining = publishing ? try? await draftIDs(target, glab, base) : Set(made)
+            switch afterFailedPublish(made: made, remaining: remaining) {
+            case .published:
+                return onLines
+            case .withdraw(let ids):
+                for id in ids {
+                    _ = try? await AssignedReviews.run(glab, target.project.host, base + "/\(id)", method: "DELETE")
+                }
+                throw ReviewFailure("没能发到 GitLab，已撤回这次建的草稿。请检查公司网络和 glab 登录状态后重试。")
+            case .unknown:
+                throw ReviewFailure("不确定评论有没有发到 GitLab：请打开 MR 看一眼。没发出去的会留在你的草稿评论里，在 GitLab 上发布或删除即可，不要直接重试。")
             }
-            throw ReviewFailure("没能发到 GitLab，已撤回这次建的草稿。请检查公司网络和 glab 登录状态后重试。")
         }
         return onLines
+    }
+
+    public enum FailedPublish: Equatable {
+        case published
+        /// These drafts are still there: delete them.
+        case withdraw([Int])
+        /// The drafts could not be listed.
+        case unknown
+    }
+
+    /// After a failure, what became of the drafts `made`, given those still `remaining`
+    /// (nil when they could not be listed).
+    static func afterFailedPublish(made: [Int], remaining: Set<Int>?) -> FailedPublish {
+        guard let remaining else { return .unknown }
+        let left = made.filter(remaining.contains)
+        return left.isEmpty ? .published : .withdraw(left)
+    }
+
+    private static func draftIDs(_ target: CommentTarget, _ glab: URL, _ base: String) async throws -> Set<Int> {
+        Set(try JSONDecoder().decode([Draft].self, from: await AssignedReviews.run(glab, target.project.host, base)).map(\.id))
     }
 
     private static func create(_ note: String, at position: DiffPosition?, _ target: CommentTarget, _ glab: URL,
@@ -178,11 +213,17 @@ public struct CommentLog: Sendable {
         self.file = file
     }
 
-    /// Candidate ids posted, with when, by review id.
+    /// Candidate ids posted, with when, by review id. A file that does not read is set
+    /// aside rather than overwritten by the next `add`.
     public func load() -> [String: [String: Date]] {
-        guard let data = try? Data(contentsOf: file),
-              let posted = try? PeerCoding.decoder.decode([String: [String: Date]].self, from: data) else { return [:] }
-        return posted
+        do {
+            return try PeerCoding.decoder.decode([String: [String: Date]].self, from: Data(contentsOf: file))
+        } catch CocoaError.fileReadNoSuchFile {
+            return [:]
+        } catch {
+            SavedState.setAside(file, after: error)
+            return [:]
+        }
     }
 
     @discardableResult

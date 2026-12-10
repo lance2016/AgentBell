@@ -67,7 +67,8 @@ struct AppLogTests {
     }
 
     @Test func ordersLevels() {
-        #expect(LogLevel.debug < .info && .info < .warning && .warning < .error)
+        // Spelled out: Swift Testing's Issue.Severity also has .warning and .error.
+        #expect(LogLevel.debug < LogLevel.info && LogLevel.info < LogLevel.warning && LogLevel.warning < LogLevel.error)
     }
 
     @Test func pastTheDayLimitKeepsOnlyWarningsAndErrors() throws {

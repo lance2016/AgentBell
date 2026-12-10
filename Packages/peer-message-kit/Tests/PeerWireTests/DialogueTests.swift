@@ -17,6 +17,10 @@ final class FolderBlobs: PeerBlobStoring, @unchecked Sendable {
         FileManager.default.fileExists(atPath: root.appendingPathComponent(sha256).path)
     }
 
+    func remove(_ sha256: String) {
+        try? FileManager.default.removeItem(at: root.appendingPathComponent(sha256))
+    }
+
     func scratchFile() throws -> URL {
         let url = root.appendingPathComponent("scratch-\(UUID().uuidString)")
         FileManager.default.createFile(atPath: url.path, contents: nil)
@@ -57,8 +61,9 @@ final class Keeper: PeerReceiving, @unchecked Sendable {
 
     func knows(_ kind: PeerKindName) -> Bool { kind == Note.kind || kind == Picture.kind || kind == .hello }
 
-    func admit(_ envelope: PeerEnvelope) async throws {
+    func admit(_ envelope: PeerEnvelope) async throws -> PeerReply? {
         if let refuseAtAdmit { throw refuseAtAdmit }
+        return nil
     }
 
     func keep(_ envelope: PeerEnvelope) async throws -> PeerReply {

@@ -8,6 +8,7 @@ public protocol PeerBlobStoring: Sendable {
     func scratchFile() throws -> URL
     /// Takes a file whose content was checked to hash to `sha256`.
     func adopt(_ file: URL, as sha256: String) throws
+    func remove(_ sha256: String)
 }
 
 /// What the receiving end decides.
@@ -15,8 +16,9 @@ public protocol PeerReceiving: Sendable {
     func knows(_ kind: PeerKindName) -> Bool
     /// Where attachments go; nil when this copy takes none.
     var blobs: PeerBlobStoring? { get }
-    /// Before any attachment is fetched: throws to turn it down.
-    func admit(_ envelope: PeerEnvelope) async throws
+    /// Before any attachment is fetched: throws to turn it down, or answers at once, as
+    /// for a message already kept; nil goes on.
+    func admit(_ envelope: PeerEnvelope) async throws -> PeerReply?
     /// Once its attachments are held: keeps it and says so, or throws.
     func keep(_ envelope: PeerEnvelope) async throws -> PeerReply
 }
@@ -59,20 +61,32 @@ public enum PeerDialogue {
         let reply: PeerReply
         do {
             let envelope = try PeerEnvelope.read(await channel.readFrame(), knows: receiver.knows)
-            try await receiver.admit(envelope)
+            if let answer = try await receiver.admit(envelope) {
+                if let data = try? answer.encoded() { try? await channel.writeFrame(data) }
+                return
+            }
             var seen: Set<String> = []
             let manifest = (envelope.header.attachments ?? []).filter { seen.insert($0.sha256).inserted }
-            if !manifest.isEmpty {
-                guard let blobs = receiver.blobs else { throw PeerError.unsupportedKind }
-                let missing = manifest.filter { !blobs.contains($0.sha256) }
-                if !missing.isEmpty {
-                    try await channel.writeFrame(PeerReply(error: nil, code: nil, need: missing.map(\.sha256)).encoded())
-                    for attachment in missing {
-                        try await fetch(attachment, over: channel, into: blobs)
+            // What this exchange brought in goes again if the message is not kept, so
+            // a copy sending what is turned down cannot fill the disk.
+            var fetched: [String] = []
+            do {
+                if !manifest.isEmpty {
+                    guard let blobs = receiver.blobs else { throw PeerError.unsupportedKind }
+                    let missing = manifest.filter { !blobs.contains($0.sha256) }
+                    if !missing.isEmpty {
+                        try await channel.writeFrame(PeerReply(error: nil, code: nil, need: missing.map(\.sha256)).encoded())
+                        for attachment in missing {
+                            try await fetch(attachment, over: channel, into: blobs)
+                            fetched.append(attachment.sha256)
+                        }
                     }
                 }
+                reply = try await receiver.keep(envelope)
+            } catch {
+                for sha256 in fetched { receiver.blobs?.remove(sha256) }
+                throw error
             }
-            reply = try await receiver.keep(envelope)
         } catch let failure as PeerError {
             reply = PeerReply(failure)
         } catch {

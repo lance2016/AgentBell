@@ -33,6 +33,8 @@ final class UpdateChecker {
 
     @ObservationIgnored private let log = AppLog("update")
     @ObservationIgnored private var staged: UpdateInstaller.Staged?
+    /// Set by `restart` until the app quits or the quit is cancelled.
+    @ObservationIgnored private var swapOnQuit = false
     @ObservationIgnored private var download: Task<Void, Never>?
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var lastCheck: Date?
@@ -162,15 +164,28 @@ final class UpdateChecker {
         }
     }
 
-    /// Quits; a helper swaps the new app in once this process is gone and opens it.
+    /// Quits; a helper swaps the new app in once this process is gone and opens it. The
+    /// helper starts only as the app really quits (`quitting`): one started earlier gave
+    /// up after 45 seconds while the quit waited on the user to confirm.
     func restart() {
-        guard case .ready(let release) = state, let staged else { return }
+        guard case .ready = state, staged != nil else { return }
+        swapOnQuit = true
+        NSApp.terminate(nil)
+    }
+
+    /// The user kept the app open: the update waits for the next restart.
+    func quitCancelled() {
+        swapOnQuit = false
+    }
+
+    /// From `applicationWillTerminate`.
+    func quitting() {
+        guard swapOnQuit, let staged else { return }
         do {
             try UpdateInstaller.swapAfterExit(staged, replacing: Bundle.main.bundleURL)
-            NSApp.terminate(nil)
         } catch {
+            // Nothing can be shown now; the next launch offers the update again.
             log.error("update swap failed to start: \(String(describing: error))")
-            state = .installFailed(release, "没能自动重启，请从下载页手动安装")
         }
     }
 }

@@ -51,6 +51,10 @@ final class DocumentGrants {
                 log.warning("document grant of \(openID) could not be refreshed")
                 remove(openID)
                 return nil
+            case .unavailable(let reason):
+                // Feishu failing for a while: the grant may still be good later.
+                log.warning("refreshing the document grant of \(openID) failed for now: \(reason)")
+                return nil
             }
         } catch {
             // Offline: the grant may still be good later.
@@ -99,6 +103,8 @@ final class DocumentGrants {
             switch reply {
             case .pending(let slowDown):
                 if slowDown { interval = min(interval + 5, 60) }
+            case .unavailable:
+                interval = min(interval + 1, 60)
             case .failed(let reason):
                 log.info("document grant of \(openID) not given: \(reason)")
                 return DocumentGrantCards.failed(reason)

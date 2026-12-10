@@ -90,17 +90,70 @@ struct IntakeTests {
     private let me = identity()
 
     private func intake(_ registry: [PeerKindName: Registration], identity: PeerIdentity? = nil,
-                        limits: PeerLimits = PeerLimits(), maxAttachment: Int = 1 << 20) -> Intake {
-        Intake(registry: registry, store: PeerBlobStore(root: scratchFolder("intake")), identity: identity ?? me,
+                        limits: PeerLimits = PeerLimits(), maxAttachment: Int = 1 << 20,
+                        advertised: AdvertisedKeys = AdvertisedKeys(),
+                        store: PeerBlobStore = PeerBlobStore(root: scratchFolder("intake")),
+                        seen: SeenMessages = SeenMessages(file: nil, retention: 3600)) -> Intake {
+        Intake(registry: registry, store: store, identity: identity ?? me,
                maxAttachment: maxAttachment, capabilities: PeerCapabilities(level: 2, kinds: Array(registry.keys), maxAttachment: maxAttachment),
-               tally: Tally(limits: limits))
+               tally: Tally(limits: limits), advertised: advertised, seen: seen)
     }
 
-    private func exchange(_ envelope: PeerEnvelope, with intake: Intake) async throws -> PeerReply {
+    /// A hostile copy sending attachments its kind turns down (an image that is not one)
+    /// neither fills the disk nor escapes the day's limit.
+    @Test func anAttachmentItsKindTurnsDownIsDroppedButCounted() async throws {
+        let store = PeerBlobStore(root: scratchFolder("intake"))
+        let registry = [Shout.kind: Registration(Shout.self, maxAttachments: 1) { _ in throw PeerError.invalid }]
+        let taking = intake(registry, identity: me, limits: PeerLimits(bytesPerDay: 30), store: store)
+        let outgoing = PeerBlobStore(root: scratchFolder("outgoing"))
+        let bytes = Data("twenty bytes of junk".utf8)
+        let sha = try outgoing.put(bytes)
+        let attachment = PeerAttachment(sha256: sha, size: bytes.count, mime: "image/png", role: "image")
+        let files = [sha: try #require(outgoing.url(for: sha))]
+        let device = UUID().uuidString
+        let signer = PeerSigner()
+        await #expect(throws: (any Error).self) {
+            try await exchange(shout(from: device, attachments: [attachment], signer: signer), files: files, with: taking)
+        }
+        #expect(!store.contains(sha))
+        await #expect(throws: PeerError.refused("今天发得太多了，对方暂时不收", code: .limited)) {
+            try await exchange(shout(from: device, attachments: [attachment], signer: signer), files: files, with: taking)
+        }
+    }
+
+    @Test func aFirstKeyMustBeTheOneTheDeviceAdvertises() async throws {
+        let registry = [Shout.kind: Registration(Shout.self, maxAttachments: 0) { _ in }]
+        let advertised = AdvertisedKeys()
+        let taking = intake(registry, identity: me, advertised: advertised)
+        let colleague = UUID().uuidString
+        let real = PeerSigner()
+        let endpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: 1)
+        advertised.update([PeerEndpoint(name: "b", deviceID: colleague, advertisedKey: .key(real.publicKey), endpoint: endpoint)])
+        // Someone using the colleague's id with their own key is turned down, and nothing is kept.
+        await #expect(throws: PeerError.refused("这台设备的身份和它在局域网里广播的不一致", code: .unverified)) {
+            try await exchange(shout(from: colleague), with: taking)
+        }
+        #expect(me.knownKey(of: colleague) == nil)
+        #expect(try await exchange(shout(from: colleague, signer: real), with: taking) == .ok)
+        #expect(me.knownKey(of: colleague) == real.publicKey)
+        // Two keys advertised under one id: neither is taken first.
+        let contested = UUID().uuidString
+        advertised.update([PeerEndpoint(name: "c", deviceID: contested, advertisedKey: .conflicting, endpoint: endpoint)])
+        await #expect(throws: PeerError.refused("局域网里不止一台设备自称是对方，先不收", code: .unverified)) {
+            try await exchange(shout(from: contested), with: taking)
+        }
+        #expect(me.knownKey(of: contested) == nil)
+        // Not advertised (away, or a copy from before keys were advertised): the first key is kept.
+        let away = UUID().uuidString
+        #expect(try await exchange(shout(from: away), with: taking) == .ok)
+        #expect(me.knownKey(of: away) != nil)
+    }
+
+    private func exchange(_ envelope: PeerEnvelope, files: [String: URL] = [:], with intake: Intake) async throws -> PeerReply {
         let (sender, receiver) = PeerPipe.pair()
         async let served: Void = PeerDialogue.receive(over: receiver, with: intake)
         do {
-            let reply = try await PeerDialogue.send(envelope, over: sender)
+            let reply = try await PeerDialogue.send(envelope, files: files, over: sender)
             await served
             return reply
         } catch {
@@ -110,11 +163,46 @@ struct IntakeTests {
     }
 
     private func shout(from device: String = UUID().uuidString, attachments: [PeerAttachment]? = nil,
-                       signer: PeerSigner = PeerSigner()) throws -> PeerEnvelope {
+                       signer: PeerSigner = PeerSigner(), id: String = UUID().uuidString,
+                       sentAt: Date = Date()) throws -> PeerEnvelope {
         try PeerEnvelope.make(Shout(text: "hi"), header: PeerHeader(kind: Shout.kind, sender: "a", senderID: device,
-                                                                   key: signer.publicKey, to: me.deviceID,
-                                                                   attachments: attachments),
+                                                                   key: signer.publicKey, to: me.deviceID, id: id,
+                                                                   sentAt: sentAt, attachments: attachments),
                               signer: signer)
+    }
+
+    /// A message caught on the network and sent again is not taken again: a report marked
+    /// handled, or a chat message deleted, stays that way. Its sender hears it was kept,
+    /// as a retry after a lost answer should.
+    @Test func aMessageSeenBeforeIsNotTakenAgain() async throws {
+        let handled = Inbox<Shout>()
+        let registry = [Shout.kind: Registration(Shout.self, maxAttachments: 0) { handled.add($0) }]
+        let file = scratchFolder("seen").appendingPathComponent("Seen.json")
+        let taking = intake(registry, identity: me, seen: SeenMessages(file: file, retention: 3600))
+        let device = UUID().uuidString
+        let signer = PeerSigner()
+        let envelope = try shout(from: device, signer: signer)
+        #expect(try await exchange(envelope, with: taking) == .ok)
+        #expect(try await exchange(envelope, with: taking) == .ok)
+        #expect(handled.all.count == 1)
+        // Remembered across launches.
+        let relaunched = intake(registry, identity: me, seen: SeenMessages(file: file, retention: 3600))
+        #expect(try await exchange(envelope, with: relaunched) == .ok)
+        #expect(handled.all.count == 1)
+        // Older than what is remembered: turned down, since its id may be forgotten.
+        await #expect(throws: PeerError.refused("这条消息太旧了，没有收下", code: .invalid)) {
+            try await exchange(shout(from: device, signer: signer, sentAt: Date().addingTimeInterval(-7200)), with: taking)
+        }
+        #expect(handled.all.count == 1)
+    }
+
+    /// A message its kind turned down is not remembered, so trying it again can work.
+    @Test func aMessageTurnedDownIsNotRemembered() async throws {
+        let seen = SeenMessages(file: nil, retention: 3600)
+        let registry = [Shout.kind: Registration(Shout.self, maxAttachments: 0) { _ in throw PeerError.invalid }]
+        let envelope = try shout()
+        await #expect(throws: (any Error).self) { try await exchange(envelope, with: intake(registry, seen: seen)) }
+        #expect(!seen.contains(envelope.header))
     }
 
     @Test func onlySignedMessagesFromADevicesFirstKeyAreTaken() async throws {
@@ -207,6 +295,32 @@ struct IntakeTests {
         let reply = try await exchange(PeerEnvelope.make(Hello(), header: PeerHeader(kind: .hello, sender: "a")),
                                        with: intake(registry))
         #expect(reply.capabilities?.kinds == [Shout.kind])
+    }
+
+    /// One host cannot take every place, however many connections it opens.
+    @Test func eachHostGetsOnlyAFewPlacesAtOnce() {
+        let gate = Gate(limit: 3, perHost: 2)
+        #expect(gate.enter(host: "10.0.0.9") == .entered)
+        #expect(gate.enter(host: "10.0.0.9") == .entered)
+        #expect(gate.enter(host: "10.0.0.9") == .hostFull)
+        #expect(gate.enter(host: "10.0.0.8") == .entered)
+        #expect(gate.enter(host: "10.0.0.7") == .full)
+        gate.leave(host: "10.0.0.9")
+        #expect(gate.enter(host: "10.0.0.9") == .entered)
+    }
+
+    /// A copy that makes up a new device id for each message still shares its host's day.
+    @Test func newDeviceIdsFromOneHostShareItsDay() async throws {
+        let registry = [Shout.kind: Registration(Shout.self, maxAttachments: 0) { _ in }]
+        var taking = intake(registry, identity: me, limits: PeerLimits(messagesPerDay: 2))
+        taking.source = "10.0.0.9"
+        #expect(try await exchange(shout(), with: taking) == .ok)
+        #expect(try await exchange(shout(), with: taking) == .ok)
+        await #expect(throws: PeerError.refused("今天发得太多了，对方暂时不收", code: .limited)) {
+            try await exchange(shout(), with: taking)
+        }
+        taking.source = "10.0.0.8"
+        #expect(try await exchange(shout(), with: taking) == .ok)
     }
 
     @Test func aDayStartsTheCountAgain() {

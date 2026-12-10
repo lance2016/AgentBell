@@ -60,6 +60,16 @@ public enum FeishuDocument {
         }
     }
 
+    /// The document links written in `text`, in order: what the asker themself pointed at.
+    public static func links(in text: String?) -> [Link] {
+        // Up to the token: a URL run into Chinese punctuation still reads.
+        guard let text, let pattern = try? NSRegularExpression(pattern: "https?://[A-Za-z0-9.-]+/[A-Za-z]+/[A-Za-z0-9]+")
+        else { return [] }
+        return pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
+            Range(match.range, in: text).flatMap { try? link(String(text[$0])) }
+        }
+    }
+
     /// What the model reads: the title, then the text, cut at `textLimit`.
     public static func text(_ info: Info, content: String) -> String {
         let body = content.trimmingCharacters(in: .whitespacesAndNewlines)

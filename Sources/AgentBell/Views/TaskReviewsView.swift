@@ -138,7 +138,7 @@ private struct ReviewEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let mr = review.mergeRequest, let url = URL(string: mr) {
-                Link(mr, destination: url).font(.rowDetail).lineLimit(1).truncationMode(.middle)
+                Link(mr, destination: url).font(.rowDetail).lineLimit(1).truncationMode(.middle).webLinksOnly()
             }
             reportBox
             if !review.sessionIDs.isEmpty && outcome == nil {

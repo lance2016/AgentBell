@@ -50,6 +50,7 @@ struct InboxDetail: View {
             }
         }
         .onAppear { store.peers.opened(item.id) }
+        .webLinksOnly()
     }
 
     private var reportHeader: some View {

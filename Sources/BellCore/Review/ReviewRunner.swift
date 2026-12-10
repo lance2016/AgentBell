@@ -318,8 +318,13 @@ public enum ReviewRunner {
             guard now.timeIntervalSince(modified ?? .distantPast) > checkoutRetention else { continue }
             // Also drops the registration of a checkout whose folder is already gone. No
             // `git worktree prune`: it would drop the user's own worktrees on a drive that
-            // is not mounted right now.
-            await removeWorktree(git, directory, checkout)
+            // is not mounted right now. No `--force`: git keeps a checkout with edits or new
+            // files, such as a session resumed there for days.
+            guard (try? await runGit(git, directory, ["worktree", "remove", checkout.path], failure: "", timeout: 30)) != nil
+            else {
+                log.info("kept the old review checkout \(checkout.path): it has changes, or git would not remove it")
+                continue
+            }
             try? FileManager.default.removeItem(at: checkout.deletingLastPathComponent())
         }
     }

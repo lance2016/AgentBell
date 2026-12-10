@@ -1,4 +1,5 @@
 import Foundation
+import PeerTransport
 import PeerWire
 
 /// How much one sender may send in a day before the rest is turned down. Nobody pairs on
@@ -44,6 +45,20 @@ struct Registration: Sendable {
     }
 }
 
+/// The keys devices advertise now, by device id: written on the main actor as browsing
+/// finds devices, read off it as messages come.
+final class AdvertisedKeys: @unchecked Sendable {
+    private let lock = NSLock()
+    private var keys: [String: AdvertisedKey] = [:]
+
+    func update(_ peers: [PeerEndpoint]) {
+        let found = Dictionary(peers.map { ($0.deviceID, $0.advertisedKey) }, uniquingKeysWith: { first, _ in first })
+        lock.withLock { keys = found }
+    }
+
+    func key(of deviceID: String) -> AdvertisedKey { lock.withLock { keys[deviceID] ?? .none } }
+}
+
 /// The receiving side of a messenger, off the main actor: it turns down what it should
 /// before any attachment is fetched, then hands the message to its kind.
 struct Intake: PeerReceiving {
@@ -53,14 +68,24 @@ struct Intake: PeerReceiving {
     let maxAttachment: Int
     let capabilities: PeerCapabilities
     let tally: Tally
+    let advertised: AdvertisedKeys
+    let seen: SeenMessages
+    /// The host the message came from, when known: the day's limits count it too, so
+    /// making up device ids does not make up new days.
+    var source: String?
+
+    /// What today's limits count this message against.
+    private func senders(_ header: PeerHeader) -> [String] {
+        [header.senderID ?? header.sender] + (source.map { ["host \($0)"] } ?? [])
+    }
 
     var blobs: PeerBlobStoring? { maxAttachment > 0 ? store : nil }
 
     func knows(_ kind: PeerKindName) -> Bool { kind == .hello || registry[kind] != nil }
 
-    func admit(_ envelope: PeerEnvelope) async throws {
+    func admit(_ envelope: PeerEnvelope) async throws -> PeerReply? {
         let header = envelope.header
-        if header.kind == .hello { return }
+        if header.kind == .hello { return nil }
         guard let registration = registry[header.kind] else { throw PeerError.unsupportedKind }
         guard let device = header.senderID else {
             throw PeerError.refused("对方的版本太旧，请对方更新到最新版", code: .unverified)
@@ -71,9 +96,27 @@ struct Intake: PeerReceiving {
         if identity.blocked.contains(device) {
             throw PeerError.refused("对方不接收你的消息", code: .blocked)
         }
-        guard identity.trust(try envelope.verifiedKey(), for: device) else {
+        let key = try envelope.verifiedKey()
+        // The device id is public, so the first key is only taken when it is the one the
+        // device advertises; a device that does not advertise one keeps the old rule.
+        if identity.knownKey(of: device) == nil {
+            switch advertised.key(of: device) {
+            case .conflicting:
+                throw PeerError.refused("局域网里不止一台设备自称是对方，先不收", code: .unverified)
+            case .key(let advertisedKey) where advertisedKey != key:
+                throw PeerError.refused("这台设备的身份和它在局域网里广播的不一致", code: .unverified)
+            default:
+                break
+            }
+        }
+        guard identity.trust(key, for: device) else {
             throw PeerError.refused("这台设备的身份和对方之前记下的不一致", code: .unverified)
         }
+        // Past what is remembered, a replayed message could not be told from a new one.
+        guard Date().timeIntervalSince(header.sentAt) < seen.retention else {
+            throw PeerError.refused("这条消息太旧了，没有收下", code: .invalid)
+        }
+        if seen.contains(header) { return .ok }
         let attachments = header.attachments ?? []
         guard attachments.count <= registration.maxAttachments else { throw PeerError.invalid }
         if let large = attachments.first(where: { $0.size > maxAttachment }) {
@@ -82,19 +125,24 @@ struct Intake: PeerReceiving {
         }
         try registration.check(envelope)
         let bytes = attachments.reduce(Int64(0)) { $0 + Int64($1.size) }
-        guard tally.allows(device, bytes: bytes) else {
+        guard senders(header).allSatisfy({ tally.allows($0, bytes: bytes) }) else {
             throw PeerError.refused("今天发得太多了，对方暂时不收", code: .limited)
         }
+        return nil
     }
 
     func keep(_ envelope: PeerEnvelope) async throws -> PeerReply {
         if envelope.header.kind == .hello { return PeerReply(error: nil, code: nil, capabilities: capabilities) }
         guard let registration = registry[envelope.header.kind] else { throw PeerError.unsupportedKind }
-        try await registration.handle(envelope, store)
-        // Counted once kept: a try that broke off on the way does not use up the day.
+        // Counted once every attachment is here, kept or turned down by its kind: a try
+        // that broke off on the way does not use up the day.
         let header = envelope.header
-        tally.record(header.senderID ?? header.sender,
-                     bytes: (header.attachments ?? []).reduce(Int64(0)) { $0 + Int64($1.size) })
+        defer {
+            let bytes = (header.attachments ?? []).reduce(Int64(0)) { $0 + Int64($1.size) }
+            for sender in senders(header) { tally.record(sender, bytes: bytes) }
+        }
+        try await registration.handle(envelope, store)
+        seen.add(header)
         return .ok
     }
 
@@ -155,25 +203,42 @@ final class Tally: @unchecked Sendable {
     }
 }
 
-/// Connections being served at once; more are turned away until one ends.
+/// Connections being served at once, in all and from one host; more are turned away
+/// until one ends, so one host cannot hold every place with slow connections.
 final class Gate: @unchecked Sendable {
-    private let limit: Int
-    private let lock = NSLock()
-    private var open = 0
-
-    init(limit: Int) {
-        self.limit = limit
+    enum Entry: Equatable {
+        case entered
+        /// Every place is taken.
+        case full
+        /// This host has all it may have.
+        case hostFull
     }
 
-    func enter() -> Bool {
+    private let limit: Int
+    private let perHost: Int
+    private let lock = NSLock()
+    private var open = 0
+    private var byHost: [String: Int] = [:]
+
+    init(limit: Int, perHost: Int) {
+        self.limit = limit
+        self.perHost = perHost
+    }
+
+    func enter(host: String?) -> Entry {
         lock.withLock {
-            guard open < limit else { return false }
+            if let host, byHost[host, default: 0] >= perHost { return .hostFull }
+            guard open < limit else { return .full }
             open += 1
-            return true
+            if let host { byHost[host, default: 0] += 1 }
+            return .entered
         }
     }
 
-    func leave() {
-        lock.withLock { open -= 1 }
+    func leave(host: String?) {
+        lock.withLock {
+            open -= 1
+            if let host { byHost[host] = byHost[host].flatMap { $0 > 1 ? $0 - 1 : nil } }
+        }
     }
 }

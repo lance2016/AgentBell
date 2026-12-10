@@ -53,6 +53,7 @@ struct ConversationView: View {
     /// To a colleague away, it waits for them; only a conversation from before device ids
     /// needs them on the network.
     private var reachable: Bool { chat.canSend(in: conversation) }
+    private var keyChanged: Bool { conversation.deviceID.map(chat.messenger.keyChanged) ?? false }
     private var canSend: Bool {
         reachable && (!trimmed.isEmpty || !pending.isEmpty || !pendingFiles.isEmpty) && !tooLong
     }
@@ -79,6 +80,7 @@ struct ConversationView: View {
             addFiles(dropped.files)
             return !urls.isEmpty
         }
+        .webLinksOnly()
     }
 
     /// A message arriving while the window is away stays unread, as its notification says.
@@ -105,9 +107,10 @@ struct ConversationView: View {
                     .font(.rowTitle)
                     .lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
-                Text(peer.map { PresenceAvatar.label($0.presence) } ?? "不在线，消息会等对方上线后送达")
+                Text(keyChanged ? "对方的设备身份变了，收不到对方的消息"
+                     : peer.map { PresenceAvatar.label($0.presence) } ?? "不在线，消息会等对方上线后送达")
                     .font(.rowMeta)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(keyChanged ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
             }
             Spacer(minLength: 8)
             Button(action: poke) {
@@ -119,7 +122,7 @@ struct ConversationView: View {
             .disabled(peer == nil)
             .accessibilityLabel("戳一戳")
             .help(peer == nil ? "对方在线时才能戳" : "戳一戳 \(conversation.name)，对方的桌面角色会动一下")
-            if !conversation.messages.isEmpty {
+            if !conversation.messages.isEmpty || keyChanged {
                 Menu {
                     ConversationMenu(chat: chat, conversation: conversation, delete: delete)
                 } label: {
@@ -744,6 +747,12 @@ struct ConversationMenu: View {
     let delete: () -> Void
 
     var body: some View {
+        if let deviceID = conversation.deviceID, chat.messenger.keyChanged(deviceID) {
+            // Only after checking with the colleague: someone else may have taken their id first.
+            Button("重新信任这台设备") { chat.messenger.trustAgain(deviceID) }
+                .help("先当面或在飞书上确认对方重装或换了电脑；之后收下对方现在广播的身份")
+            Divider()
+        }
         Button(conversation.pinned ? "取消置顶" : "置顶") { chat.setPinned(conversation.id, !conversation.pinned) }
         Button(conversation.muted ? "取消免打扰" : "消息免打扰") { chat.setMuted(conversation.id, !conversation.muted) }
         Divider()

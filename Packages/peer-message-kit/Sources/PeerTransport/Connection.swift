@@ -43,6 +43,12 @@ public final class PeerConnection: PeerFrameChannel, @unchecked Sendable {
         touch()
     }
 
+    /// The other end's address, without its port; nil when it is not an address.
+    public var remoteHost: String? {
+        guard case .hostPort(let host, _) = connection.endpoint else { return nil }
+        return "\(host)"
+    }
+
     public func cancel() {
         lock.withLock {
             idle?.cancel()
