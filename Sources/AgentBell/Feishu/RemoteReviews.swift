@@ -9,6 +9,8 @@ import Foundation
 final class RemoteReviews {
     private struct Origin {
         let messageID: String
+        /// The bot it came through, which answers it.
+        let bot: String
         /// The 开始审查 reply: the review's end is sent after it, never before. It also
         /// puts the working mark on the message, returned for the end to swap.
         let started: Task<String?, Never>
@@ -35,7 +37,7 @@ final class RemoteReviews {
 
     private func start(_ message: RemoteMessage, text: String) async {
         let refuse = { (reason: String) in
-            _ = await self.channel.reply(RemoteReview.refused(reason), to: message.messageID, outcome: "没开始审查")
+            _ = await self.channel.reply(RemoteReview.refused(reason), to: message, outcome: "没开始审查")
         }
         let request: ReviewRequest
         switch RemoteReview.request(from: text) {
@@ -58,18 +60,17 @@ final class RemoteReviews {
         case .use(let directory):
             // Checked after the last wait, so two quick messages cannot both start one.
             if reviews.jobs.contains(where: { $0.request == request && $0.running }) {
-                await channel.reply(RemoteReview.running(request), to: message.messageID, outcome: "已经在审查")
+                await channel.reply(RemoteReview.running(request), to: message, outcome: "已经在审查")
                 return
             }
             let model = ClaudeModel(rawValue: UserDefaults.standard.string(forKey: ReviewPreference.model) ?? "") ?? .recommended
             let id = reviews.start(request, message: text, directory: directory, model: model, focus: "", unlessReviewed: true)
             log.info("review \(AppLog.short(id)) started for message \(message.messageID)")
-            let messageID = message.messageID
             let started = Task { () -> String? in
-                _ = await channel.reply(RemoteReview.started(request), to: messageID, outcome: "开始审查")
-                return await channel.markWorking(messageID)
+                _ = await channel.reply(RemoteReview.started(request), to: message, outcome: "开始审查")
+                return await channel.markWorking(message.messageID, via: message.bot)
             }
-            origins[id] = Origin(messageID: messageID, started: started)
+            origins[id] = Origin(messageID: message.messageID, bot: message.bot, started: started)
         }
     }
 
@@ -95,8 +96,8 @@ final class RemoteReviews {
         }
         Task {
             let mark = await origin.started.value
-            await channel.reply(card, to: origin.messageID, outcome: outcome)
-            await channel.settle(origin.messageID, mark: mark, ok: ok)
+            await channel.reply(card, to: origin.messageID, via: origin.bot, outcome: outcome)
+            await channel.settle(origin.messageID, via: origin.bot, mark: mark, ok: ok)
         }
     }
 }

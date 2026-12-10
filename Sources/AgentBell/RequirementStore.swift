@@ -158,6 +158,17 @@ final class RequirementStore {
         }
     }
 
+    /// The task was deleted: every requirement linked to it lets it go, with a line saying so.
+    func forget(task taskID: UUID, title: String) {
+        for requirement in requirements(linkedTo: taskID) {
+            update(requirement.id) { current in
+                var next = current
+                next.taskIDs.removeAll { $0 == taskID }
+                return next.noting("开发任务「\(title)」已删除", by: Self.me)
+            }
+        }
+    }
+
     func remove(_ id: UUID) {
         requirements.removeAll { $0.id == id }
         unsaved.remove(id)

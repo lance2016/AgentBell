@@ -220,15 +220,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             remoteRequirements?.statusChanged(from: before, to: after)
         }
         store.feishu.isRequirementCard = { [weak remoteRequirements] id in remoteRequirements?.isCard(id) ?? false }
+        // Questions about a project's code run the Claude Code sessions use.
+        store.feishu.questions.claude = { [weak store] () -> URL? in
+            guard case .ready(let url)? = store?.claude else { return nil }
+            return url
+        }
         store.feishu.onRequirementCard = { [weak remoteRequirements] click in remoteRequirements?.handleCard(click) }
         store.feishu.draftRequirement = { [weak remoteRequirements] message, draft, document in
             await remoteRequirements?.written(draft, from: message, document: document) ?? ""
         }
         // 申请开通 from Feishu waits in Settings; the bubble says so.
         store.feishu.access.onRequest = { [weak store] request in
-            store?.notifier.postBackground(.access, id: request.id.uuidString,
-                                           title: "\(request.name) 申请开通飞书机器人",
-                                           body: "想用：\(RemoteCapability.summary(request.capabilities))。在设置 › 飞书机器人里处理", kind: .message)
+            guard let store else { return }
+            let via = store.feishu.bots.count > 1 ? store.feishu.bot(request.bot).map { "经 \($0.title) · " } ?? "" : ""
+            store.notifier.postBackground(.access, id: request.id.uuidString,
+                                          title: "\(request.name) 申请开通飞书机器人",
+                                          body: via + "想用：\(RemoteCapability.summary(request.capabilities))。在设置 › 飞书机器人里处理",
+                                          kind: .message)
         }
         remoteRequirements.start()
         self.remoteRequirements = remoteRequirements

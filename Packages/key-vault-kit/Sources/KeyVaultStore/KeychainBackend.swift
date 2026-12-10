@@ -46,6 +46,12 @@ public struct KeychainBackend: VaultBackend {
         return data
     }
 
+    /// Removes the item; nothing to remove is fine.
+    public func delete() throws {
+        let status = SecItemDelete(query as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw Failure(status: status) }
+    }
+
     public func save(_ data: Data) throws {
         var status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
         if status == errSecItemNotFound {

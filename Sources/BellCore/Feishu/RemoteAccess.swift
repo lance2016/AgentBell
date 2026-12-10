@@ -14,9 +14,12 @@ public struct AccessRequest: Codable, Equatable, Sendable, Identifiable {
     /// The card they submitted: the answer goes under it, in their chat.
     public let replyTo: String
     public let requestedAt: Date
+    /// The App ID of the bot they asked through: their open_id is that bot's.
+    public let bot: String
 
     public init(id: UUID = UUID(), openID: String, name: String, capabilities: Set<RemoteCapability>,
-                reason: String = "", replyTo: String, requestedAt: Date = Date()) {
+                reason: String = "", replyTo: String, requestedAt: Date = Date(), bot: String = "") {
+        self.bot = bot
         self.id = id
         self.openID = openID
         self.name = name

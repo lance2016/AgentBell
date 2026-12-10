@@ -21,8 +21,12 @@ public enum BackgroundClaude {
 
     /// dontAsk refuses anything not allowed up front. An empty `tools` allows none.
     static func arguments(tools: [String], model: ClaudeModel) -> [String] {
+        arguments(tools: tools, modelArguments: model.arguments)
+    }
+
+    static func arguments(tools: [String], modelArguments: [String]) -> [String] {
         ["-p", "--output-format", "json", "--permission-mode", "dontAsk"] + isolationArguments
-            + ["--tools", tools.joined(separator: ","), "--disallowedTools", "mcp__*"] + model.arguments
+            + ["--tools", tools.joined(separator: ","), "--disallowedTools", "mcp__*"] + modelArguments
     }
 
     private static let log = AppLog("claude")
@@ -34,14 +38,23 @@ public enum BackgroundClaude {
         purpose: String, claude: URL, input: Data, inputFile: URL, in directory: URL, tools: [String],
         model: ClaudeModel, timeout: TimeInterval = 900, timeoutMessage: String
     ) async throws -> Answer {
-        let modelName = model == .recommended ? "default" : model.rawValue
+        try await run(purpose: purpose, claude: claude, input: input, inputFile: inputFile, in: directory, tools: tools,
+                      modelArguments: model.arguments, modelName: model == .recommended ? "default" : model.rawValue,
+                      timeout: timeout, timeoutMessage: timeoutMessage)
+    }
+
+    /// The same with a model id of the caller's own, such as one that may not be changed.
+    public static func run(
+        purpose: String, claude: URL, input: Data, inputFile: URL, in directory: URL, tools: [String],
+        modelArguments: [String], modelName: String, timeout: TimeInterval = 900, timeoutMessage: String
+    ) async throws -> Answer {
         let proxy = await ClaudeProxy.resolve()
         log.info("\(purpose) started: model=\(modelName) proxy=\(proxy.source?.rawValue ?? "none") input=\(input.count / 1024) KB")
         let started = Date()
         let elapsed = { "\(Int(Date().timeIntervalSince(started))) s" }
         do {
             let answer = try await runOnce(claude: claude, input: input, inputFile: inputFile, in: directory,
-                                           tools: tools, model: model, proxy: proxy, timeout: timeout,
+                                           tools: tools, modelArguments: modelArguments, proxy: proxy, timeout: timeout,
                                            timeoutMessage: timeoutMessage)
             log.info("\(purpose) finished after \(elapsed()): \(answer.text.count) characters")
             return answer
@@ -52,7 +65,7 @@ public enum BackgroundClaude {
     }
 
     private static func runOnce(
-        claude: URL, input: Data, inputFile: URL, in directory: URL, tools: [String], model: ClaudeModel,
+        claude: URL, input: Data, inputFile: URL, in directory: URL, tools: [String], modelArguments: [String],
         proxy: ClaudeProxy.Resolved, timeout: TimeInterval, timeoutMessage: String
     ) async throws -> Answer {
         try input.write(to: inputFile)
@@ -60,7 +73,7 @@ public enum BackgroundClaude {
         let output: ProcessOutput
         do {
             output = try await ProcessRunner.run(
-                claude, arguments: arguments(tools: tools, model: model),
+                claude, arguments: arguments(tools: tools, modelArguments: modelArguments),
                 environment: ClaudeProxy.environment(for: claude, proxy: proxy), timeout: timeout,
                 currentDirectory: directory, inputFile: inputFile
             )

@@ -38,8 +38,23 @@ struct RemoteAccessTests {
         """
         let event = try FeishuEvent.parse(Data(payload.utf8), appID: "cli_a", botOpenID: nil)
         #expect(event == .cardAction(FeishuEvent.CardAction(operatorID: "ou_admin", messageID: "om_1", chatID: "oc_1",
-                                                             value: ["action": "grant", "request": "x"]),
+                                                             value: ["action": "grant", "request": "x"], bot: "cli_a"),
                                      eventID: "e1"))
+    }
+
+    @Test func aMessageKnowsWhichBotItCameTo() throws {
+        let payload = """
+        {"schema":"2.0","header":{"event_id":"e3","event_type":"im.message.receive_v1","app_id":"cli_new"},
+         "event":{"sender":{"sender_type":"user","sender_id":{"open_id":"ou_x"}},
+                  "message":{"message_id":"om_9","chat_id":"oc_9","chat_type":"p2p","message_type":"text",
+                             "content":"{\\"text\\":\\"hi\\"}","create_time":"1800000000000"}}}
+        """
+        guard case .message(let message, _) = try FeishuEvent.parse(Data(payload.utf8), appID: "cli_new", botOpenID: nil) else {
+            Issue.record("not a message")
+            return
+        }
+        #expect(message.bot == "cli_new")
+        #expect(message.text == "hi")
     }
 
     @Test func aCardActionForAnotherAppIsForeign() throws {
@@ -156,6 +171,8 @@ struct RemoteAccessTests {
     }
 
     @Test func requestsSurviveARoundTrip() throws {
+        let viaNew = AccessRequest(openID: "ou_n", name: "n", capabilities: [.chat], replyTo: "om", bot: "cli_new")
+        #expect(try JSONDecoder().decode(AccessRequest.self, from: JSONEncoder().encode(viaNew)).bot == "cli_new")
         let data = try JSONEncoder().encode([Self.request])
         #expect(try JSONDecoder().decode([AccessRequest].self, from: data) == [Self.request])
         let record = AccessRecord(request: Self.request, granted: [.chat], decidedBy: "管理员",

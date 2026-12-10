@@ -380,13 +380,13 @@ public enum ReviewRunner {
 
     private static let log = AppLog("review")
 
-    private static func removeRefs(_ git: URL, _ directory: URL, _ refs: [String]) async {
+    static func removeRefs(_ git: URL, _ directory: URL, _ refs: [String]) async {
         for ref in refs {
             _ = try? await runGit(git, directory, ["update-ref", "-d", ref], failure: "")
         }
     }
 
-    private static func removeWorktree(_ git: URL, _ directory: URL, _ worktree: URL) async {
+    static func removeWorktree(_ git: URL, _ directory: URL, _ worktree: URL) async {
         _ = try? await runGit(git, directory, ["worktree", "remove", "--force", worktree.path], failure: "", timeout: 30)
     }
 

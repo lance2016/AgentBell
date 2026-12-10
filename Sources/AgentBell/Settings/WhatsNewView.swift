@@ -17,15 +17,15 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "chart.bar.xaxis",
-             title: "数据页",
-             detail: "每周、每月提问多少、开了几个会话、同时跑过几个、什么时候在干活。只在本机统计，只存数字，会话记录清理掉以后也还在。"),
-        Item(symbol: "sidebar.left",
-             title: "小窗口也放得下",
-             detail: "侧栏整列滚动，「工具」「项目」可以收起；单栏底栏只留常用的几页，其余在「更多」里。"),
-        Item(symbol: "arrow.triangle.branch",
-             title: "长期分支不推送",
-             detail: "main、develop 这类分支不会被推送，也不能当 MR 的源分支；会话进了 worktree，任务的提交、推送和 MR 都跟过去。"),
+        Item(symbol: "questionmark.bubble",
+             title: "在飞书里问项目",
+             detail: "引用一条消息再 @ 机器人，或发「问项目 …」。Claude Opus 5.5 读 origin 上的最新代码分析，答案先私聊给管理员。"),
+        Item(symbol: "checkmark.bubble",
+             title: "确认后才回复",
+             detail: "管理员点「发到群里」才回复对方；点「不发」对方什么也收不到。"),
+        Item(symbol: "folder.badge.gearshape",
+             title: "设置可以问的项目",
+             detail: "设置 › 飞书机器人 › 问项目：填项目名、本地仓库和分支，再给要用的人勾上「问项目」。"),
     ]
 }
 

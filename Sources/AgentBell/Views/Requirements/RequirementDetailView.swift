@@ -18,6 +18,10 @@ struct RequirementDetailView: View {
     @State private var tidyFailure: String?
     @State private var confirmingDelete = false
     @State private var reading: RequirementSource?
+    /// The task 取消关联… asks about.
+    @State private var unlinking: DevTask?
+    @State private var splitting = false
+    @State private var splitTitle = ""
 
     private static let columnWidth: CGFloat = 720
 
@@ -47,6 +51,28 @@ struct RequirementDetailView: View {
         }
         .sheet(item: $reading) { source in
             OriginalTextSheet(title: source.summary, text: requirements.original(of: source, in: requirement) ?? "")
+        }
+        .confirmationDialog("取消关联「\(unlinking?.title ?? "")」？",
+                            isPresented: Binding(get: { unlinking != nil }, set: { if !$0 { unlinking = nil } }),
+                            presenting: unlinking) { task in
+            if task.isUntouched {
+                Button("删除这个任务", role: .destructive) { tasks.remove(task.id) }
+            }
+            Button("只取消关联，任务留着") {
+                requirements.unlink(task: task.id, title: task.title, from: requirement.id)
+            }
+            Button("取消", role: .cancel) {}
+        } message: { task in
+            Text(task.isUntouched
+                 ? "这个任务还没有会话、问题和 MR。用不上就删掉，任务文件夹会移到废纸篓"
+                 : "这个任务已经有会话、问题或 MR，这里只取消关联。要删除请到「开发任务」里删")
+        }
+        .alert("再拆一个任务", isPresented: $splitting) {
+            TextField("任务名称", text: $splitTitle)
+            Button("新建") { makeTask(title: splitTitle) }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("新任务关联到 \(requirement.code)，需求的内容写进任务说明")
         }
     }
 
@@ -231,8 +257,13 @@ struct RequirementDetailView: View {
 
     // MARK: Tasks
 
+    /// The tasks it has now; a task deleted outside the app is left out.
+    private var linkedTasks: [DevTask] {
+        (requirements.requirement(requirement.id)?.taskIDs ?? requirement.taskIDs).compactMap(tasks.task)
+    }
+
     private var tasksCard: some View {
-        let linked = requirement.taskIDs.compactMap(tasks.task)
+        let linked = linkedTasks
         let candidates = tasks.tasks.filter { !$0.status.isClosed && !requirement.taskIDs.contains($0.id) }
         return RequirementCard(title: "开发任务", count: linked.isEmpty ? nil : linked.count) {
             VStack(alignment: .leading, spacing: 0) {
@@ -248,18 +279,38 @@ struct RequirementDetailView: View {
                         }
                         .buttonStyle(.plain)
                         .help("打开这个开发任务")
-                        Button("取消关联") {
-                            requirements.unlink(task: task.id, title: task.title, from: requirement.id)
-                        }
-                        .buttonStyle(.borderless)
-                        .font(.rowDetail)
+                        Button("取消关联…") { unlinking = task }
+                            .buttonStyle(.borderless)
+                            .font(.rowDetail)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 36)
+                    CardDivider(leading: 12)
+                }
+                if requirement.waitsToBeClosed(given: linked) {
+                    HStack(spacing: 8) {
+                        Text("关联的任务都做完了")
+                            .font(.rowDetail)
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 8)
+                        Button("标为已完成") { requirements.setStatus(.done, of: requirement.id) }
+                            .help(fromFeishu ? "30 秒后私聊告诉提出人；这期间改回去就不发" : "")
                     }
                     .padding(.horizontal, 12)
                     .frame(minHeight: 36)
                     CardDivider(leading: 12)
                 }
                 HStack(spacing: 8) {
-                    Button("转成开发任务") { makeTask() }
+                    if linked.isEmpty {
+                        Button("转成开发任务") { makeTask(title: nil) }
+                            .help("新建一个任务，需求的内容写进任务说明")
+                    } else {
+                        Button("再拆一个任务…") {
+                            splitTitle = ""
+                            splitting = true
+                        }
+                        .help("这条需求要分几块做时，再建一个任务")
+                    }
                     Menu("关联到任务") {
                         ForEach(candidates) { task in
                             Button(task.title) {
@@ -276,9 +327,13 @@ struct RequirementDetailView: View {
         }
     }
 
-    /// A task named after the requirement, its parts in the note under the requirement's code.
-    private func makeTask() {
-        guard let task = tasks.add(title: requirement.title.isEmpty ? requirement.code : requirement.title) else { return }
+    /// A task with its parts in the note under the requirement's code: named after the
+    /// requirement when `title` is nil, which only the first task is, so a second click
+    /// never makes a twin.
+    private func makeTask(title: String?) {
+        if title == nil, !linkedTasks.isEmpty { return }
+        let name = title ?? (requirement.title.isEmpty ? requirement.code : requirement.title)
+        guard let task = tasks.add(title: name) else { return }
         let parts = RequirementBody.Field.allCases.compactMap { field -> String? in
             let text = requirement.body[field].trimmingCharacters(in: .whitespacesAndNewlines)
             return text.isEmpty ? nil : "\(field.rawValue)：\(text)"

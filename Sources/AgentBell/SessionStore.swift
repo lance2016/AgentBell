@@ -197,6 +197,7 @@ final class SessionStore {
     func start() {
         tasks.load()
         requirements.load()
+        tasks.onRemove = { [weak requirements] task in requirements?.forget(task: task.id, title: task.title) }
         mergeRequests.startWatching()
         stats.startWatching()
         tracker.restore(

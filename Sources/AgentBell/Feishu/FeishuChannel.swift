@@ -3,28 +3,21 @@ import BellSupport
 import BellUI
 import CoreGraphics
 import Foundation
-import KeyVaultStore
 import Observation
 
-/// Feishu as a remote channel into AgentBell: settings, the connection's state for the UI,
-/// and what happens to each message. It never touches Claude Code; plain text goes to the
-/// small-talk model when that is switched on, with the tools the sender may use.
+/// Feishu as a remote channel into AgentBell: the bots (one per company, `FeishuBot`), who
+/// may use them, and what happens to each message. Whatever comes in through a bot is
+/// answered through it. It never touches Claude Code; plain text goes to the small-talk
+/// model when that is switched on, with the tools the sender may use.
 @MainActor
 @Observable
 final class FeishuChannel {
-    /// What Settings shows: 未配置、未连接、连接中、已连接、异常.
-    enum Status: Equatable {
-        case notConfigured
-        case disconnected
-        case connecting(attempt: Int, lastError: String?, retryAt: Date?)
-        case connected(since: Date, bot: String?)
-        case failed(String)
-    }
-
     enum Key {
-        /// Connects at launch when on.
-        static let enabled = "feishu.enabled"
-        static let appID = "feishu.appID"
+        /// The bots, as JSON `[FeishuBot.Config]`.
+        static let bots = "feishu.bots"
+        /// Up to 2.46 the one bot's switch and App ID; moved into `bots` once.
+        static let legacyEnabled = "feishu.enabled"
+        static let legacyAppID = "feishu.appID"
         /// Who may use the channel, as JSON `[Person]`.
         static let people = "feishu.people"
         /// The first version's allowlist, open_ids separated by commas; read once and moved.
@@ -73,6 +66,8 @@ final class FeishuChannel {
         var person: String? = nil
         /// The group's name from Feishu, once looked up.
         var name: String? = nil
+        /// The App ID of the bot that heard it.
+        var bot: String? = nil
     }
 
     /// Where cards go. A person on the list gets a direct message by open_id, so a direct
@@ -132,9 +127,12 @@ final class FeishuChannel {
         var capabilities: Set<RemoteCapability>
         /// Gets access requests as cards, and may answer them there.
         var isAdmin: Bool
+        /// The App ID of the bot they talk to: their open_id is that bot's.
+        var bot: String
 
-        init(id: String, name: String, capabilities: Set<RemoteCapability>, isAdmin: Bool = false) {
+        init(id: String, name: String, capabilities: Set<RemoteCapability>, isAdmin: Bool = false, bot: String = "") {
             self.id = id
+            self.bot = bot
             self.name = name
             self.capabilities = capabilities
             self.isAdmin = isAdmin
@@ -150,6 +148,7 @@ final class FeishuChannel {
             capabilities = (raw.map { Set($0.compactMap(RemoteCapability.init(rawValue:))) } ?? RemoteCapability.legacy)
                 .subtracting([.sessions])
             isAdmin = try container.decodeIfPresent(Bool.self, forKey: .isAdmin) ?? false
+            bot = try container.decodeIfPresent(String.self, forKey: .bot) ?? ""
         }
 
         /// What they may really do: sessions only for an admin.
@@ -168,9 +167,6 @@ final class FeishuChannel {
     @ObservationIgnored var isRequirementCard: ((String) -> Bool)?
     /// A button on a requirement form: `RemoteRequirements`. Nil when it is not one.
     @ObservationIgnored var onRequirementCard: ((FeishuEvent.CardAction) -> Data?)?
-    /// Feishu refused a reaction for good, such as without the permission: no more tries
-    /// until the next connection.
-    @ObservationIgnored private var reactionsRefused = false
     /// A requirement the small-talk model wrote down: stores it as a draft, replies with its
     /// card and returns its code. `document` is the one read for it, if any. Offered as a
     /// tool only while set.
@@ -191,35 +187,35 @@ final class FeishuChannel {
     @ObservationIgnored private var cardOrder: [String] = []
     @ObservationIgnored private var previousSessions: [String: Session]?
 
-    private(set) var status: Status = .notConfigured
-    private(set) var people: [Person] = FeishuChannel.loadPeople()
-    private(set) var groups: [KnownChat]
+    /// In the order they were added. Settable for `addBot` and `removeBot` in the extension;
+    /// nothing else changes it.
+    var bots: [FeishuBot] = []
+    private(set) var people: [Person]
+    var groups: [KnownChat]
     private var storedTarget: Destination?
     /// What the last 发送测试消息 did, for its description line.
     private(set) var testResult: (text: String, failed: Bool)?
     private(set) var sendingTest = false
-    private(set) var hasSecret = false
     /// Answers plain text when switched on and configured.
     let chat = FeishuChat()
     /// 申请开通 and its approval.
     let access = RemoteAccess()
+    /// Questions about a project's code, and the projects that may be asked about.
+    let questions = ProjectQuestions()
 
-    @ObservationIgnored private var connection: FeishuConnection?
-    @ObservationIgnored private var client: FeishuClient?
-    @ObservationIgnored private var bot: FeishuAPI.BotInfo?
     @ObservationIgnored private var gate = RemoteGate(allowed: [])
-    @ObservationIgnored private let log = AppLog("feishu")
-    @ObservationIgnored private let secretStore = KeychainBackend(
-        service: "\(Bundle.main.bundleIdentifier ?? "agent-bell").feishu",
-        label: "\(AppBrand.displayName) · 飞书 App Secret"
-    )
+    @ObservationIgnored let log = AppLog("feishu")
 
     init() {
+        Self.moveToBots()
+        people = Self.loadPeople()
         let (groups, target) = Self.loadGroupsAndTarget()
         self.groups = groups
         storedTarget = target
         access.channel = self
+        questions.channel = self
         makeTargetAdminIfNone()
+        bots = Self.loadBots().map(makeBot)
     }
 
     /// Up to 2.41 anyone with 查看会话 saw sessions. Now only admins do: when there is none
@@ -233,69 +229,15 @@ final class FeishuChannel {
         log.info("made \(id), the notice target, an admin: sessions are admins' only")
     }
 
-    var appID: String { UserDefaults.standard.string(forKey: Key.appID) ?? "" }
-    var isEnabled: Bool { UserDefaults.standard.bool(forKey: Key.enabled) }
-    var isConfigured: Bool { !appID.isEmpty && hasSecret }
-
-    /// At launch: connects when switched on and configured.
+    /// At launch: connects the bots that are switched on.
     func start() {
-        hasSecret = (try? secretStore.load()).flatMap { $0 } != nil
         chat.start()
-        if isEnabled && isConfigured { connect() } else { refreshIdleStatus() }
+        for bot in bots { bot.start() }
     }
 
-    func setEnabled(_ on: Bool) {
-        UserDefaults.standard.set(on, forKey: Key.enabled)
-        if on && isConfigured { connect() } else if !on { disconnect() }
-    }
-
-    /// Saves new credentials: the App ID in defaults, the secret in its Keychain item.
-    /// An empty secret keeps the saved one. Reconnects when switched on.
-    func saveCredentials(appID: String, secret: String) throws {
-        let id = appID.trimmingCharacters(in: .whitespacesAndNewlines)
-        let secret = secret.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !secret.isEmpty {
-            try secretStore.save(Data(secret.utf8))
-            hasSecret = true
-        }
-        UserDefaults.standard.set(id, forKey: Key.appID)
-        log.info("credentials saved for app \(id)")
-        disconnect()
-        if isEnabled && isConfigured { connect() }
-    }
-
-    func connect() {
-        guard connection == nil else { return }
-        guard let client = makeClient() else {
-            refreshIdleStatus()
-            return
-        }
-        let connection = FeishuConnection(client: client)
-        connection.onState = { [weak self] state in self?.connectionChanged(state) }
-        connection.onEvent = { [weak self] payload in self?.receive(payload) }
-        self.client = client
-        self.connection = connection
-        bot = nil
-        connection.start()
-    }
-
-    /// A client for the saved credentials; nil while either is missing.
-    private func makeClient() -> FeishuClient? {
-        guard isConfigured, let secret = try? secretStore.load().flatMap({ String(data: $0, encoding: .utf8) }) else { return nil }
-        return FeishuClient(appID: appID, appSecret: secret)
-    }
-
-    func disconnect() {
-        connection?.stop()
-        connection = nil
-        client = nil
-        refreshIdleStatus()
-    }
-
-    /// On quit: closes the socket so Feishu stops routing events here.
+    /// On quit: closes the sockets so Feishu stops routing events here.
     func stop() {
-        connection?.stop()
-        connection = nil
+        for bot in bots { bot.stop() }
     }
 
     // MARK: Allowlist
@@ -309,9 +251,9 @@ final class FeishuChannel {
         people.first { $0.id == openID }?.effective ?? []
     }
 
-    /// Adds someone, or changes their name and permissions when already there. `isAdmin`
-    /// nil keeps what they had.
-    func allow(_ openID: String, name: String, capabilities: Set<RemoteCapability>, isAdmin: Bool? = nil) {
+    /// Adds someone who talks to `bot`, or changes their name and permissions when already
+    /// there. `isAdmin` nil keeps what they had.
+    func allow(_ openID: String, bot: String, name: String, capabilities: Set<RemoteCapability>, isAdmin: Bool? = nil) {
         let id = openID.trimmingCharacters(in: .whitespacesAndNewlines)
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !id.isEmpty else { return }
@@ -321,7 +263,7 @@ final class FeishuChannel {
             people[index].capabilities = capabilities
             if let isAdmin { people[index].isAdmin = isAdmin }
         } else {
-            people.append(Person(id: id, name: name, capabilities: capabilities, isAdmin: isAdmin ?? false))
+            people.append(Person(id: id, name: name, capabilities: capabilities, isAdmin: isAdmin ?? false, bot: bot))
         }
         log.info("permissions of \(id): \(capabilities.sorted().map(\.rawValue).joined(separator: ","))")
         savePeople()
@@ -334,11 +276,11 @@ final class FeishuChannel {
         log.info("removed \(openID) from the allowlist")
     }
 
-    private func savePeople() {
+    func savePeople() {
         if let data = try? JSONEncoder().encode(people) { UserDefaults.standard.set(data, forKey: Key.people) }
     }
 
-    private static func loadPeople() -> [Person] {
+    static func loadPeople() -> [Person] {
         let defaults = UserDefaults.standard
         if let data = defaults.data(forKey: Key.people) {
             return (try? JSONDecoder().decode([Person].self, from: data)) ?? []
@@ -376,7 +318,8 @@ final class FeishuChannel {
         switch destination {
         case .person(let id):
             let name = name(of: id) ?? ""
-            return "私聊 · " + (name.isEmpty ? "…\(id.suffix(6))" : name)
+            let bot = bots.count > 1 ? bot(for: id).map { " · \($0.title)" } ?? "" : ""
+            return "私聊 · " + (name.isEmpty ? "…\(id.suffix(6))" : name) + bot
         case .group(let id):
             let name = groups.first { $0.id == id }?.name ?? ""
             return "群聊 · " + (name.isEmpty ? "…\(id.suffix(6))" : name)
@@ -392,7 +335,7 @@ final class FeishuChannel {
     /// A card to the chosen chat, to show the bot can write first.
     func sendTest() async {
         // Sending needs no long connection, only the credentials.
-        guard let client = client ?? makeClient(), let target else { return }
+        guard let target, let client = sender(for: target)?.client else { return }
         sendingTest = true
         defer { sendingTest = false }
         let card = FeishuCard(title: "AgentBell 测试消息", tone: .blue,
@@ -414,10 +357,10 @@ final class FeishuChannel {
 
     /// An event from the long connection. Returns what goes back in its acknowledgement:
     /// only a button click has an answer.
-    private func receive(_ payload: Data) -> Data? {
+    func receive(_ payload: Data, from bot: FeishuBot) -> Data? {
         let event: FeishuEvent
         do {
-            event = try FeishuEvent.parse(payload, appID: appID, botOpenID: bot?.openID)
+            event = try FeishuEvent.parse(payload, appID: bot.appID, botOpenID: bot.info?.openID)
         } catch {
             log.warning("unreadable event: \((error as? FeishuEvent.ParseError)?.reason ?? "unknown")")
             return nil
@@ -427,10 +370,12 @@ final class FeishuChannel {
             log.info("card action \(eventID) from \(click.operatorID) on \(click.messageID)")
             if let answer = access.handle(click) { return answer }
             if let answer = onRequirementCard?(click) { return answer }
+            if let answer = questions.handleCard(click) { return answer }
             if let command = MenuCommand.parse(click.value) { return menu(command, click) }
             return nil
         case .message(let message, let eventID):
-            gate.allowed = Set(people.filter { !$0.effective.isEmpty }.map(\.id))
+            // Only the people of the bot it came to: an open_id means nothing in another bot.
+            gate.allowed = Set(people.filter { !$0.effective.isEmpty && $0.bot == message.bot }.map(\.id))
             let verdict = gate.check(message, eventID: eventID)
             log.info("message \(message.messageID) from \(message.senderID) in \(message.chatID) "
                 + "(\(message.chatKind.rawValue), \(message.type), sent \(Int(message.sentAt.timeIntervalSince1970))): \(verdict.rawValue)")
@@ -440,7 +385,7 @@ final class FeishuChannel {
             guard verdict == .accept else { return nil }
             // Groups are offered for session notices only where someone who may see them asked.
             if message.chatKind == .group, capabilities(of: message.senderID).contains(.sessions) {
-                rememberGroup(message.chatID)
+                rememberGroup(message.chatID, bot: message.bot)
             }
             Task { await answer(message) }
         case .fromApp(let id):
@@ -474,13 +419,13 @@ final class FeishuChannel {
         }
         if let needed, !granted.contains(needed) {
             log.info("audit: denied \(needed.rawValue) to \(message.senderID) in \(message.chatID)")
-            await reply(RemoteReport.deniedCard(needed), to: message.messageID, outcome: "没有「\(needed.title)」权限")
+            await reply(RemoteReport.deniedCard(needed), to: message, outcome: "没有「\(needed.title)」权限")
             return
         }
 
         if command == .myRequirements, let card = myRequirements?(message.senderID) {
             log.info("audit: command myRequirements from \(message.senderID) in \(message.chatID)")
-            await reply(card, to: message.messageID, outcome: "已回复我的需求")
+            await reply(card, to: message, outcome: "已回复我的需求")
             return
         }
         if needed == .requirements {
@@ -496,6 +441,11 @@ final class FeishuChannel {
         if case .review(let text) = command {
             log.info("audit: command review from \(message.senderID) in \(message.chatID)")
             onReview?(message, text)
+            return
+        }
+        if case .question(let text) = command {
+            log.info("audit: command question from \(message.senderID) in \(message.chatID)")
+            await ask(message, text: text)
             return
         }
         if needed == .chat {
@@ -520,11 +470,11 @@ final class FeishuChannel {
         // Sessions are for the admin's eyes: asked in a group, they go to a direct chat.
         if needed == .sessions, message.chatKind == .group {
             let sent = await send(card, to: .person(message.senderID), outcome: "会话信息已私聊发出") != nil
-            await reply(sent ? Self.sentPrivately : Self.notSentPrivately, to: message.messageID,
+            await reply(sent ? Self.sentPrivately : Self.notSentPrivately, to: message,
                         outcome: sent ? "会话信息改为私聊发送" : "会话信息没能私聊发出")
             return
         }
-        await reply(card, to: message.messageID, outcome: "已回复 \(Self.auditName(command))")
+        await reply(card, to: message, outcome: "已回复 \(Self.auditName(command))")
     }
 
     static let sentPrivately = FeishuCard(title: "", tone: .grey, blocks: ["会话信息只在私聊里看，已经私聊发给你了。"])
@@ -546,35 +496,45 @@ final class FeishuChannel {
             Task { await send(card, to: .person(click.operatorID), outcome: "已私聊回复菜单 \(command.rawValue)") }
             return FeishuAPI.cardAnswer(toast: "已私聊发给你", kind: .info, card: nil)
         case .requirement:
-            Task { await reply(RequirementCards.blankForm, to: click.messageID, outcome: "已回复菜单 \(command.rawValue)") }
+            Task { await reply(RequirementCards.blankForm, to: click.messageID, via: click.bot, outcome: "已回复菜单 \(command.rawValue)") }
             return nil
         case .myRequirements:
             guard let card = myRequirements?(click.operatorID) else { return nil }
-            Task { await reply(card, to: click.messageID, outcome: "已回复菜单 \(command.rawValue)") }
+            Task { await reply(card, to: click.messageID, via: click.bot, outcome: "已回复菜单 \(command.rawValue)") }
             return nil
         }
     }
 
     /// Marks a message as being worked on, for work that takes a while. Returns the mark,
     /// for `settle`; nil when Feishu would not take it.
-    func markWorking(_ messageID: String) async -> String? {
-        guard !reactionsRefused, let client = client ?? makeClient() else { return nil }
+    func markWorking(_ messageID: String, via botID: String) async -> String? {
+        guard let bot = bot(botID), !bot.reactionsRefused, let client = bot.client else { return nil }
         do {
             return try await client.addReaction(to: messageID, emoji: Self.workingEmoji)
         } catch {
-            noteReactionFailure(error)
+            noteReactionFailure(error, bot: bot)
             return nil
         }
     }
 
+    /// Takes the working mark away and puts nothing in its place.
+    func unmark(_ messageID: String, via botID: String, mark: String?) async {
+        guard let mark, let bot = bot(botID), !bot.reactionsRefused, let client = bot.client else { return }
+        do {
+            try await client.removeReaction(from: messageID, reaction: mark)
+        } catch {
+            noteReactionFailure(error, bot: bot)
+        }
+    }
+
     /// Swaps the working mark for done or failed.
-    func settle(_ messageID: String, mark: String?, ok: Bool) async {
-        guard let mark, !reactionsRefused, let client = client ?? makeClient() else { return }
+    func settle(_ messageID: String, via botID: String, mark: String?, ok: Bool) async {
+        guard let mark, let bot = bot(botID), !bot.reactionsRefused, let client = bot.client else { return }
         do {
             try await client.removeReaction(from: messageID, reaction: mark)
             _ = try await client.addReaction(to: messageID, emoji: ok ? Self.doneEmoji : Self.failedEmoji)
         } catch {
-            noteReactionFailure(error)
+            noteReactionFailure(error, bot: bot)
         }
     }
 
@@ -582,11 +542,11 @@ final class FeishuChannel {
     static let doneEmoji = "DONE"
     static let failedEmoji = "CrossMark"
 
-    private func noteReactionFailure(_ error: Error) {
+    private func noteReactionFailure(_ error: Error, bot: FeishuBot) {
         let failure = error as? FeishuAPI.Failure
-        log.warning("reaction failed: \(Self.describe(error))")
+        log.warning("reaction failed on app \(bot.appID): \(Self.describe(error))")
         // Missing the permission: every later try would fail the same way.
-        if let code = failure?.code, [99_991_672, 99_991_679].contains(code) { reactionsRefused = true }
+        if let code = failure?.code, [99_991_672, 99_991_679].contains(code) { bot.reactionsRefused = true }
     }
 
     /// Someone not on the list @-ed the bot or wrote to it: once a day they get the 申请开通
@@ -595,7 +555,7 @@ final class FeishuChannel {
         guard now.timeIntervalSince(message.sentAt) <= gate.maxAge else { return }
         if let told = strangersTold[message.senderID], now.timeIntervalSince(told) < 24 * 3600 { return }
         strangersTold[message.senderID] = now
-        await reply(AccessCards.stranger(appName: AppBrand.displayName), to: message.messageID,
+        await reply(AccessCards.stranger(appName: AppBrand.displayName), to: message,
                     outcome: "不在名单，已提示对方申请开通")
     }
 
@@ -605,15 +565,18 @@ final class FeishuChannel {
     /// `cardkit:card:write`, say) it comes whole.
     private func smallTalk(_ message: RemoteMessage) async {
         log.info("audit: chat from \(message.senderID) in \(message.chatID)")
-        guard let client = client ?? makeClient() else { return }
+        guard let client = bot(message.bot)?.client else { return }
         let tools = RemoteChatTool.offered(to: capabilities(of: message.senderID))
             .filter { $0 != .createRequirement || draftRequirement != nil }
+            .filter { $0 != .askProject || !questions.projects.isEmpty }
         let card = AnswerCard(client: client, replyingTo: message.messageID)
         defer { documentsRead[message.messageID] = nil }
+        let quoted = await quotedText(message)
+        let text = (quoted.map { "（引用了一条消息）\n\($0)\n\n" } ?? "") + (message.text ?? "")
         do {
             let outcome = try await chat.converse(
-                message.text ?? "", in: message.chatID, label: chatLabel(message), tools: tools,
-                run: { call in await self.run(call, for: message, offered: tools, card: card) },
+                text, in: message.chatID, label: chatLabel(message), tools: tools, projects: questions.projects,
+                run: { call in await self.run(call, for: message, quoted: quoted, offered: tools, card: card) },
                 onText: { text in card.show(RemoteChat.cardText(text)) }
             )
             switch outcome {
@@ -621,7 +584,7 @@ final class FeishuChannel {
                 if await card.finish(RemoteChat.cardText(answer), summary: RemoteReport.clip(answer, 40)) {
                     log.info("answered \(message.messageID) in a streaming card")
                 } else {
-                    await reply(RemoteChat.card(answer), to: message.messageID,
+                    await reply(RemoteChat.card(answer), to: message,
                                 outcome: card.isOpen ? "已闲聊回复（流式卡片没写上）" : "已闲聊回复")
                 }
             case .handled(let note):
@@ -632,14 +595,14 @@ final class FeishuChannel {
             let reason = FeishuChat.describe(error)
             log.error("chat for \(message.messageID) failed: \(reason)")
             if await !card.finish(RemoteChat.failureText(reason), summary: "没能回答") {
-                await reply(RemoteChat.failureCard(reason), to: message.messageID, outcome: "闲聊没回答：\(reason)")
+                await reply(RemoteChat.failureCard(reason), to: message, outcome: "闲聊没回答：\(reason)")
             }
         }
     }
 
     /// One tool call of the model. Only tools offered to this sender run; what comes back
     /// goes to the model, which never sees ids beyond this chat's.
-    private func run(_ call: ChatToolCall, for message: RemoteMessage, offered: [RemoteChatTool],
+    private func run(_ call: ChatToolCall, for message: RemoteMessage, quoted: String?, offered: [RemoteChatTool],
                      card: AnswerCard) async -> FeishuChat.ToolResult {
         guard let tool = RemoteChatTool(rawValue: call.name), offered.contains(tool) else {
             log.warning("model asked for tool \(call.name.prefix(40)), not offered")
@@ -657,6 +620,54 @@ final class FeishuChannel {
             log.info("audit: requirement from \(message.senderID) in \(message.chatID), written down by the model")
             let code = await draftRequirement(message, draft, documentsRead[message.messageID])
             return .done("已整理成需求草稿 \(code)，见下面的卡片")
+        case .askProject:
+            let asked: ProjectQuestion.Call
+            do {
+                asked = try ProjectQuestion.call(arguments: call.arguments)
+            } catch {
+                return .reply("参数不对：\(FeishuChat.describe(error))")
+            }
+            let question = ProjectQuestion.Question(text: message.text ?? "", quoted: quoted, restated: asked.question)
+            switch await questions.ask(message, question: question, project: asked.project) {
+            case .accepted(let project): return .done(ProjectQuestion.acceptedNote(project))
+            case .refused(let reason): return .reply("没能交给分析：\(reason)")
+            }
+        }
+    }
+
+    /// `问项目 …`: straight to Claude, without small talk's model. The project is the only
+    /// one, or the one named first.
+    private func ask(_ message: RemoteMessage, text: String) async {
+        let quoted = await quotedText(message)
+        guard !text.isEmpty || quoted != nil else {
+            await reply(FeishuCard(title: "", tone: .grey, blocks: ["在「问项目」后面写上问题，或者引用一条消息再发「问项目」。"]),
+                        to: message, outcome: "问项目没写问题")
+            return
+        }
+        let first = text.split(whereSeparator: \.isWhitespace).first.map(String.init)
+        let named = questions.projects.first { $0.name.lowercased() == first?.lowercased() }?.name
+        let question = ProjectQuestion.Question(text: text, quoted: quoted)
+        let answer = switch await questions.ask(message, question: question, project: named) {
+        case .accepted(let project): ProjectQuestion.acceptedNote(project)
+        case .refused(let reason): "没能开始分析：\(reason)"
+        }
+        await reply(FeishuCard(title: "", tone: .grey, blocks: [answer]), to: message, outcome: "问项目已回复")
+    }
+
+    /// The message this one quotes, as `谁：内容`; nil when it quotes none or Feishu would
+    /// not give it (reading needs 获取单聊、群组消息).
+    private func quotedText(_ message: RemoteMessage) async -> String? {
+        guard let id = message.repliesTo, let bot = bot(message.bot), let client = bot.client else { return nil }
+        do {
+            guard let entry = try await client.message(id) else { return nil }
+            var who = entry.fromApp ? bot.info?.name ?? AppBrand.displayName : name(of: entry.senderID) ?? ""
+            if who.isEmpty, message.chatKind == .group {
+                who = (try? await client.memberNames(chatID: message.chatID))?[entry.senderID] ?? ""
+            }
+            return "\(who.isEmpty ? "…\(entry.senderID.suffix(6))" : who)：\(entry.text)"
+        } catch {
+            log.warning("quoted message \(id) unreadable: \(Self.describe(error))")
+            return nil
         }
     }
 
@@ -669,7 +680,7 @@ final class FeishuChannel {
         } catch {
             return "参数不对：\(FeishuChat.describe(error))"
         }
-        guard let client = client ?? makeClient() else { return "读取失败：飞书没有配置好" }
+        guard let bot = bot(message.bot), let client = bot.client else { return "读取失败：飞书没有配置好" }
         card.show("正在读这里的聊天记录…")
         log.info("audit: \(message.senderID) had the model read \(message.chatID) from \(Int(query.start.timeIntervalSince1970)) "
             + "to \(Int(query.end.timeIntervalSince1970)), at most \(query.limit)")
@@ -693,7 +704,7 @@ final class FeishuChannel {
                 log.warning("no member names for \(message.chatID): \(Self.describe(error))")
             }
         }
-        names[appID] = bot?.name ?? AppBrand.displayName
+        names[bot.appID] = bot.info?.name ?? AppBrand.displayName
         log.info("read \(read.entries.count) messages of \(message.chatID)" + (read.truncated ? ", more left out" : ""))
         return ChatHistory.transcript(read.entries, query: query, truncated: read.truncated, names: names)
     }
@@ -709,7 +720,7 @@ final class FeishuChannel {
         } catch {
             return "读取失败：\(FeishuChat.describe(error))"
         }
-        guard let client = client ?? makeClient() else { return "读取失败：飞书没有配置好" }
+        guard let client = bot(message.bot)?.client else { return "读取失败：飞书没有配置好" }
         card.show("正在读飞书文档…")
         log.info("audit: \(message.senderID) had the model read a document in \(message.chatID): \(link)")
         do {
@@ -795,8 +806,17 @@ final class FeishuChannel {
     /// review's answers come later, but go the same way.
     /// Returns the reply's message id, nil when it could not be sent.
     @discardableResult
-    func reply(_ card: FeishuCard, to messageID: String, outcome: String) async -> String? {
-        guard isSwitchedOn(outcome), let client = client ?? makeClient() else { return nil }
+    func reply(_ card: FeishuCard, to message: RemoteMessage, outcome: String) async -> String? {
+        await reply(card, to: message.messageID, via: message.bot, outcome: outcome)
+    }
+
+    /// Replies under a message that came through the bot with this App ID.
+    @discardableResult
+    func reply(_ card: FeishuCard, to messageID: String, via botID: String, outcome: String) async -> String? {
+        guard let bot = bot(botID), isSwitchedOn(bot, outcome), let client = bot.client else {
+            if bot(botID) == nil { log.warning("no bot \(botID) to reply to \(messageID) with: \(outcome)") }
+            return nil
+        }
         do {
             let id = try await client.reply(.card(card), to: messageID)
             log.info("replied to \(messageID) as \(id): \(outcome)")
@@ -810,9 +830,9 @@ final class FeishuChannel {
 
     /// Switched off, the bot writes nothing, though the credentials would still let it: a
     /// requirement's progress or an approval made on the Mac stays on the Mac.
-    private func isSwitchedOn(_ outcome: String) -> Bool {
-        guard isEnabled else {
-            log.info("not sent, the bot is switched off: \(outcome)")
+    private func isSwitchedOn(_ bot: FeishuBot, _ outcome: String) -> Bool {
+        guard bot.isEnabled else {
+            log.info("not sent, app \(bot.appID) is switched off: \(outcome)")
             return false
         }
         return true
@@ -822,7 +842,11 @@ final class FeishuChannel {
     /// could not be sent.
     @discardableResult
     func send(_ card: FeishuCard, to destination: Destination, outcome: String) async -> String? {
-        guard isSwitchedOn(outcome), let client = client ?? makeClient() else { return nil }
+        guard let bot = sender(for: destination) else {
+            log.warning("no bot to reach \(destination.id) through: \(outcome)")
+            return nil
+        }
+        guard isSwitchedOn(bot, outcome), let client = bot.client else { return nil }
         do {
             let id = try await client.send(.card(card), to: destination.recipient)
             log.info("sent a card to \(destination.id) as \(id): \(outcome)")
@@ -841,9 +865,9 @@ final class FeishuChannel {
     }
 
     /// A group's name: the one kept for 发到, else asked from Feishu (needs 获取群组信息).
-    func groupName(_ chatID: String) async -> String? {
+    func groupName(_ chatID: String, via botID: String) async -> String? {
         if let name = groups.first(where: { $0.id == chatID })?.name, !name.isEmpty { return name }
-        guard let client = client ?? makeClient() else { return nil }
+        guard let client = bot(botID)?.client else { return nil }
         return try? await client.chatName(chatID: chatID)
     }
 
@@ -864,6 +888,7 @@ final class FeishuChannel {
         case .review: "review"
         case .requirement: "requirement"
         case .myRequirements: "myRequirements"
+        case .question: "question"
         case .none: "none"
         }
     }
@@ -878,7 +903,7 @@ final class FeishuChannel {
             return
         }
         previousSessions = live
-        guard connection != nil, let target, PushMode.current != .off else { return }
+        guard let target, sender(for: target)?.isConnected == true, PushMode.current != .off else { return }
         let changes = Notices.changes(from: previous, to: live, prefs: Self.noticePrefs)
         guard !changes.post.isEmpty else { return }
         guard PushMode.current == .always || Self.userAway else {
@@ -893,7 +918,7 @@ final class FeishuChannel {
     }
 
     private func push(_ card: FeishuCard, about session: Session, kind: Notice.Kind, to target: Destination) async {
-        guard let client else { return }
+        guard let client = sender(for: target)?.client else { return }
         do {
             let id = try await client.send(.card(card), to: target.recipient)
             remember(card: id, session: session.id)
@@ -908,7 +933,8 @@ final class FeishuChannel {
     /// The end of a review started in the window: to 发到, on the same terms as a session
     /// notice. One asked for from Feishu is answered under its message instead.
     func pushReview(_ card: FeishuCard) async {
-        guard connection != nil, let client, let target, PushMode.current != .off else { return }
+        guard let target, let bot = sender(for: target), bot.isConnected, let client = bot.client,
+              PushMode.current != .off else { return }
         guard PushMode.current == .always || Self.userAway else {
             log.debug("held a review card: the user is at the Mac")
             return
@@ -966,51 +992,12 @@ final class FeishuChannel {
         return locked || idle >= DailyReminder.awayAfter
     }
 
-    // MARK: State
-
-    private func connectionChanged(_ state: FeishuConnection.State) {
-        switch state {
-        case .stopped:
-            refreshIdleStatus()
-        case .connecting(let attempt):
-            status = .connecting(attempt: attempt, lastError: nil, retryAt: nil)
-        case .retrying(let at, let attempt, let reason):
-            status = .connecting(attempt: attempt, lastError: reason, retryAt: at)
-        case .failed(let reason):
-            status = .failed(reason)
-            connection = nil
-            client = nil
-        case .connected(let since):
-            status = .connected(since: since, bot: bot?.name)
-            reactionsRefused = false
-            if bot == nil { Task { await loadBot() } }
-            if groups.contains(where: { ($0.name ?? "").isEmpty }) { Task { await fillGroupNames() } }
-        }
-    }
-
-    /// The bot's open_id tells a mention of it from a mention of someone else.
-    private func loadBot() async {
-        guard let client else { return }
-        do {
-            let info = try await client.botInfo()
-            // Reconnected with other credentials meanwhile: this is another app's bot.
-            guard self.client === client else { return }
-            bot = info
-            if case .connected(let since, _) = status { status = .connected(since: since, bot: info.name) }
-        } catch {
-            log.warning("bot info unavailable: \(Self.describe(error)); any mention in a group counts")
-        }
-    }
-
-    private func refreshIdleStatus() {
-        status = isConfigured ? .disconnected : .notConfigured
-    }
-
-    private func rememberGroup(_ chatID: String) {
+    private func rememberGroup(_ chatID: String, bot: String) {
         let isNew = !groups.contains { $0.id == chatID }
         groups = Self.remembering(chatID, in: groups, at: Date())
+        if let index = groups.firstIndex(where: { $0.id == chatID }) { groups[index].bot = bot }
         saveGroups()
-        if isNew { Task { await fillGroupNames() } }
+        if isNew, let bot = self.bot(bot) { Task { await fillGroupNames(for: bot) } }
     }
 
     /// Groups keep the order they were first heard in, so the menu does not shuffle with
@@ -1030,9 +1017,9 @@ final class FeishuChannel {
 
     /// Names for groups known only by id. Needs the app's 获取群组信息 permission; without
     /// it the menu keeps the id's end.
-    private func fillGroupNames() async {
-        guard let client else { return }
-        for group in groups where (group.name ?? "").isEmpty {
+    func fillGroupNames(for bot: FeishuBot) async {
+        guard let client = bot.client else { return }
+        for group in groups where (group.name ?? "").isEmpty && group.bot == bot.appID {
             do {
                 let name = try await client.chatName(chatID: group.id)
                 if let index = groups.firstIndex(where: { $0.id == group.id }) { groups[index].name = name }
@@ -1043,7 +1030,7 @@ final class FeishuChannel {
         saveGroups()
     }
 
-    private func saveGroups() {
+    func saveGroups() {
         if let data = try? JSONEncoder().encode(groups) { UserDefaults.standard.set(data, forKey: Key.chats) }
     }
 

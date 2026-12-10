@@ -2,136 +2,75 @@ import BellCore
 import BellUI
 import SwiftUI
 
-/// 飞书机器人, in the order it is set up: the connection, requests waiting for an answer,
-/// the members, what is pushed, and small talk. Members only ever come in through 申请开通
-/// in Feishu, so nothing here asks for an open_id or looks a name up.
+/// 飞书机器人, in the order it is set up: the bots (one per company), requests waiting
+/// for an answer, what is pushed, small talk, and the projects people may ask about. A bot's connection, credentials and members
+/// live in its own sheet, so one bot and five look the same. Members only ever come in
+/// through 申请开通 in Feishu.
 struct ChannelSettings: View {
     let feishu: FeishuChannel
 
-    @AppStorage(FeishuChannel.Key.enabled) private var enabled = false
-    @AppStorage(FeishuChannel.Key.appID) private var appID = ""
     @AppStorage(FeishuChannel.Key.push) private var push = FeishuChannel.PushMode.away
     @AppStorage(FeishuChannel.Key.showContent) private var showContent = false
     @AppStorage(FeishuChat.Key.enabled) private var chatEnabled = false
-    @State private var editingCredentials = false
+    @State private var addingBot = false
+    @State private var openBot: String?
     @State private var editingChat = false
     @State private var editingPrompts = false
-    @State private var showingHistory = false
     @State private var member: MemberEditor.Mode?
     @State private var showAllRequests = false
-    @State private var showAllPeople = false
 
     /// Rows shown while a list is folded; UI_DESIGN.md §6.
     private static let foldedRequests = 3
-    private static let foldedPeople = 5
 
     var body: some View {
         Form {
             Section { SettingsPaneHeader(.channels) }
-            Section("连接") {
-                connectionRow
-                LabeledContent {
-                    Button(appID.isEmpty ? "填写…" : "更改…") { editingCredentials = true }
-                } label: {
-                    Text("应用凭证")
-                    Text(credentialsNote)
-                }
-            }
+            botsSection
             if !feishu.access.pending.isEmpty { requestsSection }
-            membersSection
             pushSection
             chatSection
+            QuestionProjectsSection(questions: feishu.questions)
         }
-        .sheet(isPresented: $editingCredentials) { FeishuCredentialsEditor(feishu: feishu, appID: appID) }
+        .sheet(isPresented: $addingBot) { BotEditor(feishu: feishu, bot: nil) }
+        .sheet(item: Binding(get: { openBot.flatMap { feishu.bot($0) } }, set: { openBot = $0?.appID })) { BotSheet(feishu: feishu, bot: $0) }
         .sheet(item: $member) { MemberEditor(feishu: feishu, mode: $0) }
-        .sheet(isPresented: $showingHistory) { AccessHistorySheet(access: feishu.access) }
         .sheet(isPresented: $editingChat) { ChatEndpointEditor(chat: feishu.chat) }
         .sheet(isPresented: $editingPrompts) { ChatContextEditor(chat: feishu.chat) }
     }
 
-    // MARK: Connection
+    // MARK: Bots
 
-    /// The lamp and what it means, with the switch that connects now and at every launch.
-    private var connectionRow: some View {
-        HStack(spacing: 8) {
-            LampView(kind: lamp)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(statusTitle)
-                if let detail = statusDetail {
-                    Text(detail.text)
-                        .font(.rowDetail)
-                        .foregroundStyle(detail.isError ? Color.bellRed : .secondary)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+    private var botsSection: some View {
+        Section {
+            if feishu.bots.isEmpty {
+                Text("还没有机器人。在飞书开放平台建一个企业自建应用，再添加进来")
+                    .foregroundStyle(.secondary)
             }
-            Spacer(minLength: 8)
-            if enabled, feishu.isConfigured, needsRetry {
-                Button("重试") { feishu.connect() }
+            ForEach(feishu.bots) { bot in
+                BotRow(bot: bot, members: feishu.people(of: bot.appID).count,
+                       requests: feishu.access.pending.filter { $0.bot == bot.appID }.count) { openBot = bot.appID }
             }
-            Toggle("启用飞书机器人", isOn: Binding(get: { enabled }, set: { feishu.setEnabled($0) }))
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .disabled(!enabled && !feishu.isConfigured)
+            HStack {
+                Spacer()
+                Button("添加机器人…") { addingBot = true }
+            }
+        } header: {
+            Text("机器人")
+        } footer: {
+            if feishu.bots.count > 1 {
+                Text("每个机器人连一个飞书企业，成员和申请各管各的；推送和闲聊共用")
+            }
         }
     }
 
-    /// Switched on but not connecting: failed for good, or the secret could not be read.
-    private var needsRetry: Bool {
-        switch feishu.status {
-        case .failed, .disconnected: true
-        default: false
-        }
-    }
-
-    private var lamp: LampKind {
-        switch feishu.status {
-        case .notConfigured, .disconnected: .faint
-        case .connecting: .working
-        case .connected: .completed
-        case .failed: .failed
-        }
-    }
-
-    private var statusTitle: String {
-        switch feishu.status {
-        case .notConfigured: "未配置"
-        case .disconnected: "未连接"
-        case .connecting(let attempt, _, _): attempt == 0 ? "连接中…" : "连接中断，正在重连"
-        case .connected: "已连接"
-        case .failed: "连接异常"
-        }
-    }
-
-    private var statusDetail: (text: String, isError: Bool)? {
-        switch feishu.status {
-        case .notConfigured:
-            return ("先填写应用凭证", false)
-        case .disconnected:
-            return (enabled ? "没有连上，点「重试」" : "打开后连接，以后随\(AppBrand.displayName)启动自动连接", false)
-        case .connecting(let attempt, let error, _):
-            guard let error else { return nil }
-            return ("\(error)，第 \(attempt) 次重试", false)
-        case .connected(let since, let bot):
-            let time = since.formatted(date: .omitted, time: .shortened)
-            return (bot.map { "机器人「\($0)」· \(time) 起" } ?? "\(time) 起", false)
-        case .failed(let reason):
-            return (reason, true)
-        }
-    }
-
-    private var credentialsNote: String {
-        if appID.isEmpty { return "飞书开放平台里应用的 App ID 和 App Secret" }
-        return feishu.hasSecret ? "\(appID) · Secret 已存入钥匙串" : "\(appID) · 还没填写 App Secret"
-    }
-
-    // MARK: People
+    // MARK: Requests
 
     private var requestsSection: some View {
         let requests = feishu.access.pending
+        let many = feishu.bots.count > 1
         return Section {
             ForEach(requests.prefix(showAllRequests ? requests.count : Self.foldedRequests)) { request in
-                AccessRequestRow(request: request) {
+                AccessRequestRow(request: request, via: many ? feishu.bot(request.bot)?.title : nil) {
                     feishu.access.decide(request.id, granted: nil, by: AppBrand.displayName)
                 } approve: {
                     member = .approve(request)
@@ -143,40 +82,10 @@ struct ChannelSettings: View {
         } header: {
             Text("待审批")
         } footer: {
-            if !feishu.people.contains(where: \.isAdmin) {
-                Text("还没有管理员，申请只在这里出现。同意时打开「管理员」，以后的申请也会发到他的飞书")
+            let unattended = Set(requests.map(\.bot)).filter { bot in !feishu.people.contains { $0.bot == bot && $0.isAdmin } }
+            if !unattended.isEmpty {
+                Text("没有管理员的机器人，申请只在这里出现。同意时打开「管理员」，以后的申请也会发到他的飞书")
             }
-        }
-    }
-
-    private var membersSection: some View {
-        let people = feishu.people
-        return Section {
-            if people.isEmpty {
-                Text("还没有成员。同事私聊机器人会收到申请表，提交后在上面同意")
-                    .foregroundStyle(.secondary)
-            }
-            ForEach(people.prefix(showAllPeople ? people.count : Self.foldedPeople)) { person in
-                PersonRow(person: person) { member = .edit(person.id) }
-            }
-            if people.count > Self.foldedPeople {
-                FoldRow(hidden: people.count - Self.foldedPeople, unit: "人", expanded: $showAllPeople)
-            }
-            LabeledContent {
-                Button("查看…") { showingHistory = true }
-                    .disabled(feishu.access.history.isEmpty)
-            } label: {
-                Text("申请记录")
-                Text(feishu.access.history.isEmpty ? "还没有处理过的申请" : "处理过 \(feishu.access.history.count) 个申请")
-            }
-        } header: {
-            Text("成员")
-        } footer: {
-            Text("每人只能用勾选的功能，群里还要 @ 机器人")
-        }
-        // Someone just let in lands past the fold: unfold so they can be seen.
-        .onChange(of: feishu.people.count) { old, new in
-            if new > old, new > Self.foldedPeople { showAllPeople = true }
         }
     }
 
@@ -215,7 +124,7 @@ struct ChannelSettings: View {
                     .fixedSize()
                 }
                 Button("测试") { Task { await feishu.sendTest() } }
-                    .disabled(feishu.sendingTest || target == nil || !feishu.isConfigured)
+                    .disabled(feishu.sendingTest || target.flatMap(feishu.sender(for:))?.isConfigured != true)
             }
         } label: {
             Text("发到")
@@ -262,60 +171,6 @@ struct ChannelSettings: View {
         guard let endpoint = chat.endpoint else { return "OpenAI 兼容的接口：地址、模型和 API Key" }
         let host = endpoint.baseURL.host ?? endpoint.baseURL.absoluteString
         return "\(endpoint.model) · \(host) · " + (chat.hasKey ? "Key 已存入钥匙串" : "还没填写 API Key")
-    }
-}
-
-/// App ID and App Secret, edited together. The secret field starts empty: a saved secret
-/// is never read back into the UI, and leaving it empty keeps it.
-private struct FeishuCredentialsEditor: View {
-    let feishu: FeishuChannel
-
-    @Environment(\.dismiss) private var dismiss
-    @State private var appID: String
-    @State private var secret = ""
-    @State private var error: String?
-
-    init(feishu: FeishuChannel, appID: String) {
-        self.feishu = feishu
-        _appID = State(initialValue: appID)
-    }
-
-    var body: some View {
-        SettingsSheet(title: "飞书应用凭证") {
-            Section {
-                TextField("App ID", text: $appID, prompt: Text("cli_ 开头"))
-                SecureField("App Secret", text: $secret,
-                            prompt: Text(feishu.hasSecret ? "已保存，留空不修改" : "必填"))
-            } footer: {
-                SheetNote("在飞书开放平台的应用页「凭证与基础信息」里。App Secret 只存在本机钥匙串")
-            }
-            if let error {
-                Section { InlineError(error) }
-            }
-        } buttons: {
-            Spacer()
-            Button("取消", role: .cancel) { dismiss() }
-                .keyboardShortcut(.cancelAction)
-            Button("保存") { save() }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-                .disabled(!canSave)
-        }
-    }
-
-    private var canSave: Bool {
-        !appID.trimmingCharacters(in: .whitespaces).isEmpty
-            && (feishu.hasSecret || !secret.trimmingCharacters(in: .whitespaces).isEmpty)
-    }
-
-    private func save() {
-        do {
-            try feishu.saveCredentials(appID: appID, secret: secret)
-            secret = ""
-            dismiss()
-        } catch {
-            self.error = "没能存入钥匙串：\(FeishuChannel.describe(error))"
-        }
     }
 }
 

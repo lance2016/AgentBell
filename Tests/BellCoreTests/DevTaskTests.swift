@@ -62,6 +62,16 @@ struct DevTaskTests {
         }
     }
 
+    @Test func untouchedUntilWorkIsRecorded() {
+        let fresh = DevTask(title: "导出 CSV", note: "需求 R-0001", createdAt: now)
+        #expect(fresh.isUntouched)
+        // A folder picked for it is not work yet.
+        let folder = TaskWorkspace(directory: "/work/robot-web", project: ProjectInfo(root: "/work/robot-web", branch: nil), at: now)
+        #expect(fresh.linking(folder).isUntouched)
+        #expect(!fresh.linking(TaskWorkspace(session: web, at: now)).isUntouched)
+        #expect(!fresh.addingIssue(TaskIssue(title: "按钮错位", createdAt: now)).isUntouched)
+    }
+
     @Test func readsWorkspacesSavedBeforeCheckoutsWereKept() throws {
         let saved = #"{"projectRoot":"/work/robot","cwd":"/work/robot","branch":"main","sessionID":"s1","linkedAt":0}"#
         let workspace = try JSONDecoder().decode(TaskWorkspace.self, from: Data(saved.utf8))
