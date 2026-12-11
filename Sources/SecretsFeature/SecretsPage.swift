@@ -71,6 +71,8 @@ struct SecretsView: View {
         .onChange(of: vault.state) { _, state in
             guard state != .unlocked else { return }
             // Locked by the timer, the screen or the panel closing: nothing stays on screen.
+            // The editor goes too, with what was typed in it; the locked page says why.
+            if editing != nil { status = "已自动上锁，正在编辑的密钥没有保存" }
             revealed = []
             editing = nil
             importing = nil
@@ -173,65 +175,65 @@ struct SecretsView: View {
     // MARK: - Unlocked
 
     private var unlocked: some View {
-        WorkspacePage(maxWidth: BellLayout.toolboxWidth) { width in
-            VStack(alignment: .leading, spacing: 0) {
-                WorkspaceToolbar(horizontalInset: 0) {
-                    if !vault.entries.isEmpty { searchField }
-                } trailing: {
-                    Button("上锁", systemImage: "lock") { vault.lock() }
-                        .buttonStyle(.borderless)
-                        .help("立即上锁，清空已显示的密钥")
-                    // The keys' own: never part of Settings › 导入与导出, which writes plain JSON.
-                    Menu {
-                        Button("从配置文件导入…", systemImage: "square.and.arrow.down", action: chooseImportFile)
-                        Button("导出…", systemImage: "square.and.arrow.up") { vault.touch(); exporting = true }
-                            .disabled(vault.entries.isEmpty)
-                    } label: {
-                        Label("导入／导出", systemImage: "arrow.up.arrow.down")
-                    }
-                    .fixedSize()
-                    .disabled(vault.isAuthenticating)
-                    .help("从 .env、JSON 等文件导入，或导出加密备份")
-                    Button(action: newEntry) {
-                        Label("新建…", systemImage: "plus")
-                    }
-                    .buttonStyle(.borderedProminent)
+        VStack(alignment: .leading, spacing: 0) {
+            WorkspaceToolbar(columnWidth: BellLayout.toolboxWidth) {
+                if !vault.entries.isEmpty { searchField }
+            } trailing: {
+                Button("上锁", systemImage: "lock") { vault.lock() }
+                    .buttonStyle(.borderless)
+                    .help("立即上锁，清空已显示的密钥")
+                // The keys' own: never part of Settings › 导入与导出, which writes plain JSON.
+                Menu {
+                    Button("从配置文件导入…", systemImage: "square.and.arrow.down", action: chooseImportFile)
+                    Button("导出…", systemImage: "square.and.arrow.up") { vault.touch(); exporting = true }
+                        .disabled(vault.entries.isEmpty)
+                } label: {
+                    Label("导入／导出", systemImage: "arrow.up.arrow.down")
                 }
-                if let problem { InlineError(problem).padding(.top, 8) }
-                if let status {
-                    Text(status).font(.rowDetail).foregroundStyle(.secondary).padding(.top, 8)
+                .fixedSize()
+                .disabled(vault.isAuthenticating)
+                .help("从 .env、JSON 等文件导入，或导出加密备份")
+                Button(action: newEntry) {
+                    Label("新建…", systemImage: "plus")
                 }
-                if vault.entries.isEmpty {
-                    ContentUnavailableView {
-                        Label("还没有密钥", systemImage: "key")
-                    } description: {
-                        Text("新建一个，或者从 .env、JSON、TOML 等配置文件里导入")
-                    } actions: {
-                        Button("从配置文件导入…", action: chooseImportFile)
-                    }
+                .buttonStyle(.borderedProminent)
+            }
+            if let problem { InlineError(problem).pageColumn(maxWidth: BellLayout.toolboxWidth).padding(.top, 8) }
+            if let status {
+                Text(status).font(.rowDetail).foregroundStyle(.secondary)
+                    .pageColumn(maxWidth: BellLayout.toolboxWidth).padding(.top, 8)
+            }
+            if vault.entries.isEmpty {
+                ContentUnavailableView {
+                    Label("还没有密钥", systemImage: "key")
+                } description: {
+                    Text("新建一个，或者从 .env、JSON、TOML 等配置文件里导入")
+                } actions: {
+                    Button("从配置文件导入…", action: chooseImportFile)
+                }
+                .workspaceEmptyState()
+                .pageColumn(maxWidth: BellLayout.toolboxWidth)
+            } else if matching.isEmpty {
+                ContentUnavailableView.search(text: query)
                     .workspaceEmptyState()
-                } else if matching.isEmpty {
-                    ContentUnavailableView.search(text: query)
-                        .workspaceEmptyState()
-                } else {
-                    ScrollView {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: BellLayout.toolCardMinWidth),
-                                                     spacing: BellLayout.sectionGap, alignment: .top)],
-                                  alignment: .leading, spacing: BellLayout.sectionGap) {
-                            ForEach(matching) { entry in
-                                SecretRow(entry: entry, revealed: revealed.contains(entry.id),
-                                          toggleReveal: { toggleReveal(entry) },
-                                          copy: { copy($0, label: $1) },
-                                          edit: { vault.touch(); editing = entry },
-                                          delete: { vault.touch(); deleting = entry })
-                            }
+                    .pageColumn(maxWidth: BellLayout.toolboxWidth)
+            } else {
+                // Fills the pane, so the room beside a wide window scrolls too.
+                ScrollView {
+                    CardColumns {
+                        ForEach(matching) { entry in
+                            SecretRow(entry: entry, revealed: revealed.contains(entry.id),
+                                      toggleReveal: { toggleReveal(entry) },
+                                      copy: { copy($0, label: $1) },
+                                      edit: { vault.touch(); editing = entry },
+                                      delete: { vault.touch(); deleting = entry })
                         }
-                        .frame(width: width, alignment: .leading)
-                        .padding(.vertical, BellLayout.inset)
                     }
+                    .workspaceColumn(maxWidth: BellLayout.toolboxWidth)
                 }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private var searchField: some View {
@@ -266,7 +268,13 @@ struct SecretsView: View {
     private func copy(_ text: String, label: String) {
         vault.touch()
         SecretClipboard.copy(text)
-        show("已复制\(label)，60 秒后从剪贴板清除")
+        let message = "已复制\(label)，60 秒后从剪贴板清除"
+        show(message)
+        // A passing note: gone after a moment, unless something else was said since.
+        Task {
+            try? await Task.sleep(for: .seconds(4))
+            if status == message { status = nil }
+        }
     }
 
     private func remove(_ entry: SecretEntry) {

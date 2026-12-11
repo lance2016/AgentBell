@@ -46,7 +46,8 @@ struct QuickLinksLauncher: View {
     let project: String?
     let open: (URL) -> Void
     let edit: (QuickLink?) -> Void
-    let embeddedWidth: CGFloat?
+    /// On the page, filling the pane with its content in the page column.
+    let embedded: Bool
     let searchFocusRequest: Int
     /// In a window of its own it grows with the window, from the popover's size.
     let resizable: Bool
@@ -60,7 +61,7 @@ struct QuickLinksLauncher: View {
     init(
         store: QuickLinkStore, catalog: QuickLinkCatalog?, project: String?,
         open: @escaping (URL) -> Void, startInPersonalLinks: Bool = false,
-        embeddedWidth: CGFloat? = nil, searchFocusRequest: Int = 0, resizable: Bool = false,
+        embedded: Bool = false, searchFocusRequest: Int = 0, resizable: Bool = false,
         showsCatalogChanged: @escaping (Bool) -> Void = { _ in }, edit: @escaping (QuickLink?) -> Void
     ) {
         self.showsCatalogChanged = showsCatalogChanged
@@ -69,7 +70,7 @@ struct QuickLinksLauncher: View {
         self.project = project
         self.open = open
         self.edit = edit
-        self.embeddedWidth = embeddedWidth
+        self.embedded = embedded
         self.searchFocusRequest = searchFocusRequest
         self.resizable = resizable
         _showingPersonalLinks = State(initialValue: startInPersonalLinks)
@@ -88,23 +89,25 @@ struct QuickLinksLauncher: View {
             VStack(alignment: .leading, spacing: 0) {
                 if showingPersonalLinks {
                     personalLinks(showTitle: false, leading: AnyView(sourcePicker(catalog)))
+                } else if embedded {
+                    // On the page the source, the search and the environment share one bar.
+                    QuickLinkCatalogView(catalog: catalog, open: open, environment: $environment,
+                                         embedded: true, searchFocusRequest: searchFocusRequest,
+                                         leading: AnyView(sourcePicker(catalog)))
                 } else {
-                    WorkspaceToolbar(horizontalInset: embeddedWidth == nil ? 12 : 0) {
+                    WorkspaceToolbar(horizontalInset: 12) {
                         sourcePicker(catalog)
                     } trailing: {
-                        if embeddedWidth != nil {
-                            CatalogPortalButton(url: catalog.portalURL, open: open)
-                        }
+                        EmptyView()
                     }
                     QuickLinkCatalogView(catalog: catalog, open: open, environment: $environment,
-                                         embeddedWidth: embeddedWidth, searchFocusRequest: searchFocusRequest,
-                                         fillsHeight: resizable)
+                                         searchFocusRequest: searchFocusRequest, fillsHeight: resizable)
                 }
             }
-            .modifier(LauncherFrame(width: embeddedWidth ?? Self.catalogWidth, resizable: resizable))
+            .modifier(LauncherFrame(width: embedded ? nil : Self.catalogWidth, resizable: resizable))
         } else {
-            personalLinks(showTitle: embeddedWidth == nil)
-                .modifier(LauncherFrame(width: embeddedWidth ?? Self.personalWidth, resizable: resizable,
+            personalLinks(showTitle: !embedded)
+                .modifier(LauncherFrame(width: embedded ? nil : Self.personalWidth, resizable: resizable,
                                         growsTaller: false))
         }
     }
@@ -121,24 +124,27 @@ struct QuickLinksLauncher: View {
 
     private func personalLinks(showTitle: Bool, leading: AnyView? = nil) -> some View {
         QuickLinksView(store: store, project: project, open: open, edit: edit,
-                       showTitle: showTitle, embeddedWidth: embeddedWidth, leading: leading,
+                       showTitle: showTitle, embedded: embedded, leading: leading,
                        searchFocusRequest: searchFocusRequest)
     }
 }
 
-/// Fixed in the popover and on the page; in the window, at least that wide. Only the catalog
-/// grows taller: the personal list keeps its own cap, so its window fits it.
+/// Fixed in the popover; in the window, at least that wide; on the page (no width), the
+/// whole pane. Only the catalog grows taller: the personal list keeps its own cap, so its
+/// window fits it.
 private struct LauncherFrame: ViewModifier {
-    let width: CGFloat
+    let width: CGFloat?
     let resizable: Bool
     var growsTaller = true
 
     func body(content: Content) -> some View {
-        if resizable {
+        if let width = width, !resizable {
+            content.frame(width: width)
+        } else if let width {
             content.frame(minWidth: width, maxWidth: .infinity, maxHeight: growsTaller ? .infinity : nil,
                           alignment: .top)
         } else {
-            content.frame(width: width)
+            content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
     }
 }
@@ -164,7 +170,8 @@ private struct QuickLinksPageView: View {
         VStack(spacing: 0) {
             ProjectScopeBar(project: context.project, projects: context.projects,
                             fixedNote: showsCatalog ? "团队目录不分项目" : nil, select: context.selectProject)
-            QuickLinksList(project: context.project, searchFocusRequest: context.searchFocusRequest) {
+            QuickLinksList(project: context.project, searchFocusRequest: context.searchFocusRequest,
+                           selectProject: context.selectProject) {
                 showsCatalog = $0
             }
         }
@@ -179,22 +186,24 @@ private struct QuickLinksList: View {
 
     let project: String?
     var searchFocusRequest = 0
+    /// Moves the page to the scope a link was saved to, so it never vanishes on saving.
+    var selectProject: @MainActor (String?) -> Void = { _ in }
     var showsCatalogChanged: (Bool) -> Void = { _ in }
     @State private var editing: EditRequest?
 
     var body: some View {
         let links = QuickLinksWindow.shared
-        WorkspacePage { width in
-            QuickLinksLauncher(
-                store: links.store, catalog: links.catalog, project: project,
-                open: { NSWorkspace.shared.open($0) }, embeddedWidth: width,
-                searchFocusRequest: searchFocusRequest, showsCatalogChanged: showsCatalogChanged
-            ) { link in
-                editing = EditRequest(link: link)
-            }
+        QuickLinksLauncher(
+            store: links.store, catalog: links.catalog, project: project,
+            open: { NSWorkspace.shared.open($0) }, embedded: true,
+            searchFocusRequest: searchFocusRequest, showsCatalogChanged: showsCatalogChanged
+        ) { link in
+            editing = EditRequest(link: link)
         }
         .sheet(item: $editing) { request in
-            QuickLinkEditor(store: links.store, existing: request.link, project: project) {
+            QuickLinkEditor(store: links.store, existing: request.link, project: project, saved: { saved in
+                if saved != project { selectProject(saved) }
+            }) {
                 editing = nil
             }
             .frame(width: 460, height: 460)
@@ -227,8 +236,8 @@ struct QuickLinksView: View {
     let open: (URL) -> Void
     let edit: (QuickLink?) -> Void
     var showTitle = true
-    var embeddedWidth: CGFloat?
-    private var embedded: Bool { embeddedWidth != nil }
+    /// On the page: the bar and the cards keep to the page column, the scroll fills the pane.
+    var embedded = false
     /// What leads the bar, such as the switch between the catalog and these links.
     var leading: AnyView?
     var searchFocusRequest = 0
@@ -252,9 +261,11 @@ struct QuickLinksView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            WorkspaceToolbar(horizontalInset: embedded ? 0 : 12) {
+            WorkspaceToolbar(horizontalInset: 12, columnWidth: embedded ? BellLayout.workspaceWidth : nil) {
                 leading
                 if showTitle { Text("快捷链接").font(.headline) }
+                // In the bar, as on 密钥 and 常用命令, rather than a row of its own.
+                if embedded && (!sections.isEmpty || !query.isEmpty) { searchField }
             } trailing: {
                 // On the page the way to add sits with the other actions, as on 常用命令.
                 if embedded {
@@ -265,31 +276,10 @@ struct QuickLinksView: View {
                 }
             }
 
-            if embedded && (!sections.isEmpty || !query.isEmpty) {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                    TextField("搜索我的链接", text: $query).textFieldStyle(.plain).focused($searchFocused)
-                    if !query.isEmpty {
-                        Button("清除搜索", systemImage: "xmark.circle.fill") {
-                            query = ""
-                            searchFocused = true
-                        }
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(.borderless)
-                    }
-                }
-                .padding(7)
-                .background(BellLayout.controlFill, in: RoundedRectangle(cornerRadius: BellLayout.controlRadius))
-                .frame(maxWidth: 460)
-                .padding(.top, 10)
-                .onChange(of: searchFocusRequest) { _, _ in searchFocused = true }
-            }
-
             if let error = store.error {
                 StoreProblemRow(message: error, file: store.file, unreadable: store.unreadable,
                                 reset: store.backUpAndReset)
-                    .padding(.horizontal, embedded ? 0 : 12)
+                    .modifier(PageInset(embedded: embedded))
                     .padding(.top, 8)
             }
 
@@ -297,19 +287,22 @@ struct QuickLinksView: View {
                 if embedded && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     ContentUnavailableView("没有匹配的链接", systemImage: "magnifyingglass")
                         .workspaceEmptyState()
+                        .pageColumn()
                 } else if embedded {
                     ContentUnavailableView(project == nil ? "还没有通用链接" : "该项目还没有链接", systemImage: "link",
                                            description: Text(project == nil
                                              ? "通用链接可在所有项目使用。也可从上方切换到某个项目。"
                                              : "添加后只在这个项目显示。其他链接可在上方切回「通用」。"))
                     .workspaceEmptyState()
+                    .pageColumn()
                 } else {
                     Text("还没有快捷链接")
                         .foregroundStyle(.secondary)
                         .padding(12)
                 }
             } else if embedded {
-                ScrollView { personalGroups.padding(.vertical, BellLayout.inset) }
+                // Fills the pane, so the room beside a wide window scrolls too.
+                ScrollView { personalGroups.workspaceColumn() }
             } else {
                 ViewThatFits(in: .vertical) {
                     linkList
@@ -331,6 +324,27 @@ struct QuickLinksView: View {
             }
         }
         .frame(maxHeight: embedded ? .infinity : nil, alignment: .top)
+    }
+
+    /// The same field as 常用命令's and 密钥's.
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField("搜索我的链接", text: $query).textFieldStyle(.plain).focused($searchFocused)
+            if !query.isEmpty {
+                Button("清除搜索", systemImage: "xmark.circle.fill") {
+                    query = ""
+                    searchFocused = true
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+            }
+        }
+        .padding(7)
+        .background(BellLayout.controlFill, in: RoundedRectangle(cornerRadius: BellLayout.controlRadius))
+        .frame(maxWidth: 320)
+        .onChange(of: searchFocusRequest) { _, _ in searchFocused = true }
     }
 
     private var personalGroups: some View {
@@ -453,6 +467,20 @@ struct QuickLinksView: View {
     }
 }
 
+/// The page column on the page; the popover's own margin elsewhere.
+struct PageInset: ViewModifier {
+    let embedded: Bool
+    var margin: CGFloat = 12
+
+    func body(content: Content) -> some View {
+        if embedded {
+            content.pageColumn()
+        } else {
+            content.padding(.horizontal, margin)
+        }
+    }
+}
+
 /// One of the user's links: a pencil shows on hover to edit it, with no mode to enter
 /// first. The context menu edits and copies its address; VoiceOver gets both as actions.
 private struct EditableLinkRow<Content: View>: View {
@@ -461,11 +489,20 @@ private struct EditableLinkRow<Content: View>: View {
     @ViewBuilder let content: (_ hovering: Bool) -> Content
 
     @State private var hovering = false
+    /// A check for a moment after copying, as the catalog's rows show.
+    @State private var copied = false
 
     var body: some View {
         HStack(spacing: 2) {
             content(hovering)
-            if hovering {
+            if copied {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 22, height: 22)
+                    .help("已复制")
+                    .accessibilityLabel("已复制")
+            } else if hovering {
                 Button(action: edit) {
                     Image(systemName: "pencil")
                         .font(.system(size: 11))
@@ -492,10 +529,15 @@ private struct EditableLinkRow<Content: View>: View {
             }
         }
         .accessibilityAction(named: "编辑", edit)
+        .task(id: copied) {
+            guard copied else { return }
+            try? await Task.sleep(for: .seconds(2))
+            copied = false
+        }
     }
 
     private func copy(_ url: URL) {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+        copied = NSPasteboard.general.setString(url.absoluteString, forType: .string)
     }
 }

@@ -5,20 +5,20 @@ import SwiftUI
 /// A Unix timestamp or a date from a log, written every way the logs and databases
 /// write it. Empty, it shows the time now.
 struct TimestampCard: View {
-    @State private var input = ""
+    @Bindable private var inputs = ToolboxInputs.shared
 
-    private var reading: Timestamp.Reading? { Timestamp.read(input, timeZone: .current) }
-    private var isEmpty: Bool { input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var reading: Timestamp.Reading? { Timestamp.read(inputs.timestamp, timeZone: .current) }
+    private var isEmpty: Bool { inputs.timestamp.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             WorkspaceSectionTitle(title: "时间戳", symbol: "clock")
             HStack(spacing: 8) {
-                TextField("时间戳或日期", text: $input, prompt: Text("1765200605 或 2025-12-08 21:30:05"))
+                TextField("时间戳或日期", text: $inputs.timestamp, prompt: Text("1765200605 或 2025-12-08 21:30:05"))
                     .labelsHidden()
                     .font(.toolCode)
                     .textFieldStyle(.roundedBorder)
-                Button("现在") { input = String(Int(Date.now.timeIntervalSince1970)) }
+                Button("现在") { inputs.timestamp = String(Int(Date.now.timeIntervalSince1970)) }
                     .buttonStyle(.bordered)
                     .help("填入当前的 Unix 秒")
             }

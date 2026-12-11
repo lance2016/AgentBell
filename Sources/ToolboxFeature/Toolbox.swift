@@ -4,7 +4,7 @@ import SwiftUI
 /// 工具箱: small standalone utilities, one card each.
 public enum ToolboxPage {
     public static let feature = FeaturePage(
-        id: "toolbox", title: "工具箱", symbol: "briefcase", note: "ID 转换、时间戳、JWT 解码等小工具",
+        id: "toolbox", title: "工具箱", symbol: "briefcase", note: "会话日志、ID 转换、时间戳、JWT 解码等小工具",
         layout: .grid,
         cards: [
             FeatureCard(id: "workerLog", title: "会话日志", note: "按房间名查找 OSS 日志") { context in

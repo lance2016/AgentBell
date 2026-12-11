@@ -11,9 +11,7 @@ struct WorkerLogCard: View {
     /// Not empty: the toolbox shows this card only when there are some.
     let environments: [WorkerLogPath.Environment]
     @AppStorage("workerLog.environment") private var environmentName = ""
-    @State private var room = ""
-    /// The day as the picker shows it; robot's folders are in China time.
-    @State private var date = WorkerLogPath.todayInChina()
+    @Bindable private var inputs = ToolboxInputs.shared
     @State private var copied: WorkerLogPath.Service?
 
     /// The one picked last, or the first when that one is gone from the file.
@@ -24,11 +22,11 @@ struct WorkerLogCard: View {
     private var production: Bool { ToolEnvironment.isProduction(environment.name) }
     private var environmentLabel: String { production ? "正式" : environment.name }
 
-    private var parsedRoom: WorkerLogPath.Room? { WorkerLogPath.Room(room) }
+    private var parsedRoom: WorkerLogPath.Room? { WorkerLogPath.Room(inputs.room) }
 
     private func directory(_ service: WorkerLogPath.Service) -> String? {
         parsedRoom.map {
-            WorkerLogPath.directory(service: service, room: $0, environment: environment, day: WorkerLogPath.day(date))
+            WorkerLogPath.directory(service: service, room: $0, environment: environment, day: WorkerLogPath.day(inputs.logDate))
         }
     }
 
@@ -42,12 +40,12 @@ struct WorkerLogCard: View {
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 10) {
                 GridRow {
                     fieldLabel("房间名")
-                    TextField("房间名", text: $room, prompt: Text("53516160-6dxsa53Y…"))
+                    TextField("房间名", text: $inputs.room, prompt: Text("53516160-6dxsa53Y…"))
                         .labelsHidden()
                         .font(.toolCode)
                         .textFieldStyle(.roundedBorder)
                         .onSubmit { open(.worker) }
-                        .onChange(of: room) { copied = nil }
+                        .onChange(of: inputs.room) { copied = nil }
                 }
                 GridRow {
                     fieldLabel("环境")
@@ -55,10 +53,10 @@ struct WorkerLogCard: View {
                 }
                 GridRow {
                     fieldLabel("日期")
-                    dateControls.onChange(of: date) { copied = nil }
+                    dateControls.onChange(of: inputs.logDate) { copied = nil }
                 }
             }
-            if !room.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if !inputs.room.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 CardDivider()
                 result
             }
@@ -87,11 +85,11 @@ struct WorkerLogCard: View {
 
     private var dateControls: some View {
         HStack(spacing: 8) {
-            DatePicker("日期", selection: $date, displayedComponents: .date)
+            DatePicker("日期", selection: $inputs.logDate, displayedComponents: .date)
                 .labelsHidden()
-            Button("今天") { date = WorkerLogPath.todayInChina() }
+            Button("今天") { inputs.logDate = WorkerLogPath.todayInChina() }
                 .buttonStyle(.link)
-                .disabled(WorkerLogPath.day(date) == WorkerLogPath.day(WorkerLogPath.todayInChina()))
+                .disabled(WorkerLogPath.day(inputs.logDate) == WorkerLogPath.day(WorkerLogPath.todayInChina()))
                 .help("北京时间的今天")
         }
         .fixedSize()
