@@ -39,6 +39,8 @@ struct PersonRow: View {
 /// Someone who submitted 申请开通: the name they typed, what they want, when and why.
 struct AccessRequestRow: View {
     let request: AccessRequest
+    /// Already on the list, asking for one more feature: the name is the list's, not typed.
+    let isMember: Bool
     /// The bot it came through, named only when there is more than one.
     let via: String?
     let refuse: () -> Void
@@ -49,7 +51,7 @@ struct AccessRequestRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(request.name)
-                    Text("自填").font(.rowDetail).foregroundStyle(.tertiary)
+                    Text(isMember ? "已在名单" : "自填").font(.rowDetail).foregroundStyle(.tertiary)
                 }
                 .help(request.openID)
                 Text("想用 \(RemoteCapability.summary(request.capabilities))")
@@ -127,9 +129,11 @@ struct MemberEditor: View {
             _capabilities = State(initialValue: person?.capabilities ?? [])
             _isAdmin = State(initialValue: person?.isAdmin ?? false)
         case .approve(let request):
-            _name = State(initialValue: request.name)
-            _capabilities = State(initialValue: request.capabilities)
-            _isAdmin = State(initialValue: false)
+            // Someone already on the list keeps their name, features and admin mark.
+            let member = feishu.people.first { $0.id == request.openID && $0.bot == request.bot }
+            _name = State(initialValue: member?.name ?? request.name)
+            _capabilities = State(initialValue: (member?.capabilities ?? []).union(request.capabilities))
+            _isAdmin = State(initialValue: member?.isAdmin ?? false)
         }
     }
 
@@ -163,8 +167,13 @@ struct MemberEditor: View {
                 }
             } footer: {
                 if case .approve(let request) = mode {
-                    SheetNote(request.reason.isEmpty ? "名字是对方自己填的，飞书里的审批卡片会显示对方的真实头像和姓名"
-                        : "申请说明：\(request.reason)")
+                    if !request.reason.isEmpty {
+                        SheetNote("申请说明：\(request.reason)")
+                    } else if feishu.people.contains(where: { $0.id == request.openID && $0.bot == request.bot }) {
+                        SheetNote("已在名单，这次想加开：\(RemoteCapability.summary(request.capabilities))")
+                    } else {
+                        SheetNote("名字是对方自己填的，飞书里的审批卡片会显示对方的真实头像和姓名")
+                    }
                 }
             }
             Section {

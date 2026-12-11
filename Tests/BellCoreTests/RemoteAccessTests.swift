@@ -146,6 +146,23 @@ struct RemoteAccessTests {
         #expect(text.contains("想提需求"))
     }
 
+    /// Someone already on the list asks for one more: the card says what they have now.
+    @Test func approvalCardOfAMemberShowsWhatTheyHave() {
+        let request = AccessRequest(openID: "ou_member", name: "小王", capabilities: [.calendar], replyTo: "om")
+        let text = AccessCards.approval(request, current: [.chat]).blocks.joined()
+        #expect(text.contains("<person id='ou_member'"))
+        #expect(!text.contains("自填"))
+        #expect(text.contains("查日程"))
+        #expect(text.contains("已有**：闲聊"))
+    }
+
+    @Test func aWantButtonNamesOneGrantableCapability() {
+        #expect(AccessAction.parse(AccessAction.want(.calendar).value) == .want(.calendar))
+        #expect(AccessAction.parse(["action": "want", "capability": "sessions"]) == nil)
+        #expect(AccessAction.parse(["action": "want", "capability": "nope"]) == nil)
+        #expect(AccessAction.parse(["action": "want"]) == nil)
+    }
+
     @Test(arguments: [
         ["action": "grant", "request": "nope"],
         ["action": "grant"],

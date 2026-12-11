@@ -79,21 +79,29 @@ public enum AccessForm {
     }
 }
 
-/// What a button on an approval card asks for. Anything else in a value is ignored.
+/// What a button about access asks for. Anything else in a value is ignored.
 public enum AccessAction: Equatable, Sendable {
     /// An admin agreed: the person gets what they asked for.
     case grant(UUID)
     /// An admin turned a request down.
     case deny(UUID)
+    /// Someone on the list was refused a feature and asks for it, from the 没有权限 card.
+    case want(RemoteCapability)
 
     var value: [String: String] {
         switch self {
         case .grant(let id): ["action": "grant", "request": id.uuidString]
         case .deny(let id): ["action": "deny", "request": id.uuidString]
+        case .want(let capability): ["action": "want", "capability": capability.rawValue]
         }
     }
 
     public static func parse(_ value: [String: String]) -> AccessAction? {
+        if value["action"] == "want" {
+            guard let capability = value["capability"].flatMap(RemoteCapability.init(rawValue:)),
+                  RemoteCapability.grantable.contains(capability) else { return nil }
+            return .want(capability)
+        }
         guard let id = value["request"].flatMap(UUID.init(uuidString:)) else { return nil }
         switch value["action"] {
         case "grant": return .grant(id)
@@ -123,11 +131,16 @@ public enum AccessCards {
                                            blocks: ["管理员处理后，会在这张卡片下面回复你。"])
 
     /// To each admin, in a direct chat. Feishu draws the real name and avatar from the
-    /// open_id; the typed name sits next to it, so a made-up one shows.
-    public static func approval(_ request: AccessRequest) -> FeishuCard {
+    /// open_id; the typed name sits next to it, so a made-up one shows. `current` is what
+    /// someone already on the list has; nil for a stranger.
+    public static func approval(_ request: AccessRequest, current: Set<RemoteCapability>? = nil) -> FeishuCard {
         let time = request.requestedAt.formatted(date: .abbreviated, time: .shortened)
-        var lines = ["\(person(request))（自填：\(RemoteReport.escape(request.name))）\(time) 申请开通",
+        let who = current == nil ? "\(person(request))（自填：\(RemoteReport.escape(request.name))）" : person(request)
+        var lines = ["\(who)\(time) 申请开通",
                      "**想用**：\(RemoteCapability.summary(request.capabilities))"]
+        if let current {
+            lines.append("**已有**：\(current.isEmpty ? "无" : RemoteCapability.summary(current))")
+        }
         if !request.reason.isEmpty { lines.append("**说明**：\(RemoteReport.escape(request.reason))") }
         return FeishuCard(title: "有人申请开通", tone: .orange, blocks: [lines.joined(separator: "\n")],
                           note: "同意就开通上面这些功能，以后可以在设置里调整",
