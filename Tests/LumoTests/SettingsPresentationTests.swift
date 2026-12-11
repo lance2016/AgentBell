@@ -14,7 +14,9 @@ struct SettingsPresentationTests {
         #expect(pending.guidance.contains("不会自动打开"))
         #expect(SettingsModel.LoginItemState(.enabled) == .on)
         #expect(SettingsModel.LoginItemState(.notRegistered) == .off)
-        #expect(SettingsModel.LoginItemState(.notFound) == .unavailable)
+        // macOS reports an app that never registered as notFound, even from /Applications;
+        // the toggle must stay usable so register() can run.
+        #expect(SettingsModel.LoginItemState(.notFound) == .off)
     }
 
     /// macOS 26 floats a system sidebar over the window; the settings sidebar is a plain
