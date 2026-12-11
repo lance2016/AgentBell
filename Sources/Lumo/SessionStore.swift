@@ -261,8 +261,23 @@ final class SessionStore {
     /// The user went back to the session or opened its detail: a finished round stops
     /// standing out.
     func markSeen(_ id: String) {
+        mark { $0.markSeen(id) }
+    }
+
+    /// 全部标为已读: every finished round stops standing out.
+    func markAllSeen() {
+        mark { $0.markAllSeen() }
+    }
+
+    /// 标为未读: an idle session to come back to stands out as 做完 again.
+    func markUnseen(_ id: String) {
+        mark { $0.markUnseen(id, at: Date()) }
+    }
+
+    private func mark(_ change: (inout SessionTracker) -> Void) {
         let before = tracker
-        tracker.markSeen(id)
+        change(&tracker)
+        logChanges(from: before.live)
         save(ifChangedFrom: before)
     }
 

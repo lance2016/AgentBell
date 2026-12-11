@@ -1239,9 +1239,21 @@ struct PanelView: View {
             feedbackFailed: state.feedbackFailed(for: session.id),
             // Beside the sidebar a project's page has its branch in the header.
             headerBranch: showsSidebar && !state.showsResults && !state.needsAttentionOnly
-                ? store.rootBranches[session.project.root] : nil
+                ? store.rootBranches[session.project.root] : nil,
+            onToggleSeen: seenToggle(for: session),
+            onAllSeen: store.liveSessions.contains { $0.state == .completed && $0.id != session.id }
+                ? { store.markAllSeen() } : nil
         )
         .id(session.id)
+    }
+
+    private func seenToggle(for session: Session) -> (() -> Void)? {
+        guard !session.isEnded else { return nil }
+        switch session.state {
+        case .completed: return { store.markSeen(session.id) }
+        case .idle: return { store.markUnseen(session.id) }
+        default: return nil
+        }
     }
 
     private func detail(_ session: Session) -> some View {

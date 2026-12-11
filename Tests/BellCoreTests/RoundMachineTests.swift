@@ -264,13 +264,28 @@ struct RoundMachineTests {
     @Test func busyPollStartsARoundHooksMissedButNotRightAfterAStop() {
         let done = run([event("UserPromptSubmit", at: 0), event("Stop", at: 10)])!
         #expect(RoundMachine.observeBusy(done, at: date(11)).turn == .completed)
-        #expect(RoundMachine.observeBusy(done, at: date(30)).turn == .working)
+        let quiet = RoundMachine.observeIdle(done, at: date(20))
+        #expect(RoundMachine.observeBusy(quiet, at: date(30)).turn == .working)
         let background = run([event("UserPromptSubmit", at: 0), event("Stop", at: 10, background: true)])!
         #expect(RoundMachine.observeBusy(background, at: date(60)).turn == .background)
     }
 
+    /// Claude Code stays busy for a few seconds after Stop. However long that lasts, it
+    /// is the finished round's tail until polling has seen the session idle once.
+    @Test func busyStraightAfterAStopIsTheFinishedRoundsTail() {
+        let done = run([event("UserPromptSubmit", at: 0), event("Stop", at: 10, reply: "做完了")])!
+        let tail = RoundMachine.observeBusy(RoundMachine.observeBusy(done, at: date(14)), at: date(40))
+        #expect(tail.turn == .completed)
+        #expect(tail.line == "做完了")
+        // The next round's Stop has a tail of its own.
+        let quiet = RoundMachine.observeIdle(tail, at: date(41))
+        let next = [event("UserPromptSubmit", at: 50), event("Stop", at: 60)]
+            .reduce(quiet) { RoundMachine.apply($1, to: $0) ?? $0 }
+        #expect(RoundMachine.observeBusy(next, at: date(70)).turn == .completed)
+    }
+
     @Test func aRoundOnlyPollingSawEndsIdleNotInterrupted() {
-        let done = run([event("UserPromptSubmit", at: 0), event("Stop", at: 10)])!
+        let done = RoundMachine.observeIdle(run([event("UserPromptSubmit", at: 0), event("Stop", at: 10)])!, at: date(20))
         let revived = RoundMachine.observeBusy(done, at: date(30))
         #expect(revived.turn == .working)
         #expect(revived.shownSince == date(30))
@@ -279,7 +294,7 @@ struct RoundMachineTests {
     }
 
     @Test func aHookMakesAPolledRoundAHookedOne() {
-        let done = run([event("UserPromptSubmit", at: 0), event("Stop", at: 10)])!
+        let done = RoundMachine.observeIdle(run([event("UserPromptSubmit", at: 0), event("Stop", at: 10)])!, at: date(20))
         let revived = RoundMachine.observeBusy(done, at: date(30))
         let hooked = RoundMachine.apply(event("PreToolUse", at: 31, tool: "Read"), to: revived)!
         let ended = RoundMachine.observeIdle(RoundMachine.observeIdle(hooked, at: date(40)), at: date(44))
@@ -322,6 +337,54 @@ struct RoundMachineTests {
         #expect(seen.turn == .idle)
         // Seen keeps when it finished, so the row neither jumps up nor reads "刚刚".
         #expect(seen.since == done.since)
+    }
+
+    /// A round only polling saw, on top of a finished one nobody looked at, takes
+    /// nothing away: once it is over the finished round stands out again.
+    @Test func aFinishedRoundStaysUnseenThroughAPolledRound() {
+        let done = run([event("UserPromptSubmit", at: 0), event("Stop", at: 10, reply: "做完了")])!
+        let revived = RoundMachine.observeBusy(RoundMachine.observeIdle(done, at: date(20)), at: date(30))
+        #expect(revived.shown == .working)
+        let ended = RoundMachine.observeIdle(RoundMachine.observeIdle(revived, at: date(40)), at: date(44))
+        #expect(ended.turn == .idle)
+        #expect(ended.shown == .completed)
+        #expect(ended.shownSince == date(10))
+        let seen = RoundMachine.seen(ended)
+        #expect(seen.shown == .idle)
+        #expect(seen.unseenSince == nil)
+    }
+
+    /// Prompting the session again, or answering it, is having looked at it.
+    @Test func aNewRoundTheHooksReportClearsUnseen() {
+        let done = run([event("UserPromptSubmit", at: 0), event("Stop", at: 10)])!
+        #expect(done.unseenSince == date(10))
+        #expect(RoundMachine.apply(event("UserPromptSubmit", at: 20, prompt: "继续"), to: done)?.unseenSince == nil)
+        #expect(RoundMachine.apply(event("PermissionRequest", at: 20, tool: "Bash"), to: done)?.unseenSince == nil)
+        // Esc on a round polling started and a hook then spoke for: the user was there.
+        let revived = RoundMachine.observeBusy(RoundMachine.observeIdle(done, at: date(20)), at: date(30))
+        let hooked = RoundMachine.apply(event("PreToolUse", at: 31, tool: "Read"), to: revived)!
+        let interrupted = RoundMachine.observeIdle(RoundMachine.observeIdle(hooked, at: date(40)), at: date(44))
+        #expect(RoundMachine.fade(interrupted, at: date(1000)).shown == .idle)
+    }
+
+    @Test func aRoundLeftRunningInTheBackgroundIsNotUnseenYet() {
+        let background = run([event("UserPromptSubmit", at: 0), event("Stop", at: 10, background: true)])!
+        #expect(background.unseenSince == nil)
+        let finished = RoundMachine.apply(event("Stop", at: 60, reply: "跑完了"), to: background)!
+        #expect(finished.shown == .completed)
+        #expect(finished.unseenSince == date(60))
+    }
+
+    @Test func anIdleRoundCanBeMarkedUnseenAgain() {
+        let done = run([event("UserPromptSubmit", at: 0), event("Stop", at: 10, reply: "做完了")])!
+        let seen = RoundMachine.seen(done)
+        let again = RoundMachine.unseen(seen, since: date(10))
+        #expect(again.shown == .completed)
+        #expect(again.shownSince == date(10))
+        #expect(again.line == "做完了")
+        // Only an idle round: one at work or waiting says more as it is.
+        let working = run([event("UserPromptSubmit", at: 0)])!
+        #expect(RoundMachine.unseen(working, since: date(0)) == working)
     }
 
     @Test func seeingOnlySettlesAFinishedRound() {
