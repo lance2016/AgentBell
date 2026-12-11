@@ -17,15 +17,15 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "calendar",
-             title: "在飞书里查自己的会",
-             detail: "私聊机器人发「今天的会」「明天的会」，或在闲聊里直接问。每人只查得到自己的日历，第一次用时私聊授权一次。管理员要在成员里勾上「查日程」。"),
-        Item(symbol: "sun.max",
-             title: "工作日早报",
-             detail: "管理员每个工作日到上班时间收到一张卡片：今天的会、待你审查的 MR、你的 MR 在等谁、会话、新需求和进行中的任务。随时发「早报」也能看。"),
-        Item(symbol: "checklist",
-             title: "设置引导",
-             detail: "第一次安装或更新后少了权限，会弹出一页清单告诉你还差哪一步，在系统设置里打开后那一行马上变绿。「设置 › 权限」里也能打开。"),
+        Item(symbol: "arrow.triangle.branch",
+             title: "不再切换分支",
+             detail: "交给新会话、恢复会话时，\(AppBrand.displayName) 去这个分支所在的目录；哪里都没有就先问你，再为它新建 Worktree。主检出不会再被切走。"),
+        Item(symbol: "folder.badge.plus",
+             title: "新会话默认开在新 Worktree",
+             detail: "新建会话和任务的第一个会话，列表第一项就是「新建 Worktree」。需求分析和整理只读代码，还是默认选已有目录。"),
+        Item(symbol: "arrow.uturn.backward",
+             title: "恢复旧会话更顺",
+             detail: "原分支没有目录时，可以新建 Worktree 接着做，也可以在原目录恢复只看对话。分支已经合并的，直接在原目录恢复。"),
     ]
 }
 

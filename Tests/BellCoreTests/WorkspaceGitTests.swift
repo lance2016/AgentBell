@@ -240,25 +240,6 @@ struct WorkspaceGitTests {
         #expect(await WorkspaceGit.status(cwd: repo.clone.path)?.preCommitHookMissing == false)
     }
 
-    @Test func switchesBackOnlyWithNothingUncommitted() async throws {
-        let repo = try await Repository()
-        defer { repo.remove() }
-        try await repo.git(["switch", "-q", "-c", "feat/a"])
-        try await repo.git(["switch", "-q", "main"])
-
-        try repo.write("changed\n", to: "app.txt")
-        await #expect(throws: WorkspaceGit.Failure.self) {
-            try await WorkspaceGit.switchBranch("feat/a", cwd: repo.clone.path)
-        }
-        #expect(try await repo.git(["branch", "--show-current"]) == "main")
-
-        try await repo.git(["checkout", "-q", "--", "app.txt"])
-        // Untracked files stay where they are and do not stop the switch.
-        try repo.write("scratch\n", to: "notes.txt")
-        try await WorkspaceGit.switchBranch("feat/a", cwd: repo.clone.path)
-        #expect(try await repo.git(["branch", "--show-current"]) == "feat/a")
-    }
-
     @Test func fastForwardsToWhatOriginGot() async throws {
         let repo = try await Repository()
         defer { repo.remove() }

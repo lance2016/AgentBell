@@ -788,7 +788,7 @@ final class PanelController {
 
             let directory: String?
             if let project {
-                directory = await chooseNewSessionFolder(project: project)
+                directory = await chooseNewSessionFolder(project: project, forDevelopment: true)
             } else {
                 directory = chooseLaunchFolder()
             }
@@ -819,43 +819,43 @@ final class PanelController {
             }
             let original = ProjectInfo.lookup(cwd: workspace.cwd)
             var directory = workspace.cwd
-            let moved = !Self.isDirectory(directory) || original.root != workspace.projectRoot
-            if moved || (expected != nil && original.branch != expected) {
+            // A branch checked out in another folder is found below, by `continueDirectory`.
+            if !Self.isDirectory(directory) || original.root != workspace.projectRoot {
                 let checkouts = await ProjectCheckout.list(root: workspace.projectRoot)
                     .sorted { ($0.branch == expected ? 0 : 1) < ($1.branch == expected ? 0 : 1) }
-                // Another checkout already on the branch: resume there rather than switch this one.
-                let here = Self.resolved(original.worktree ?? original.root)
-                let elsewhere = checkouts.contains { $0.branch == expected && Self.resolved($0.path) != here }
-                if moved || elsewhere {
-                    guard isShown else { return }
-                    let reason = moved ? "原工作目录已移除。请选择恢复会话的目录。"
-                        : "这个会话在 \(expected ?? "") 上，这个分支检出在另一个目录里。请选择恢复会话的目录。"
-                    if checkouts.isEmpty {
-                        let alert = NSAlert()
-                        alert.messageText = "选择恢复目录"
-                        alert.informativeText = reason
-                        alert.addButton(withTitle: "选择文件夹…")
-                        alert.addButton(withTitle: "取消")
-                        dismiss()
-                        NSApp.activate()
-                        Self.showOnCurrentSpace(alert)
-                        guard alert.runModal() == .alertFirstButtonReturn,
-                              let selected = chooseLaunchFolder(prompt: "恢复会话") else { return }
-                        directory = selected
-                    } else {
-                        guard case .checkout(let selected)? = chooseCheckout(
-                            checkouts, projectRoot: workspace.projectRoot, title: "继续工作", message: reason, button: "恢复会话"
-                        ) else { return }
-                        directory = selected
-                    }
+                guard isShown else { return }
+                let reason = "原工作目录已移除。请选择恢复会话的目录。"
+                if checkouts.isEmpty {
+                    let alert = NSAlert()
+                    alert.messageText = "选择恢复目录"
+                    alert.informativeText = reason
+                    alert.addButton(withTitle: "选择文件夹…")
+                    alert.addButton(withTitle: "取消")
+                    dismiss()
+                    NSApp.activate()
+                    Self.showOnCurrentSpace(alert)
+                    guard alert.runModal() == .alertFirstButtonReturn,
+                          let selected = chooseLaunchFolder(prompt: "恢复会话") else { return }
+                    directory = selected
+                } else {
+                    guard case .checkout(let selected)? = chooseCheckout(
+                        checkouts, projectRoot: workspace.projectRoot, title: "继续工作", message: reason, button: "恢复会话"
+                    ) else { return }
+                    directory = selected
                 }
             }
             if let live = workspace.sessionID.flatMap({ store.tracker.live[$0] }) {
                 activate(live)
                 return
             }
-            guard await returnToBranch(expected, in: directory, sessionID: workspace.sessionID) else { return }
-            await launchClaude(executable: executable, directory: directory, resumeSessionID: workspace.sessionID)
+            // A session whose worktree was removed since, as after merging, has no branch
+            // to go back to: it resumes where it was launched.
+            let worktreeGone = workspace.checkout != nil && !Self.isDirectory(workspace.workDirectory)
+            guard let target = await continueDirectory(
+                on: worktreeGone ? nil : expected, checkedIn: directory, projectRoot: workspace.projectRoot,
+                launchFolder: directory
+            ) else { return }
+            await launchClaude(executable: executable, directory: target, resumeSessionID: workspace.sessionID)
         }
     }
 
@@ -1125,7 +1125,8 @@ final class PanelController {
         let repository = tasks.task(id).flatMap { task in
             task.reviews.first { $0.number == number }.flatMap(task.repository(of:))
         }
-        startSession(on: id, in: repository) { directory, branch in
+        let reviewed = tasks.task(id)?.reviews.first { $0.number == number }?.branch
+        startSession(on: id, in: repository, branch: reviewed) { directory, branch in
             try tasks.writeReviewBrief(for: id, review: number, directory: directory, branch: branch)
         } record: { sessionID, directory in
             tasks.recordReviewStart(of: sessionID, in: directory, for: number, of: id)
@@ -1133,11 +1134,13 @@ final class PanelController {
     }
 
     /// A new session in the task's workspace, in `repository`'s when given, handed a brief
-    /// written into the task's folder. The session id is chosen here, so the task knows it
-    /// at once.
+    /// written into the task's folder. `branch`, when known, is the one the work is on, as
+    /// a review report's header gives it. The session id is chosen here, so the task knows
+    /// it at once.
     private func startSession(
         on id: UUID,
         in repository: String? = nil,
+        branch: String? = nil,
         brief: @escaping (_ directory: String, _ branch: String?) throws -> (brief: URL, folder: URL)?,
         record: @escaping (_ sessionID: String, _ directory: String) -> Void
     ) {
@@ -1151,7 +1154,8 @@ final class PanelController {
                 launchAlert("请在 \(AppBrand.displayName) 设置中选择可用的 Claude Code 可执行文件。")
                 return
             }
-            guard let workspace = chooseWorkspace(of: task, in: repository) else { return }
+            guard let chosen = chooseWorkspace(of: task, in: repository),
+                  let workspace = await sessionDirectory(for: chosen, branch: branch) else { return }
             let current = ProjectInfo.lookup(cwd: workspace.directory).branch
             let changes = await GitSnapshot.load(cwd: workspace.directory)?.changes.count ?? 0
             let warnings = StartCheck.warnings(expectedBranch: workspace.branch, currentBranch: current,
@@ -1258,11 +1262,12 @@ final class PanelController {
             }
             let workspace: (directory: String, branch: String?)
             if let project {
-                guard let picked = await chooseNewSessionFolder(project: project) else { return }
+                guard let picked = await chooseNewSessionFolder(project: project, forDevelopment: true) else { return }
                 workspace = (picked, nil)
             } else {
-                guard let chosen = chooseWorkspace(of: task, in: nil) else { return }
-                workspace = chosen
+                guard let chosen = chooseWorkspace(of: task, in: nil),
+                      let placed = await sessionDirectory(for: chosen) else { return }
+                workspace = placed
             }
             let sessionID = UUID().uuidString.lowercased()
             guard await launchClaude(executable: executable, directory: workspace.directory,
@@ -1292,21 +1297,25 @@ final class PanelController {
         }
     }
 
-    /// The task's only workspace, one picked from several, or a folder when it has none.
-    /// With a repository, only its workspaces count. The branch is the one recorded, to
-    /// compare with what is checked out now.
-    private func chooseWorkspace(of task: DevTask, in repository: String?) -> (directory: String, branch: String?)? {
+    /// The task's only workspace, one picked from several, or a folder picked when it has
+    /// none. With a repository, only its workspaces count. Workspaces on one branch lead to
+    /// the same place (`sessionDirectory`), so only the latest of them is listed.
+    private func chooseWorkspace(of task: DevTask, in repository: String?) -> ChosenWorkspace? {
         let inRepository = repository.map(task.workspaces(in:)) ?? []
-        let workspaces = inRepository.isEmpty ? task.workspaces : inRepository
-        if workspaces.count == 1 { return (workspaces[0].cwd, workspaces[0].branch) }
+        let all = inRepository.isEmpty ? task.workspaces : inRepository
+        let workspaces = all.enumerated().filter { index, workspace in
+            guard let branch = workspace.branch else { return true }
+            return !all[(index + 1)...].contains { $0.projectRoot == workspace.projectRoot && $0.branch == branch }
+        }.map(\.element)
+        if workspaces.count == 1 { return .workspace(workspaces[0]) }
         if workspaces.isEmpty {
-            return chooseLaunchFolder(prompt: "开始处理").map { ($0, nil) }
+            return chooseLaunchFolder(prompt: "开始处理").map(ChosenWorkspace.folder)
         }
         let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 400, height: 28))
         for workspace in workspaces {
-            let path = (workspace.cwd as NSString).abbreviatingWithTildeInPath
+            let path = (Self.workFolder(workspace) as NSString).abbreviatingWithTildeInPath
             picker.addItem(withTitle: workspace.branch.map { "\($0)  ·  \(path)" } ?? path)
-            picker.lastItem?.toolTip = workspace.cwd
+            picker.lastItem?.toolTip = Self.workFolder(workspace)
         }
         let alert = NSAlert()
         alert.messageText = "在哪个工作区处理？"
@@ -1319,8 +1328,73 @@ final class PanelController {
         Self.showOnCurrentSpace(alert)
         guard alert.runModal() == .alertFirstButtonReturn,
               workspaces.indices.contains(picker.indexOfSelectedItem) else { return nil }
-        let picked = workspaces[picker.indexOfSelectedItem]
-        return (picked.cwd, picked.branch)
+        return .workspace(workspaces[picker.indexOfSelectedItem])
+    }
+
+    private enum ChosenWorkspace {
+        case workspace(TaskWorkspace)
+        case folder(String)
+    }
+
+    /// Where the workspace's work is, or where it was launched once that worktree is gone,
+    /// as after merging.
+    private static func workFolder(_ workspace: TaskWorkspace) -> String {
+        isDirectory(workspace.workDirectory) ? workspace.workDirectory : workspace.cwd
+    }
+
+    /// The branch the workspace's work is on now: a moved-to or pinned folder's own, else
+    /// the one its session last worked on (it may have switched in place), else the one
+    /// recorded when it was linked.
+    private func workBranch(of workspace: TaskWorkspace) async -> String? {
+        let folder = Self.workFolder(workspace)
+        if folder != workspace.cwd { return ProjectInfo.lookup(cwd: folder).branch }
+        if let id = workspace.sessionID, let branch = await store.readWorkBranch(of: id, cwd: workspace.cwd) {
+            return branch
+        }
+        return workspace.branch
+    }
+
+    /// Where a new session for a task works, never by switching a checkout: the checkout
+    /// already on the work's branch, else a worktree made for it, else, with no branch of
+    /// its own (none, main, or merged since), a worktree for new work. A detached HEAD, as
+    /// mid-rebase, and a folder outside git stay as they are. `branch` overrides the
+    /// workspace's. The branch returned is the one the folder should be on, checked before
+    /// the session starts.
+    private func sessionDirectory(for chosen: ChosenWorkspace,
+                                  branch known: String? = nil) async -> (directory: String, branch: String?)? {
+        let root: String, folder: String, branch: String?
+        switch chosen {
+        case .workspace(let workspace):
+            (root, folder) = (workspace.projectRoot, Self.workFolder(workspace))
+            branch = if let known { known } else { await workBranch(of: workspace) }
+        case .folder(let picked):
+            let project = ProjectInfo.lookup(cwd: picked)
+            (root, folder, branch) = (project.root, picked, known ?? project.branch)
+        }
+        // A worktree removed since leaves only the project to go by.
+        let near = Self.isDirectory(folder) ? folder : root
+        switch await BranchCheckout.place(branch: branch, projectRoot: root) {
+        case .existing(let path): return (Self.sameSubfolder(of: near, in: path), branch)
+        case .newWorktree(let branch):
+            guard case .made(let path)? = await branchWorktree(branch, projectRoot: root, purpose: "开始处理") else {
+                return nil
+            }
+            return (Self.sameSubfolder(of: near, in: path), branch)
+        case .stay: return (near, nil)
+        case .newBranch:
+            guard let start = await NewWorktree.startPoint(projectRoot: root) else { return (near, nil) }
+            return await createWorktree(project: root, from: start).map { ($0, nil) }
+        }
+    }
+
+    /// `folder` carried over to `checkout`: a session launched in a subfolder of its
+    /// checkout, as in a monorepo, starts in the same subfolder there when it exists.
+    private static func sameSubfolder(of folder: String, in checkout: String) -> String {
+        let project = ProjectInfo.lookup(cwd: folder)
+        let top = resolved(project.worktree ?? project.root), here = resolved(folder)
+        guard here.hasPrefix(top + "/") else { return checkout }
+        let carried = (checkout as NSString).appendingPathComponent(String(here.dropFirst(top.count + 1)))
+        return isDirectory(carried) ? carried : checkout
     }
 
     private func confirmStart(_ warnings: [String]) -> Bool {
@@ -1342,8 +1416,10 @@ final class PanelController {
     }
 
     /// Where a new session starts in `project`: one of its checkouts, or a worktree made
-    /// for new work. Checkouts on no branch, such as reviews', are left out.
-    private func chooseNewSessionFolder(project: String) async -> String? {
+    /// for new work. Checkouts on no branch, such as reviews', are left out. Development
+    /// offers the new worktree first, so the main checkout is not worked in by default;
+    /// sessions that only read and write up, such as a requirement's, offer checkouts first.
+    private func chooseNewSessionFolder(project: String, forDevelopment: Bool = false) async -> String? {
         let checkouts = await ProjectCheckout.list(root: project)
         guard isShown else { return nil }
         guard !checkouts.isEmpty else {
@@ -1358,8 +1434,10 @@ final class PanelController {
             guard case .checkout(let path)? = chooseCheckout(listed, projectRoot: project) else { return nil }
             return path
         }
-        switch chooseCheckout(listed, projectRoot: project,
-                              message: "选择已有的工作目录，或为新功能新建一个 worktree。", offersNewWorktree: true) {
+        let message = forDevelopment ? "新功能放在新的 worktree 里，主检出保持不动。也可以选已有的工作目录。"
+            : "选择已有的工作目录，或为新功能新建一个 worktree。"
+        switch chooseCheckout(listed, projectRoot: project, message: message,
+                              offersNewWorktree: true, newWorktreeFirst: forDevelopment) {
         case .checkout(let path)?: return path
         case .newWorktree?: return await createWorktree(project: project, from: start)
         case nil: return nil
@@ -1414,7 +1492,8 @@ final class PanelController {
         title: String = "新建会话",
         message: String = "选择已有的工作目录。会话将在该目录中的分支上启动。",
         button: String = "打开 Claude",
-        offersNewWorktree: Bool = false
+        offersNewWorktree: Bool = false,
+        newWorktreeFirst: Bool = false
     ) -> CheckoutChoice? {
         let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 400, height: 28))
         let root = URL(fileURLWithPath: projectRoot).resolvingSymlinksInPath()
@@ -1424,13 +1503,19 @@ final class PanelController {
             let label = "\(kind) · \(url.lastPathComponent)"
             picker.addItem(withTitle: checkout.branch.map { "\(label) · \($0)" } ?? label)
             picker.lastItem?.toolTip = checkout.path
+            picker.lastItem?.representedObject = checkout.path
         }
         let newWorktreeItem = NSMenuItem(title: "新建 Worktree…", action: nil, keyEquivalent: "")
         if offersNewWorktree {
             // Added by hand, with no action: kept enabled like the checkouts above.
             picker.autoenablesItems = false
-            picker.menu?.addItem(.separator())
-            picker.menu?.addItem(newWorktreeItem)
+            if newWorktreeFirst {
+                picker.menu?.insertItem(.separator(), at: 0)
+                picker.menu?.insertItem(newWorktreeItem, at: 0)
+            } else {
+                picker.menu?.addItem(.separator())
+                picker.menu?.addItem(newWorktreeItem)
+            }
         }
         picker.selectItem(at: 0)
         let alert = NSAlert()
@@ -1444,8 +1529,8 @@ final class PanelController {
         Self.showOnCurrentSpace(alert)
         guard alert.runModal() == .alertFirstButtonReturn else { return nil }
         if picker.selectedItem === newWorktreeItem { return .newWorktree }
-        guard checkouts.indices.contains(picker.indexOfSelectedItem) else { return nil }
-        return .checkout(checkouts[picker.indexOfSelectedItem].path)
+        guard let path = picker.selectedItem?.representedObject as? String else { return nil }
+        return .checkout(path)
     }
 
     private func chooseLaunchFolder(prompt: String = "打开 Claude") -> String? {
@@ -1484,11 +1569,6 @@ final class PanelController {
         state.terminalFallback = nil
         jumpTask = Task { [weak self] in
             guard let self else { return }
-            let branch = await self.store.readWorkBranch(of: session.id, cwd: session.cwd)
-            guard await self.returnToBranch(branch, in: session.workDirectory, sessionID: session.id) else {
-                self.jumpTask = nil
-                return
-            }
             let outcome = await TerminalJumper.jump(to: session) { [weak self] in self?.dismiss() }
             self.jumpTask = nil
             switch outcome {
@@ -1514,63 +1594,73 @@ final class PanelController {
             }
             // A session whose worktree was removed since, as after merging, has no branch
             // to go back to.
+            var directory = session.cwd
             if session.checkout == nil || Self.isDirectory(session.workDirectory) {
                 let branch = await store.readWorkBranch(of: session.id, cwd: session.cwd)
-                guard await returnToBranch(branch, in: session.workDirectory, sessionID: session.id) else { return }
+                guard let target = await continueDirectory(on: branch, checkedIn: session.workDirectory,
+                                                           projectRoot: session.project.root,
+                                                           launchFolder: session.cwd) else { return }
+                directory = target
             }
-            await launchClaude(executable: executable, directory: session.cwd, resumeSessionID: session.id)
+            await launchClaude(executable: executable, directory: directory, resumeSessionID: session.id)
         }
     }
 
-    /// Before going back to a session in `directory`: when the checkout has since moved
-    /// off the session's branch, as when another session sharing it switched, switch back
-    /// (Settings › 通用 says whether to ask first), or say why it stays. False on cancel.
-    private func returnToBranch(_ branch: String?, in directory: String, sessionID: String?) async -> Bool {
-        let project = ProjectInfo.lookup(cwd: directory)
-        guard let branch, branch != project.branch else { return true }
-        // Checked out in another worktree: the session works there, and git would refuse
-        // to check the branch out here as well.
-        let here = Self.resolved(project.worktree ?? project.root)
-        if await ProjectCheckout.list(root: project.root).contains(where: {
-            $0.branch == branch && Self.resolved($0.path) != here
-        }) {
-            return true
+    /// Where a session on `branch` goes on, its work last in `folder` of `projectRoot`: the
+    /// launch folder while that is still on the branch, else the checkout on it, else a new
+    /// worktree made for it, or the launch folder as the user chooses. No checkout is
+    /// switched; nil when the user cancels. `claude --resume` finds the session from any
+    /// folder of the repository.
+    private func continueDirectory(on branch: String?, checkedIn folder: String, projectRoot: String,
+                                   launchFolder: String) async -> String? {
+        guard let branch, Self.isDirectory(folder), ProjectInfo.lookup(cwd: folder).branch != branch else {
+            return launchFolder
         }
-        let changes = await GitSnapshot.load(cwd: directory)?.changes.count { $0.kind != .untracked } ?? 0
-        let others = store.tracker.live.values
-            .filter { $0.id != sessionID && $0.project.sharesCheckout(with: project) }
-            .map(\.title)
-        let path = (directory as NSString).abbreviatingWithTildeInPath
-        let current = "\(path) 现在检出的是 \(project.branch ?? "游离 HEAD")。"
-        switch BranchReturn.verdict(sessionBranch: branch, current: project.branch, changedFiles: changes, others: others) {
-        case .onBranch:
-            return true
-        case .canSwitch:
-            if UserDefaults.standard.bool(forKey: TerminalJumper.switchBranchKey) {
-                return await switchBranch(branch, in: directory)
+        switch await BranchCheckout.place(branch: branch, projectRoot: projectRoot) {
+        case .existing(let path): return Self.sameSubfolder(of: launchFolder, in: path)
+        case .newWorktree(let branch):
+            switch await branchWorktree(branch, projectRoot: projectRoot, purpose: "继续会话", offersLaunchFolder: true) {
+            case .made(let path)?: return Self.sameSubfolder(of: launchFolder, in: path)
+            case .launchFolder?: return launchFolder
+            case nil: return nil
             }
-            switch branchAlert("这个会话在 \(branch) 上", current + "\n\n可以先切回 \(branch) 再回到会话，也可以不切换。",
-                               buttons: ["切换到 \(branch)", "不切换，直接回去", "取消"]) {
-            case .alertFirstButtonReturn: return await switchBranch(branch, in: directory)
-            case .alertSecondButtonReturn: return true
-            default: return false
-            }
-        case .blocked(let reasons):
-            let message = current + "\n" + reasons.joined(separator: "\n") + "\n\n处理好之后再回来，或在终端里自己切换。"
-            return branchAlert("这个会话在 \(branch) 上，现在不能切换", message,
-                               buttons: ["仍然回去", "取消"]) == .alertFirstButtonReturn
+        case .newBranch, .stay: return launchFolder
         }
     }
 
-    private func switchBranch(_ branch: String, in directory: String) async -> Bool {
+    private enum BranchWorktreeChoice {
+        case made(String)
+        case launchFolder
+    }
+
+    /// A worktree for `branch`, which no folder has checked out, once the user agrees.
+    /// Going back to a session may stay in its launch folder instead, on whatever branch
+    /// that has now, as to read the conversation. Nil on cancel or failure.
+    private func branchWorktree(_ branch: String, projectRoot: String, purpose: String,
+                                offersLaunchFolder: Bool = false) async -> BranchWorktreeChoice? {
+        let state = await BranchCheckout.state(of: branch, projectRoot: projectRoot) ?? BranchCheckout.State()
+        guard let free = NewWorktree.freeFolder(for: branch, projectRoot: projectRoot) else {
+            launchAlert("\(NewWorktree.folder(for: branch, projectRoot: projectRoot)) 和带编号的同名目录都已经存在。先清理这些目录，再回来继续。")
+            return nil
+        }
+        let folder = (free as NSString).abbreviatingWithTildeInPath
+        let root = (projectRoot as NSString).abbreviatingWithTildeInPath
+        let message = (["\(branch) 现在没有检出在任何目录。\(AppBrand.displayName) 会在 \(folder) 为它新建 worktree，在那里\(purpose)。\(root) 保持不动。"]
+            + BranchCheckout.notes(branch, state)).joined(separator: "\n\n")
+        let buttons = ["新建 worktree 并\(purpose)"] + (offersLaunchFolder ? ["不新建，在原目录恢复"] : []) + ["取消"]
+        switch branchAlert("在 worktree 里\(purpose)？", message, buttons: buttons) {
+        case .alertFirstButtonReturn: break
+        case .alertSecondButtonReturn where offersLaunchFolder: return .launchFolder
+        default: return nil
+        }
         do {
-            try await WorkspaceGit.switchBranch(branch, cwd: directory)
+            let made = try await NewWorktree.add(existing: branch, projectRoot: projectRoot)
             store.pollNow()
-            return true
+            return .made(made)
         } catch {
-            let output = (error as? WorkspaceGit.Failure)?.output ?? ""
-            let message = [error.localizedDescription, output].filter { !$0.isEmpty }.joined(separator: "\n")
-            return branchAlert("没能切换到 \(branch)", message, buttons: ["仍然回去", "取消"]) == .alertFirstButtonReturn
+            AppLog("launch").error("branch worktree failed: \(error.localizedDescription)")
+            launchAlert(error.localizedDescription)
+            return nil
         }
     }
 
