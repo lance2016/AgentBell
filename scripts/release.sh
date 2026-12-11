@@ -97,8 +97,8 @@ swift scripts/update-key.swift sign "$KEY" "$OUT/$UPDATE.zip" > "$OUT/$UPDATE.zi
 
 ## 安装
 
-- 已经装了 $DISPLAY_NAME：在「设置 › 关于」里更新。
-- 新装：打开 dmg，把 $DISPLAY_NAME 拖进「应用程序」。这个版本没有经过 Apple 公证，第一次打开如果被拦，到「系统设置 › 隐私与安全性」里点「仍要打开」。
+- 已经装了 ${DISPLAY_NAME}：在「设置 › 关于」里更新。
+- 新装：打开 dmg，把 ${DISPLAY_NAME} 拖进「应用程序」。这个版本没有经过 Apple 公证，第一次打开如果被拦，到「系统设置 › 隐私与安全性」里点「仍要打开」。
 NOTES
 } > "$OUT/notes.md"
 
