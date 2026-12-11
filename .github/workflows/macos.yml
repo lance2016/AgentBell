@@ -23,6 +23,11 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
+      # The Rust messaging core: its tests, then the library every Swift step below links.
+      - name: Test and build the Rust messaging core
+        run: |
+          cargo test --manifest-path Packages/peer-core/Cargo.toml --workspace --locked --quiet
+          bash Packages/peer-core/scripts/build-xcframework.sh
       # Includes AppKit-target navigation and isolated updater rollback fixtures.
       - name: Run core, workspace, and upgrade regression tests
         env:
