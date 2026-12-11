@@ -8,14 +8,15 @@ struct FeishuUserAuthTests {
     }
 
     @Test func deviceAuthorizationAsksForDocumentScopesWithBasicAuth() {
-        let request = FeishuUserAuth.deviceAuthorizationRequest(appID: "cli_test", appSecret: "s+cret")
+        let scope = FeishuUserAuth.scope(needing: FeishuUserAuth.documentScopes, granted: nil)
+        let request = FeishuUserAuth.deviceAuthorizationRequest(appID: "cli_test", appSecret: "s+cret", scope: scope)
         #expect(request.url?.absoluteString == "https://accounts.feishu.cn/oauth/v1/device_authorization")
         #expect(request.httpMethod == "POST")
         #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/x-www-form-urlencoded")
         #expect(request.value(forHTTPHeaderField: "Authorization") == "Basic " + Data("cli_test:s+cret".utf8).base64EncodedString())
         let form = body(request)
         #expect(form.contains("client_id=cli_test"))
-        #expect(form.contains("scope=docx:document:readonly%20wiki:wiki:readonly%20offline_access"))
+        #expect(form.contains("scope=docx:document:readonly%20offline_access%20wiki:wiki:readonly"))
     }
 
     @Test func pollingSendsTheDeviceCodeAndEncodesPlus() {
@@ -91,10 +92,41 @@ struct FeishuUserAuthTests {
     }
 
     @Test func theRequestCardLinksAndSaysWhatIsAsked() {
-        let card = DocumentGrantCards.request(url: "https://example.test/verify", minutes: 5)
+        let scope = FeishuUserAuth.scope(needing: FeishuUserAuth.documentScopes, granted: nil)
+        let card = UserGrantCards.request(url: "https://example.test/verify", minutes: 5, purpose: .documents, scope: scope)
         let text = card.blocks.joined(separator: "\n")
         #expect(text.contains("(https://example.test/verify)"))
         #expect(text.contains("5 分钟"))
-        #expect(card.note?.contains("不能改") == true)
+        #expect(card.note == "只申请查看文档和知识库的权限，不能改。想撤销，找管理员在设置里移除授权。")
+    }
+
+    @Test func aNewGrantKeepsWhatTheOldOneHadAndAddsWhatIsNeeded() {
+        let old = FeishuUserAuth.Grant(accessToken: "a", expiresAt: .distantFuture, refreshToken: "r",
+                                       refreshExpiresAt: .distantFuture, grantedAt: Date())
+        // Grants from before scopes were kept were for documents.
+        #expect(old.covers(FeishuUserAuth.documentScopes))
+        #expect(!old.covers(FeishuUserAuth.calendarScopes))
+        let scope = FeishuUserAuth.scope(needing: FeishuUserAuth.calendarScopes, granted: old)
+        #expect(scope == "calendar:calendar:readonly docx:document:readonly offline_access wiki:wiki:readonly")
+        #expect(FeishuUserAuth.scope(needing: FeishuUserAuth.calendarScopes, granted: nil) == "calendar:calendar:readonly offline_access")
+        let card = UserGrantCards.request(url: "https://example.test", minutes: 4, purpose: .calendar, scope: scope)
+        #expect(card.title == "授权看日程")
+        #expect(card.note?.hasPrefix("只申请查看文档和知识库、查看日历的权限") == true)
+    }
+
+    @Test func theGrantKeepsTheScopeFeishuGaveOrTheOneAsked() {
+        let said = Data(#"{"access_token":"at","expires_in":600,"refresh_token":"rt","scope":"calendar:calendar:readonly offline_access"}"#.utf8)
+        guard case .granted(let grant) = FeishuUserAuth.parseToken(said, status: 200, asked: "x") else {
+            Issue.record("not granted")
+            return
+        }
+        #expect(grant.covers(FeishuUserAuth.calendarScopes))
+        #expect(!grant.covers(FeishuUserAuth.documentScopes))
+        let silent = Data(#"{"access_token":"at","expires_in":600}"#.utf8)
+        guard case .granted(let asked) = FeishuUserAuth.parseToken(silent, status: 200, asked: "calendar:calendar:readonly") else {
+            Issue.record("not granted")
+            return
+        }
+        #expect(asked.scope == "calendar:calendar:readonly")
     }
 }

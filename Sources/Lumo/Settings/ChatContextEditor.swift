@@ -333,10 +333,10 @@ private extension ChatPrompt {
         case .persona: "人设"
         case .rules: "规则"
         case .requirementHint: "没权限时"
-        case .readMessagesRule, .readDocumentRule, .createRequirementRule, .askProjectRule, .startDevelopmentRule: "使用说明"
-        case .readMessagesDescription, .readDocumentDescription, .createRequirementDescription, .askProjectDescription,
+        case .readMessagesRule, .readDocumentRule, .readCalendarRule, .createRequirementRule, .askProjectRule, .startDevelopmentRule: "使用说明"
+        case .readMessagesDescription, .readDocumentDescription, .readCalendarDescription, .createRequirementDescription, .askProjectDescription,
              .startDevelopmentDescription: "工具描述"
-        case .readMessagesParameters, .readDocumentParameters, .createRequirementParameters, .askProjectParameters,
+        case .readMessagesParameters, .readDocumentParameters, .readCalendarParameters, .createRequirementParameters, .askProjectParameters,
              .startDevelopmentParameters: "参数"
         case .projectAnalysis, .devSession: "给 Claude"
         case .devBrief: "整理说明"
@@ -353,12 +353,12 @@ private extension ChatPrompt {
         case .persona: "机器人是谁、怎么说话，放在 system 消息最前面"
         case .rules: "接在人设后面，说明能做什么、不能做什么，免得模型答应做不到的事"
         case .requirementHint: "提问人没有「提需求」权限时，改发这句"
-        case .readMessagesRule, .readDocumentRule, .createRequirementRule, .askProjectRule, .startDevelopmentRule:
+        case .readMessagesRule, .readDocumentRule, .readCalendarRule, .createRequirementRule, .askProjectRule, .startDevelopmentRule:
             "接在规则后面，告诉模型什么时候用这个工具"
-        case .readMessagesDescription, .readDocumentDescription, .createRequirementDescription, .askProjectDescription,
+        case .readMessagesDescription, .readDocumentDescription, .readCalendarDescription, .createRequirementDescription, .askProjectDescription,
              .startDevelopmentDescription:
             "随请求的 tools 发给模型" + ([.askProjectDescription, .startDevelopmentDescription].contains(self) ? "；代码在后面接上配置的项目" : "")
-        case .readMessagesParameters, .readDocumentParameters, .createRequirementParameters, .askProjectParameters,
+        case .readMessagesParameters, .readDocumentParameters, .readCalendarParameters, .createRequirementParameters, .askProjectParameters,
              .startDevelopmentParameters:
             "JSON Schema。代码按属性名读，只改说明文字"
         case .devBrief:

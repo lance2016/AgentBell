@@ -314,6 +314,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             desktop?.poke()
         }
         reviews.assigned.start()
+        // 早报: GitLab, requirements and the working day come from here.
+        store.feishu.briefs.assigned = reviews.assigned
+        store.feishu.briefs.holidays = store.holidays
+        store.feishu.briefs.newRequirements = { [weak store] in
+            store?.requirements.requirements.filter { $0.status == .new }.sorted { $0.number < $1.number } ?? []
+        }
+        store.feishu.briefs.start()
         let reminders = MilestoneReminders(tasks: store.tasks, notifier: store.notifier)
         reminders.start()
         self.reminders = reminders

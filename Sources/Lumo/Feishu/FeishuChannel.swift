@@ -177,8 +177,12 @@ final class FeishuChannel {
     /// The document small talk last read while answering a message, by its message id: a
     /// requirement drafted after it records it as the source.
     @ObservationIgnored private var documentsRead: [String: FeishuDocument.Info] = [:]
-    /// People who let the bot read documents as them; Settings lists and removes them.
-    let documentGrants = DocumentGrants()
+    /// People who let the bot act as them; Settings lists and removes them.
+    let userGrants = UserGrants()
+    /// 今天的会 and the calendar tool: each person's own meetings.
+    let meetings = RemoteCalendar()
+    /// 早报 for admins, on workday mornings and when asked.
+    let briefs = MorningBriefs()
     /// Strangers told once that they have no permission, by open_id: one notice a day each.
     @ObservationIgnored private var strangersTold: [String: Date] = [:]
     /// The session each pushed card was about, by the card's message id: a reply to the
@@ -220,6 +224,8 @@ final class FeishuChannel {
         questions.channel = self
         dev.channel = self
         chase.channel = self
+        meetings.channel = self
+        briefs.channel = self
         makeTargetAdminIfNone()
         bots = Self.loadBots().map(makeBot)
     }
@@ -279,7 +285,7 @@ final class FeishuChannel {
     func remove(_ openID: String) {
         people.removeAll { $0.id == openID }
         savePeople()
-        documentGrants.remove(openID)
+        userGrants.remove(openID)
         log.info("removed \(openID) from the allowlist")
     }
 
@@ -471,6 +477,21 @@ final class FeishuChannel {
             await chase.start(replyingTo: message.messageID, via: message.bot, asker: message.senderID, mark: true)
             return
         }
+        if command == .brief {
+            guard granted.contains(.sessions) else {
+                log.info("audit: denied brief to \(message.senderID) in \(message.chatID)")
+                await reply(Self.briefAdminsOnly, to: message, outcome: "早报只有管理员能看")
+                return
+            }
+            log.info("audit: command brief from \(message.senderID) in \(message.chatID)")
+            await briefs.answer(message)
+            return
+        }
+        if case .meetings(let day) = command {
+            log.info("audit: command meetings \(day) from \(message.senderID) in \(message.chatID)")
+            await meetings.answer(message, day: day)
+            return
+        }
         if case .review(let text) = command {
             log.info("audit: command review from \(message.senderID) in \(message.chatID)")
             onReview?(message, text)
@@ -512,6 +533,8 @@ final class FeishuChannel {
 
     static let chaseAdminsOnly = FeishuCard(title: "没有权限", tone: .grey,
                                              blocks: ["催审查只有机器人的管理员能用：它用管理员的 GitLab 账号查 MR。"])
+    static let briefAdminsOnly = FeishuCard(title: "没有权限", tone: .grey,
+                                             blocks: ["早报只有机器人的管理员能看：里面有这台 Mac 上的会话和管理员的 MR。想看自己的会，发「今天的会」。"])
     static let sentPrivately = FeishuCard(title: "", tone: .grey, blocks: ["会话信息只在私聊里看，已经私聊发给你了。"])
     static let notSentPrivately = FeishuCard(title: "", tone: .grey,
                                              blocks: ["会话信息只在私聊里看。私聊没发出去，直接私聊机器人发同样的指令。"])
@@ -540,6 +563,12 @@ final class FeishuChannel {
         case .chase:
             Task { await chase.start(replyingTo: click.messageID, via: click.bot, asker: click.operatorID, mark: false) }
             return FeishuAPI.cardAnswer(toast: "正在查你的 MR", kind: .info, card: nil)
+        case .meetings:
+            Task { await meetings.sendToday(to: click.operatorID, via: click.bot) }
+            return FeishuAPI.cardAnswer(toast: "日程私聊发给你", kind: .info, card: nil)
+        case .brief:
+            Task { await briefs.send(to: click.operatorID) }
+            return FeishuAPI.cardAnswer(toast: "正在准备早报，私聊发给你", kind: .info, card: nil)
         }
     }
 
@@ -652,6 +681,8 @@ final class FeishuChannel {
             return .reply(await readMessages(call.arguments, for: message, card: card))
         case .readDocument:
             return .reply(await readDocument(call.arguments, for: message, card: card))
+        case .readCalendar:
+            return .reply(await meetings.tool(call.arguments, for: message, card: card))
         case .createRequirement:
             guard let draftRequirement, let draft = RequirementDraft.parse(modelAnswer: call.arguments)?.first else {
                 return .reply("参数不对：至少要有 title")
@@ -778,7 +809,7 @@ final class FeishuChannel {
             log.warning("not reading \(link) as \(message.senderID): the link is not in their message")
             return "读取失败：机器人没有这篇文档的权限。用提问人的授权读文档，只读他自己这条消息里贴出的链接；请他把链接直接发过来"
         }
-        guard let token = await documentGrants.token(for: message.senderID, client: client) else {
+        guard let token = await userGrants.token(for: message.senderID, needing: FeishuUserAuth.documentScopes, client: client) else {
             return await askForGrant(message, client: client)
         }
         do {
@@ -786,7 +817,7 @@ final class FeishuChannel {
         } catch where Self.isDenied(error) {
             return "读取失败：提问人自己也没有这篇文档的权限。请文档所有者给他开权限，或把机器人应用加为协作者"
         } catch let failure as FeishuAPI.Failure where [99_991_668, 99_991_677].contains(failure.code) {
-            documentGrants.remove(message.senderID)
+            userGrants.remove(message.senderID)
             return "读取失败：提问人的授权失效了，再问一次会重新私聊发授权链接"
         } catch {
             return documentFailure(error, for: message)
@@ -806,7 +837,8 @@ final class FeishuChannel {
     private func askForGrant(_ message: RemoteMessage, client: FeishuClient) async -> String {
         let person = message.senderID
         do {
-            let sent = try await documentGrants.ask(person, client: client) { [weak self] card in
+            let sent = try await userGrants.ask(person, purpose: .documents, needing: FeishuUserAuth.documentScopes,
+                                                client: client) { [weak self] card in
                 await self?.send(card, to: .person(person), outcome: "文档授权")
             }
             return "读取失败：机器人没有这篇文档的权限。" + (sent ? "已经私聊给提问人发了授权链接" : "之前已经私聊给提问人发过授权链接")
@@ -954,6 +986,8 @@ final class FeishuChannel {
         case .question: "question"
         case .develop: "develop"
         case .chase: "chase"
+        case .meetings(let day): "meetings \(day)"
+        case .brief: "brief"
         case .none: "none"
         }
     }
