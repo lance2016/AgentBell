@@ -336,9 +336,9 @@ struct IntakeTests {
 @MainActor
 struct MessengerTests {
     private func messenger(identity: PeerIdentity = identity(), outbox: URL? = scratchFolder("outbox"),
-                           lifetime: Duration = .seconds(3600)) -> Messenger {
+                           lifetime: Duration = .seconds(3600), limits: PeerLimits = PeerLimits()) -> Messenger {
         Messenger(.init(serviceType: "_peerkit-test._tcp", identity: identity, attachments: scratchFolder("attachments"),
-                        outbox: outbox, outboxLifetime: lifetime))
+                        limits: limits, outbox: outbox, outboxLifetime: lifetime))
     }
 
     /// Until `messenger` lists `deviceID` through Bonjour.
@@ -375,6 +375,46 @@ struct MessengerTests {
         #expect(got.header.id == header.id && got.payload == Shout(text: "看图"))
         #expect(try got.file(for: attachment).map { try Data(contentsOf: $0) } == picture)
         #expect(header.senderID == sender.identity.deviceID)
+    }
+
+    @Test func sendingAPictureTellsHowFarItGot() async throws {
+        let receiver = messenger()
+        receiver.register(Shout.self, maxAttachments: 1) { _ in }
+        let target = try await ready(receiver)
+        defer { receiver.stop() }
+
+        let sender = messenger()
+        let picture = Data((0..<2_000_000).map { UInt8($0 % 7) })
+        let attachment = PeerAttachment(sha256: try sender.blobs.put(picture), size: picture.count, mime: "image/png",
+                                        role: "image")
+        let steps = Steps()
+        try await sender.send(Shout(text: "看图"), to: target, attachments: [attachment]) { sent, total in
+            steps.add(sent, total)
+        }
+
+        let seen = steps.all
+        #expect(seen.first?.sent == 0)
+        #expect(seen.count > 2)
+        #expect(seen.last.map { $0.sent == $0.total && $0.total == Int64(picture.count) } == true)
+        #expect(zip(seen, seen.dropFirst()).allSatisfy { $0.sent < $1.sent })
+    }
+
+    @Test func aSenderOverTodaysLimitIsTurnedDown() async throws {
+        let receiver = messenger(limits: PeerLimits(messagesPerDay: 1))
+        let inbox = Inbox<Shout>()
+        receiver.register(Shout.self) { inbox.add($0) }
+        let target = try await ready(receiver)
+        defer { receiver.stop() }
+
+        let sender = messenger()
+        try await sender.send(Shout(text: "一"), to: target)
+        await #expect {
+            try await sender.send(Shout(text: "二"), to: target)
+        } throws: { error in
+            guard case PeerError.refused(_, let code) = error else { return false }
+            return code == .limited
+        }
+        #expect(inbox.all.map(\.payload.text) == ["一"])
     }
 
     @Test func aMessageWaitsForAColleagueWhoIsAwayAndGoesWhenTheyAreBack() async throws {
@@ -468,4 +508,13 @@ struct MessengerTests {
         await #expect(throws: PeerError.outdatedReceiver) { try await sender.send(Snapshot(), to: older) }
         #expect(try await sender.capabilities(of: older) == .legacy)
     }
+}
+
+/// Progress steps, as a send reports them from any thread.
+private final class Steps: @unchecked Sendable {
+    private let lock = NSLock()
+    private var steps: [(sent: Int64, total: Int64)] = []
+
+    func add(_ sent: Int64, _ total: Int64) { lock.withLock { steps.append((sent, total)) } }
+    var all: [(sent: Int64, total: Int64)] { lock.withLock { steps } }
 }

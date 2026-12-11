@@ -13,7 +13,7 @@ use std::io;
 use peer_wire::WireError;
 
 pub use node::{
-    is_retryable, Delivery, Draft, Event, Host, Node, Options, Peer, Profile, Sent, AVATAR_KEY,
+    is_retryable, Delivery, Draft, Event, Host, Limits, Node, Options, Peer, Profile, Sent, AVATAR_KEY,
     OUTBOX_LIFETIME,
 };
 pub use store::{Direction, Queued, Record, State, Store};

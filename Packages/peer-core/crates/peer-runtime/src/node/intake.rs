@@ -2,6 +2,7 @@
 //! come, and the answer it gives when it is too busy to look.
 
 use std::io::Read;
+use std::net::IpAddr;
 
 use peer_wire::{Attachment, Envelope, Inbound, Refusal, Sender};
 
@@ -10,6 +11,21 @@ use super::{lock, megabytes, Event, Node};
 /// The receiving side of one connection.
 pub(super) struct Intake<'a> {
     pub(super) node: &'a Node,
+    /// The address the connection came from, when known: the day's limits count it too.
+    pub(super) source: Option<IpAddr>,
+}
+
+impl Intake<'_> {
+    /// Whom today's limits count this message against.
+    fn senders(&self, sender: &Sender) -> Vec<String> {
+        let mut senders = vec![sender.id.clone()];
+        senders.extend(self.source.map(|ip| format!("host {ip}")));
+        senders
+    }
+}
+
+fn bytes(envelope: &Envelope) -> u64 {
+    envelope.attachments.iter().map(|a| a.size).sum()
 }
 
 impl Inbound for Intake<'_> {
@@ -43,6 +59,9 @@ impl Inbound for Intake<'_> {
             ));
         }
         shared.host.check(sender, envelope)?;
+        if !shared.tally.allows(&self.senders(sender), bytes(envelope)) {
+            return Err(Refusal::new("limited", "今天发得太多了，对方暂时不收"));
+        }
         // Every attachment, even one already kept: answering "I have it" would tell any
         // sender which files this device holds.
         Ok(envelope.attachments.iter().map(|a| a.sha256.clone()).collect())
@@ -76,6 +95,9 @@ impl Inbound for Intake<'_> {
             return Ok(());
         }
         drop(book);
+        // Counted once every attachment is here, kept or turned down by the host: a try
+        // that broke off on the way does not use up the day.
+        shared.tally.record(&self.senders(sender), bytes(envelope));
         let kept = shared
             .host
             .keep(sender, envelope)

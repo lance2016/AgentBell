@@ -8,6 +8,8 @@ final class CoreBridge: @unchecked Sendable {
     private var kinds: [PeerKindName: CoreRegistration] = [:]
     /// Gets each event as the core wrote it, JSON text.
     private var onEvent: @Sendable (String) -> Void = { _ in }
+    /// Told how far each message being sent got, by id; called on the core's thread.
+    private var progress: [String: @Sendable (Int64, Int64) -> Void] = [:]
     let identity: PeerIdentity
     let blobs: PeerBlobStore
 
@@ -26,7 +28,21 @@ final class CoreBridge: @unchecked Sendable {
     }
 
     func event(_ json: String) {
+        if let object = CoreNode.object(json), object["event"] as? String == "progress" {
+            guard let id = object["id"] as? String, let sent = object["sent"] as? Int64,
+                  let total = object["total"] as? Int64 else { return }
+            lock.withLock { progress[id] }?(sent, total)
+            return
+        }
         lock.withLock { onEvent }(json)
+    }
+
+    func watch(_ id: String, _ handler: @escaping @Sendable (Int64, Int64) -> Void) {
+        lock.withLock { progress[id] = handler }
+    }
+
+    func unwatch(_ id: String) {
+        lock.withLock { progress[id] = nil }
     }
 
     /// Nil to take the message, else why not, as the core passes it on to the sender.

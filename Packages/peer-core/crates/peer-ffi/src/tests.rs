@@ -113,6 +113,7 @@ fn dazi_node() -> (Node, String) {
             log_sent: true,
             outbox_lifetime: peer_runtime::OUTBOX_LIFETIME,
             device_id: None,
+            limits: Limits::default(),
         },
     )
     .unwrap();

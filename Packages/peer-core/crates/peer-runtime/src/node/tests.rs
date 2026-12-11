@@ -27,6 +27,7 @@ fn chat_node(store: Store) -> Node {
             log_sent: true,
             outbox_lifetime: OUTBOX_LIFETIME,
             device_id: None,
+            limits: Limits::default(),
         },
     )
     .unwrap()
@@ -116,6 +117,37 @@ fn file_arrives_under_its_name() {
     let saved = bob.history().unwrap()[0].file.clone().expect("a saved file");
     assert_eq!(saved.file_name().unwrap(), "设计稿.sketch");
     assert_eq!(std::fs::read(saved).unwrap(), bytes);
+}
+
+#[test]
+fn sending_a_file_tells_how_far_it_got() {
+    let alice = chat_node(temp_store());
+    let alice_events = alice.events();
+    let (_bob, bob_peer) = listening();
+    let path = alice.store().root().join("录屏.mov");
+    std::fs::write(&path, vec![7u8; 700_000]).unwrap();
+
+    see(&alice, &bob_peer);
+    let id = uuid::Uuid::new_v4().to_string().to_uppercase();
+    let draft = Draft {
+        id: Some(id.clone()),
+        ..kinds::media(alice.store(), &path, "录屏.mov").unwrap()
+    };
+    alice.send(&bob_peer.id, draft, Delivery::Once).unwrap();
+
+    let steps: Vec<(u64, u64)> = alice_events
+        .try_iter()
+        .filter_map(|event| match event {
+            Event::Progress { id: of, sent, total } if of == id => Some((sent, total)),
+            _ => None,
+        })
+        .collect();
+    assert!(steps.len() > 1, "more than one step: {steps:?}");
+    assert!(
+        steps.windows(2).all(|w| w[0].0 < w[1].0),
+        "only forward: {steps:?}"
+    );
+    assert_eq!(steps.last(), Some(&(700_000, 700_000)));
 }
 
 #[test]
@@ -213,6 +245,7 @@ fn a_kind_the_receiver_does_not_take_never_leaves() {
             log_sent: false,
             outbox_lifetime: OUTBOX_LIFETIME,
             device_id: None,
+            limits: Limits::default(),
         },
     )
     .unwrap();
@@ -404,6 +437,7 @@ fn new_identity_takes_the_device_id_it_is_given() {
         log_sent: false,
         outbox_lifetime: OUTBOX_LIFETIME,
         device_id: Some(device_id.into()),
+        limits: Limits::default(),
     };
     let store = temp_store();
     let node = Node::open(store.clone(), options(id)).unwrap();
@@ -466,6 +500,7 @@ fn a_host_that_refuses_leaves_the_message_unseen() {
             log_sent: false,
             outbox_lifetime: OUTBOX_LIFETIME,
             device_id: None,
+            limits: Limits::default(),
         },
     )
     .unwrap();
@@ -519,6 +554,7 @@ fn a_message_waiting_too_long_is_given_up() {
             log_sent: false,
             outbox_lifetime: Duration::ZERO,
             device_id: None,
+            limits: Limits::default(),
         },
     )
     .unwrap();
@@ -597,4 +633,40 @@ fn look_for_gives_up_on_someone_away() {
     let found = alice.look_for("22222222-3333-4444-5555-666666666666", Duration::from_millis(300));
     assert!(found.addresses.is_empty());
     assert!(started.elapsed() >= Duration::from_millis(300));
+}
+
+#[test]
+fn a_sender_over_todays_limit_is_turned_down() {
+    let store = temp_store();
+    let host = Arc::new(Chat::new(store.clone()));
+    let bob = Node::open(
+        store,
+        Options {
+            host,
+            max_attachment: kinds::MAX_ATTACHMENT,
+            log_sent: true,
+            outbox_lifetime: OUTBOX_LIFETIME,
+            device_id: None,
+            limits: Limits {
+                messages_per_day: 1,
+                bytes_per_day: 1 << 30,
+            },
+        },
+    )
+    .unwrap();
+    let bob_peer = Peer {
+        id: bob.id().into(),
+        name: bob.name(),
+        addresses: loopback(bob.serve().unwrap()),
+        ..Peer::default()
+    };
+    let alice = chat_node(temp_store());
+
+    assert_eq!(text(&alice, &bob_peer, "第一条").unwrap(), Sent::Delivered);
+    match text(&alice, &bob_peer, "第二条") {
+        Err(Error::Wire(WireError::Refused(refusal))) => assert_eq!(refusal.code, "limited"),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+    // Not worth waiting for: the outbox does not keep it.
+    assert!(alice.queued().unwrap().is_empty());
 }

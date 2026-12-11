@@ -6,7 +6,8 @@
 //! ```json
 //! { "root": "/path/core", "blobs": "/path/Attachments", "deviceId": "0F8D…", "maxAttachment": 104857600,
 //!   "outboxLifetime": 604800, "kinds": ["message", "media"],
-//!   "profile": { "name": "认真的水獭", "avatar": "🦦", "extras": {} } }
+//!   "profile": { "name": "认真的水獭", "avatar": "🦦", "extras": {} },
+//!   "limits": { "messagesPerDay": 500, "bytesPerDay": 1073741824 } }
 //! ```
 //!
 //! Requests to `peer_node_call`, each `{"op": …}` with its fields:
@@ -38,7 +39,8 @@
 //!
 //! Events: `{"event": "peers", "peers": […]}` whenever someone comes, changes or goes;
 //! `{"event": "settled", "id", "kind", "to", "error"}` when a message leaves the outbox,
-//! `error` null once delivered; `{"event": "problem", "message"}`.
+//! `error` null once delivered; `{"event": "progress", "id", "sent", "total"}` in bytes, while
+//! a message's attachments go out; `{"event": "problem", "message"}`.
 //!
 //! The event callback must return quickly: hand the event to the app's own queue. The
 //! inbound callback may take its time, but not wait for the thread that closes the node.
@@ -53,8 +55,8 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use peer_runtime::{
-    is_retryable, Delivery, Draft, Error, Event, Host, Node, Options, Peer, Profile, Queued, Record, Sent,
-    Store, OUTBOX_LIFETIME,
+    is_retryable, Delivery, Draft, Error, Event, Host, Limits, Node, Options, Peer, Profile, Queued, Record,
+    Sent, Store, OUTBOX_LIFETIME,
 };
 use peer_wire::{Attachment, Envelope, Refusal, Sender, WireError};
 use serde::Deserialize;
@@ -156,6 +158,24 @@ struct Config {
     outbox_lifetime: Option<f64>,
     kinds: Vec<String>,
     profile: ProfileFields,
+    /// What one sender may send in a day; 500 messages and 1 GiB when not given.
+    limits: Option<LimitFields>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LimitFields {
+    messages_per_day: u32,
+    bytes_per_day: u64,
+}
+
+impl From<LimitFields> for Limits {
+    fn from(fields: LimitFields) -> Self {
+        Self {
+            messages_per_day: fields.messages_per_day,
+            bytes_per_day: fields.bytes_per_day,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -206,6 +226,7 @@ fn open(config: &str, callbacks: PeerCallbacks) -> Result<PeerNode, String> {
                 .outbox_lifetime
                 .map_or(OUTBOX_LIFETIME, Duration::from_secs_f64),
             device_id: config.device_id,
+            limits: config.limits.map_or_else(Limits::default, Into::into),
         },
     )
     .map_err(|e| e.to_string())?;
@@ -236,6 +257,9 @@ fn event_json(node: &Node, event: Event) -> Option<Value> {
         }
         Event::Settled(record) => settled_json(&record),
         Event::Problem(message) => json!({ "event": "problem", "message": message }),
+        Event::Progress { id, sent, total } => {
+            json!({ "event": "progress", "id": id, "sent": sent, "total": total })
+        }
         Event::Received { .. } => return None,
     })
 }

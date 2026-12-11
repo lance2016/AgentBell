@@ -32,6 +32,25 @@ pub struct Options {
     pub outbox_lifetime: Duration,
     /// The device id a new identity takes, such as one the app already used.
     pub device_id: Option<String>,
+    /// How much one sender may send in a day before the rest is turned down.
+    pub limits: Limits,
+}
+
+/// A day's limits for one sender: its device id, and the address it sends from, so
+/// making up device ids does not make up new days.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    pub messages_per_day: u32,
+    pub bytes_per_day: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            messages_per_day: 500,
+            bytes_per_day: 1 << 30,
+        }
+    }
 }
 
 /// How the device shows itself: on its card, in its messages and on the network.
@@ -69,6 +88,12 @@ pub enum Event {
     },
     /// A message left the outbox: delivered, or given up on.
     Settled(Record),
+    /// How much of a message's attachments has gone out on this try, in bytes.
+    Progress {
+        id: String,
+        sent: u64,
+        total: u64,
+    },
     Problem(String),
 }
 

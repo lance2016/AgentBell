@@ -36,12 +36,14 @@ pub const AVATAR_KEY: &str = "avatar";
 
 mod intake;
 mod outbox;
+mod progress;
 mod searching;
+mod tally;
 mod types;
 
 use intake::{Busy, Intake};
 use searching::{SEARCH_EVERY, SEARCH_GAP};
-pub use types::{Delivery, Draft, Event, Host, Options, Peer, Profile, Sent};
+pub use types::{Delivery, Draft, Event, Host, Limits, Options, Peer, Profile, Sent};
 
 #[derive(Clone)]
 pub struct Node {
@@ -62,6 +64,7 @@ struct Shared {
     book: Mutex<Book>,
     network: Mutex<Network>,
     connections: AtomicUsize,
+    tally: tally::Tally,
     flushing: Mutex<()>,
     /// Ids of messages being tried right now.
     sending: Mutex<HashSet<String>>,
@@ -133,6 +136,7 @@ impl Node {
                 book: Mutex::new(book),
                 network: Mutex::new(Network::default()),
                 connections: AtomicUsize::new(0),
+                tally: tally::Tally::new(options.limits),
                 flushing: Mutex::new(()),
                 sending: Mutex::new(HashSet::new()),
                 events: Mutex::new(None),
@@ -528,6 +532,7 @@ impl Node {
             ))));
         }
         let store = &self.shared.store;
+        let progress = Arc::new(progress::Tracker::new(self.clone(), envelope));
         let mut stream = connect(&to.addresses).map_err(Error::Unreachable)?;
         deliver(
             &mut stream,
@@ -535,7 +540,10 @@ impl Node {
             &self.shared.id,
             &card,
             envelope,
-            |a| Ok(Box::new(File::open(store.blob_path(&a.sha256))?) as Box<dyn Read>),
+            |a| {
+                let file = File::open(store.blob_path(&a.sha256))?;
+                Ok(Box::new(progress::Counted::new(file, progress.clone())) as Box<dyn Read>)
+            },
         )?;
         Ok(())
     }
@@ -686,12 +694,13 @@ impl Node {
     /// was taken by the accept loop and is given back here.
     fn handle(&self, stream: TcpStream, busy: bool) {
         let card = lock(&self.shared.card).clone();
+        let source = stream.peer_addr().ok().map(|a| a.ip());
         let served = Paced::new(stream).map_err(WireError::Io).and_then(|mut stream| {
             let keys = &self.shared.keys;
             if busy {
                 serve(&mut stream, keys, &card, &mut Busy)
             } else {
-                serve(&mut stream, keys, &card, &mut Intake { node: self })
+                serve(&mut stream, keys, &card, &mut Intake { node: self, source })
             }
         });
         self.shared.connections.fetch_sub(1, Ordering::SeqCst);

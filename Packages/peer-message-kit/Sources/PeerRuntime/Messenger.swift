@@ -30,7 +30,7 @@ public final class Messenger {
         public var compatibility: [String: String]
         /// The largest attachment taken; 0 takes none.
         public var maxAttachment: Int
-        /// Not counted by the core yet.
+        /// What one sender may send in a day, counted by the core.
         public var limits: PeerLimits
         /// The core's folder: its keys, whom it trusts, the messages it kept and those
         /// waiting for a colleague who is away. Nil keeps it in a temporary folder.
@@ -228,6 +228,8 @@ public final class Messenger {
             "kinds": registry.keys.map(\.rawValue).sorted(),
             "profile": profile(Advertised(enabled: true, name: identity.displayName, avatar: identity.avatar,
                                           presence: nil, extras: [:])),
+            "limits": ["messagesPerDay": configuration.limits.messagesPerDay,
+                       "bytesPerDay": configuration.limits.bytesPerDay],
         ]
         let core = try CoreNode(config: config, bridge: bridge)
         self.core = core
@@ -354,9 +356,7 @@ public final class Messenger {
         var request = try sendRequest(payload, to: peer.deviceID, attachments: attachments, id: id,
                                       delivery: P.delivery == .once ? "once" : "retry")
         request["address"] = Self.address(of: peer)
-        // The core does not report how far it got: the app shows the send as started.
-        progress?(0, Int64(attachments.reduce(0) { $0 + $1.size }))
-        _ = try await openCore().send(CoreNode.text(request))
+        try await sending(request, id: id, attachments: attachments, progress: progress)
         return header(P.kind, to: peer.deviceID, attachments: attachments, id: id, sentAt: sentAt)
     }
 
@@ -366,6 +366,19 @@ public final class Messenger {
         else { throw PeerError.invalid }
         return ["op": "send", "to": deviceID, "id": id, "kind": P.kind.rawValue, "body": body,
                 "attachments": attachments.map(CoreBridge.fields), "delivery": delivery]
+    }
+
+    /// Hands the request to the core, telling `progress` how far the attachments got:
+    /// nothing sent yet, then as the core reports.
+    private func sending(_ request: [String: Any], id: String, attachments: [PeerAttachment],
+                         progress: (@Sendable (Int64, Int64) -> Void)?) async throws -> Any? {
+        let core = try openCore()
+        if let progress {
+            progress(0, Int64(attachments.reduce(0) { $0 + $1.size }))
+            bridge.watch(id, progress)
+        }
+        defer { bridge.unwatch(id) }
+        return try await core.send(CoreNode.text(request))
     }
 
     /// The header as the receiver reads it.
@@ -399,8 +412,7 @@ public final class Messenger {
         _ = try files(for: attachments)
         var request = try sendRequest(payload, to: deviceID, attachments: attachments, id: id, delivery: "queue")
         request["address"] = peer(deviceID).flatMap(Self.address)
-        progress?(0, Int64(attachments.reduce(0) { $0 + $1.size }))
-        let answer = try await openCore().send(CoreNode.text(request)) as? [String: Any]
+        let answer = try await sending(request, id: id, attachments: attachments, progress: progress) as? [String: Any]
         refreshQueued()
         return answer?["sent"] as? String == "delivered" ? .delivered : .queued
     }

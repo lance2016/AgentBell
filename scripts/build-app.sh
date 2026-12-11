@@ -82,6 +82,11 @@ swift_build() {
     -debug-info-format none "$@"
 }
 
+echo "==> Rust messaging core (Packages/peer-core)"
+"$ROOT/Packages/peer-core/scripts/build-xcframework.sh" >/dev/null
+# SwiftPM does not relink when only the core's library changed.
+rm -f "$(swift_build -c release --show-bin-path)/Lumo"
+
 echo "==> swift build -c release"
 swift_build -c release --product Lumo
 swift_build -c release --product lumo-hook
@@ -132,7 +137,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>NSLocalNetworkUsageDescription</key>
     <string>Product</string>
     <key>NSBonjourServices</key>
-    <array><string>_lumo._tcp</string></array>
+    <array><string>_dazi._tcp</string></array>
 </dict>
 </plist>
 PLIST
