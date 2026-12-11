@@ -17,15 +17,15 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "arrow.triangle.branch",
-             title: "不再切换分支",
-             detail: "交给新会话、恢复会话时，\(AppBrand.displayName) 去这个分支所在的目录；哪里都没有就先问你，再为它新建 Worktree。主检出不会再被切走。"),
-        Item(symbol: "folder.badge.plus",
-             title: "新会话默认开在新 Worktree",
-             detail: "新建会话和任务的第一个会话，列表第一项就是「新建 Worktree」。需求分析和整理只读代码，还是默认选已有目录。"),
-        Item(symbol: "arrow.uturn.backward",
-             title: "恢复旧会话更顺",
-             detail: "原分支没有目录时，可以新建 Worktree 接着做，也可以在原目录恢复只看对话。分支已经合并的，直接在原目录恢复。"),
+        Item(symbol: "sidebar.left",
+             title: "宽窗口不再别扭",
+             detail: "最大化时，每个页面都从侧栏旁边开始，空白留在右边；切换页面时左边缘不再跳。"),
+        Item(symbol: "tray.full",
+             title: "写了的不会丢",
+             detail: "消息草稿、待发的文件、需求弹窗里写的内容，换页面再回来都还在；周报重写中离开也不会被盖掉。"),
+        Item(symbol: "checkmark.shield",
+             title: "危险操作先问一声",
+             detail: "放弃变基、拒绝申请、移除成员、删除消息都会先确认；需求「不做」要写理由。"),
     ]
 }
 
