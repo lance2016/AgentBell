@@ -63,7 +63,7 @@ struct SecretEditor: View {
                         .font(.toolCode)
                 }
                 Section {
-                    TextField("Base URL", text: $baseURL, prompt: Text("可选，代理或自建网关的地址"))
+                    TextField("接口地址", text: $baseURL, prompt: Text("可选，代理或自建网关的地址"))
                     TextField("标签", text: $tagsText, prompt: Text("可选，用逗号分隔"))
                     TextField("备注", text: $draft.note, prompt: Text("可选"), axis: .vertical)
                         .lineLimit(2...4)
@@ -86,7 +86,10 @@ struct SecretEditor: View {
             .padding(12)
         }
         .frame(width: 480, height: 470)
+        // Any typing counts as activity, so the idle lock never closes an editor in use.
         .onChange(of: draft) { _, _ in vault.touch() }
+        .onChange(of: tagsText) { _, _ in vault.touch() }
+        .onChange(of: baseURL) { _, _ in vault.touch() }
     }
 
     private func save() {

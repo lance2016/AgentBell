@@ -2,12 +2,13 @@ import BellUI
 import SwiftUI
 
 /// 网络: this Mac's network, where a connection stops, and the network tools that go with
-/// those questions, one under another in this order.
+/// those questions, in this order. Side by side as the toolbox's cards are: one column of
+/// short cards left a wide page mostly empty.
 public enum NetworkPage {
     public static let feature = FeaturePage(
         id: "network", title: "网络", symbol: "network",
         note: "本机和出口 IP、连通性、DNS、测速，连不上时查出卡在哪",
-        layout: .column,
+        layout: .grid,
         cards: [
             FeatureCard(id: "localNetwork", title: "本机网络", note: "内网 IP、MAC、网关、DNS，以及网站看到的出口 IP") { _ in
                 LocalNetworkCard()

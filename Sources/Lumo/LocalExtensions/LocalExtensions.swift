@@ -48,6 +48,8 @@ struct LocalExtensionsPage: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
+                // Under the header's title, as every page's column starts.
+                .pageColumn()
                 .padding(.vertical, 8)
             }
             if let page = LocalExtensions.pages.first(where: { $0.id == picked }) {

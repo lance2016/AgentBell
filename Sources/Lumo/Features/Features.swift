@@ -22,11 +22,28 @@ struct FeaturePageView: View {
     let context: FeatureContext
 
     var body: some View {
+        let context = importingContext
         switch page.content {
         case let .cards(cards, layout):
             FeatureCardsPage(cards: cards, layout: layout, maxWidth: page.maxWidth, context: context)
         case let .view(content): content(context)
         }
+    }
+
+    /// Every page asks for Settings › 导入与导出 to bring a file in: it opens with the file
+    /// chooser up and the import aimed at the scope the page shows. A page that keeps
+    /// nothing per project imports into 通用.
+    private var importingContext: FeatureContext {
+        let scope = page.storedProjects == nil ? nil : context.project
+        let open = context.openTransferSettings
+        return FeatureContext(
+            openTransferSettings: {
+                TransferImportRequest.shared.ask(scope: scope)
+                open()
+            },
+            visit: context.visit, searchFocusRequest: context.searchFocusRequest, project: context.project,
+            projects: context.projects, selectProject: context.selectProject
+        )
     }
 }
 
@@ -41,26 +58,22 @@ private struct FeatureCardsPage: View {
 
     var body: some View {
         let cards = cards.filter { visibility.isShown(card: $0.id) }
-        WorkspacePage(maxWidth: maxWidth) { width in
-            ScrollView {
-                VStack(spacing: 0) {
-                    switch layout {
-                    case .grid:
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: BellLayout.toolCardMinWidth),
-                                                     spacing: BellLayout.sectionGap, alignment: .top)],
-                                  alignment: .leading, spacing: BellLayout.sectionGap) {
-                            ForEach(cards) { $0.content(context) }
-                        }
-                    case .column:
-                        VStack(alignment: .leading, spacing: BellLayout.sectionGap) {
-                            ForEach(cards) { $0.content(context) }
-                        }
+        // The scroll view fills the pane, so the empty room beside a wide window scrolls too.
+        ScrollView {
+            VStack(spacing: 0) {
+                switch layout {
+                case .grid:
+                    CardColumns {
+                        ForEach(cards) { $0.content(context) }
                     }
-                    if cards.isEmpty { AllCardsOff() }
+                case .column:
+                    VStack(alignment: .leading, spacing: BellLayout.sectionGap) {
+                        ForEach(cards) { $0.content(context) }
+                    }
                 }
-                .frame(width: width, alignment: .leading)
-                .padding(.vertical, BellLayout.inset)
+                if cards.isEmpty { AllCardsOff() }
             }
+            .workspaceColumn(maxWidth: maxWidth)
         }
     }
 }

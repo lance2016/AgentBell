@@ -48,7 +48,7 @@ struct DevSitesCard: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
             if model.results.isEmpty && !model.isChecking {
-                Text("用 HTTPS 访问 Claude、OpenAI、GitHub、npm、PyPI、Docker Hub，百度做国内对照。按系统代理设置走，和浏览器一样；终端里的工具看环境变量，见下面的代理卡")
+                Text("用 HTTPS 访问 Claude、OpenAI、GitHub、npm、PyPI、Docker Hub，百度做国内对照。按系统代理设置走，和浏览器一样；终端里的工具看环境变量，见「代理」卡")
                     .font(.rowDetail)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

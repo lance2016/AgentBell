@@ -20,6 +20,8 @@ struct ChannelSettings: View {
     @State private var editingPrompts = false
     @State private var member: MemberEditor.Mode?
     @State private var showAllRequests = false
+    /// A request about to be refused: the refusal reaches the person at once, so it asks first.
+    @State private var refusing: AccessRequest?
 
     /// Rows shown while a list is folded; UI_DESIGN.md §6.
     private static let foldedRequests = 3
@@ -40,6 +42,16 @@ struct ChannelSettings: View {
         .sheet(item: $member) { MemberEditor(feishu: feishu, mode: $0) }
         .sheet(isPresented: $editingChat) { ChatEndpointEditor(chat: feishu.chat) }
         .sheet(isPresented: $editingPrompts) { ChatContextEditor(feishu: feishu) }
+        .confirmationDialog("拒绝「\(refusing?.name ?? "")」的申请？",
+                            isPresented: Binding(get: { refusing != nil }, set: { if !$0 { refusing = nil } }),
+                            presenting: refusing) { request in
+            Button("拒绝", role: .destructive) {
+                feishu.access.decide(request.id, granted: nil, by: AppBrand.displayName)
+            }
+            Button("取消", role: .cancel) {}
+        } message: { _ in
+            Text("对方会马上在飞书里收到拒绝的卡片")
+        }
     }
 
     // MARK: Bots
@@ -77,7 +89,7 @@ struct ChannelSettings: View {
                 AccessRequestRow(request: request,
                                  isMember: feishu.people.contains { $0.id == request.openID && $0.bot == request.bot },
                                  via: many ? feishu.bot(request.bot)?.title : nil) {
-                    feishu.access.decide(request.id, granted: nil, by: AppBrand.displayName)
+                    refusing = request
                 } approve: {
                     member = .approve(request)
                 }
@@ -100,13 +112,13 @@ struct ChannelSettings: View {
     private var pushSection: some View {
         Section("推送") {
             LabeledContent {
-                Picker("会话提醒", selection: $push) {
+                Picker("会话通知", selection: $push) {
                     ForEach(FeishuChannel.PushMode.allCases) { Text($0.title).tag($0) }
                 }
                 .labelsHidden()
                 .fixedSize()
             } label: {
-                Text("会话提醒")
+                Text("会话通知")
                 Text("等你确认、出错、长回合做完时发卡片。离开电脑指 5 分钟没动或已锁屏")
             }
             if push != .off { targetRow }
@@ -133,7 +145,7 @@ struct ChannelSettings: View {
                     .labelsHidden()
                     .fixedSize()
                 }
-                Button("测试") { Task { await feishu.sendTest() } }
+                Button("发送测试通知") { Task { await feishu.sendTest() } }
                     .disabled(feishu.sendingTest || target.flatMap(feishu.sender(for:))?.isConfigured != true)
             }
         } label: {
