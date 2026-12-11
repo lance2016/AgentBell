@@ -78,7 +78,8 @@ struct TaskFocusCard: View {
                 case .commit:
                     CommitSheet(status: git, live: live(in: deliveryDirectory), actions: actions) { gitSheet = nil }
                 case .push:
-                    PushSheet(cwd: deliveryDirectory, live: live(in: deliveryDirectory), actions: actions) { gitSheet = nil }
+                    PushSheet(cwd: deliveryDirectory, live: live(in: deliveryDirectory), actions: actions,
+                              handOff: { actions.resolveConflicts(task.id, deliveryDirectory) }) { gitSheet = nil }
                 }
             }
         }
@@ -151,7 +152,17 @@ struct TaskFocusCard: View {
         }
     }
 
+    /// A rebase stopped in the delivery directory comes before every step.
     @ViewBuilder private var delivering: some View {
+        if let rebase = git?.rebase, let deliveryDirectory {
+            RebaseStoppedView(cwd: deliveryDirectory, rebase: rebase,
+                              handOff: { actions.resolveConflicts(task.id, deliveryDirectory) }) { refreshGit() }
+        } else {
+            deliverySteps
+        }
+    }
+
+    @ViewBuilder private var deliverySteps: some View {
         let step = deliveryStep
         switch step {
         case .commit:

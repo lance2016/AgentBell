@@ -100,6 +100,11 @@ final class TaskStore {
         update(id) { $0.unlinking(sessionID: sessionID) }
     }
 
+    /// 指定工作目录: the folder the workspace's work is in, or nil to follow its session.
+    func pin(_ folder: String?, for workspace: TaskWorkspace, in id: UUID) {
+        update(id) { $0.pinning(folder, for: workspace) }
+    }
+
     func unlink(workspace cwd: String, from id: UUID) {
         update(id) { $0.unlinking(workspace: cwd) }
     }

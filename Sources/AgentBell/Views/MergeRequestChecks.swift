@@ -3,14 +3,19 @@ import BellUI
 import SwiftUI
 
 /// 提交前检查 in the MR form, run as soon as it opens: whether the branch holds the
-/// latest of the target (else it is rebased first), and the repository's 推送前检查, the
-/// format or lint step its pipeline starts with. Set per repository and optional: with
-/// none it is skipped. `passed` turns true only once both are through.
+/// latest of the target (else 变基 rebases it here, then a branch already pushed is force
+/// pushed once confirmed), and the repository's 推送前检查, the format or lint step its
+/// pipeline starts with. Set per repository and optional: with none it is skipped.
+/// `passed` turns true only once both are through.
 struct MergeRequestChecks: View {
     let directory: String
     let branch: String
     let target: String
     @Binding var passed: Bool
+    /// Hands a rebase stopped on clashes to Claude.
+    let handOff: () -> Void
+    /// The branch has new commits: the form's own check is read again.
+    let branchMoved: () -> Void
 
     private enum Base: Equatable {
         case checking
@@ -32,6 +37,16 @@ struct MergeRequestChecks: View {
     @ViewState private var baseRun = 0
     @ViewState private var formatRun = 0
     @ViewState private var settingCheck = false
+    @ViewState private var rebase: RebaseStep?
+
+    /// Bringing the branch up to the target, once 变基 is clicked.
+    private enum RebaseStep {
+        case running(String)
+        case stopped(WorkspaceGit.Rebase)
+        /// Rebased a branch already on origin: the push that replaces it waits for a click.
+        case forcePush(WorkspaceGit.PushPlan)
+        case failed(WorkspaceGit.Failure)
+    }
 
     /// Typing in 合并到 settles before origin is asked.
     private static let typingPause: Duration = .milliseconds(600)
@@ -39,7 +54,8 @@ struct MergeRequestChecks: View {
     private var trimmedTarget: String { target.trimmingCharacters(in: .whitespaces) }
 
     private var allPassed: Bool {
-        guard base == .done(.upToDate) else { return false }
+        // A rebase under way, or a force push still waiting, is not through yet.
+        guard base == .done(.upToDate), rebase == nil else { return false }
         switch format {
         case .none, .passed: return true
         default: return false
@@ -83,21 +99,58 @@ struct MergeRequestChecks: View {
                     Text(message).foregroundStyle(Color.bellRed)
                 }
                 Spacer(minLength: 8)
-                if base != .checking {
+                if base != .checking, rebase == nil {
                     Button("重新检查") { baseRun += 1 }.controlSize(.small)
                 }
             }
-            if case .done(.behind) = base {
-                Text(MergeRequestPublisher.rebaseCommand(target: trimmedTarget))
-                    .font(.toolCode)
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-                Text("在工作区终端里执行，解决冲突后强制推送（推送时会提示），再回来重新检查。")
-                    .font(.rowDetail)
-                    .foregroundStyle(.secondary)
-            }
+            if case .done(.behind) = base { rebaseRow }
         }
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private var rebaseRow: some View {
+        switch rebase {
+        case nil:
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("把 \(branch) 的提交接到 origin/\(trimmedTarget) 后面")
+                    .font(.rowDetail)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                Button("变基到 origin/\(trimmedTarget)") { startRebase() }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+            }
+        case .running(let text):
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.mini)
+                Text(text).font(.rowDetail).foregroundStyle(.secondary)
+            }
+        case .stopped(let stopped):
+            RebaseStoppedView(cwd: directory, rebase: stopped, handOff: handOff) { await afterRebase() }
+        case .forcePush(let plan):
+            VStack(alignment: .leading, spacing: 6) {
+                Text("变基改写了已推送的提交。强制推送 origin/\(plan.branch) 后才能提 MR，"
+                     + "只替换你自己推过的 \(plan.overwritten.count) 个旧提交；这期间有人推了新提交的话会失败，不会覆盖。")
+                    .font(.rowDetail)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    Button("强制推送") { forcePush(plan) }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Color.bellRed)
+                    Button("先不推") { rebase = nil; branchMoved() }
+                        .help("分支留在本地变基后的样子，之后在工作区里推送")
+                }
+                .controlSize(.small)
+            }
+        case .failed(let failure):
+            VStack(alignment: .leading, spacing: 6) {
+                Text(failure.message).font(.rowDetail).foregroundStyle(Color.bellRed)
+                if !failure.output.isEmpty { failureOutput(failure.output) }
+                Button("重新检查") { rebase = nil; branchMoved() }.controlSize(.small)
+            }
+        }
     }
 
     @ViewBuilder private var formatRow: some View {
@@ -201,6 +254,62 @@ struct MergeRequestChecks: View {
             // Superseded by a newer target or closed.
         } catch {
             base = .failed(error.localizedDescription)
+        }
+    }
+
+    private func startRebase() {
+        let onto = trimmedTarget
+        rebase = .running("正在变基到 origin/\(onto)…")
+        Task {
+            do {
+                if case .stopped(let files) = try await WorkspaceGit.rebase(cwd: directory, onto: onto) {
+                    rebase = .stopped(WorkspaceGit.Rebase(branch: branch, conflicts: files))
+                    return
+                }
+                await afterRebase()
+            } catch {
+                rebase = .failed(error as? WorkspaceGit.Failure ?? WorkspaceGit.Failure(error.localizedDescription))
+            }
+        }
+    }
+
+    /// Still stopped: the files now left. Put back: nothing changed, the form reads again.
+    /// Done on a branch origin already has: the force push waits; otherwise the form reads
+    /// the new commits.
+    private func afterRebase() async {
+        guard let status = await WorkspaceGit.status(cwd: directory) else {
+            rebase = .failed(WorkspaceGit.Failure("读取分支状态失败。"))
+            return
+        }
+        if let stopped = status.rebase {
+            rebase = .stopped(stopped)
+            return
+        }
+        guard case .diverged = status.sync else {
+            rebase = nil
+            branchMoved()
+            return
+        }
+        rebase = .running("正在读取 origin/\(branch)…")
+        do {
+            let plan = try await WorkspaceGit.preparePush(cwd: directory)
+            if let refusal = plan.refusal { throw WorkspaceGit.Failure(refusal) }
+            rebase = .forcePush(plan)
+        } catch {
+            rebase = .failed(error as? WorkspaceGit.Failure ?? WorkspaceGit.Failure(error.localizedDescription))
+        }
+    }
+
+    private func forcePush(_ plan: WorkspaceGit.PushPlan) {
+        rebase = .running("正在强制推送 origin/\(plan.branch)…")
+        Task {
+            do {
+                try await WorkspaceGit.push(plan)
+                rebase = nil
+                branchMoved()
+            } catch {
+                rebase = .failed(error as? WorkspaceGit.Failure ?? WorkspaceGit.Failure(error.localizedDescription))
+            }
         }
     }
 

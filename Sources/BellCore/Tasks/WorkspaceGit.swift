@@ -41,6 +41,8 @@ public enum WorkspaceGit {
         /// The repository has `.pre-commit-config.yaml` but no pre-commit hook installed,
         /// so commits here are not checked.
         public var preCommitHookMissing = false
+        /// A rebase stopped part way; `branch` is nil meanwhile.
+        public var rebase: Rebase?
 
         public var sync: Sync {
             guard branch != nil else { return .detached }
@@ -55,6 +57,25 @@ public enum WorkspaceGit {
         }
 
         public var isProtected: Bool { WorkspaceGit.isProtected(branch, defaultBranch: defaultBranch) }
+    }
+
+    /// A rebase git stopped part way, as it left it in the checkout's git folder.
+    public struct Rebase: Sendable, Equatable {
+        /// The branch being rebased; nil when it was started on a detached HEAD.
+        public var branch: String?
+        /// Files git could not merge, from the checkout's top folder.
+        public var conflicts: [String]
+
+        public init(branch: String?, conflicts: [String]) {
+            self.branch = branch
+            self.conflicts = conflicts
+        }
+    }
+
+    public enum RebaseOutcome: Sendable, Equatable {
+        case done
+        /// Stopped on a commit whose changes clash with the target's: these files.
+        case stopped(conflicts: [String])
     }
 
     public struct Commit: Sendable, Equatable, Identifiable {
@@ -75,6 +96,8 @@ public enum WorkspaceGit {
         public let remoteHead: String?
         public let force: Bool
         public let isProtected: Bool
+        /// How many of origin's commits the branch lacks: all those a force push drops.
+        public let behind: Int
         /// Local commits origin does not have, newest first, at most `listLimit`.
         public let outgoing: [Commit]
         /// origin's commits a force push drops, newest first.
@@ -90,6 +113,10 @@ public enum WorkspaceGit {
             if force, let remoteHead { arguments.append("--force-with-lease=\(ref):\(remoteHead)") }
             return arguments + ["origin", "\(ref):\(ref)"]
         }
+
+        /// origin has commits by someone else that a force push would drop: they are taken
+        /// in by rebasing onto origin's copy instead.
+        public var needsRebase: Bool { force && !isProtected && refusal != nil }
 
         /// The command as it would be typed, shown before it runs.
         public var commandLine: String { "git " + arguments.joined(separator: " ") }
@@ -130,11 +157,22 @@ public enum WorkspaceGit {
             return output.printed
         }
         guard let paths = await read(["rev-parse", "--path-format=absolute", "--show-toplevel",
-                                      "--git-common-dir", "--git-path", "hooks/pre-commit"])?
-                .components(separatedBy: "\n"), paths.count == 3,
-              let porcelain = await read(["status", "--porcelain=v2", "--branch"]) else { return nil }
+                                      "--git-common-dir", "--git-path", "hooks/pre-commit",
+                                      "--git-path", "rebase-merge", "--git-path", "rebase-apply"])?
+                .components(separatedBy: "\n"), paths.count == 5,
+              let porcelain = await read(["status", "--porcelain=v2", "--branch", "-z"]) else { return nil }
         var status = Status(root: paths[0], repositoryKey: paths[1])
-        for line in porcelain.split(separator: "\n") {
+        var conflicts: [String] = []
+        // NUL-separated, so paths come as they are, not quoted; a rename (`2 …`) is followed
+        // by its old path as an entry of its own.
+        var entries = porcelain.split(separator: "\0").makeIterator()
+        while let line = entries.next() {
+            if line.hasPrefix("2 ") { _ = entries.next() }
+            if line.hasPrefix("u ") {
+                // `u XY sub m1 m2 m3 mW h1 h2 h3 path`: the path may hold spaces.
+                let fields = line.split(separator: " ", maxSplits: 10, omittingEmptySubsequences: false)
+                if fields.count == 11 { conflicts.append(String(fields[10])) }
+            }
             if line.hasPrefix("# branch.head ") {
                 let name = String(line.dropFirst("# branch.head ".count))
                 status.branch = name == "(detached)" ? nil : name
@@ -148,6 +186,15 @@ public enum WorkspaceGit {
         let manager = FileManager.default
         status.preCommitHookMissing = manager.fileExists(atPath: paths[0] + "/.pre-commit-config.yaml")
             && !manager.fileExists(atPath: paths[2])
+        // `git am` uses rebase-apply too, with an `applying` file in it.
+        if let folder = [paths[3], paths[4]].first(where: {
+            manager.fileExists(atPath: $0) && !manager.fileExists(atPath: $0 + "/applying")
+        }) {
+            let head = (try? String(contentsOfFile: folder + "/head-name", encoding: .utf8))?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            status.rebase = Rebase(branch: head.flatMap { $0.hasPrefix("refs/heads/") ? String($0.dropFirst(11)) : nil },
+                                   conflicts: conflicts)
+        }
         status.hasOrigin = await read(["remote", "get-url", "origin"]) != nil
         guard status.hasOrigin else { return status }
         status.defaultBranch = await defaultBranch(read)
@@ -300,15 +347,16 @@ public enum WorkspaceGit {
         var refusal: String?
         if status.remoteHead != nil {
             outgoing = await commits(git, directory, ["\(tracking)..HEAD"])
-            if status.behind > 0 { overwritten = await commits(git, directory, ["HEAD..\(tracking)"]) }
+            if status.behind > 0 { overwritten = await commits(git, directory, ["HEAD..\(tracking)"], limit: nil) }
             refusal = pushRefusal(status, overwritten: overwritten, email: await userEmail(git, directory))
+            overwritten = Array(overwritten.prefix(listLimit))
         } else {
             outgoing = await commits(git, directory, ["HEAD", "--not", "--remotes=origin"])
             refusal = status.isProtected ? protectedRefusal(branch) : nil
         }
         return PushPlan(
             directory: cwd, branch: branch, head: head, remoteHead: status.remoteHead,
-            force: status.ahead > 0 && status.behind > 0, isProtected: status.isProtected,
+            force: status.ahead > 0 && status.behind > 0, isProtected: status.isProtected, behind: status.behind,
             outgoing: outgoing, overwritten: overwritten, fetchWarning: fetchWarning, refusal: refusal
         )
     }
@@ -326,12 +374,12 @@ public enum WorkspaceGit {
         case .synced:
             return "本地和 origin/\(branch) 一致，没有要推送的提交。"
         case .behind(let count):
-            return "origin/\(branch) 比本地多 \(count) 个提交，本地没有新提交要推送。需要的话在终端运行 git pull --ff-only。"
+            return "origin/\(branch) 比本地多 \(count) 个提交，本地没有新提交要推送。"
         case .diverged:
             let others = overwritten.filter { email == nil || $0.email.caseInsensitiveCompare(email ?? "") != .orderedSame }
             if !others.isEmpty {
                 let authors = Array(Set(others.map(\.author))).sorted().joined(separator: "、")
-                return "origin/\(branch) 上有 \(others.count) 个别人的提交（\(authors)），强制推送会把它们丢掉。请先在终端合并或变基。"
+                return "origin/\(branch) 上有 \(others.count) 个别人的提交（\(authors)），强制推送会把它们丢掉。先变基到 origin/\(branch)，把它们接进来再推送。"
             }
             return nil
         default:
@@ -362,6 +410,122 @@ public enum WorkspaceGit {
             throw Failure("推送失败。", output: printed)
         }
         return printed
+    }
+
+    // MARK: - Fast forward and rebase
+
+    /// Fetches the branch from origin and moves it up to origin's copy, when only origin
+    /// has new commits. Uncommitted changes stay; git refuses when one is in a file the
+    /// new commits change.
+    public static func fastForward(cwd: String) async throws {
+        let git = try CommandLineTool.gitExecutable()
+        guard let status = await status(cwd: cwd), let branch = status.branch else {
+            throw Failure("工作区不在任何分支上，没有拉取。")
+        }
+        let tracking = try await fetch(git, cwd: cwd, branch: branch)
+        let output = await run(git, URL(fileURLWithPath: cwd), ["merge", "--ff-only", tracking],
+                               environment: await rewriting(), timeout: 120)
+        guard let output, output.exitCode == 0 else {
+            throw Failure("没能拉取 origin/\(branch)。", output: output.map(combined) ?? "")
+        }
+    }
+
+    /// Fetches `target` from origin, then replays the branch's own commits on top of it.
+    /// Refused with uncommitted changes to tracked files: a stash put back with clashes
+    /// would leave markers in the tree and the changes in the shared stash list. A clash
+    /// stops the rebase on the commit, as in a terminal: continued or aborted later.
+    public static func rebase(cwd: String, onto target: String) async throws -> RebaseOutcome {
+        let git = try CommandLineTool.gitExecutable()
+        guard let status = await status(cwd: cwd) else { throw Failure("这个目录已经不是 Git 仓库了。") }
+        guard status.rebase == nil else { throw Failure("上一次变基还没结束，先继续或放弃它。") }
+        guard status.branch != nil else { throw Failure("工作区不在任何分支上，没有变基。") }
+        guard let changed = await uncommittedChanges(root: status.root) else { throw Failure("读取工作区改动失败，没有变基。") }
+        guard changed.isEmpty else {
+            throw Failure("工作区有未提交的改动，先提交再变基：", output: changed)
+        }
+        let tracking = try await fetch(git, cwd: cwd, branch: target)
+        let output = await run(git, URL(fileURLWithPath: cwd), ["rebase", tracking],
+                               environment: await rewriting(), timeout: 300)
+        return try await outcome(output, cwd: cwd, failure: "变基没成功。")
+    }
+
+    /// Takes up a stopped rebase once its clashes are resolved: every change to tracked
+    /// files is staged, as fixes beside the clashes belong to the commit too, and the rebase
+    /// goes on, keeping each commit's message. A commit left with nothing of its own, as when
+    /// the resolution took the target's side, is dropped; nothing unstaged is left to lose.
+    public static func continueRebase(cwd: String) async throws -> RebaseOutcome {
+        let git = try CommandLineTool.gitExecutable()
+        guard let status = await status(cwd: cwd), let rebase = status.rebase else { return .done }
+        let marked = rebase.conflicts.filter { hasConflictMarkers(status.root + "/" + $0) }
+        guard marked.isEmpty else {
+            throw Failure("这些文件里还有冲突标记，处理完再继续：", output: marked.joined(separator: "\n"))
+        }
+        let directory = URL(fileURLWithPath: status.root)
+        let environment = await rewriting()
+        for arguments in [rebase.conflicts.isEmpty ? nil : ["add", "--"] + rebase.conflicts, ["add", "-u"]] {
+            guard let arguments else { continue }
+            let staged = await run(git, directory, arguments, timeout: 30)
+            guard let staged, staged.exitCode == 0 else {
+                throw Failure("暂存解决好的文件失败。", output: staged.map(combined) ?? "")
+            }
+        }
+        let nothingStaged = await run(git, directory, ["diff", "--cached", "--quiet"], timeout: 10)?.exitCode == 0
+        let arguments = nothingStaged ? ["rebase", "--skip"] : ["rebase", "--continue"]
+        let output = await run(git, directory, arguments, environment: environment, timeout: 300)
+        return try await outcome(output, cwd: cwd, failure: "继续变基没成功。")
+    }
+
+    /// What a Claude session is asked to do with the rebase stopped in `directory`. The
+    /// session may have been started elsewhere, so the folder is named.
+    public static func conflictPrompt(directory: String) -> String {
+        "\(directory) 里的变基停在了冲突上。请到这个目录用 git status 看冲突文件，读两边的提交弄清各自想改什么，"
+            + "合成同时保留两边意图的版本；拿不准怎么合时先停下来问我。每个文件解决后 git add，"
+            + "再运行 GIT_EDITOR=true git rebase --continue，直到变基结束。不要推送，也不要 git rebase --abort。"
+            + "最后简短说说每个文件是怎么合的。"
+    }
+
+    /// Puts the branch back where it was before the rebase.
+    public static func abortRebase(cwd: String) async throws {
+        let git = try CommandLineTool.gitExecutable()
+        let output = await run(git, URL(fileURLWithPath: cwd), ["rebase", "--abort"],
+                               environment: await rewriting(), timeout: 60)
+        guard let output, output.exitCode == 0 else {
+            throw Failure("没能放弃变基。", output: output.map(combined) ?? "")
+        }
+    }
+
+    /// Done, or stopped on clashes git left in the checkout; anything else is a failure.
+    private static func outcome(_ output: ProcessOutput?, cwd: String, failure: String) async throws -> RebaseOutcome {
+        if output?.exitCode == 0, await status(cwd: cwd)?.rebase == nil { return .done }
+        if let rebase = await status(cwd: cwd)?.rebase, !rebase.conflicts.isEmpty {
+            return .stopped(conflicts: rebase.conflicts)
+        }
+        throw Failure(failure, output: output.map(combined) ?? "")
+    }
+
+    /// `refs/remotes/origin/<branch>` once fetched.
+    private static func fetch(_ git: URL, cwd: String, branch: String) async throws -> String {
+        let tracking = "refs/remotes/origin/" + branch
+        let fetched = await run(git, URL(fileURLWithPath: cwd),
+                                ["fetch", "--no-tags", "origin", "+refs/heads/\(branch):\(tracking)"], timeout: 60)
+        guard let fetched, fetched.exitCode == 0 else {
+            throw Failure("没能从 origin 拉取 \(branch)，检查网络和 Git 权限后重试。", output: fetched.map(combined) ?? "")
+        }
+        return tracking
+    }
+
+    /// The login shell's environment, with no editor or password prompt to wait on: a
+    /// rebase keeps each commit's message.
+    private static func rewriting() async -> [String: String] {
+        await LoginShell.environment().merging(["GIT_EDITOR": "true", "GIT_TERMINAL_PROMPT": "0"]) { $1 }
+    }
+
+    /// Read as bytes, so a file in another encoding is checked too.
+    static func hasConflictMarkers(_ path: String) -> Bool {
+        guard let data = FileManager.default.contents(atPath: path) else { return false }
+        return data.split(separator: 0x0A, omittingEmptySubsequences: false).contains {
+            $0.starts(with: Data("<<<<<<< ".utf8)) || $0.starts(with: Data(">>>>>>> ".utf8))
+        }
     }
 
     // MARK: - Checks
@@ -444,8 +608,9 @@ public enum WorkspaceGit {
 
     // MARK: - Helpers
 
-    private static func commits(_ git: URL, _ directory: URL, _ range: [String]) async -> [Commit] {
-        let arguments = ["log", "-n", String(listLimit), "--format=%h%x1f%s%x1f%an%x1f%ae"] + range
+    /// At most `limit` commits, newest first; all of them with nil.
+    private static func commits(_ git: URL, _ directory: URL, _ range: [String], limit: Int? = listLimit) async -> [Commit] {
+        let arguments = ["log"] + (limit.map { ["-n", String($0)] } ?? []) + ["--format=%h%x1f%s%x1f%an%x1f%ae"] + range
         guard let output = await run(git, directory, arguments, timeout: 10), output.exitCode == 0 else { return [] }
         return output.printed.split(separator: "\n").compactMap { line in
             let fields = line.split(separator: "\u{1F}", omittingEmptySubsequences: false).map(String.init)

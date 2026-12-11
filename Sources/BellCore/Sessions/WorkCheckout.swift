@@ -12,6 +12,10 @@ import Foundation
 ///   not change moves nothing either, so a file written elsewhere since still counts.
 /// - a file written with an edit tool moves the session to that file's checkout, the launch
 ///   checkout included.
+/// - a shell command that `cd`s or runs `git -C` into another checkout moves the session
+///   there, and a `cd` back into the launch checkout moves it back; the last one counts. Claude Code puts its shell
+///   back in the launch folder after a command, so an agent that works in a worktree by
+///   starting every command with `cd <worktree> &&` never changes `cwd`.
 /// - a `worktree-state` line, written when Claude Code itself moves the session into or out
 ///   of a worktree (`claude --worktree`, EnterWorktree, ExitWorktree), drops what came
 ///   before: the launch folder `claude agents` lists has moved with it.
@@ -94,8 +98,73 @@ public enum WorkCheckout {
                 guard let found = place((path as NSString).deletingLastPathComponent) else { continue }
                 next.checkout = found == home ? nil : found
             }
+            let shell = next.cwd ?? home
+            for (folder, isCd) in commandFolders(object, from: shell) {
+                guard let found = place(folder) else { continue }
+                if found != home { next.checkout = found } else if isCd { next.checkout = nil }
+            }
         }
         return next
+    }
+
+    /// A `cd`, `pushd` or `git -C` at the start of a command, or after `&&`, `||`, `;`, `|`,
+    /// `(` or a line break, with its folder bare or quoted.
+    private static var folderCommand: Regex<(Substring, Substring, Substring)> {
+        #/(?:^|&&|\|\||;|\||\(|\n)[ \t]*(cd|pushd|git(?:[ \t]+--no-pager)?[ \t]+-C)[ \t]+("[^"\n]+"|'[^'\n]+'|[^\s;&|()]+)/#
+    }
+
+    /// The start of a here-document: its body is a script's text, not commands.
+    private static var hereDocument: Regex<(Substring, Substring)> { #/<<-?[ \t]*['"]?(\w+)['"]?/# }
+
+    /// The existing folders an assistant line's shell commands move into, in order, and
+    /// whether each was a `cd` (which may also lead back to the launch checkout; `git -C`
+    /// often only looks at another checkout, so it never does). Relative folders are taken
+    /// from `shell`, and from the folder an earlier `cd` in the same command went to. A
+    /// folder that names a variable, a command's output or an option is not read.
+    static func commandFolders(_ object: [String: Any], from shell: String) -> [(folder: String, isCd: Bool)] {
+        guard object["type"] as? String == "assistant",
+              let message = object["message"] as? [String: Any],
+              let content = message["content"] as? [[String: Any]]
+        else { return [] }
+        var folders: [(folder: String, isCd: Bool)] = []
+        for block in content {
+            guard block["type"] as? String == "tool_use", block["name"] as? String == "Bash",
+                  let input = block["input"] as? [String: Any],
+                  let command = input["command"] as? String
+            else { continue }
+            var current = shell
+            for match in withoutHereDocuments(command).matches(of: folderCommand) {
+                var word = String(match.output.2)
+                if word.count > 1, let first = word.first, first == "\"" || first == "'", word.last == first {
+                    word = String(word.dropFirst().dropLast())
+                }
+                guard !word.contains("$"), !word.contains("`"), !word.hasPrefix("-") else { continue }
+                let expanded = (word as NSString).expandingTildeInPath
+                let folder = ((expanded.hasPrefix("/") ? expanded : (current as NSString).appendingPathComponent(expanded))
+                    as NSString).standardizingPath
+                var isFolder: ObjCBool = false
+                guard FileManager.default.fileExists(atPath: folder, isDirectory: &isFolder), isFolder.boolValue else { continue }
+                let isCd = !match.output.1.hasPrefix("git")
+                if isCd { current = folder }
+                folders.append((folder, isCd))
+            }
+        }
+        return folders
+    }
+
+    /// The command with each here-document's body left out.
+    static func withoutHereDocuments(_ command: String) -> String {
+        var kept: [Substring] = []
+        var end: String?
+        for line in command.split(separator: "\n", omittingEmptySubsequences: false) {
+            if let delimiter = end {
+                if line.trimmingCharacters(in: .whitespaces) == delimiter { end = nil }
+                continue
+            }
+            kept.append(line)
+            if let opened = line.firstMatch(of: hereDocument) { end = String(opened.output.1) }
+        }
+        return kept.joined(separator: "\n")
     }
 
     /// The files an assistant line writes with edit tools, in order.

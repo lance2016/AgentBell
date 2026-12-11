@@ -151,11 +151,14 @@ struct CommitSheet: View {
 
 /// 推送 and 强制推送: fetches the branch, shows where it goes and what it sends or drops,
 /// runs the repository's 推送前检查, then pushes. Nothing is sent before the button. The
-/// check can be stopped with 取消; the push, once sent, cannot.
+/// check can be stopped with 取消; the push, once sent, cannot. When origin holds someone
+/// else's commits, the way on is a rebase onto origin's copy, then an ordinary push.
 struct PushSheet: View {
     let cwd: String
     let live: Session?
     let actions: TaskActions
+    /// Hands a rebase stopped on clashes to Claude.
+    let handOff: () -> Void
     let close: () -> Void
 
     private enum Phase {
@@ -164,6 +167,9 @@ struct PushSheet: View {
         case checking(WorkspaceGit.PushPlan)
         case pushing(WorkspaceGit.PushPlan)
         case amending(WorkspaceGit.PushPlan)
+        case rebasing(WorkspaceGit.PushPlan)
+        /// The rebase stopped on clashes; the plan is the one it started from.
+        case stopped(WorkspaceGit.PushPlan, WorkspaceGit.Rebase)
         case failed(WorkspaceGit.PushPlan?, WorkspaceGit.Failure)
     }
 
@@ -202,8 +208,11 @@ struct PushSheet: View {
                 }
             case .ready(let plan):
                 planView(plan, failure: nil)
-            case .checking(let plan), .pushing(let plan), .amending(let plan):
+            case .checking(let plan), .pushing(let plan), .amending(let plan), .rebasing(let plan):
                 planView(plan, failure: nil)
+            case .stopped(let plan, let rebase):
+                GitSheetHeading(title: "变基到 origin/\(plan.branch)", detail: plan.directory)
+                RebaseStoppedView(cwd: cwd, rebase: rebase, handOff: { handOff(); close() }) { await afterRebaseStep(plan) }
             case .failed(let plan, let failure):
                 if let plan {
                     planView(plan, failure: failure)
@@ -216,8 +225,10 @@ struct PushSheet: View {
             switch phase {
             case .loading:
                 GitSheetButtons(running: false, runningText: "", close: close) { EmptyView() }
-            case .ready(let plan), .checking(let plan), .pushing(let plan), .amending(let plan):
+            case .ready(let plan), .checking(let plan), .pushing(let plan), .amending(let plan), .rebasing(let plan):
                 planButtons(plan, failure: nil)
+            case .stopped:
+                GitSheetButtons(running: false, runningText: "", close: close) { EmptyView() }
             case .failed(let plan, let failure):
                 if let plan {
                     planButtons(plan, failure: failure)
@@ -232,7 +243,7 @@ struct PushSheet: View {
 
     private var isRunning: Bool {
         switch phase {
-        case .checking, .pushing, .amending: true
+        case .checking, .pushing, .amending, .rebasing: true
         default: false
         }
     }
@@ -259,6 +270,7 @@ struct PushSheet: View {
         switch phase {
         case .checking: return "正在运行推送前检查…"
         case .amending: return "正在并入上一次提交…"
+        case .rebasing: return "正在变基…"
         default: return "正在推送…"
         }
     }
@@ -288,7 +300,9 @@ struct PushSheet: View {
         if !plan.outgoing.isEmpty {
             CommitList(title: "要推送的提交（\(plan.outgoing.count)）", commits: plan.outgoing, color: .primary)
         }
-        if plan.force && !plan.overwritten.isEmpty {
+        if plan.needsRebase {
+            CommitList(title: "origin 上本地还没有的提交（\(plan.overwritten.count)）", commits: plan.overwritten, color: .primary)
+        } else if plan.force && !plan.overwritten.isEmpty {
             CommitList(title: "origin 上会被覆盖的提交（\(plan.overwritten.count)）", commits: plan.overwritten, color: .bellRed)
             if plan.refusal == nil {
                 Note("这些是你之前推上去的版本（修改或变基之前）。强制推送后 origin 上只留本地的提交。"
@@ -296,7 +310,7 @@ struct PushSheet: View {
                      color: .secondary)
             }
         }
-        if let refusal = plan.refusal { Note(refusal, color: .bellRed) }
+        if let refusal = plan.refusal { Note(refusal, color: plan.needsRebase ? .secondary : .bellRed) }
         if plan.refusal == nil {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -336,6 +350,17 @@ struct PushSheet: View {
                         .buttonStyle(.borderedProminent)
                         .help("把检查改好的文件并入上一次提交（git commit --amend --no-edit），再重新读取推送。不会自动推送。")
                 }
+            } else if plan.needsRebase {
+                Button { rebase(plan) } label: {
+                    HStack(spacing: 6) {
+                        Text("变基到 origin/\(plan.branch)")
+                        KeyCap(keys: "⌘↩")
+                    }
+                }
+                .keyboardShortcut(.return, modifiers: .command)
+                .buttonStyle(.borderedProminent)
+                .disabled(isRunning)
+                .help("把你的提交接到 origin 的提交后面（git rebase），之后再推送。工作区要先没有未提交的改动")
             } else if plan.refusal == nil {
                 Button { push(plan) } label: {
                     HStack(spacing: 6) {
@@ -380,6 +405,37 @@ struct PushSheet: View {
                 phase = .failed(plan, error as? WorkspaceGit.Failure ?? WorkspaceGit.Failure(error.localizedDescription))
             }
             work = nil
+        }
+    }
+
+    /// Replays the local commits on origin's copy of the branch, then reads the push again:
+    /// an ordinary push now. A clash stops the rebase in the sheet.
+    private func rebase(_ plan: WorkspaceGit.PushPlan) {
+        phase = .rebasing(plan)
+        startedAt = Date()
+        work = Task {
+            do {
+                switch try await WorkspaceGit.rebase(cwd: cwd, onto: plan.branch) {
+                case .done:
+                    work = nil
+                    await load()
+                    return
+                case .stopped:
+                    await afterRebaseStep(plan)
+                }
+            } catch {
+                phase = .failed(plan, error as? WorkspaceGit.Failure ?? WorkspaceGit.Failure(error.localizedDescription))
+            }
+            work = nil
+        }
+    }
+
+    /// Still stopped: the files now left; ended or put back: the push read again.
+    private func afterRebaseStep(_ plan: WorkspaceGit.PushPlan) async {
+        if let rebase = await WorkspaceGit.status(cwd: cwd)?.rebase {
+            phase = .stopped(plan, rebase)
+        } else {
+            await load()
         }
     }
 

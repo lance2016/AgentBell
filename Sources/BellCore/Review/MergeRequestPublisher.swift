@@ -171,7 +171,7 @@ public enum MergeRequestPublisher {
               let count = Int(ReviewRunner.string(try await ReviewRunner.runGit(
                   git, directory, ["rev-list", "--count", "\(remote)..\(head)"], failure: "无法比较本地和 origin 的提交。"
               ))) else {
-            throw UserFacingError("origin 上的 \(branch) 有本地没有的提交：可能是你修改过已经推送的提交，也可能是别人推的。请先在任务的工作区里点推送按钮查看（会先拉取 origin 的最新状态），自己的旧版本可以覆盖，别人的提交要先在终端合并，再提交 MR。")
+            throw UserFacingError("origin 上的 \(branch) 有本地没有的提交：可能是你修改过已经推送的提交，也可能是别人推的。请先在任务的工作区里点推送：自己的旧版本可以强制推送覆盖，别人的提交可以变基接进来，再提交 MR。")
         }
         return .ahead(count)
     }
@@ -192,11 +192,6 @@ public enum MergeRequestPublisher {
         ))
         guard let behind = Int(counted) else { throw UserFacingError("无法比较当前分支和 \(target)。") }
         return behind == 0 ? .upToDate : .behind(behind)
-    }
-
-    /// What to run in the workspace to rebase onto the target.
-    public static func rebaseCommand(target: String) -> String {
-        "git fetch origin \(target) && git rebase origin/\(target)"
     }
 
     // MARK: - Publish
@@ -268,8 +263,8 @@ public enum MergeRequestPublisher {
             throw UserFacingError(refusal)
         }
         if case .behind(let count) = try await baseState(directory: check.directory, target: draft.targetBranch) {
-            throw UserFacingError("\(check.branch) 落后 origin/\(draft.targetBranch) \(count) 个提交，需要先 rebase：\n"
-                                + rebaseCommand(target: draft.targetBranch))
+            throw UserFacingError("origin/\(draft.targetBranch) 刚有了 \(count) 个新提交，\(check.branch) 还没包含。"
+                                + "点「重新检查分支」，再在提交前检查里点「变基到 origin/\(draft.targetBranch)」。")
         }
         // A preflight read prevents a stale form from making a second create. An MR
         // found unexpectedly is not evidence that this particular delivery succeeded.
