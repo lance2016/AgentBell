@@ -25,6 +25,9 @@ public enum RemoteCommand: Equatable, Sendable {
     case question(String)
     /// `开发 …`: what an admin wants built; answered with a confirmation card.
     case develop(String)
+    /// 「催审查」「帮我催一下」: the admin's MRs that still wait on reviewers, listed before
+    /// each reviewer gets a reminder in Feishu.
+    case chase
     /// `/agent` followed by something it does not know.
     case unknown(String)
     /// Plain text, not addressed to `/agent`.
@@ -39,6 +42,7 @@ public enum RemoteCommand: Equatable, Sendable {
         if text.trimmingCharacters(in: CharacterSet(charactersIn: "?？。.").union(.whitespacesAndNewlines)) == myRequirementsWord {
             return .myRequirements
         }
+        if isChase(text) { return .chase }
         if ["help", "帮助", "/help"].contains(first), words.count == 1 { return .help }
         guard first == "/agent" else { return text.contains(Self.mergeRequestMarker) ? .review(text) : .none }
         guard words.count > 1 else { return .help }
@@ -62,6 +66,17 @@ public enum RemoteCommand: Equatable, Sendable {
     static let myRequirementsWord = "我的需求"
     static let questionWord = "问项目"
     static let developWord = "开发"
+    /// What asks for 催审查, once spaces, punctuation and case are dropped.
+    static let chaseWords: Set<String> = ["催审查", "催审", "催一下", "催一下审查", "帮我催一下", "帮我催催", "帮我催一下审查",
+                                          "催review", "催一下review", "帮我催一下review"]
+
+    /// Only the whole message: 「催一下张三」 or 「帮我催一下进度」 stay small talk.
+    static func isChase(_ text: String) -> Bool {
+        let kept = text.lowercased().unicodeScalars.filter {
+            !CharacterSet.whitespacesAndNewlines.contains($0) && !CharacterSet.punctuationCharacters.contains($0)
+        }
+        return chaseWords.contains(String(String.UnicodeScalarView(kept)))
+    }
 
     /// The text after `开发` when a space or a colon follows it, so 「开发那边说…」 stays
     /// small talk.
@@ -93,7 +108,8 @@ public enum RemoteCommand: Equatable, Sendable {
         case .review: .review
         case .requirement, .myRequirements: .requirements
         case .question: .projectQuestions
-        case .help, .unknown, .none: nil
+        // Admins only, checked where it is answered: it reads GitLab as the Mac's user.
+        case .help, .unknown, .none, .chase: nil
         }
     }
 }
@@ -105,6 +121,8 @@ public enum MenuCommand: String, CaseIterable, Sendable {
     /// A blank requirement form.
     case requirement
     case myRequirements
+    /// 催审查, for admins.
+    case chase
 
     public var title: String {
         switch self {
@@ -112,12 +130,14 @@ public enum MenuCommand: String, CaseIterable, Sendable {
         case .status: "状态"
         case .requirement: "提需求"
         case .myRequirements: "我的需求"
+        case .chase: "催审查"
         }
     }
 
+    /// Sessions mean admins: only they have it.
     public var capability: RemoteCapability {
         switch self {
-        case .list, .status: .sessions
+        case .list, .status, .chase: .sessions
         case .requirement, .myRequirements: .requirements
         }
     }
@@ -164,6 +184,7 @@ public struct RemoteReport: Sendable {
                 **/agent sessions**　开着的会话和最近关掉的
                 **/agent session <ID>**　一个会话的详情，ID 写前几位就行；回复会话提醒卡片时可以不写
                 **开发 <要做的事>**　让 Claude Code 在这台 Mac 上开发：先回确认卡片，点「开始开发」才开工；要先在 LUMO 设置里打开「飞书里开发」
+                **催审查**　列出你提的 MR 里还没审的人，确认后私聊每人一张卡片；群里 @ 机器人说「帮我催一下」也行
                 """
             case .review:
                 "**发一个 GitLab MR 链接**　在这台 Mac 上审查代码，做完回复在原消息下面；也可以写 `/agent review <链接>`"
@@ -214,7 +235,7 @@ public struct RemoteReport: Sendable {
     public func answer(_ command: RemoteCommand, about replied: String? = nil) -> FeishuCard {
         switch command {
         // Reviews, requirements and questions are answered by their own flows; asked here, they get the list.
-        case .help, .none, .review, .requirement, .myRequirements, .question, .develop:
+        case .help, .none, .review, .requirement, .myRequirements, .question, .develop, .chase:
             return FeishuCard(title: "LUMO 能做什么", tone: .blue, blocks: [Self.helpText],
                               note: "只读：可以查看，不能操作会话")
         case .unknown(let word):
