@@ -171,12 +171,12 @@ final class FeishuChat {
                   run: (ChatToolCall) async -> ToolResult, onText: (String) -> Void) async throws -> Outcome {
         guard let endpoint, let key = savedKey() else { throw ChatFailure("还没配置模型接口") }
         let started = Date()
-        let tools = offer.tools
+        let tools = offer.specs(prompts, projects: projects)
         let system = systemPrompt(offer: offer)
         var turns = memory.history(for: chat, asker: asker, offer: offer) + [ChatTurn(.user, text)]
         var calls = 0
         for round in 0...Self.toolRounds {
-            let offered = round < Self.toolRounds ? tools.map { $0.spec(prompts, projects: projects) } : []
+            let offered = round < Self.toolRounds ? tools : []
             var answer = try await stream(endpoint, key: key, system: system, turns: turns, tools: offered, onText: onText)
             guard !offered.isEmpty, !answer.toolCalls.isEmpty else {
                 let reply = answer.text.trimmingCharacters(in: .whitespacesAndNewlines)

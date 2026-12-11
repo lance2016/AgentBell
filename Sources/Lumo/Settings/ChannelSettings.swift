@@ -2,9 +2,10 @@ import BellCore
 import BellUI
 import SwiftUI
 
-/// 飞书机器人, in the order it is set up: the bots (one per company), requests waiting
-/// for an answer, what is pushed, small talk, development from Feishu, the projects
-/// people may ask about, and how 催审查 finds reviewers. A bot's connection, credentials and members
+/// 飞书机器人, from who to what: the bots (one per company) and requests waiting for an
+/// answer; everything the bot can do and who may use it, custom tools included; then what
+/// each feature needs (the small-talk model, development from Feishu, the projects people
+/// may ask about, how 催审查 finds reviewers); what is pushed comes last. A bot's connection, credentials and members
 /// live in its own sheet, so one bot and five look the same. Members only ever come in
 /// through 申请开通 in Feishu.
 struct ChannelSettings: View {
@@ -31,11 +32,12 @@ struct ChannelSettings: View {
             Section { SettingsPaneHeader(.channels) }
             botsSection
             if !feishu.access.pending.isEmpty { requestsSection }
-            pushSection
+            AbilitiesSection(feishu: feishu)
             chatSection
             DevSessionsSection(dev: feishu.dev, projects: feishu.questions.projects.count)
             QuestionProjectsSection(questions: feishu.questions)
             ChaseSection()
+            pushSection
         }
         .sheet(isPresented: $addingBot) { BotEditor(feishu: feishu, bot: nil) }
         .sheet(item: Binding(get: { openBot.flatMap { feishu.bot($0) } }, set: { openBot = $0?.appID })) { BotSheet(feishu: feishu, bot: $0) }
@@ -185,7 +187,8 @@ struct ChannelSettings: View {
         let chat = feishu.chat
         let prompts = chat.prompts.custom.isEmpty ? "默认提示词" : "改过 \(chat.prompts.custom.count) 段"
         let memory = chat.rounds == 0 ? "不记上下文" : "记住 \(chat.rounds) 轮"
-        return "\(prompts) · \(RemoteChatTool.allCases.count) 个工具 · \(memory)"
+        let custom = feishu.tools.tools.filter(\.isEnabled).count
+        return "\(prompts) · \(RemoteChatTool.allCases.count) 个工具" + (custom == 0 ? "" : "，\(custom) 个自定义") + " · \(memory)"
     }
 
     private var chatEndpointNote: String {

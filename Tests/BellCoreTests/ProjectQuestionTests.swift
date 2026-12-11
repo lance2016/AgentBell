@@ -58,20 +58,20 @@ struct ProjectQuestionTests {
         let origin = ProjectQuestion.Origin(asker: "小王", place: "群聊「产品群」", inGroup: true,
                                             question: .init(text: "这个支持吗", quoted: "能不能断点续传？"))
         let answer = ProjectQuestion.Answer(text: "支持。\n\n## 原因\n见 `Upload.swift:42`", commit: "0123456789abcdef")
-        let card = ProjectQuestion.reviewCard(id: "q1", answer, project: robot, origin: origin)
+        let source = ProjectQuestion.source(robot, commit: answer.commit)
+        let card = JobCards.review(id: "q1", title: "问项目 · robot", origin: origin.job, answer: answer.text, note: source)
         #expect(card.buttons.map(\.text) == ["发到群里", "不发"])
-        #expect(card.buttons.compactMap { ProjectQuestion.Decision.parse($0.value) }
-                == [.init(id: "q1", send: true), .init(id: "q1", send: false)])
+        #expect(card.buttons.compactMap { JobAction.parse($0.value) } == [.send("q1"), .hold("q1")])
         #expect(card.blocks[0].contains("**小王** 在群聊「产品群」问：") && card.blocks[0].contains("> 引用：能不能断点续传？"))
         #expect(card.note?.contains("Claude Opus 5.5 读 robot 的代码分析（origin/main @ 01234567）") == true)
-        let sent = ProjectQuestion.reviewCard(id: "q1", answer, project: robot, origin: origin, decided: true)
+        let sent = JobCards.review(id: "q1", title: "问项目 · robot", origin: origin.job, answer: answer.text, note: source, decided: true)
         #expect(sent.buttons.isEmpty && sent.note?.hasSuffix("已回复对方") == true)
         let direct = ProjectQuestion.Origin(asker: "小王", place: "私聊", inGroup: false, question: .init(text: "问"))
-        #expect(ProjectQuestion.reviewCard(id: "q2", answer, project: robot, origin: direct).buttons.first?.text == "回复对方")
+        #expect(JobCards.review(id: "q2", title: "t", origin: direct.job, answer: "a", note: "n").buttons.first?.text == "回复对方")
         // The asker's card has only the answer and where it came from.
-        let reply = ProjectQuestion.answerCard(answer, project: robot)
+        let reply = JobCards.answer(answer.text, note: source)
         #expect(reply.buttons.isEmpty && reply.blocks.count == 1 && !reply.blocks[0].contains("小王"))
-        #expect(ProjectQuestion.Decision.parse(["action": "menu", "id": "q1", "send": "1"]) == nil)
+        #expect(JobAction.parse(["action": "menu", "id": "q1", "do": "send"]) == nil)
     }
 
     @Test func aProjectNeedsANameARepositoryAndABranch() throws {

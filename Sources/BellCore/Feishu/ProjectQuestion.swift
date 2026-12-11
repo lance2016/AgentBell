@@ -117,6 +117,11 @@ public enum ProjectQuestion {
     public struct Answer: Equatable, Sendable {
         public let text: String
         public let commit: String
+
+        public init(text: String, commit: String) {
+            self.text = text
+            self.commit = commit
+        }
     }
 
     /// Fetches the project's branch from origin, checks that commit out on its own and has
@@ -124,6 +129,26 @@ public enum ProjectQuestion {
     /// afterwards, whatever happens.
     public static func answer(_ question: Question, about project: QuestionProject, prompt: String, claude: URL,
                               root: URL = checkoutsRoot) async throws -> Answer {
+        try await withCheckout(of: project, root: root) { checkout, folder, commit in
+            let input = input(prompt: prompt, project: project, commit: String(commit.prefix(10)), question: question)
+            let answer = try await BackgroundClaude.run(
+                purpose: "project question", claude: claude, input: Data(input.utf8),
+                inputFile: folder.appendingPathComponent("question-input.txt"), in: checkout, tools: tools,
+                modelArguments: ["--model", model], modelName: model, timeout: timeout,
+                timeoutMessage: "Claude Code 分析超过 \(Int(timeout / 60)) 分钟，没有写完。"
+            )
+            return Answer(text: answer.text, commit: commit)
+        }
+    }
+
+    /// Fetches the project's branch from origin and checks that commit out into a folder of
+    /// its own under `root` for `body`, which gets the checkout, the folder around it and
+    /// the commit. The user's working tree is never touched, and the checkout is removed
+    /// afterwards, whatever happens.
+    public static func withCheckout<T: Sendable>(
+        of project: QuestionProject, root: URL,
+        _ body: (_ checkout: URL, _ folder: URL, _ commit: String) async throws -> T
+    ) async throws -> T {
         let directory = URL(fileURLWithPath: project.path, isDirectory: true)
         guard FileManager.default.fileExists(atPath: directory.appendingPathComponent(".git").path) else {
             throw UserFacingError("项目 \(project.name) 的目录不是 Git 仓库：\(project.path)")
@@ -140,15 +165,9 @@ public enum ProjectQuestion {
                     failure: "没能检出 \(project.name) 的代码。", timeout: 120
                 )
             }
-            let input = input(prompt: prompt, project: project, commit: String(commit.prefix(10)), question: question)
-            let answer = try await BackgroundClaude.run(
-                purpose: "project question", claude: claude, input: Data(input.utf8),
-                inputFile: folder.appendingPathComponent("question-input.txt"), in: checkout, tools: tools,
-                modelArguments: ["--model", model], modelName: model, timeout: timeout,
-                timeoutMessage: "Claude Code 分析超过 \(Int(timeout / 60)) 分钟，没有写完。"
-            )
+            let result = try await body(checkout, folder, commit)
             await discard(checkout, folder: folder, repository: directory, root: root, git: git)
-            return Answer(text: answer.text, commit: commit)
+            return result
         } catch {
             await discard(checkout, folder: folder, repository: directory, root: root, git: git)
             throw error
@@ -230,19 +249,6 @@ public enum ProjectQuestion {
 // MARK: Cards
 
 extension ProjectQuestion {
-    /// A click on an admin's card: which question, and whether to send its answer.
-    public struct Decision: Equatable, Sendable {
-        public let id: String
-        public let send: Bool
-
-        public static func parse(_ value: [String: String]) -> Decision? {
-            guard value["action"] == "question", let id = value["id"], let send = value["send"] else { return nil }
-            return Decision(id: id, send: send == "1")
-        }
-
-        var value: [String: String] { ["action": "question", "id": id, "send": send ? "1" : "0"] }
-    }
-
     /// Who asked, where and what, as the admin's cards show it.
     public struct Origin: Equatable, Sendable {
         public let asker: String
@@ -257,6 +263,11 @@ extension ProjectQuestion {
             self.inGroup = inGroup
             self.question = question
         }
+
+        /// As the shared job cards show it.
+        public var job: JobOrigin {
+            JobOrigin(asker: asker, place: place, inGroup: inGroup, text: question.text, quoted: question.quoted)
+        }
     }
 
     /// The asker is told the question is being worked on.
@@ -265,49 +276,7 @@ extension ProjectQuestion {
     }
 
     /// Where the answer came from, under it.
-    static func source(_ project: QuestionProject, commit: String) -> String {
+    public static func source(_ project: QuestionProject, commit: String) -> String {
         "\(modelTitle) 读 \(project.name) 的代码分析（origin/\(project.branch) @ \(commit.prefix(8))）"
-    }
-
-    /// The answer for the asker, under their message.
-    public static func answerCard(_ answer: Answer, project: QuestionProject) -> FeishuCard {
-        FeishuCard(title: "", tone: .grey, blocks: [RemoteChat.cardText(answer.text, limit: answerLimit)],
-                   note: source(project, commit: answer.commit))
-    }
-
-    /// The answer for an admin to check. `decided` is what they chose, once they have:
-    /// the card then loses its buttons and says so.
-    public static func reviewCard(id: String, _ answer: Answer, project: QuestionProject, origin: Origin,
-                                  decided: Bool? = nil) -> FeishuCard {
-        let status: String = switch decided {
-        case nil: "点「\(origin.inGroup ? "发到群里" : "回复对方")」才会回复对方；点「不发」对方什么也收不到"
-        case true?: "已回复对方"
-        case false?: "没有发出"
-        }
-        let buttons: [FeishuCard.Button] = decided == nil ? [
-            FeishuCard.Button(origin.inGroup ? "发到群里" : "回复对方", style: .primary, value: Decision(id: id, send: true).value),
-            FeishuCard.Button("不发", value: Decision(id: id, send: false).value),
-        ] : []
-        return FeishuCard(title: "确认后发出 · \(project.name)", tone: decided == nil ? .blue : .grey,
-                          blocks: [asked(origin), "**答案**\n" + RemoteChat.cardText(answer.text, limit: answerLimit)],
-                          note: source(project, commit: answer.commit) + "\n" + status, buttons: buttons)
-    }
-
-    /// No answer: only the admins are told, the asker hears nothing.
-    public static func failedCard(_ reason: String, project: QuestionProject, origin: Origin) -> FeishuCard {
-        FeishuCard(title: "没分析完 · \(project.name)", tone: .red,
-                   blocks: [asked(origin), "**原因**　\(RemoteReport.escape(reason))"],
-                   note: "对方没有收到任何回复")
-    }
-
-    private static func asked(_ origin: Origin) -> String {
-        var lines = ["**\(RemoteReport.escape(origin.asker))** 在\(RemoteReport.escape(origin.place))问："]
-        if let quoted = origin.question.quoted { lines.append(quote("引用：" + quoted)) }
-        if !origin.question.text.isEmpty { lines.append(quote(origin.question.text)) }
-        return lines.joined(separator: "\n")
-    }
-
-    private static func quote(_ text: String) -> String {
-        RemoteReport.clip(RemoteReport.escape(text), 600).split(separator: "\n").map { "> " + $0 }.joined(separator: "\n")
     }
 }

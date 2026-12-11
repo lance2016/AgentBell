@@ -47,13 +47,15 @@ final class RemoteAccess {
     /// keeps the typed name and whatever admin mark they had.
     /// False when the request is gone, answered meanwhile by an admin in Feishu.
     @discardableResult
-    func decide(_ id: UUID, granted: Set<RemoteCapability>?, name: String? = nil, isAdmin: Bool? = nil, by admin: String) -> Bool {
+    func decide(_ id: UUID, granted: Set<RemoteCapability>?, name: String? = nil, isAdmin: Bool? = nil,
+                tools: Set<String>? = nil, by admin: String) -> Bool {
         guard let channel, let request = pending.first(where: { $0.id == id }) else { return false }
         pending.removeAll { $0.id == id }
         history = Array(([AccessRecord(request: request, granted: granted, decidedBy: admin)] + history).prefix(Self.historyLimit))
         save()
         if let granted {
-            channel.allow(request.openID, bot: request.bot, name: name ?? request.name, capabilities: granted, isAdmin: isAdmin)
+            channel.allow(request.openID, bot: request.bot, name: name ?? request.name, capabilities: granted, isAdmin: isAdmin,
+                          tools: tools)
         }
         // What they can do now, sessions included for an admin, is what their card lists.
         let usable = granted.map { _ in channel.capabilities(of: request.openID) }

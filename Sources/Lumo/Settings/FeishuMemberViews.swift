@@ -18,7 +18,7 @@ struct PersonRow: View {
                 }
                 Text(Self.summary(person))
                     .font(.rowDetail)
-                    .foregroundStyle(person.effective.isEmpty ? Color.bellRed : .secondary)
+                    .foregroundStyle(person.hasAccess ? .secondary : Color.bellRed)
             }
             Spacer(minLength: 8)
             Button(action: edit) {
@@ -32,7 +32,9 @@ struct PersonRow: View {
 
     static func summary(_ person: FeishuChannel.Person) -> String {
         if person.isAdmin { return "管理员 · 全部功能" }
-        return person.capabilities.isEmpty ? "没有勾选功能" : RemoteCapability.summary(person.capabilities)
+        let tools = person.tools.isEmpty ? [] : ["\(person.tools.count) 个自定义工具"]
+        let parts = (person.capabilities.isEmpty ? [] : [RemoteCapability.summary(person.capabilities)]) + tools
+        return parts.isEmpty ? "没有勾选功能" : parts.joined(separator: " · ")
     }
 }
 
@@ -117,6 +119,8 @@ struct MemberEditor: View {
     @State private var name: String
     @State private var capabilities: Set<RemoteCapability>
     @State private var isAdmin: Bool
+    /// The custom tools ticked for them.
+    @State private var tools: Set<String>
     @State private var gone = false
     /// 撤销 is marked here and done by 保存, so 取消 still takes it back.
     @State private var revokingGrant = false
@@ -131,13 +135,20 @@ struct MemberEditor: View {
             _name = State(initialValue: person?.name ?? "")
             _capabilities = State(initialValue: person?.capabilities ?? [])
             _isAdmin = State(initialValue: person?.isAdmin ?? false)
+            _tools = State(initialValue: person?.tools ?? [])
         case .approve(let request):
             // Someone already on the list keeps their name, features and admin mark.
             let member = feishu.people.first { $0.id == request.openID && $0.bot == request.bot }
             _name = State(initialValue: member?.name ?? request.name)
             _capabilities = State(initialValue: (member?.capabilities ?? []).union(request.capabilities))
             _isAdmin = State(initialValue: member?.isAdmin ?? false)
+            _tools = State(initialValue: member?.tools ?? [])
         }
+    }
+
+    /// The custom tools that can be ticked for a member: the ones not kept to admins.
+    private var memberTools: [CustomTool] {
+        feishu.tools.tools.filter { $0.effectiveAudience == .members }
     }
 
     private var openID: String {
@@ -161,7 +172,8 @@ struct MemberEditor: View {
     }
 
     var body: some View {
-        SettingsSheet(title: isApproving ? "同意开通" : "编辑成员") {
+        // With custom tools to tick the sheet can outgrow the screen, so it scrolls.
+        SettingsSheet(title: isApproving ? "同意开通" : "编辑成员", scrolls: !memberTools.isEmpty) {
             Section {
                 TextField("名字", text: $name, prompt: Text("飞书里的名字"))
                 LabeledContent("用户 ID") { OpenIDText(id: openID) }
@@ -199,6 +211,24 @@ struct MemberEditor: View {
             } footer: {
                 if isAdmin { SheetNote("管理员有全部功能，以后新加的功能也会自动开启") }
             }
+            if !memberTools.isEmpty {
+                Section {
+                    ForEach(memberTools) { tool in
+                        Toggle(isOn: Binding(get: { isAdmin || tools.contains(tool.id) }, set: { on in
+                            if on { tools.insert(tool.id) } else { tools.remove(tool.id) }
+                        })) {
+                            Text(tool.title)
+                            Text(tool.trigger + (tool.isEnabled ? "" : "。这个工具现在关着")
+                                + (tool.keyword.isEmpty && !capabilities.contains(.chat) && !isAdmin ? "。它没有关键词，要同时勾上「闲聊」才用得上" : ""))
+                        }
+                    }
+                    .disabled(isAdmin)
+                } header: {
+                    Text("自定义工具")
+                } footer: {
+                    SheetNote("用的是这台 Mac 上你的 Claude Code。会执行命令的工具只有管理员能用，不在这里")
+                }
+            }
             if gone {
                 Section { InlineError("这个申请已经在飞书里处理过了，结果见申请记录") }
             }
@@ -230,9 +260,10 @@ struct MemberEditor: View {
             Button(isApproving ? "同意开通" : "保存") { save() }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
-                .disabled((capabilities.isEmpty && !isAdmin) || gone)
-                .help(capabilities.isEmpty && !isAdmin ? "至少勾选一项功能，或设为管理员" : "")
+                .disabled((capabilities.isEmpty && tools.isEmpty && !isAdmin) || gone)
+                .help(capabilities.isEmpty && tools.isEmpty && !isAdmin ? "至少勾选一项功能，或设为管理员" : "")
         }
+        .frame(height: memberTools.isEmpty ? nil : 680)
         .confirmationDialog("移除「\(name.isEmpty ? openID : name)」？", isPresented: $confirmingRemoval) {
             Button("移除", role: .destructive) {
                 feishu.remove(openID)
@@ -247,10 +278,10 @@ struct MemberEditor: View {
     private func save() {
         switch mode {
         case .edit:
-            feishu.allow(openID, bot: botID, name: name, capabilities: capabilities, isAdmin: isAdmin)
+            feishu.allow(openID, bot: botID, name: name, capabilities: capabilities, isAdmin: isAdmin, tools: tools)
             if revokingGrant { feishu.userGrants.remove(openID) }
         case .approve(let request):
-            guard feishu.access.decide(request.id, granted: capabilities, name: name, isAdmin: isAdmin,
+            guard feishu.access.decide(request.id, granted: capabilities, name: name, isAdmin: isAdmin, tools: tools,
                                        by: AppBrand.displayName) else {
                 gone = true
                 return
