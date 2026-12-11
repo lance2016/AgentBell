@@ -248,17 +248,21 @@ public enum FeishuAPI {
     public enum Recipient: Equatable, Sendable {
         case chat(String)
         case user(openID: String)
+        /// Someone who may never have written to the bot, by their company email. Needs
+        /// no contact permission, only that they are in the app's 可用范围.
+        case email(String)
 
         var idType: String {
             switch self {
             case .chat: "chat_id"
             case .user: "open_id"
+            case .email: "email"
             }
         }
 
         var id: String {
             switch self {
-            case .chat(let id), .user(let id): id
+            case .chat(let id), .user(let id), .email(let id): id
             }
         }
     }

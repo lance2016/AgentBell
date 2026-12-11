@@ -273,6 +273,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 record.head == head && record.mergeRequest.map { NudgePolicy.same($0, mergeRequest) } == true
             } ?? false
         }
+        // 催审查: a report a reviewer sent back for the MR's latest commit counts as reviewed.
+        store.feishu.chase.reportedBy = { [weak store] mergeRequest, head, reviewer in
+            guard let peers = store?.peers, head.count >= 7 else { return false }
+            return peers.inbox.contains { item in
+                guard item.message.kind == .review, let header = item.header, let reported = header.head, reported.count >= 7,
+                      head.hasPrefix(reported) || reported.hasPrefix(head),
+                      header.mergeRequest.map({ NudgePolicy.same($0, mergeRequest) }) == true else { return false }
+                if let id = item.message.senderID, let peer = peers.peers.first(where: { $0.deviceID == id }) {
+                    return peer.isPerson(reviewer.text)
+                }
+                return [reviewer.name, reviewer.username].contains {
+                    !$0.isEmpty && $0.caseInsensitiveCompare(item.message.sender) == .orderedSame
+                }
+            }
+        }
         store.peers.onNudge = { [weak store, weak reviews, weak desktop] message, rings in
             reviews?.assigned.refresh()
             guard rings, let store, let mergeRequest = message.mergeRequest else { return }
