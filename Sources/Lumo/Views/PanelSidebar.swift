@@ -582,7 +582,7 @@ struct ProjectPinRow<Content: View>: View {
             .accessibilityAction(named: Text(title), toggle)
             .accessibilityAction(named: Text("新建会话"), newSession)
             .accessibilityAction(named: Text("记问题"), newIssue)
-            .accessibilityAction(named: Text("处理评审意见"), handleReview)
+            .accessibilityAction(named: Text("处理审查意见"), handleReview)
             .accessibilityActions {
                 if let newReview { Button("新建代码审查", action: newReview) }
             }
@@ -609,7 +609,7 @@ struct ProjectPinRow<Content: View>: View {
                 Button("新建代码审查…", systemImage: "text.magnifyingglass", action: newReview)
             }
             Button("记问题…", systemImage: "exclamationmark.bubble", action: newIssue)
-            Button("处理评审意见…", systemImage: "text.badge.checkmark", action: handleReview)
+            Button("处理审查意见…", systemImage: "text.badge.checkmark", action: handleReview)
         }
         Section("项目") {
             Button(title, systemImage: symbol, action: toggle)

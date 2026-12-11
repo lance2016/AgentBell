@@ -39,7 +39,7 @@ public enum RemoteCapability: String, CaseIterable, Codable, Sendable, Comparabl
     /// What granting it lets the person do, in Settings.
     public var note: String {
         switch self {
-        case .sessions: "只有管理员有：在私聊里查看这台 Mac 上的会话和任务状态，收会话提醒"
+        case .sessions: "只有管理员有：在私聊里查看这台 Mac 上的会话和任务状态，收会话通知"
         case .review: "发 MR 链接，在这台 Mac 上检出代码并调用 Claude 审查"
         case .chat: "普通的话交给闲聊模型回答"
         case .chatHistory: "闲聊时模型按问题读这个群或私聊的消息再回答，比如总结今天的讨论；要先有闲聊"

@@ -264,7 +264,7 @@ public enum MergeRequestPublisher {
         }
         if case .behind(let count) = try await baseState(directory: check.directory, target: draft.targetBranch) {
             throw UserFacingError("origin/\(draft.targetBranch) 刚有了 \(count) 个新提交，\(check.branch) 还没包含。"
-                                + "点「重新检查分支」，再在提交前检查里点「变基到 origin/\(draft.targetBranch)」。")
+                                + "点「重新检查分支」，再在「分支和推送前检查」里点「变基到 origin/\(draft.targetBranch)」。")
         }
         // A preflight read prevents a stale form from making a second create. An MR
         // found unexpectedly is not evidence that this particular delivery succeeded.

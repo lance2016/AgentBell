@@ -1278,7 +1278,7 @@ final class PanelController {
         let title = store.tasks.task(id).map { $0.title.isEmpty ? "未命名任务" : $0.title } ?? ""
         let alert = NSAlert()
         alert.messageText = "从「\(title)」中移除这个会话？"
-        alert.informativeText = "这个会话不再挂在任务下，问题和评审里也不再记它。同一目录的其他会话留着；终端里的会话不受影响。"
+        alert.informativeText = "这个会话不再挂在任务下，问题和审查里也不再记它。同一目录的其他会话留着；终端里的会话不受影响。"
         alert.addButton(withTitle: "移除会话")
         alert.addButton(withTitle: "取消")
         alert.buttons.first?.hasDestructiveAction = true

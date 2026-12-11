@@ -571,7 +571,7 @@ struct PanelView: View {
             Button("带着一段文字开会话…", systemImage: "text.bubble") {
                 state.captureIssue(project: nil, startsSession: true)
             }
-            Button("处理评审意见…", systemImage: "text.badge.checkmark") {
+            Button("处理审查意见…", systemImage: "text.badge.checkmark") {
                 state.captureIssue(project: nil, review: true)
             }
             Divider()
@@ -893,7 +893,7 @@ struct PanelView: View {
             let stale = connection == .stale
             noticeRow(
                 store.hooks.problem ?? store.hooks.listenerProblem
-                    ?? (stale ? "Claude Code 连接已失效" : "连接 Claude Code 以接收会话提醒"),
+                    ?? (stale ? "Claude Code 连接已失效" : "连接 Claude Code 以接收会话通知"),
                 actionTitle: connection == .notConnected ? "连接" : "重试",
                 action: actions.connectHooks
             )
