@@ -234,15 +234,13 @@ struct WeeklyPage: View {
 
     @State private var pendingDeletion: String?
     @State private var pendingStop: String?
-    /// Kept here, not on the list, so it survives opening a report and coming back.
-    @State private var query = ""
 
     var body: some View {
         Group {
             if state.showsReportDetail {
                 if let id = state.reportRecordID, weekly.job(id) == nil, let record = weekly.record(id) {
                     // A saved report has a bar of its own: back and detach join it rather than stack above it.
-                    WeeklyReportDetail(record: record, archive: weekly.archive, store: store,
+                    WeeklyReportDetail(record: record, weekly: weekly, store: store,
                                        delete: { pendingDeletion = id }, embedded: true,
                                        back: state.closeReportDetail,
                                        detach: {
@@ -276,14 +274,15 @@ struct WeeklyPage: View {
             } else {
                 let running = weekly.jobs.filter(\.running).map(\.id)
                 let finished = weekly.jobs.filter { !$0.running }.map(\.id) + weekly.records.map(\.id)
-                ReportCards(running: ("进行中", running), finished: finished, query: $query,
-                            searchPrompt: "搜索周报", searchFocusRequest: searchFocusRequest,
+                ReportCards(running: ("进行中", running), finished: finished,
+                            query: Bindable(state.weeklyWorkspace).query,
+                            searchPrompt: "搜索周报和月报", searchFocusRequest: searchFocusRequest,
                             text: searchText, open: { state.openReportRecord($0, on: .weekly) },
                             delete: deleteFromList) { id in
                     if let job = weekly.job(id) {
                         WeeklyJobRow(job: job)
                     } else if let record = weekly.record(id) {
-                        WeeklyRecordRow(record: record)
+                        WeeklyRecordRow(record: record, revising: weekly.revisions.running.contains(record.id))
                     }
                 } menu: { id in
                     menu(for: id)
@@ -294,7 +293,7 @@ struct WeeklyPage: View {
             }
         }
         .onAppear { weekly.reload() }
-        .alert("删除这份周报？", isPresented: pending($pendingDeletion)) {
+        .alert("删除这份\(kind(pendingDeletion))？", isPresented: pending($pendingDeletion)) {
             Button("取消", role: .cancel) { pendingDeletion = nil }
             Button("删除", role: .destructive) {
                 if let id = pendingDeletion { weekly.delete([id]) }
@@ -302,9 +301,9 @@ struct WeeklyPage: View {
                 pendingDeletion = nil
             }
         } message: {
-            Text("周报文件会一起删除，无法恢复，也不能再在终端继续这次会话。")
+            Text("\(kind(pendingDeletion))文件会一起删除，无法恢复，也不能再在终端继续这次会话。")
         }
-        .alert("停止生成这份周报？", isPresented: pending($pendingStop)) {
+        .alert("停止生成这份\(kind(pendingStop))？", isPresented: pending($pendingStop)) {
             Button("取消", role: .cancel) { pendingStop = nil }
             Button("停止生成", role: .destructive) {
                 if let id = pendingStop {
@@ -314,8 +313,13 @@ struct WeeklyPage: View {
                 pendingStop = nil
             }
         } message: {
-            Text("已经花掉的用量不会退回，也不会保存周报。")
+            Text("已经花掉的用量不会退回，也不会保存\(kind(pendingStop))。")
         }
+    }
+
+    /// 周报 or 月报, for what is asked about.
+    private func kind(_ id: String?) -> String {
+        id.flatMap { weekly.record($0)?.period ?? weekly.job($0)?.period }?.kind ?? "周报"
     }
 
     private func searchText(_ id: String) -> [String] {
@@ -335,8 +339,7 @@ struct WeeklyPage: View {
     /// The detached window's list menu, for one row.
     @ViewBuilder private func menu(for id: String) -> some View {
         if let record = weekly.record(id) {
-            Button("用默认应用打开") { WeeklyActions.open(record) }
-            Button("在访达中显示") { WeeklyActions.reveal(record) }
+            WeeklyRecordMenu(record: record, store: store, archive: weekly.archive)
             Divider()
             Button("删除…", role: .destructive) { pendingDeletion = id }
         } else if let job = weekly.job(id) {
