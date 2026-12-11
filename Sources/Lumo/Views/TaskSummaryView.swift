@@ -23,6 +23,8 @@ struct TaskSummaryView: View {
     @ViewState private var confirmingDelete = false
     /// Problems left unticked; all are ticked to start with.
     @ViewState private var unpicked: Set<String> = []
+    /// "已复制为 MR 描述" for a moment in the heading.
+    @ViewState private var copied = false
 
     private var summaries: TaskSummaries { store.summaries }
     private var key: DeliveryKey { DeliveryKey(task: task.id, repository: repository) }
@@ -49,6 +51,11 @@ struct TaskSummaryView: View {
                 problemsList(problems)
             }
         }
+        .task(id: copied) {
+            guard copied else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            if !Task.isCancelled { copied = false }
+        }
         .confirmationDialog("重新生成小结？", isPresented: $confirmingRegenerate) {
             Button("重新生成") { summaries.start(key) }
             Button("取消", role: .cancel) {}
@@ -61,8 +68,8 @@ struct TaskSummaryView: View {
             Button("删除小结", role: .destructive) { setSummary("") }
             Button("取消", role: .cancel) {}
         } message: {
-            Text(task.spansRepositories ? "summary.md 里 \(repository) 这一节会删掉，其他仓库的小结不受影响。"
-                 : "summary.md 会移到废纸篓。")
+            Text(task.spansRepositories ? "小结里 \(repository) 这一节会删掉，其他仓库的小结不受影响。"
+                 : "小结文件会移到废纸篓。")
         }
     }
 
@@ -73,7 +80,9 @@ struct TaskSummaryView: View {
     private var idleAndEmpty: Bool { stage == nil && summary.isEmpty && !editing }
 
     @ViewBuilder private var detail: some View {
-        if idleAndEmpty {
+        if copied {
+            Text("已复制为 MR 描述")
+        } else if idleAndEmpty {
             Text(task.spansRepositories ? "从 \(repository) 的会话里整理出改了什么、为什么这么做"
                  : "从会话里整理出改了什么、为什么这么做，可以直接当 MR 描述")
         } else if stage?.running == true {
@@ -121,7 +130,7 @@ struct TaskSummaryView: View {
             .disabled(mergeRequestDirectory == nil)
             .help(mergeRequestDirectory == nil
                   ? "任务没有关联的工作区，不知道提交哪个分支"
-                  : "检查分支后，用小结作描述提交 GitLab MR，可以指定指派人和评审人")
+                  : "检查分支后，用小结作描述提交 GitLab MR，可以指定指派人和审查人")
             moreMenu
         }
     }
@@ -253,5 +262,7 @@ struct TaskSummaryView: View {
     private func copy(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+        copied = true
+        AccessibilityNotification.Announcement("已复制为 MR 描述").post()
     }
 }

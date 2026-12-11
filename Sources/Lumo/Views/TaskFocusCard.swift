@@ -261,7 +261,7 @@ struct TaskFocusCard: View {
     }
 
     @ViewBuilder private var awaitingMerge: some View {
-        headline("MR 已提交，等待评审和合并")
+        headline("MR 已提交，等待审查和合并")
         mergeRequestLine
         let unlinked = task.unlinkedCompanions(of: repository).count
         if unlinked > 0 {
@@ -330,7 +330,7 @@ struct TaskFocusCard: View {
 
     @ViewBuilder private var handlingReview: some View {
         if let review = task.reviews(in: repository).last(where: { !$0.isHandled }) {
-            headline("第 \(review.number) 轮评审还没处理" + (review.sessionIDs.isEmpty ? "" : "，已交给会话"))
+            headline("第 \(review.number) 轮审查还没处理" + (review.sessionIDs.isEmpty ? "" : "，已交给会话"))
             if delivery.mergeRequest != nil { mergeRequestLine }
             buttons {
                 primary("交给新会话", symbol: "play") { actions.startReview(task.id, review.number) }

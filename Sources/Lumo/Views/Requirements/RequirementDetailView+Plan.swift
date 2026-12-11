@@ -13,8 +13,8 @@ extension RequirementDetailView {
             planCard(plan)
         } else {
             emptyPlan(requirement.sessions.isEmpty
-                      ? (isBug ? "还没有排查。开一个 Claude 会话，在你选的项目里找原因，结论写到 plan.md"
-                               : "还没有技术方案。开一个 Claude 会话，在你选的项目里读需求和代码，方案写到 plan.md，不改代码")
+                      ? (isBug ? "还没有排查。开一个 Claude 会话，在你选的项目里找原因，结论写到这里"
+                               : "还没有技术方案。开一个 Claude 会话，在你选的项目里读需求和代码，方案写到这里，不改代码")
                       : (isBug ? "会话还没写出结论。回到会话看看进展" : "会话还没写出方案。回到会话看看进展"),
                       start: stage == .analysis || stage == .analyzing)
         }
@@ -38,7 +38,7 @@ extension RequirementDetailView {
                 }
                 .buttonStyle(.borderless)
                 .font(.rowDetail)
-                .help("plan.md 改完保存，这里会跟着变")
+                .help("在编辑器里改完保存，这里会跟着变")
                 redoMenu
                 if requirement.planDecision == .approved {
                     Button("改回待确认") { requirements.decidePlan(nil, of: requirement.id) }

@@ -15,6 +15,7 @@ struct RebaseStoppedView: View {
 
     @ViewState private var running: String?
     @ViewState private var failure: WorkspaceGit.Failure?
+    @ViewState private var confirmingAbort = false
 
     private static let shownFiles = 5
 
@@ -26,7 +27,7 @@ struct RebaseStoppedView: View {
                 .foregroundStyle(Color.amberText)
                 .fixedSize(horizontal: false, vertical: true)
             if !rebase.conflicts.isEmpty { files }
-            HStack(spacing: 8) {
+            FlowLayout(spacing: 8) {
                 Button(action: handOff) { label("交给 Claude 解决", symbol: "text.bubble") }
                     .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius, filled: true))
                     .help("交给在这个目录工作的 Claude 会话；没有的话在这里新开一个会话")
@@ -35,14 +36,13 @@ struct RebaseStoppedView: View {
                 }
                 .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
                 .help("暂存解决好的文件，接着变基剩下的提交")
-                Button { step("正在放弃变基…") { try await WorkspaceGit.abortRebase(cwd: cwd) } } label: {
+                Button { confirmingAbort = true } label: {
                     label("放弃变基", symbol: "arrow.uturn.backward")
                 }
                 .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
                 .help("分支回到变基前的样子，冲突里已经改的内容不保留")
             }
             .disabled(running != nil)
-            .fixedSize()
             if let running {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
@@ -50,6 +50,14 @@ struct RebaseStoppedView: View {
                 }
             }
             if let failure { failureText(failure) }
+        }
+        .confirmationDialog("放弃这次变基？", isPresented: $confirmingAbort) {
+            Button("放弃变基", role: .destructive) {
+                step("正在放弃变基…") { try await WorkspaceGit.abortRebase(cwd: cwd) }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("分支回到变基前的样子。冲突文件里已经改的内容不保留。")
         }
     }
 

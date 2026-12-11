@@ -27,6 +27,8 @@ struct IssueComposer: View {
     /// The one picked to start with, such as the repository of the session it is
     /// recorded from; nil for the whole task.
     var defaultRepository: String?
+    /// A pane of its own, as 记问题 on the tasks page: 取消 rather than 收起, and a taller box.
+    var fillsPane = false
     let onSave: (TaskIssue, [IssueAttachment]) -> Void
     let onCancel: () -> Void
 
@@ -82,8 +84,8 @@ struct IssueComposer: View {
 
     private var buttons: some View {
         HStack(spacing: 8) {
-            Button("收起", action: onCancel)
-                .help("Esc")
+            Button(fillsPane ? "取消" : "收起", action: onCancel)
+                .help(fillsPane ? "Esc，写了的内容会留着" : "Esc")
             Button(action: save) {
                 HStack(spacing: 6) {
                     Text(saveTitle)
@@ -116,7 +118,7 @@ struct IssueComposer: View {
                     .accessibilityHidden(true)
             }
         }
-        .frame(minHeight: 72, maxHeight: 160)
+        .frame(minHeight: fillsPane ? 160 : 72, maxHeight: fillsPane ? 480 : 160)
         .padding(6)
         .background(BellLayout.controlFill, in: shape)
         .overlay {
@@ -279,7 +281,7 @@ extension TaskIssue.Source {
         switch self {
         case .bug: "测试缺陷"
         case .jira: "Jira"
-        case .review: "评审意见"
+        case .review: "审查意见"
         case .request: "需求补充"
         case .followUp: "待跟进"
         case .other: "其他"

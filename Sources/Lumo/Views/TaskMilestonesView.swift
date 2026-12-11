@@ -126,7 +126,8 @@ struct AddMilestoneButtons: View {
     let onAdd: (Int) -> Void
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 58), alignment: .leading)], spacing: 6) {
+        // Wrapped from the left, so a wide column does not spread them across it.
+        FlowLayout(spacing: 6) {
             ForEach(TaskMilestone.presets, id: \.self) { name in
                 Button(name) { add(name) }
             }

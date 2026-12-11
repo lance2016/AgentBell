@@ -19,7 +19,9 @@ final class TaskSummaryWindowController {
     private let store: SessionStore
     private let state = TaskSummaryWindowState()
     private lazy var window: NSWindow = {
-        let host = NSHostingController(rootView: TaskSummaryWindowView(store: store, state: state))
+        let host = NSHostingController(rootView: TaskSummaryWindowView(store: store, state: state) { [weak self] in
+            self?.retitle()
+        })
         let window = NSWindow(contentViewController: host)
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         window.isReleasedWhenClosed = false
@@ -40,19 +42,27 @@ final class TaskSummaryWindowController {
 
     func show(_ key: DeliveryKey) {
         state.key = key
+        retitle()
+        DockPresence.show(window)
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    /// The task's title, read again when the task is renamed with the window open.
+    private func retitle() {
+        guard let key = state.key else { return }
         let task = store.tasks.task(key.task)
         let title = task?.title ?? ""
         window.title = title.isEmpty ? "未命名任务" : title
         window.subtitle = task?.spansRepositories == true ? "小结 · \(key.repository)" : "小结"
-        DockPresence.show(window)
-        NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
     }
 }
 
 private struct TaskSummaryWindowView: View {
     let store: SessionStore
     let state: TaskSummaryWindowState
+    /// The task's title or repositories changed: the window's title follows.
+    let retitle: () -> Void
 
     @ViewState private var editing = false
     @ViewState private var copied = false
@@ -93,6 +103,7 @@ private struct TaskSummaryWindowView: View {
             editing = false
             copied = false
         }
+        .onChange(of: "\(task?.title ?? "")\n\(task?.spansRepositories == true)") { _, _ in retitle() }
         // "已复制" is a moment's answer, as on a task's review reply, not a state.
         .task(id: copied) {
             guard copied else { return }
