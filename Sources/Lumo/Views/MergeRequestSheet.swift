@@ -4,7 +4,7 @@ import SwiftUI
 
 /// 提交 MR, as a sheet over the task: the branch is checked first, then a form already
 /// filled in (title from the task, assignee yourself, the default or last reviewers) is
-/// sent with the summary as the description, once 提交前检查 (rebase, format) passed.
+/// sent with the summary as the description, once 分支和推送前检查 passed.
 /// Nothing leaves the Mac until 创建 MR.
 struct MergeRequestSheet: View {
     let task: DevTask
@@ -95,10 +95,13 @@ private struct MergeRequestForm: View {
     @ViewState private var reviewerQuery = ""
     /// Pushing is sent to origin: ticked by hand, never by default.
     @ViewState private var pushFirst = false
-    /// 提交前检查 all through, for this commit and target.
+    /// 分支和推送前检查 all through, for this commit and target.
     @ViewState private var checksPassed = false
     /// The window the sheet hangs from: a large one lets the form grow.
     @ViewState private var parentHeight: CGFloat?
+    /// A rebase in 分支和推送前检查 not finished yet.
+    @ViewState private var rebaseHold: MergeRequestChecks.Hold?
+    @ViewState private var confirmingClose = false
 
     init(task: DevTask, key: DeliveryKey, check: MergeRequestPublisher.Check, submitting: Bool,
          mergeRequests: TaskMergeRequests, resolveConflicts: @escaping (String) -> Void) {
@@ -282,7 +285,7 @@ private struct MergeRequestForm: View {
                     Section { uncommittedChanges }
                 }
                 MergeRequestChecks(directory: check.directory.path, branch: check.branch, target: target,
-                                   passed: $checksPassed,
+                                   passed: $checksPassed, hold: $rebaseHold,
                                    handOff: {
                                        mergeRequests.close(key, keeping: draft, typedIn: check.directory.path)
                                        resolveConflicts(check.directory.path)
@@ -312,10 +315,11 @@ private struct MergeRequestForm: View {
                             .disabled(awaitingConfirmation)
                     }
                     Spacer(minLength: 0)
-                    // What was typed is kept for the next time the form opens.
-                    Button("取消") { mergeRequests.close(key, keeping: draft, typedIn: check.directory.path) }
-                        .keyboardShortcut(.cancelAction)
-                        .disabled(submitting)
+                    Button("取消") {
+                        if rebaseHold == nil { close() } else { confirmingClose = true }
+                    }
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(submitting || rebaseHold == .running)
                     Button(action: submit) {
                         HStack(spacing: 6) {
                             Text(submitLabel)
@@ -332,6 +336,18 @@ private struct MergeRequestForm: View {
         }
         .frame(maxHeight: SheetHeight.limit(parent: parentHeight))
         .background(SheetParentSize { parentHeight = $0?.height })
+        .interactiveDismissDisabled(rebaseHold != nil)
+        .confirmationDialog("变基还没做完，关掉提交 MR？", isPresented: $confirmingClose) {
+            Button("关掉") { close() }
+            Button("留下", role: .cancel) {}
+        } message: {
+            if case .waiting(let text) = rebaseHold { Text(text) }
+        }
+    }
+
+    /// What was typed is kept for the next time the form opens.
+    private func close() {
+        mergeRequests.close(key, keeping: draft, typedIn: check.directory.path)
     }
 
     private var submitLabel: String {

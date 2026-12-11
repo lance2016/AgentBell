@@ -12,6 +12,8 @@ struct MergeRequestChecks: View {
     let branch: String
     let target: String
     @Binding var passed: Bool
+    /// A rebase step under way or waiting on a click, so the form is not closed on it unseen.
+    @Binding var hold: Hold?
     /// Hands a rebase stopped on clashes to Claude.
     let handOff: () -> Void
     /// The branch has new commits: the form's own check is read again.
@@ -48,6 +50,24 @@ struct MergeRequestChecks: View {
         case failed(WorkspaceGit.Failure)
     }
 
+    /// What closing the form would walk away from.
+    enum Hold: Equatable {
+        /// git is running: closing waits for it.
+        case running
+        /// Stopped on clashes or waiting for the force push: closing asks first, saying where
+        /// it carries on.
+        case waiting(String)
+    }
+
+    private var currentHold: Hold? {
+        switch rebase {
+        case nil, .failed: nil
+        case .running: .running
+        case .stopped: .waiting("变基停在冲突上。关掉之后，到任务「会话」页这个工作区下面继续或放弃变基。")
+        case .forcePush: .waiting("变基后还没强制推送，origin 上还是旧的提交。关掉之后，到任务「会话」页这个工作区下面强制推送。")
+        }
+    }
+
     /// Typing in 合并到 settles before origin is asked.
     private static let typingPause: Duration = .milliseconds(600)
 
@@ -72,6 +92,7 @@ struct MergeRequestChecks: View {
             Text("两项都通过才能提交。推送前检查按仓库设置，不设置就跳过。")
         }
         .onChange(of: allPassed, initial: true) { _, now in passed = now }
+        .onChange(of: currentHold, initial: true) { _, now in hold = now }
         .task(id: "\(trimmedTarget)\n\(baseRun)") { await checkBase() }
         .task(id: formatRun) { await runFormat() }
         .sheet(isPresented: $settingCheck, onDismiss: { formatRun += 1 }) {
