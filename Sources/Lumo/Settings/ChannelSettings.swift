@@ -39,7 +39,7 @@ struct ChannelSettings: View {
         .sheet(item: Binding(get: { openBot.flatMap { feishu.bot($0) } }, set: { openBot = $0?.appID })) { BotSheet(feishu: feishu, bot: $0) }
         .sheet(item: $member) { MemberEditor(feishu: feishu, mode: $0) }
         .sheet(isPresented: $editingChat) { ChatEndpointEditor(chat: feishu.chat) }
-        .sheet(isPresented: $editingPrompts) { ChatContextEditor(chat: feishu.chat) }
+        .sheet(isPresented: $editingPrompts) { ChatContextEditor(feishu: feishu) }
     }
 
     // MARK: Bots
@@ -187,13 +187,21 @@ struct ChannelSettings: View {
 /// A settings sheet: a title, a grouped form sized to its content, and a row of buttons.
 struct SettingsSheet<Content: View, Buttons: View>: View {
     let title: String
+    /// An identifier shown small after the title, such as a tool's function name.
+    var code: String?
     var scrolls = false
     @ViewBuilder let content: Content
     @ViewBuilder let buttons: Buttons
 
     var body: some View {
         VStack(spacing: 0) {
-            Text(title).font(.headline).padding(.top, 16)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(title).font(.headline)
+                if let code {
+                    Text(code).font(.system(size: 11, design: .monospaced)).foregroundStyle(.tertiary).textSelection(.enabled)
+                }
+            }
+            .padding(.top, 16)
             if scrolls {
                 Form { content }.formStyle(.grouped)
             } else {

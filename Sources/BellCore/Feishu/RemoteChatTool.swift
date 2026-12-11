@@ -39,6 +39,20 @@ public enum RemoteChatTool: String, CaseIterable, Sendable {
         }
     }
 
+    /// Who may use it, as Settings says it. Development is not a permission of its own:
+    /// admins have it, in a direct chat, once 飞书里开发 is on.
+    public var audience: String {
+        switch self {
+        case .startDevelopment: "管理员，只在私聊里，要先打开「飞书里开发」"
+        default: "有「\(capability.title)」权限的人，管理员都有"
+        }
+    }
+
+    /// What the model is told instead, for an admin the tool is held back from, by reason.
+    public var hintPrompts: [ChatPrompt] {
+        self == .startDevelopment ? [.startDevelopmentInGroup, .startDevelopmentOff] : []
+    }
+
     /// The tools of these permissions, in a steady order.
     public static func offered(to capabilities: Set<RemoteCapability>) -> [RemoteChatTool] {
         allCases.filter { capabilities.contains($0.capability) }
@@ -92,5 +106,32 @@ public enum RemoteChatTool: String, CaseIterable, Sendable {
         var description = prompts.text(descriptionPrompt)
         if self == .askProject || self == .startDevelopment { description += "\n" + ProjectQuestion.projectList(projects) }
         return ChatTool(name: rawValue, description: description, parameters: prompts.text(parametersPrompt))
+    }
+}
+
+/// What small talk gives one asker: the tools they may use here, and for an admin a hint
+/// about development when it is held back, so the model says where to start it instead of
+/// that it cannot. Members are never told about development.
+public struct ChatOffer: Hashable, Sendable {
+    public let tools: [RemoteChatTool]
+    public let hints: [ChatPrompt]
+
+    public init(tools: [RemoteChatTool], hints: [ChatPrompt] = []) {
+        self.tools = tools
+        self.hints = hints
+    }
+
+    /// `capabilities` are the asker's effective ones; an admin has `.sessions`.
+    public static func make(capabilities: Set<RemoteCapability>, chatKind: RemoteMessage.ChatKind, developmentOn: Bool,
+                            hasProjects: Bool, canDraftRequirements: Bool) -> ChatOffer {
+        let developmentReady = developmentOn && hasProjects
+        let tools = RemoteChatTool.offered(to: capabilities)
+            .filter { $0 != .createRequirement || canDraftRequirements }
+            .filter { $0 != .askProject || hasProjects }
+            .filter { $0 != .startDevelopment || (developmentReady && chatKind == .direct) }
+        guard capabilities.contains(RemoteChatTool.startDevelopment.capability), !tools.contains(.startDevelopment) else {
+            return ChatOffer(tools: tools)
+        }
+        return ChatOffer(tools: tools, hints: [developmentReady ? .startDevelopmentInGroup : .startDevelopmentOff])
     }
 }

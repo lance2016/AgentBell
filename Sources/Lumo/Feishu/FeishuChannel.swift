@@ -633,17 +633,15 @@ final class FeishuChannel {
     private func smallTalk(_ message: RemoteMessage) async {
         log.info("audit: chat from \(message.senderID) in \(message.chatID)")
         guard let client = bot(message.bot)?.client else { return }
-        let tools = RemoteChatTool.offered(to: capabilities(of: message.senderID))
-            .filter { $0 != .createRequirement || draftRequirement != nil }
-            .filter { $0 != .askProject || !questions.projects.isEmpty }
-            .filter { $0 != .startDevelopment || (dev.isEnabled && message.chatKind == .direct && !questions.projects.isEmpty) }
+        let offer = chatOffer(for: message.senderID, in: message.chatKind)
+        let tools = offer.tools
         let card = AnswerCard(client: client, replyingTo: message.messageID)
         defer { documentsRead[message.messageID] = nil }
         let quoted = await quotedText(message)
         let text = (quoted.map { "（引用了一条消息）\n\($0)\n\n" } ?? "") + (message.text ?? "")
         do {
             let outcome = try await chat.converse(
-                text, in: message.chatID, label: chatLabel(message), tools: tools, projects: questions.projects,
+                text, in: message.chatID, label: chatLabel(message), asker: message.senderID, offer: offer, projects: questions.projects,
                 run: { call in await self.run(call, for: message, quoted: quoted, offered: tools, card: card) },
                 onText: { text in card.show(RemoteChat.cardText(text)) }
             )
@@ -666,6 +664,12 @@ final class FeishuChannel {
                 await reply(RemoteChat.failureCard(reason), to: message, outcome: "闲聊没回答：\(reason)")
             }
         }
+    }
+
+    /// What small talk gives this person in this kind of chat; Settings previews it too.
+    func chatOffer(for openID: String, in kind: RemoteMessage.ChatKind) -> ChatOffer {
+        ChatOffer.make(capabilities: capabilities(of: openID), chatKind: kind, developmentOn: dev.isEnabled,
+                       hasProjects: !questions.projects.isEmpty, canDraftRequirements: draftRequirement != nil)
     }
 
     /// One tool call of the model. Only tools offered to this sender run; what comes back

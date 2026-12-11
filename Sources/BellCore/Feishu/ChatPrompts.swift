@@ -27,6 +27,10 @@ public enum ChatPrompt: String, CaseIterable, Sendable {
     case startDevelopmentRule
     case startDevelopmentDescription
     case startDevelopmentParameters
+    /// Told about an admin asking in a group, where development cannot start.
+    case startDevelopmentInGroup
+    /// Told about an admin while 飞书里开发 is off or has no project to work in.
+    case startDevelopmentOff
     /// What Claude is told before the question, when it reads a project's code for one.
     case projectAnalysis
     /// Tidying what an admin wants built into a brief for the confirmation card.
@@ -53,8 +57,8 @@ public enum ChatPrompt: String, CaseIterable, Sendable {
         case .persona:
             "你叫 LUMI，是 \(name) 的飞书机器人，在私聊和工作群里陪同事闲聊、回答一般问题。用简体中文，回答简短直接，一般不超过五句。"
         case .rules:
-            "你看不到这台 Mac 上的会话、代码和文件，除了提供给你的工具，不能执行任何操作，不要答应去做做不到的事。"
-                + "这台 Mac 上有哪些会话、在做什么，你不知道，也不透露、不猜测，有人问就说这是私密信息。"
+            "你能做的是闲聊、回答一般问题，加上下面说明里的工具；没有对应工具的事不要答应，也不要假装做过。"
+                + "你自己看不到这台 Mac 上的会话和文件。这台 Mac 上有哪些会话、在做什么，你不知道，也不透露、不猜测，有人问就说这是私密信息。"
                 + "要审查代码时，请对方直接发 GitLab MR 链接。"
         case .requirementHint:
             "想提需求时，请对方发「提需求 」加上需求内容。"
@@ -130,10 +134,16 @@ public enum ChatPrompt: String, CaseIterable, Sendable {
             "required":["project","question"]}
             """
         case .startDevelopmentRule:
-            "管理员在私聊里明确要你开发、改代码、修 Bug、加功能时，调用 start_development，把要做的事整理好交给它；"
-                + "它只回一张确认卡片，管理员点了「开始开发」才开工。只是讨论想法、问进度或问代码怎么写的时候不要调用。"
+            "问你的人是管理员，这是私聊，你可以替他发起开发：他要你开发、改代码、修 Bug、加功能时，调用 start_development，把要做的事整理好交给它；"
+                + "它只回一张确认卡片，他点了「开始开发」，Claude Code 才在这台 Mac 上开工。只是讨论想法、问进度或问代码怎么写的时候不要调用。"
+                + "问你能做什么时，也要说你能发起开发。"
         case .startDevelopmentDescription:
-            "把管理员要开发的事整理成任务说明，回一张确认卡片（可以改说明、选项目、分支和模型），管理员确认后由 Claude Code 在这台 Mac 上开发。调用后这一轮就结束了。"
+            "把对方要开发的事整理成任务说明，回一张确认卡片（可以改说明、选项目、分支和模型），对方点「开始开发」后由 Claude Code 在这台 Mac 上开发。调用后这一轮就结束了。"
+        case .startDevelopmentInGroup:
+            "问你的人是管理员，但这里是群聊。他要你开发、改代码时，告诉他开发只能在私聊里发起，请他私聊你再说。"
+        case .startDevelopmentOff:
+            "问你的人是管理员，但「飞书里开发」还没打开，或者还没配置项目。他要你开发、改代码时，"
+                + "告诉他先在 \(name) 的「设置 › 飞书机器人」里打开「飞书里开发」，并在「问项目」里添加项目，然后私聊你再说。"
         case .startDevelopmentParameters:
             """
             {"type":"object","properties":{\

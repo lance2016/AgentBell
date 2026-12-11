@@ -285,7 +285,8 @@ public struct ChatStream: Sendable {
 }
 
 /// Recent exchanges of each chat, so a follow-up question keeps its context. Only in
-/// memory: a restart or a long silence starts over.
+/// memory: a restart or a long silence starts over, and so does a change in what someone
+/// is offered, so an earlier 「做不到」 does not outlive the setting that caused it.
 public struct ChatMemory: Sendable {
     /// Question-and-answer pairs kept per chat; 0 keeps none. A smaller number applies to
     /// what is already kept.
@@ -298,6 +299,8 @@ public struct ChatMemory: Sendable {
         var turns: [ChatTurn]
         var at: Date
         var label: String
+        /// What each asker was offered last, by open_id.
+        var offers: [String: ChatOffer] = [:]
     }
 
     /// One chat's context, as Settings shows it.
@@ -315,15 +318,21 @@ public struct ChatMemory: Sendable {
         self.idle = idle
     }
 
-    public mutating func history(for chat: String, at now: Date = Date()) -> [ChatTurn] {
+    /// The chat's turns; none, and the chat forgotten, when `asker` was offered something
+    /// else last time.
+    public mutating func history(for chat: String, asker: String = "", offer: ChatOffer? = nil, at now: Date = Date()) -> [ChatTurn] {
         forgetIdle(at: now)
+        if let offer, let seen = chats[chat]?.offers[asker], seen != offer { chats[chat] = nil }
         return kept(chats[chat]?.turns ?? [])
     }
 
-    public mutating func record(question: String, answer: String, in chat: String, label: String = "", at now: Date = Date()) {
+    public mutating func record(question: String, answer: String, in chat: String, label: String = "",
+                                asker: String = "", offer: ChatOffer? = nil, at now: Date = Date()) {
         forgetIdle(at: now)
         let turns = kept((chats[chat]?.turns ?? []) + [ChatTurn(.user, question), ChatTurn(.assistant, answer)])
-        chats[chat] = turns.isEmpty ? nil : Entry(turns: turns, at: now, label: label)
+        var offers = chats[chat]?.offers ?? [:]
+        if let offer { offers[asker] = offer }
+        chats[chat] = turns.isEmpty ? nil : Entry(turns: turns, at: now, label: label, offers: offers)
     }
 
     /// The chats still remembered, the latest first.
@@ -355,18 +364,27 @@ public struct ChatMemory: Sendable {
 public enum RemoteChat {
     /// What the model can and cannot do, always sent after the persona: a persona must not
     /// lead it to promise what the bot cannot do. Each tool offered adds when to use it; a
-    /// tool held back may add what to do instead.
+    /// tool held back may add what to do instead, and the offer's hints follow.
     public static func rules(_ prompts: ChatPrompts, tools: [RemoteChatTool] = []) -> String {
-        let fallbacks = RemoteChatTool.allCases.filter { !tools.contains($0) }.compactMap(\.fallbackPrompt)
-        return ([.rules] + fallbacks + tools.map(\.rulePrompt)).map(prompts.text).joined(separator: "\n")
+        rules(prompts, offer: ChatOffer(tools: tools))
+    }
+
+    public static func rules(_ prompts: ChatPrompts, offer: ChatOffer) -> String {
+        let fallbacks = RemoteChatTool.allCases.filter { !offer.tools.contains($0) }.compactMap(\.fallbackPrompt)
+        return ([.rules] + fallbacks + offer.hints + offer.tools.map(\.rulePrompt)).map(prompts.text).joined(separator: "\n")
     }
 
     /// The persona, then the rules. With tools, also the time now, so the model can turn
     /// 今天 or 刚才 into times.
     public static func systemPrompt(_ prompts: ChatPrompts, tools: [RemoteChatTool] = [],
                                     now: Date = Date(), timeZone: TimeZone = .current) -> String {
-        let prompt = prompts.text(.persona) + "\n\n" + rules(prompts, tools: tools)
-        return tools.isEmpty ? prompt : prompt + "\n" + clock(now, timeZone: timeZone)
+        systemPrompt(prompts, offer: ChatOffer(tools: tools), now: now, timeZone: timeZone)
+    }
+
+    public static func systemPrompt(_ prompts: ChatPrompts, offer: ChatOffer,
+                                    now: Date = Date(), timeZone: TimeZone = .current) -> String {
+        let prompt = prompts.text(.persona) + "\n\n" + rules(prompts, offer: offer)
+        return offer.tools.isEmpty ? prompt : prompt + "\n" + clock(now, timeZone: timeZone)
     }
 
     /// `现在是 2026-12-09 星期三 15:04，时区 UTC+08:00。`
