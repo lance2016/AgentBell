@@ -309,6 +309,7 @@ struct PanelView: View {
             // A narrow header gives the open field the new session's room.
             if detail == nil && (state.toolPage == nil || state.toolPage == .requirements)
                 && (roomy || !(sessionPage && state.searchVisible)) {
+                askButton(sessionPage: sessionPage)
                 headerAction
             }
         }
@@ -386,6 +387,26 @@ struct PanelView: View {
         }
     }
 
+    /// Words handed to Claude, beside the page's ＋: 问 <项目> on a project's sessions,
+    /// 整理成需求 on the 需求 page.
+    @ViewBuilder private func askButton(sessionPage: Bool) -> some View {
+        if state.toolPage == .requirements {
+            AskButton(title: "整理成需求", symbol: "text.bubble",
+                      note: "几句话加飞书链接，交给 Claude 整理成一条需求") { close in
+                RequirementAskPanel(intakes: store.intakes) { words in
+                    guard let id = actions.requirements.tidy(words) else { return false }
+                    if !state.requirementList.scope.includes(.new) { state.requirementList.scope = .open }
+                    state.requirementID = id
+                    close()
+                    return true
+                }
+            }
+        } else if sessionPage, showsSidebar, !state.showsResults, !state.needsAttentionOnly,
+                  let picked = state.pickedEntry(store) {
+            ProjectAskButton(project: picked, asks: store.asks, actions: actions)
+        }
+    }
+
     private func newReportButton(_ page: ReportPage) -> some View {
         let (title, note, action) = switch page {
         case .reviews: ("新建代码审查", "填写要审查的 MR 或分支", { actions.newReview(nil) })
@@ -428,7 +449,7 @@ struct PanelView: View {
         }
         .buttonStyle(PrimarySegmentStyle())
         .modifier(PrimaryActionSurface(glass: glass))
-        .help("手动填写一条需求（⌘N）；让 Claude 整理、粘贴文字和导入文件在列表上方的「新建」里")
+        .help("手动填写一条需求（⌘N）；粘贴文字和导入文件在列表上方的「新建」里")
     }
 
     private func tasksButton(compact: Bool) -> some View {
@@ -770,9 +791,6 @@ struct PanelView: View {
             .workspaceColumn()
         }
         .id(browserID)
-        if showsSidebar, !state.showsResults, !state.needsAttentionOnly, let picked = state.pickedEntry(store) {
-            ProjectAskPanel(project: picked, asks: store.asks, actions: actions)
-        }
     }
 
     private func attentionPage(now: Date) -> some View {
