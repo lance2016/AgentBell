@@ -16,6 +16,10 @@ final class ReviewWindowState {
     var model: ClaudeModel?
     /// The repository picked for the next review; nil matches one from what is reviewed.
     var repository: String?
+    /// The panel's list searches, kept while other pages are open.
+    var query = ""
+    var assignedQuery = ""
+    var incomingQuery = ""
     /// Shows a development task in the panel, after a report was hung on it.
     @ObservationIgnored var openTask: ((UUID) -> Void)?
 }
@@ -112,9 +116,9 @@ private struct ReviewView: View {
                 Button {
                     state.selection = []
                 } label: {
-                    Label("新建审查", systemImage: "square.and.pencil")
+                    Label("新建代码审查", systemImage: "square.and.pencil")
                 }
-                .help("新建审查（⌘N）")
+                .help("新建代码审查（⌘N）")
                 .keyboardShortcut("n")
             }
         }

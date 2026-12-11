@@ -14,8 +14,9 @@ extension PanelView {
         // A session's detail opened from a task still belongs to the tasks page.
         let tasksPicked = state.tasksVisible
         let reportPicked = state.detailID == nil ? state.reportPage : nil
+        // A detail opened from search results goes back to them, so no project is picked.
         let picked = attentionPicked || tasksPicked || reportPicked != nil || state.toolPage != nil
-            || (state.showsResults && state.detailID == nil)
+            || state.showsResults
             ? nil : state.detailSession(store)?.project.root ?? state.pickedEntry(store)?.id
         let visibleProjects = projectGroups.visible(olderExpanded: state.olderProjectsExpanded)
         let keyboardProject = visibleProjects.first { $0.id == picked }?.id ?? visibleProjects.first?.id
@@ -24,91 +25,90 @@ extension PanelView {
         let showsProjects = compact || !projectsFolded
         let canFocusProjects = state.canNavigateSidebarProjects && keyboardProject != nil && showsProjects
 
-        return VStack(alignment: .leading, spacing: 0) {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
+        return ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    VStack(spacing: 2) {
+                        sidebarAttention(picked: attentionPicked, compact: compact)
+                        sidebarTasks(picked: tasksPicked, compact: compact)
+                        sidebarRequirements(picked: state.toolPage == .requirements, compact: compact)
+                        sidebarReport(.reviews, picked: reportPicked == .reviews, compact: compact)
+                        sidebarReport(.weekly, picked: reportPicked == .weekly, compact: compact)
+                        sidebarPage(ToolPage.stats.title, symbol: ToolPage.stats.symbol, count: 0,
+                                    picked: state.toolPage == .stats, compact: compact, note: ToolPage.stats.note) {
+                            state.showToolPage(.stats, store)
+                        }
+                        sidebarMessages(picked: state.toolPage == .messages, compact: compact)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.top, 12)
+                    // The tools apart from the pages about work, then the projects,
+                    // each under its own heading.
+                    let tools = ToolVisibility.shared.visibleTools
+                    if !tools.isEmpty { sidebarHeading("工具", compact: compact, folded: $toolsFolded) }
+                    if showsTools {
                         VStack(spacing: 2) {
-                            sidebarAttention(picked: attentionPicked, compact: compact)
-                            sidebarTasks(picked: tasksPicked, compact: compact)
-                            sidebarRequirements(picked: state.toolPage == .requirements, compact: compact)
-                            sidebarReport(.reviews, picked: reportPicked == .reviews, compact: compact)
-                            sidebarReport(.weekly, picked: reportPicked == .weekly, compact: compact)
-                            sidebarPage(ToolPage.stats.title, symbol: ToolPage.stats.symbol, count: 0,
-                                        picked: state.toolPage == .stats, compact: compact, note: ToolPage.stats.note) {
-                                state.showToolPage(.stats, store)
+                            ForEach(tools, id: \.self) { page in
+                                sidebarPage(page.title, symbol: page.symbol, count: 0, picked: state.toolPage == page,
+                                            compact: compact, note: page.note) {
+                                    state.showToolPage(page, store)
+                                }
                             }
-                            sidebarMessages(picked: state.toolPage == .messages, compact: compact)
                         }
                         .padding(.horizontal, 10)
-                        .padding(.top, 12)
-                        // The tools apart from the pages about work, then the projects,
-                        // each under its own heading.
-                        let tools = ToolVisibility.shared.visibleTools
-                        if !tools.isEmpty { sidebarHeading("工具", compact: compact, folded: $toolsFolded) }
-                        if showsTools {
-                            VStack(spacing: 2) {
-                                ForEach(tools, id: \.self) { page in
-                                    sidebarPage(page.title, symbol: page.symbol, count: 0, picked: state.toolPage == page,
-                                                compact: compact, note: page.note) {
-                                        state.showToolPage(page, store)
-                                    }
-                                }
+                        .accessibilityElement(children: .contain)
+                        .accessibilityLabel("工具")
+                    }
+                    sidebarHeading("项目", compact: compact, folded: $projectsFolded)
+                    if showsProjects {
+                        VStack(spacing: 2) {
+                            ForEach(projectGroups.active) { project in
+                                sidebarProject(project, picked: picked, keyboardProject: keyboardProject,
+                                               compact: compact, showCount: true)
                             }
-                            .padding(.horizontal, 10)
-                            .accessibilityElement(children: .contain)
-                            .accessibilityLabel("工具")
+                            olderProjects(projectGroups.older, picked: picked, keyboardProject: keyboardProject, compact: compact)
                         }
-                        sidebarHeading("项目", compact: compact, folded: $projectsFolded)
-                        if showsProjects {
-                            VStack(spacing: 2) {
-                                ForEach(projectGroups.active) { project in
-                                    sidebarProject(project, picked: picked, keyboardProject: keyboardProject,
-                                                   compact: compact, showCount: true)
-                                }
-                                olderProjects(projectGroups.older, picked: picked, keyboardProject: keyboardProject, compact: compact)
-                            }
-                            .padding(.horizontal, 10)
-                            .accessibilityElement(children: .contain)
-                            .accessibilityLabel("项目")
-                        }
-                    }
-                    .padding(.bottom, 8)
-                }
-                .background(alignment: .topLeading) {
-                    ListKeyboardTarget(enabled: canFocusProjects)
-                        .focused($listFocus, equals: .sidebar)
-                        .accessibilityLabel("项目列表")
-                        .accessibilityHint("用上下方向键切换项目")
-                        .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
-                            guard press.modifiers.isEmpty, listFocus == .sidebar else { return .ignored }
-                            return state.pickAdjacentProject(by: press.key == .upArrow ? -1 : 1, store) ? .handled : .ignored
-                        }
-                }
-                .onChange(of: picked, initial: true) { _, id in
-                    guard let id else { return }
-                    if projectGroups.older.contains(where: { $0.id == id }) && !state.olderProjectsExpanded {
-                        state.olderProjectsExpanded = true
-                    } else {
-                        proxy.scrollTo(id)
+                        .padding(.horizontal, 10)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityLabel("项目")
                     }
                 }
-                .onChange(of: state.olderProjectsExpanded) { _, expanded in
-                    if expanded, let picked, projectGroups.older.contains(where: { $0.id == picked }) {
-                        proxy.scrollTo(picked)
+                .padding(.bottom, 8)
+            }
+            .background(alignment: .topLeading) {
+                ListKeyboardTarget(enabled: canFocusProjects)
+                    .focused($listFocus, equals: .sidebar)
+                    .accessibilityLabel("项目列表")
+                    .accessibilityHint("用上下方向键切换项目")
+                    .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
+                        guard press.modifiers.isEmpty, listFocus == .sidebar else { return .ignored }
+                        return state.pickAdjacentProject(by: press.key == .upArrow ? -1 : 1, store) ? .handled : .ignored
                     }
-                }
-                .onChange(of: listFocus) { _, focus in
-                    if focus == .sidebar, let keyboardProject { proxy.scrollTo(keyboardProject) }
-                }
-                .onChange(of: canFocusProjects) { _, enabled in
-                    if !enabled && listFocus == .sidebar { listFocus = nil }
-                }
-                .onChange(of: store.pinnedProjects) { previous, current in
-                    if let id = current.first, !previous.contains(id) { proxy.scrollTo(id, anchor: .top) }
+            }
+            .onChange(of: picked, initial: true) { _, id in
+                guard let id else { return }
+                if projectGroups.older.contains(where: { $0.id == id }) && !state.olderProjectsExpanded {
+                    state.olderProjectsExpanded = true
+                } else {
+                    proxy.scrollTo(id)
                 }
             }
-            Divider().padding(.horizontal, 16)
+            .onChange(of: state.olderProjectsExpanded) { _, expanded in
+                if expanded, let picked, projectGroups.older.contains(where: { $0.id == picked }) {
+                    proxy.scrollTo(picked)
+                }
+            }
+            .onChange(of: listFocus) { _, focus in
+                if focus == .sidebar, let keyboardProject { proxy.scrollTo(keyboardProject) }
+            }
+            .onChange(of: canFocusProjects) { _, enabled in
+                if !enabled && listFocus == .sidebar { listFocus = nil }
+            }
+            .onChange(of: store.pinnedProjects) { previous, current in
+                if let id = current.first, !previous.contains(id) { proxy.scrollTo(id, anchor: .top) }
+            }
+        }
+        .sidebarFooter {
             Group {
                 if compact {
                     VStack(spacing: 4) {
@@ -243,7 +243,7 @@ extension PanelView {
     private func sidebarAttention(picked: Bool, compact: Bool) -> some View {
         let count = state.attentionSessions(store).count
         return sidebarPage("待处理", symbol: "tray", count: count, picked: picked,
-                           compact: compact, asksForYou: true, note: "查看所有项目中待确认或出错的会话") {
+                           compact: compact, asksForYou: true, note: "查看所有项目中等你或出错的会话") {
             state.showAttention(true, store)
         }
         .accessibilityValue("\(count) 个待处理会话")
@@ -474,17 +474,28 @@ private struct ProjectItem: View {
                 .truncationMode(.middle)
             if pinned { PinMark() }
             Spacer(minLength: 0)
-            if let lamp {
-                LampView(kind: lamp)
-            }
-            if showCount && !project.live.isEmpty {
-                // Hidden, not removed, under the ···, so nothing moves on hover.
-                SidebarCount(count: project.live.count, picked: picked)
-                    .opacity(hovered ? 0 : 1)
+            let counted = showCount && !project.live.isEmpty
+            if lamp != nil || counted || hovered {
+                HStack(spacing: 8) {
+                    if let lamp {
+                        LampView(kind: lamp)
+                    }
+                    if counted {
+                        // Hidden, not removed, under the ···, so nothing moves on hover.
+                        SidebarCount(count: project.live.count, picked: picked)
+                            .opacity(hovered ? 0 : 1)
+                    }
+                }
+                // On hover at least the ···'s room, so it never lies over the name; a row
+                // with a count already has it.
+                .frame(minWidth: hovered ? Self.menuRoom : 0, alignment: .trailing)
             }
         }
         .padding(.horizontal, 8)
     }
+
+    /// The ··· over the row's end, its trailing padding included, less the row's own.
+    private static let menuRoom = BellLayout.inlineControlSize + 4 - 8
 }
 
 
@@ -571,7 +582,7 @@ struct ProjectPinRow<Content: View>: View {
             .accessibilityAction(named: Text(title), toggle)
             .accessibilityAction(named: Text("新建会话"), newSession)
             .accessibilityAction(named: Text("记问题"), newIssue)
-            .accessibilityAction(named: Text("处理评审意见"), handleReview)
+            .accessibilityAction(named: Text("处理审查意见"), handleReview)
             .accessibilityActions {
                 if let newReview { Button("新建代码审查", action: newReview) }
             }
@@ -598,7 +609,7 @@ struct ProjectPinRow<Content: View>: View {
                 Button("新建代码审查…", systemImage: "text.magnifyingglass", action: newReview)
             }
             Button("记问题…", systemImage: "exclamationmark.bubble", action: newIssue)
-            Button("处理评审意见…", systemImage: "text.badge.checkmark", action: handleReview)
+            Button("处理审查意见…", systemImage: "text.badge.checkmark", action: handleReview)
         }
         Section("项目") {
             Button(title, systemImage: symbol, action: toggle)
@@ -622,5 +633,23 @@ private extension EnvironmentValues {
     var rowHovered: Bool {
         get { self[RowHoveredKey.self] }
         set { self[RowHoveredKey.self] = newValue }
+    }
+}
+
+private extension View {
+    /// Settings and the sidebar's toggle under the list. With glass the list scrolls on
+    /// under them and the system fades its edge, so the last project never ends on a cut
+    /// line; before macOS 26 they stack below the list behind a rule.
+    @ViewBuilder func sidebarFooter(@ViewBuilder _ footer: () -> some View) -> some View {
+        if #available(macOS 26, *) {
+            safeAreaBar(edge: .bottom, spacing: 0, content: footer)
+                .scrollEdgeEffectStyle(.soft, for: .bottom)
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                self
+                Divider().padding(.horizontal, 16)
+                footer()
+            }
+        }
     }
 }

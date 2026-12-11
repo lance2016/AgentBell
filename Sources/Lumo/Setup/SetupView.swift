@@ -196,7 +196,11 @@ struct SetupView: View {
             if let problem = store.hooks.problem ?? store.hooks.listenerProblem { return (problem, true) }
             return ("会在 ~/.claude/settings.json 里加几条钩子", false)
         case .notifications:
-            return store.notifier.permission == .denied ? ("已被 macOS 阻止，在系统设置里打开", false) : nil
+            switch store.notifier.permission {
+            case .denied: return ("已被 macOS 阻止，在系统设置里打开", false)
+            case .allowed: return ("已允许，但横幅和通知中心都关着，通知不会出现。在系统设置里打开一项", false)
+            case .notAsked, .unknown: return nil
+            }
         case .terminalControl:
             switch model.automation {
             case .targetNotRunning: return ("\(model.terminal.title) 打开后才能询问", false)
@@ -267,6 +271,12 @@ struct SetupView: View {
 
     @ViewBuilder private var finishButton: some View {
         if model.mode == .welcome {
+            // A way out before the required steps are on; the window comes back next launch.
+            if !model.canFinish {
+                Button("稍后设置", action: finish)
+                    .keyboardShortcut(.cancelAction)
+                    .help("下次打开 \(AppBrand.displayName) 时还会出现")
+            }
             Button("开始使用", action: finish)
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
@@ -283,6 +293,7 @@ struct SetupView: View {
 
     private var footnote: String {
         guard model.mode == .welcome, !model.canFinish else { return "以后在「设置 › 权限」里也能改" }
-        return model.done.contains(.claude) ? "连接 Claude Code 后才能开始使用" : "找到 claude、连接 Claude Code 后才能开始使用"
+        let needs = model.done.contains(.claude) ? "连接 Claude Code" : "找到 claude、连接 Claude Code"
+        return "\(needs)后才能开始使用。稍后设置的话，下次打开还会出现这一页"
     }
 }

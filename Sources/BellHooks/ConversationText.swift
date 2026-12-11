@@ -9,9 +9,11 @@ public enum ConversationText {
     static let maxLabelChars = 8
 
     /// The first meaningful line, without Markdown marks, pasted-content tags,
-    /// `[Image #2]` placeholders or a closing period, cut to `limit`.
+    /// `[Image #2]` placeholders or a closing period, cut to `limit`. Terminal output
+    /// pasted in starts with the shell's banner and prompt, which say nothing.
     public static func firstLine(_ text: String, limit: Int) -> String? {
         let line = text.split(separator: "\n")
+            .filter { !isShellChrome($0) }
             .map { String($0).replacingOccurrences(of: #"\[(Image|Pasted text) #\d+[^\]]*\]"#, with: "", options: .regularExpression) }
             .map { $0.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "#>-* ")) }
             .first { !$0.isEmpty && !$0.hasPrefix("<") }
@@ -45,6 +47,14 @@ public enum ConversationText {
         let rest = lines[(lead + 1)...].filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("```") }
         guard let next = firstLine(rest.joined(separator: "\n"), limit: maxReplyChars) else { return line }
         return clip(line + (colon == ":" ? " " : "") + next, maxReplyChars)
+    }
+
+    /// "Last login: Thu Dec 11 09:12:01 on ttys003", or a prompt such as
+    /// "me@host project % git status" or "➜  project git:(main) ✗".
+    static func isShellChrome(_ line: Substring) -> Bool {
+        let line = line.trimmingCharacters(in: .whitespaces)
+        if line.hasPrefix("Last login: ") || line.hasPrefix("➜ ") { return true }
+        return line.range(of: #"^[\w.-]+@[\w.-]+[ :][^\n]*?[%$#](\s|$)"#, options: .regularExpression) != nil
     }
 
     /// One line, at most `limit` characters.

@@ -83,11 +83,11 @@ struct SourceRow: View {
         return [who, recorder, when].compactMap { $0 }.joined(separator: " · ")
     }
 
-    /// The kind's own facts, named for people where the name is known.
+    /// The kind's own facts a person can use, named for people. Raw IDs and hashes stay in
+    /// the requirement's files.
     private var details: [(String, String)] {
-        let names = ["sha256": "SHA-256", "path": "文件位置", "chatID": "会话 ID", "messageID": "消息 ID",
-                     "revision": "文档版本", "section": "章节", "sessionID": "Claude 会话 ID", "directory": "目录"]
-        let hidden: Set = ["chatKind", "sentAt"]
+        let names = ["path": "文件位置", "revision": "文档版本", "section": "章节", "directory": "目录"]
+        let hidden: Set = ["chatKind", "sentAt", "sha256", "chatID", "messageID", "sessionID"]
         return source.details.keys.sorted().filter { !hidden.contains($0) }.compactMap { key in
             source.details[key].map { (names[key] ?? key, $0) }
         }

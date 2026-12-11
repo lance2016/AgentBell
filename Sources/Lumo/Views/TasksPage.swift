@@ -50,11 +50,6 @@ struct TasksPage: View {
     @Environment(\.presentOpenPanel) private var presentOpenPanel
     /// The list's width, dragged at the divider and kept across launches.
     @AppStorage("tasks.listWidth") private var listWidth: Double = TaskSplitLayout.defaultWidth
-    /// The width when the drag began; nil while not dragging.
-    @ViewState private var dragStartWidth: Double?
-    @ViewState private var hoveringDivider = false
-    /// Whether this page pushed the resize cursor and still owes its pop.
-    @ViewState private var dividerCursorPushed = false
     private var statusFilter: DevTask.Status? {
         get { state.taskStatusFilter }
         nonmutating set { state.taskStatusFilter = newValue }
@@ -116,7 +111,7 @@ struct TasksPage: View {
                     HStack(spacing: 0) {
                         list(splitWidth: geometry.size.width)
                             .frame(width: clampedListWidth(listWidth, total: geometry.size.width))
-                        divider(total: geometry.size.width)
+                        SplitDivider(listWidth: $listWidth, total: geometry.size.width, listName: "任务列表")
                         if let capture = state.issueCapture {
                             capturePane(capture)
                         } else {
@@ -145,64 +140,8 @@ struct TasksPage: View {
         CGFloat(TaskSplitLayout.clamped(width, total: Double(total)))
     }
 
-    /// A hairline with a wider grip around it: drag to resize the list, double-click to
-    /// put it back.
-    private func divider(total: CGFloat) -> some View {
-        Rectangle()
-            .fill(BellLayout.hairline.opacity(0.6))
-            .frame(width: 1)
-            .overlay {
-                Color.clear
-                    .frame(width: 9)
-                    .contentShape(Rectangle())
-                    .onHover { inside in
-                        hoveringDivider = inside
-                        updateDividerCursor()
-                    }
-                    .onDisappear {
-                        hoveringDivider = false
-                        dragStartWidth = nil
-                        updateDividerCursor()
-                    }
-                    .gesture(
-                        DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                            .onChanged { drag in
-                                let start = dragStartWidth ?? Double(clampedListWidth(listWidth, total: total))
-                                dragStartWidth = start
-                                listWidth = Double(clampedListWidth(start + drag.translation.width, total: total))
-                            }
-                            .onEnded { _ in
-                                dragStartWidth = nil
-                                updateDividerCursor()
-                            }
-                    )
-                    .onTapGesture(count: 2) { listWidth = TaskSplitLayout.defaultWidth }
-                    .help("拖动调整列表宽度，双击恢复")
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("任务列表分隔线")
-            .accessibilityValue("\(Int(clampedListWidth(listWidth, total: total))) 点")
-            .accessibilityHint("向上或向下调整列表宽度，也可从任务列表的布局菜单中调整")
-            .accessibilityAdjustableAction { direction in
-                switch direction {
-                case .increment: resizeList(by: TaskSplitLayout.step, total: total)
-                case .decrement: resizeList(by: -TaskSplitLayout.step, total: total)
-                @unknown default: break
-                }
-            }
-    }
-
     private func resizeList(by offset: Double, total: CGFloat) {
         listWidth = TaskSplitLayout.adjusted(listWidth, by: offset, total: Double(total))
-    }
-
-    /// The resize cursor while over the grip or dragging it: pushed once and popped once,
-    /// however the hover and the drag interleave.
-    private func updateDividerCursor() {
-        let wanted = hoveringDivider || dragStartWidth != nil
-        guard wanted != dividerCursorPushed else { return }
-        if wanted { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
-        dividerCursorPushed = wanted
     }
 
     private func taskLayoutMenu(total: CGFloat) -> some View {
@@ -512,7 +451,7 @@ struct TasksPage: View {
                 ?? "建成一个新任务，以问题标题命名。"
         return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text(capture.review ? "处理评审意见" : "记一条问题")
+                Text(capture.review ? "处理审查意见" : "记一条问题")
                     .font(.panelHeader)
                     .accessibilityAddTraits(.isHeader)
                 if !capture.review {
@@ -526,7 +465,7 @@ struct TasksPage: View {
                 if startsSession { folderPicker(folder, draft: draft) }
                 if capture.review {
                     ReviewComposer(context: "贴进报告。报告的分支对得上一个进行中的任务时挂到它下面，否则建一个新任务；然后在所选目录开会话处理。",
-                                   saveTitle: "开始处理", blocked: folder == nil, onSave: { text in
+                                   saveTitle: "开始处理", blocked: folder == nil, fillsPane: true, onSave: { text in
                         startReview(text, in: folder)
                     }, onCancel: {
                         state.closeIssueCapture()
@@ -539,6 +478,7 @@ struct TasksPage: View {
                                   repositories: target?.repositoryChoices ?? [],
                                   defaultRepository: target?.spansRepositories == true
                                       ? folder.map { ProjectInfo.lookup(cwd: $0).name } : nil,
+                                  fillsPane: true,
                                   onSave: { issue, attachments in
                         if let target {
                             guard tasks.addIssue(issue, attachments: attachments, to: target.id) != nil else { return }
@@ -722,8 +662,9 @@ private struct TaskRow: View {
         return text
     }
 
-    /// The MR and how it stands, such as "!732 待合并"; with MRs in several
-    /// repositories, how many are merged, such as "MR 1/2 已合并".
+    /// The MR and how it stands, such as "!732 已关闭"; with MRs in several
+    /// repositories, how many are merged, such as "MR 1/2 已合并". Just the number when
+    /// the status tag already says it, as 等待合并 or MR 已合并.
     private var mergeRequestText: String? {
         let requests = task.mergeRequests
         guard let request = requests.first else { return nil }
@@ -738,7 +679,9 @@ private struct TaskRow: View {
         case .opened: "待合并"
         case nil: "待同步"
         }
-        return "\(title) \(status)" + failed
+        let said = task.status == .inProgress
+            && (request.state == .merged && task.stage == .merged || request.state == .opened && task.stage == .awaitingMerge)
+        return (said ? title : "\(title) \(status)") + failed
     }
 
     private var mergeRequestHelp: String {
@@ -863,22 +806,26 @@ struct TaskPriorityTag: View {
 /// The status as a lamp and a quiet word: blue while in progress, green once done, an
 /// empty ring before it starts, grey while paused, a cross once cancelled. The same in the
 /// list and the detail, so a status always looks one way, and the lamp is the only colour.
-/// Given the stage, the list says where work in progress stands, such as 等待合并 or
-/// MR 已合并, in place of 进行中.
+/// Given the stage, work in progress says where it stands, such as 等待合并 or 处理审查,
+/// in place of 进行中, each stage with its own lamp: amber while it waits on you, a blue
+/// ring while it waits on others, a green ring once merged.
 struct TaskStatusTag: View {
     let status: DevTask.Status
     var stage: TaskStage?
 
-    private var title: String {
-        guard status == .inProgress, let stage, stage != .notStarted, stage != .done else { return status.title }
-        return stage.title
+    /// The stage shown in place of 进行中, nil when the status says it all.
+    private var shownStage: TaskStage? {
+        guard status == .inProgress, let stage, stage != .notStarted, stage != .done else { return nil }
+        return stage
     }
+
+    private var title: String { shownStage?.title ?? status.title }
 
     var body: some View {
         HStack(spacing: 4) {
             Group {
                 switch status {
-                case .inProgress: Circle().fill(Color.blueLamp)
+                case .inProgress: stageLamp
                 case .done: Circle().fill(Color.greenLamp)
                 case .todo: Circle().strokeBorder(Color.secondary, lineWidth: 1)
                 case .paused: Circle().fill(Color.secondary)
@@ -895,6 +842,16 @@ struct TaskStatusTag: View {
         .foregroundStyle(.secondary)
         .fixedSize()
         .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private var stageLamp: some View {
+        switch shownStage {
+        case .delivering: Image(systemName: "circle.lefthalf.filled").font(.system(size: 7)).foregroundStyle(Color.blueLamp)
+        case .handlingReview: Circle().fill(Color.amberLamp)
+        case .awaitingMerge: Circle().strokeBorder(Color.blueLamp, lineWidth: 1.5)
+        case .merged: Circle().strokeBorder(Color.greenLamp, lineWidth: 1.5)
+        default: Circle().fill(Color.blueLamp)
+        }
     }
 }
 

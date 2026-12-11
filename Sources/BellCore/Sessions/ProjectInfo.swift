@@ -34,11 +34,6 @@ public struct ProjectInfo: Sendable, Equatable, Codable {
         return worktree == nil ? nil : branch
     }
 
-    /// Both in one working tree: switching a branch in one switches it under the other.
-    public func sharesCheckout(with other: ProjectInfo) -> Bool {
-        root == other.root && worktree == other.worktree
-    }
-
     /// Reads `.git` directly instead of running `git`: a couple of small file reads per
     /// poll, no child process.
     ///

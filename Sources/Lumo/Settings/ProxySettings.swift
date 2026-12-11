@@ -5,7 +5,8 @@ import SwiftUI
 
 /// Settings › 工作流, first: reviews, summaries and weekly reports run `claude -p` from
 /// here, without the terminal's `.zshrc`. Shows which proxy they use and lets the user set
-/// one; an address that is not a proxy is never saved.
+/// one; an address that is not a proxy is never saved. Saved on Return or on leaving the
+/// field, not on each key: typing 7890 would first save `127.0.0.1:7`.
 struct BackgroundProxySettings: View {
     let store: SessionStore
 
@@ -16,6 +17,7 @@ struct BackgroundProxySettings: View {
     @ViewState private var testing = false
     @ViewState private var result: String?
     @ViewState private var revision = 0
+    @FocusState private var fieldFocused: Bool
 
     var body: some View {
         Section {
@@ -32,20 +34,21 @@ struct BackgroundProxySettings: View {
                     .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 220)
+                    .focused($fieldFocused)
+                    .onSubmit(commit)
             }
-            .onChange(of: typed) { _, typed in
-                if let value = ClaudeProxy.storable(typed), value != savedProxy {
-                    savedProxy = value
-                    reset()
-                }
+            .onChange(of: fieldFocused) { _, focused in
+                if !focused { commit() }
             }
-            if ClaudeProxy.storable(typed) == nil {
+            .onDisappear(perform: commit)
+            // Said once the address is left, not while it is still being typed.
+            if !fieldFocused && ClaudeProxy.storable(typed) == nil {
                 InlineError("代理地址格式不对，要带端口，例如 127.0.0.1:7890。改好前仍用上一个地址")
             }
         } header: {
             Text("网络")
         } footer: {
-            Text("评审、小结和周报在后台运行 Claude Code，读不到终端里的代理。没检测到时在这里填写，例如 http://127.0.0.1:7890。")
+            Text("审查、小结和周报在后台运行 Claude Code，读不到终端里的代理。没检测到时在这里填写，例如 http://127.0.0.1:7890。各个工具走不走代理，在工作台的「网络」页看。")
         }
     }
 
@@ -83,6 +86,17 @@ struct BackgroundProxySettings: View {
         return components.string ?? "已配置的地址"
     }
 
+    /// The address to save when the field is left with `typed` in it; nil when nothing changes.
+    static func change(typed: String, saved: String) -> String? {
+        ClaudeProxy.storable(typed).flatMap { $0 == saved ? nil : $0 }
+    }
+
+    private func commit() {
+        guard let value = Self.change(typed: typed, saved: savedProxy) else { return }
+        savedProxy = value
+        reset()
+    }
+
     private func reset() {
         revision &+= 1
         result = nil
@@ -90,6 +104,8 @@ struct BackgroundProxySettings: View {
     }
 
     private func test() {
+        // A button click leaves the field focused, so what is typed is saved first.
+        commit()
         guard let claude = claudeExecutable, let proxy else { return }
         revision &+= 1
         let current = revision

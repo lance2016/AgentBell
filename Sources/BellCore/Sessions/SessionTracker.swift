@@ -33,6 +33,10 @@ public struct SessionTracker: Sendable, Equatable {
 
     public func isPendingClosure(_ id: String) -> Bool { firstMissingAt[id] != nil }
 
+    /// Whether `claude agents` has been read since launch. Until then the restored
+    /// sessions all sit in `recent`, the open ones too, so the lists are not to be trusted.
+    public private(set) var hasPolled = false
+
     public init() {}
 
     /// Takes back what an earlier run saved. Each round is checked on the first poll that
@@ -84,6 +88,7 @@ public struct SessionTracker: Sendable, Equatable {
         transcript: (String) -> TranscriptSummary? = { _ in nil },
         checkout: (String) -> String? = { _ in nil }
     ) {
+        hasPolled = true
         var next: [String: Session] = [:]
         for record in records {
             guard let pid = record.pid, next[record.sessionId] == nil else { continue }

@@ -183,6 +183,16 @@ enum ChatPaste {
         return (images, files)
     }
 
+    /// Why a file cannot go, found before it waits to be sent: a folder, nothing in it, or
+    /// too large. `ChatFiles.keep` checks the same when it is sent.
+    static func problem(with url: URL) -> ChatFiles.Failure? {
+        let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey])
+        if values?.isDirectory == true { return .folder }
+        guard let size = values?.fileSize else { return .unreadable }
+        if size == 0 { return .empty }
+        return size > ChatFiles.maxBytes ? .tooLarge(size) : nil
+    }
+
     static func images(_ urls: [URL]) -> [Data] {
         urls.prefix(maxAtOnce).compactMap { url in
             guard let data = try? Data(contentsOf: url), ChatImages.mime(of: data) != nil else { return nil }

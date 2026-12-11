@@ -28,13 +28,13 @@ struct TaskSettings: View {
                 variables: "没有变量。任务的下一步、说明、已记录的问题和每个会话的提问与回答会附在模板后面。「开发中遇到的问题」一节会单独拿出来，确认后记成问题。"
             )
             LabeledContent {
-                TextField("默认评审人", text: $defaultReviewers, prompt: Text("GitLab 用户名，多个用逗号隔开"))
+                TextField("默认审查人", text: $defaultReviewers, prompt: Text("GitLab 用户名，多个用逗号隔开"))
                     .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 220)
             } label: {
-                Text("默认评审人")
-                Text("提交 MR 时预先填上。留空时用这个项目上次填的评审人")
+                Text("默认审查人")
+                Text("提交 MR 时预先填上。留空时用这个项目上次填的审查人")
             }
             LabeledContent {
                 FolderMenu(

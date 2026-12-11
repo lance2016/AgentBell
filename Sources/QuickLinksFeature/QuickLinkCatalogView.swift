@@ -9,16 +9,17 @@ struct QuickLinkCatalogView: View {
     let catalog: QuickLinkCatalog
     let open: (URL) -> Void
     @Binding var environment: QuickLinkCatalog.Environment
-    var embeddedWidth: CGFloat?
+    /// On the page: one bar in the page column, and a scroll that fills the pane.
+    var embedded = false
     var searchFocusRequest = 0
     /// In the window the list takes the height left; the popover keeps a fixed one.
     var fillsHeight = false
+    /// What leads the page's bar, such as the switch between the catalog and my links.
+    var leading: AnyView?
 
     @State private var search = ""
     @FocusState private var searchFocused: Bool
-    private var stackedToolbar: Bool { (embeddedWidth ?? .infinity) < 510 }
-    private var usesColumns: Bool { (embeddedWidth ?? .infinity) >= 370 }
-    private var fixedListHeight: CGFloat? { embeddedWidth == nil && !fillsHeight ? 264 : nil }
+    private var fixedListHeight: CGFloat? { !embedded && !fillsHeight ? 264 : nil }
 
     private var groups: [Section] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -35,50 +36,35 @@ struct QuickLinkCatalogView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            let toolbar = stackedToolbar ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
-            toolbar {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-                    TextField("搜索服务、日志或域名", text: $search)
-                        .textFieldStyle(.plain)
-                        .focused($searchFocused)
-                        .onChange(of: searchFocusRequest) { _, _ in searchFocused = true }
-                    if !search.isEmpty {
-                        Button("清除搜索", systemImage: "xmark.circle.fill") {
-                            search = ""
-                            searchFocused = true
-                        }
-                            .labelStyle(.iconOnly)
-                            .buttonStyle(.borderless)
-                            .foregroundStyle(.secondary)
-                    }
+            if embedded {
+                WorkspaceToolbar(columnWidth: BellLayout.workspaceWidth) {
+                    leading
+                    searchField.frame(maxWidth: 320)
+                } trailing: {
+                    environmentPicker.frame(width: 244)
+                    CatalogPortalButton(url: catalog.portalURL, open: open)
                 }
-                .padding(7)
-                .background(BellLayout.controlFill, in: RoundedRectangle(cornerRadius: BellLayout.controlRadius))
-                .frame(maxWidth: stackedToolbar || embeddedWidth == nil ? .infinity : 420)
-
-                Picker("环境", selection: $environment) {
-                    ForEach(QuickLinkCatalog.Environment.allCases) { item in
-                        Text(item.title).tag(item)
-                    }
+            } else {
+                HStack(spacing: 12) {
+                    searchField.frame(maxWidth: .infinity)
+                    environmentPicker.frame(width: 244)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: stackedToolbar ? nil : 244)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, embeddedWidth == nil ? 12 : 0)
-            .padding(.vertical, 10)
 
             Group {
                 let sections = groups
                 if sections.isEmpty {
                     ContentUnavailableView("没有匹配的链接", systemImage: "magnifyingglass")
                         .workspaceEmptyState()
+                        .modifier(PageInset(embedded: embedded, margin: 0))
                 } else {
+                    // On the page it fills the pane, so the room beside a wide window scrolls too.
                     ScrollView {
-                        if embeddedWidth != nil {
-                            catalogGroups(sections)
+                        if embedded {
+                            catalogGroups(sections).workspaceColumn()
                         } else {
                             linkColumns(sections)
                         }
@@ -89,7 +75,7 @@ struct QuickLinkCatalogView: View {
             .frame(height: fixedListHeight)
             .frame(maxHeight: fixedListHeight == nil ? .infinity : nil)
 
-            if embeddedWidth == nil {
+            if !embedded {
                 CardDivider()
                 CatalogPortalButton(url: catalog.portalURL, open: open)
                     .frame(maxWidth: .infinity, alignment: .trailing)
@@ -99,10 +85,41 @@ struct QuickLinkCatalogView: View {
         }
     }
 
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+            TextField("搜索服务、日志或域名", text: $search)
+                .textFieldStyle(.plain)
+                .focused($searchFocused)
+                .onChange(of: searchFocusRequest) { _, _ in searchFocused = true }
+            if !search.isEmpty {
+                Button("清除搜索", systemImage: "xmark.circle.fill") {
+                    search = ""
+                    searchFocused = true
+                }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(7)
+        .background(BellLayout.controlFill, in: RoundedRectangle(cornerRadius: BellLayout.controlRadius))
+    }
+
+    private var environmentPicker: some View {
+        Picker("环境", selection: $environment) {
+            ForEach(QuickLinkCatalog.Environment.allCases) { item in
+                Text(item.title).tag(item)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+    }
+
     private func catalogGroups(_ sections: [Section]) -> some View {
-        let columns = [GridItem(.adaptive(minimum: BellLayout.toolCardMinWidth), spacing: BellLayout.sectionGap,
-                                alignment: .top)]
-        return LazyVGrid(columns: columns, alignment: .leading, spacing: BellLayout.sectionGap) {
+        // Groups differ a lot in length: each column stacks on its own, so a long group
+        // leaves no hole beside it.
+        return CardColumns {
             ForEach(sections, id: \.title) { section in
                 VStack(alignment: .leading, spacing: 6) {
                     WorkspaceSectionTitle(title: section.title)
@@ -113,20 +130,14 @@ struct QuickLinkCatalogView: View {
                 .toolCard()
             }
         }
-        .padding(.top, 4)
-        .padding(.bottom, BellLayout.inset)
     }
 
     private func linkColumns(_ sections: [Section]) -> some View {
         let shared = sections.filter(\.isShared)
         let scoped = sections.filter { !$0.isShared }
         return HStack(alignment: .top, spacing: 12) {
-            if usesColumns {
-                if !scoped.isEmpty { column(scoped) }
-                if !shared.isEmpty { column(shared) }
-            } else {
-                column(sections)
-            }
+            if !scoped.isEmpty { column(scoped) }
+            if !shared.isEmpty { column(shared) }
         }
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
@@ -162,7 +173,7 @@ struct QuickLinkCatalogView: View {
                         .frame(width: 18)
                         .accessibilityHidden(true)
                     Text(entry.name)
-                        .lineLimit(embeddedWidth != nil || stackedToolbar ? 2 : 1)
+                        .lineLimit(embedded ? 2 : 1)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)
                     ToolEnvironmentBadge(label: badge, production: destination.environment == .prod)

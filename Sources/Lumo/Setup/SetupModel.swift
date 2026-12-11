@@ -68,10 +68,18 @@ final class SetupModel {
         var done: Set<SetupStep> = []
         if case .ready = store.claude { done.insert(.claude) }
         if store.hooks.isReady { done.insert(.hooks) }
-        if store.notifier.permission == .allowed { done.insert(.notifications) }
+        if notificationsOn(store.notifier.permission, canPresent: store.notifier.systemCanPresent) {
+            done.insert(.notifications)
+        }
         if automation == .allowed { done.insert(.terminalControl) }
         if accessibility { done.insert(.accessibility) }
         return done
+    }
+
+    /// Allowed is not enough: with banners and Notification Center both off in macOS, no
+    /// notice ever shows, as Settings › 通知 says too.
+    static func notificationsOn(_ permission: Notifier.Permission, canPresent: Bool) -> Bool {
+        permission == .allowed && canPresent
     }
 
     /// The steps whose state can be read now.

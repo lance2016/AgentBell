@@ -9,7 +9,7 @@ struct TaskReviewSelection: Equatable {
     let number: Int
 }
 
-/// 评审: the review reports hung on a task, a round each. A report opens in place to read
+/// 审查: the review reports hung on a task, a round each. A report opens in place to read
 /// it, hand it to a new session, fill in what was done, and copy that back to the reviewer.
 struct TaskReviewsView: View {
     let task: DevTask
@@ -26,7 +26,7 @@ struct TaskReviewsView: View {
     @ViewState private var expanded: Int?
 
     var body: some View {
-        TaskRecordRow(title: "评审") {
+        TaskRecordRow(title: "审查") {
             detail
         } actions: {
             if !adding {
@@ -70,7 +70,7 @@ struct TaskReviewsView: View {
     @ViewBuilder private var detail: some View {
         let open = task.reviews.count { !$0.isHandled }
         if task.reviews.isEmpty && !adding {
-            Text("添加报告或粘贴评审意见")
+            Text("添加报告或粘贴审查意见")
         } else if open > 0 {
             Text("\(open) 份待处理").monospacedDigit()
         }
@@ -162,7 +162,7 @@ private struct ReviewEditor: View {
                     Button(copied ? "已复制" : "复制回复", systemImage: copied ? "checkmark" : "doc.on.doc") {
                         copyReply()
                     }
-                    .help("复制一段回复发给评审人")
+                    .help("复制一段回复发给审查人")
                 }
                 Spacer(minLength: 0)
                 Button("删除…", role: .destructive) { confirmingDelete = true }
@@ -261,7 +261,7 @@ private struct ReviewEditor: View {
     }
 
     private func copyReply() {
-        var text = "评审意见处理情况"
+        var text = "审查意见处理情况"
         if let head = review.head { text += "（基于 \(head.prefix(8))）" }
         text += "：\n\n" + review.disposition
         NSPasteboard.general.clearContents()
@@ -280,6 +280,8 @@ struct ReviewComposer: View {
     var saveTitle = "保存审查报告"
     /// Something else still missing, such as the folder to start a session in.
     var blocked = false
+    /// A pane of its own, as on the tasks page: 取消 rather than 收起, and a taller box.
+    var fillsPane = false
     let onSave: (String) -> Void
     let onCancel: () -> Void
 
@@ -305,7 +307,7 @@ struct ReviewComposer: View {
                 Button("导入文件…", systemImage: "doc") { readFile() }
                     .help("读入一份 Markdown 或文本格式的报告")
                 Spacer(minLength: 0)
-                Button("收起", action: onCancel).help("Esc")
+                Button(fillsPane ? "取消" : "收起", action: onCancel).help(fillsPane ? "Esc，写了的内容会留着" : "Esc")
                 Button { if canSave { onSave(text) } } label: {
                     HStack(spacing: 6) {
                         Text(saveTitle)
@@ -339,7 +341,7 @@ struct ReviewComposer: View {
                     .accessibilityHidden(true)
             }
         }
-        .frame(minHeight: 120, maxHeight: 240)
+        .frame(minHeight: fillsPane ? 160 : 120, maxHeight: fillsPane ? 480 : 240)
         .padding(6)
         .background(BellLayout.controlFill, in: shape)
         .overlay { shape.strokeBorder(focused ? BellLayout.focusRing : BellLayout.hairline).allowsHitTesting(false) }

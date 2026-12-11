@@ -51,8 +51,22 @@ struct DNSCompareCard: View {
                 Button(model.isRunning ? "对比中…" : "对比", action: start)
                     .buttonStyle(.bordered)
                     .disabled(model.isRunning || host == nil)
+                    .help(isIPAddress ? "IP 地址不用解析，填域名" : "")
             }
-            if let verdict = model.verdict, let findings = model.findings {
+            if isIPAddress {
+                Text("这是 IP 地址，不用经过 DNS。填域名才能对比；要查这个 IP 能不能连上，用「连通性检查」")
+                    .font(.rowDetail)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if model.isRunning {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("正在分别问系统、本机设置的 DNS 和四家公共 DNS…")
+                        .font(.rowDetail)
+                        .foregroundStyle(.secondary)
+                }
+            } else if let verdict = model.verdict, let findings = model.findings {
                 verdictView(verdict)
                 CardDivider()
                 rows(findings)
@@ -63,7 +77,7 @@ struct DNSCompareCard: View {
                     }
                 }
                 commands(findings)
-            } else if !model.isRunning {
+            } else if !isIPAddress {
                 Text("同一个域名分别问系统、本机设置的 DNS 和阿里、腾讯、Cloudflare、Google 的公共 DNS，看谁解析不出来、谁给的地址不一样")
                     .font(.rowDetail)
                     .foregroundStyle(.secondary)
@@ -77,6 +91,8 @@ struct DNSCompareCard: View {
     private var host: String? {
         NetworkTarget(input).flatMap { $0.isIPAddress ? nil : $0.host }
     }
+
+    private var isIPAddress: Bool { NetworkTarget(input)?.isIPAddress == true }
 
     private func start() {
         if let host { model.run(host) }

@@ -137,7 +137,7 @@ struct TaskIssueTests {
         aliases:
           - 旧名字
         ---
-        # 评审：空指针
+        # 审查：空指针
 
         正文
 
@@ -146,7 +146,7 @@ struct TaskIssueTests {
         ![shot](03-%E6%88%AA%E5%9B%BE.png)
         """
         let issue = IssueDocument.parse(text, number: 3)
-        #expect(issue.title == "评审：空指针")
+        #expect(issue.title == "审查：空指针")
         #expect(issue.source == .review)
         #expect(issue.status == .resolved)
         #expect(issue.detail == "正文")

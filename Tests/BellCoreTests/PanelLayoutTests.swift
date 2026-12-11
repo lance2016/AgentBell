@@ -35,7 +35,9 @@ struct PanelLayoutTests {
         let scratchpad = "/private/tmp/claude-501/task/scratchpad"
         let notes = "/Users/me/Documents/Notes"
         let nearby = "/Users/me/Library/Application Support/LUMO Extras"
-        let live = [summary, temp, scratchpad, notes, nearby].map { session($0, root: $0) }
+        // Saved before the support folder was renamed.
+        let oldSummary = "/Users/me/Library/Application Support/AgentBell/小结/5AE35DE8"
+        let live = [summary, temp, scratchpad, notes, nearby, oldSummary].map { session($0, root: $0) }
         #expect(Set(PanelLayout.projects(live: live, recent: []).map(\.id)) == Set([notes, nearby]))
         #expect(PanelLayout.projects(live: live, recent: [], pinned: [scratchpad]).first?.id == scratchpad)
     }
@@ -189,8 +191,8 @@ struct CopyTests {
         #expect(Copy.header([session(.idle), session(.interrupted)]) == nil)
         #expect(Copy.header([session(.idle), session(.completed)]) == "1 个做完")
         #expect(Copy.header([session(.working), session(.completed), session(.waiting)])
-                == "1 个待确认 · 1 个做完 · 1 个在工作")
-        #expect(Copy.header([session(.waiting), session(.failed), session(.background)]) == "1 个待确认 · 1 个出错 · 1 个在工作")
+                == "1 个等你 · 1 个做完 · 1 个在工作")
+        #expect(Copy.header([session(.waiting), session(.failed), session(.background)]) == "1 个等你 · 1 个出错 · 1 个在工作")
         #expect(Copy.header([session(.working), session(.working)]) == "2 个在工作")
     }
 

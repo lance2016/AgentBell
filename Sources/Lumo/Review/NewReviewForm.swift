@@ -57,7 +57,7 @@ struct NewReviewForm: View {
                         .lineLimit(3...6)
                         .focused($messageFocused)
                 } header: {
-                    Text("新建审查")
+                    Text("新建代码审查")
                 } footer: {
                     if let recognized {
                         Label(recognized, systemImage: "checkmark.circle")
@@ -94,9 +94,9 @@ struct NewReviewForm: View {
                     .disabled(!canStart)
             }
             .padding(.vertical, 16)
-            .centeredColumn(maxWidth: BellLayout.reportWidth)
+            .pageColumn(maxWidth: BellLayout.reportWidth)
         }
-        .navigationTitle("新建审查")
+        .navigationTitle("新建代码审查")
         .onAppear { messageFocused = true }
         .onChange(of: state.message) { _, _ in
             problem = nil

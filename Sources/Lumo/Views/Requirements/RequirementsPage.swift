@@ -23,14 +23,23 @@ struct RequirementActions {
     let open: (UUID) -> Void
 }
 
+/// The 需求 list's scope, grouping and search, kept by the panel while other pages are open.
+struct RequirementListState {
+    var scope: RequirementsPage.Scope = .open
+    var grouping: RequirementsPage.Grouping = .progress
+    var query = ""
+}
+
 /// 需求: what people asked for, each with where it came from. The list beside the open
-/// requirement; narrow, one at a time. New ones are handed to Claude from the bar under the
-/// list, or typed in, pasted, imported from files, or come from Feishu.
+/// requirement, split as the tasks page is; narrow, one at a time. New ones are handed to
+/// Claude from the bar under the list, or typed in, pasted, imported from files, or come
+/// from Feishu.
 struct RequirementsPage: View {
     let requirements: RequirementStore
     let intakes: RequirementIntakes
     let tasks: TaskStore
     let chat: FeishuChat
+    let state: PanelState
     @Binding var selection: UUID?
     let openTask: (UUID) -> Void
     let actions: RequirementActions
@@ -39,11 +48,23 @@ struct RequirementsPage: View {
     /// Whether a session is running now.
     let isLive: (String) -> Bool
 
-    @State private var scope: Scope = .open
-    @State private var grouping: Grouping = .progress
-    @State private var query = ""
     @FocusState private var searchFocused: Bool
+    @FocusState private var listFocused: Bool
     @State private var composing: Composer?
+    /// Narrow, the row ↑ ↓ are on, opened with Return; beside the detail it is the selection.
+    @State private var highlighted: UUID?
+    /// Files 从文件导入 left out, not being UTF-8 text.
+    @State private var skippedFiles: [String] = []
+    @Environment(\.presentOpenPanel) private var presentOpenPanel
+    /// The list's width, dragged at the divider and kept across launches.
+    @AppStorage("requirements.listWidth") private var listWidth: Double = Self.defaultListWidth
+
+    private var scope: Scope {
+        get { state.requirementList.scope }
+        nonmutating set { state.requirementList.scope = newValue }
+    }
+    private var grouping: Grouping { state.requirementList.grouping }
+    private var query: String { state.requirementList.query }
 
     /// Which requirements the list shows.
     enum Scope: String, CaseIterable, Identifiable {
@@ -93,15 +114,14 @@ struct RequirementsPage: View {
 
     /// Narrower than this, the list and the requirement take turns.
     private static let splitWidth: CGFloat = 640
-    private static let listWidth: CGFloat = 320
+    /// Wider than the task list's: a row holds the code and the stage beside the title.
+    private static let defaultListWidth: Double = 320
 
     var body: some View {
         GeometryReader { geometry in
             let narrow = geometry.size.width < Self.splitWidth
             VStack(spacing: 0) {
-                if let failure = requirements.saveFailure {
-                    InlineError(failure).padding(BellLayout.inset)
-                }
+                if let failure = requirements.saveFailure { saveFailureBar(failure) }
                 if narrow {
                     if let requirement = selected {
                         VStack(alignment: .leading, spacing: 0) {
@@ -116,8 +136,9 @@ struct RequirementsPage: View {
                     }
                 } else {
                     HStack(spacing: 0) {
-                        list.frame(width: Self.listWidth)
-                        Divider()
+                        list.frame(width: CGFloat(TaskSplitLayout.clamped(listWidth, total: Double(geometry.size.width))))
+                        SplitDivider(listWidth: $listWidth, total: geometry.size.width, defaultWidth: Self.defaultListWidth,
+                                     listName: "需求列表")
                         if let requirement = selected {
                             detail(requirement)
                         } else {
@@ -126,17 +147,25 @@ struct RequirementsPage: View {
                     }
                 }
             }
+            .onChange(of: narrow, initial: true) { _, narrow in state.requirementsNarrow = narrow }
+        }
+        .onChange(of: state.requirementComposerRequest) { _, _ in composing = .manual }
+        .alert("有 \(skippedFiles.count) 个文件没有导入", isPresented: Binding(get: { !skippedFiles.isEmpty },
+                                                                       set: { if !$0 { skippedFiles = [] } })) {
+            Button("好") {}
+        } message: {
+            Text(skippedFiles.joined(separator: "、") + " 不是 UTF-8 编码的文本。另存为 UTF-8 后再导入")
         }
         .sheet(item: $composing) { composer in
             switch composer {
             case .manual:
-                ManualRequirementSheet { draft, reporter in
+                ManualRequirementSheet(draft: Bindable(state).requirementDrafts.manual) { draft, reporter in
                     let requirement = requirements.add(draft, reporter: reporter, source: manualSource(reporter: reporter, title: nil),
                                                        original: nil, actor: RequirementStore.me, event: "手工录入")
                     show(requirement)
                 }
             case .paste:
-                PasteRequirementSheet(chat: chat) { drafts, text, reporter, tidied in
+                PasteRequirementSheet(chat: chat, draft: Bindable(state).requirementDrafts.paste) { drafts, text, reporter, tidied in
                     var first: Requirement?
                     for draft in drafts {
                         let requirement = requirements.add(draft, reporter: reporter,
@@ -149,6 +178,21 @@ struct RequirementsPage: View {
                 }
             }
         }
+    }
+
+    /// A write to the requirement folders that failed, with the way to try again: until
+    /// then the edits are only in memory. Drawn as on the tasks page.
+    private func saveFailureBar(_ failure: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            InlineError(failure)
+            Spacer(minLength: 8)
+            Button("重试") { requirements.saveNow() }
+                .controlSize(.small)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.bellRed.opacity(0.08))
     }
 
     private func count(_ scope: Scope) -> Int {
@@ -209,7 +253,7 @@ struct RequirementsPage: View {
     private var list: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Picker("显示", selection: $scope) {
+                Picker("显示", selection: Bindable(state).requirementList.scope) {
                     ForEach(Scope.allCases) { scope in
                         Text("\(scope.title)  \(count(scope))").tag(scope)
                     }
@@ -218,7 +262,7 @@ struct RequirementsPage: View {
                 .labelsHidden()
                 .fixedSize()
                 .help("按状态筛选")
-                Picker("分组", selection: $grouping) {
+                Picker("分组", selection: Bindable(state).requirementList.grouping) {
                     ForEach(Grouping.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.menu)
@@ -240,29 +284,12 @@ struct RequirementsPage: View {
                     emptyList.fillsPane()
                 }
             } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2, pinnedViews: [.sectionHeaders]) {
-                        ForEach(sections, id: \.title) { section in
-                            Section {
-                                ForEach(section.rows) { requirement in
-                                    RequirementRow(requirement: requirement, stage: stage(requirement),
-                                                   intake: intakes.phase(of: requirement.id),
-                                                   picked: requirement.id == selection) {
-                                        selection = requirement.id
-                                    }
-                                }
-                            } header: {
-                                sectionHeader(section.title, count: section.rows.count)
-                            }
-                        }
-                    }
-                    .padding(BellLayout.rowInset + 4)
-                }
+                rows(sections)
             }
             AskComposer(verb: "整理成需求", prompt: "几句话加飞书链接",
                         help: "Claude 读你写的话和飞书文档，整理成一条需求") { words in
                 guard let id = actions.tidy(words) else { return false }
-                if !scope.includes(.new) { scope = .open }
+                if !state.requirementList.scope.includes(.new) { state.requirementList.scope = .open }
                 selection = id
                 return true
             } footer: { words in
@@ -272,16 +299,79 @@ struct RequirementsPage: View {
         }
     }
 
+    /// Each section's rows on a card of their own, parted by hairlines, as the task list.
+    /// ↑ ↓ move along them, across sections; narrow, Return opens the one reached.
+    private func rows(_ sections: [(title: String, rows: [Requirement])]) -> some View {
+        let ids = sections.flatMap { $0.rows.map(\.id) }
+        let narrow = state.requirementsNarrow
+        let current = narrow ? highlighted : selection
+        return ScrollViewReader { proxy in
+            ScrollView {
+                TimelineView(.everyMinute) { context in
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(sections, id: \.title) { section in
+                            sectionHeader(section.title, count: section.rows.count)
+                            VStack(spacing: 0) {
+                                ForEach(section.rows) { requirement in
+                                    if requirement.id != section.rows.first?.id {
+                                        CardDivider(leading: BellLayout.rowInset + 8)
+                                    }
+                                    RequirementRow(requirement: requirement, stage: stage(requirement),
+                                                   intake: intakes.phase(of: requirement.id),
+                                                   picked: requirement.id == selection, now: context.date) {
+                                        highlighted = requirement.id
+                                        selection = requirement.id
+                                        if !narrow { listFocused = true }
+                                    }
+                                    .modifier(ListRowFocus(focused: listFocused && requirement.id == current,
+                                                           radius: BellLayout.rowRadius + 2))
+                                    .padding(.horizontal, BellLayout.rowInset)
+                                    .id(requirement.id)
+                                }
+                            }
+                            .padding(.vertical, BellLayout.rowInset)
+                            .modifier(SessionGroupSurface())
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 12)
+                }
+            }
+            .background(alignment: .topLeading) {
+                ListKeyboardTarget(enabled: !ids.isEmpty)
+                    .focused($listFocused)
+                    .accessibilityLabel("需求列表")
+                    .accessibilityHint(narrow ? "用上下方向键选择需求，回车打开" : "用上下方向键选择需求")
+                    .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
+                        guard listFocused, press.modifiers.isEmpty, !ids.isEmpty else { return .ignored }
+                        let index = current.flatMap(ids.firstIndex(of:))
+                        let next = index.map { min(max($0 + (press.key == .upArrow ? -1 : 1), 0), ids.count - 1) }
+                            ?? (press.key == .upArrow ? ids.count - 1 : 0)
+                        highlighted = ids[next]
+                        if !narrow { selection = ids[next] }
+                        proxy.scrollTo(ids[next])
+                        return .handled
+                    }
+                    .onKeyPress(keys: [.return], phases: .down) { press in
+                        guard listFocused, narrow, press.modifiers.isEmpty, let highlighted, ids.contains(highlighted)
+                        else { return .ignored }
+                        selection = highlighted
+                        return .handled
+                    }
+            }
+        }
+    }
+
     private var searchField: some View {
         HStack(spacing: 6) {
             SearchFieldIcon()
-            TextField("搜索", text: $query)
+            TextField("搜索", text: Bindable(state).requirementList.query)
                 .textFieldStyle(.plain)
                 .focused($searchFocused)
                 .accessibilityLabel("搜索需求的编号、标题、内容或提出人")
             if !query.isEmpty {
                 SearchClearButton {
-                    query = ""
+                    state.requirementList.query = ""
                     searchFocused = true
                 }
             }
@@ -296,10 +386,9 @@ struct RequirementsPage: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 8)
-        .padding(.top, 8)
-        .padding(.bottom, 4)
+        .padding(.top, 12)
+        .padding(.bottom, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.background)
         .accessibilityAddTraits(.isHeader)
     }
 
@@ -362,6 +451,7 @@ struct RequirementsPage: View {
 
     /// Markdown or plain text files, one requirement each: the first heading or the file
     /// name as the title, the text kept as it was.
+    /// Files that are not UTF-8 text are left out and named after.
     private func importFiles() {
         let picker = NSOpenPanel()
         picker.allowsMultipleSelection = true
@@ -369,10 +459,17 @@ struct RequirementsPage: View {
         picker.allowedContentTypes = [.plainText] + (UTType(filenameExtension: "md").map { [$0] } ?? [])
         picker.message = "选择 Markdown 或纯文本文件，每个文件导入成一条需求"
         picker.prompt = "导入"
-        guard picker.runModal() == .OK else { return }
+        presentOpenPanel(picker) { urls in add(files: urls) }
+    }
+
+    private func add(files urls: [URL]) {
         var last: Requirement?
-        for url in picker.urls {
-            guard let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .utf8) else { continue }
+        var skipped: [String] = []
+        for url in urls {
+            guard let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .utf8) else {
+                skipped.append(url.lastPathComponent)
+                continue
+            }
             let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
             let source = RequirementSource(kind: .file, capturedAt: Date(), capturedBy: RequirementStore.me,
                                            title: url.lastPathComponent, details: ["sha256": hash, "path": url.path])
@@ -380,6 +477,7 @@ struct RequirementsPage: View {
                                     original: text, actor: RequirementStore.me, event: "从文件 \(url.lastPathComponent) 导入")
         }
         if let last { show(last) }
+        skippedFiles = skipped
     }
 }
 
@@ -391,6 +489,8 @@ private struct RequirementRow: View {
     /// Claude still writing it up, or failed to.
     let intake: RequirementIntakes.Phase?
     let picked: Bool
+    /// The minute the list was drawn, for the time since the last change.
+    let now: Date
     let open: () -> Void
 
     var body: some View {
@@ -409,9 +509,7 @@ private struct RequirementRow: View {
                             .font(.rowMeta)
                             .foregroundStyle(intake.failed ? Color.bellRed : .secondary)
                     } else {
-                        Text(stage.title(for: requirement.kind))
-                            .font(.rowMeta)
-                            .foregroundStyle(stage.waitsForMe ? Color.bellAccent : .secondary)
+                        RequirementStageTag(stage: stage, kind: requirement.kind)
                     }
                 }
                 HStack(spacing: 4) {
@@ -441,7 +539,40 @@ private struct RequirementRow: View {
         let kind = requirement.kind == .feature ? nil : requirement.kind.title
         let source = requirement.sources.first?.summary
         let who = requirement.reporter.flatMap { $0.name.isEmpty ? nil : $0.name }
-        let when = requirement.createdAt.formatted(.relative(presentation: .named))
+        // The list is sorted by the last change, so that is the time it shows.
+        let when = now.relativeLabel(since: requirement.updatedAt) + "更新"
         return [kind, source, who, when].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+/// Where a requirement stands as a lamp and a quiet word, drawn as a task's status:
+/// amber while it waits on you, blue while a session or a task works on it, an empty ring
+/// as a draft, green once finished, a cross once turned down or withdrawn.
+struct RequirementStageTag: View {
+    let stage: RequirementStage
+    let kind: Requirement.Kind
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Group {
+                switch stage {
+                case .draft: Circle().strokeBorder(Color.secondary, lineWidth: 1)
+                case .analyzing, .building: Circle().fill(Color.blueLamp)
+                case .merged: Circle().strokeBorder(Color.greenLamp, lineWidth: 1.5)
+                case .done: Circle().fill(Color.greenLamp)
+                case .rejected, .withdrawn:
+                    Image(systemName: "xmark")
+                        .font(.system(size: 6, weight: .bold))
+                        .foregroundStyle(Color.secondary)
+                case .triage, .analysis, .review, .ready, .verifying: Circle().fill(Color.amberLamp)
+                }
+            }
+            .frame(width: 6, height: 6)
+            Text(stage.title(for: kind))
+        }
+        .font(.system(size: 11))
+        .foregroundStyle(.secondary)
+        .fixedSize()
+        .accessibilityElement(children: .combine)
     }
 }

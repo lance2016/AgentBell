@@ -236,4 +236,63 @@ final class WeeklyStore {
         guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
         change(&jobs[index])
     }
+
+    /// 按要求重写 runs here, not in the page: leaving the report or opening it in the
+    /// window still shows it under way, and its answer reaches whatever page shows it.
+    /// Writes to the same folder as `archive`.
+    @ObservationIgnored let revisions = WeeklyRevisions(archive: WeeklyArchive())
+
+    /// Rewrites `text`, the report as it stands, as `request` says; a failure is said.
+    func revise(_ record: WeeklyRecord, from text: String, request: String, claude: URL) {
+        let revisions = revisions
+        Task {
+            do {
+                try await revisions.revise(record, from: text) { report in
+                    try await WeeklyRunner.revise(report: report, request: request, kind: record.period.kind,
+                                                  claude: claude, model: record.model)
+                }
+            } catch {
+                WeeklyActions.alert("\(record.period.kind)没改成", error.localizedDescription)
+            }
+        }
+    }
+}
+
+/// The rewrites under way and the text each replaced, by record. A rewrite lands in the
+/// report's file; `landed` tells the pages showing it to read the file again, so neither
+/// the old text on screen nor its autosave writes over the answer.
+@MainActor
+@Observable
+final class WeeklyRevisions {
+    /// Records Claude is rewriting now: their text cannot be edited until it is back.
+    private(set) var running: Set<String> = []
+    /// What each record held before its last rewrite, to put back.
+    private(set) var originals: [String: String] = [:]
+    /// Counts the times a record's file was written here, rewrite or restore.
+    private(set) var landed: [String: Int] = [:]
+
+    @ObservationIgnored private let archive: WeeklyArchive
+
+    init(archive: WeeklyArchive) {
+        self.archive = archive
+    }
+
+    /// Writes what `rewrite` makes of `text` to the record's file. One at a time per record.
+    func revise(_ record: WeeklyRecord, from text: String,
+                rewrite: (String) async throws -> String) async throws {
+        guard running.insert(record.id).inserted else { return }
+        defer { running.remove(record.id) }
+        let revised = try await rewrite(text)
+        try archive.write(revised, to: record)
+        originals[record.id] = text
+        landed[record.id, default: 0] += 1
+    }
+
+    /// Puts back the text from before the last rewrite.
+    func restore(_ record: WeeklyRecord) throws {
+        guard let original = originals[record.id] else { return }
+        try archive.write(original, to: record)
+        originals[record.id] = nil
+        landed[record.id, default: 0] += 1
+    }
 }

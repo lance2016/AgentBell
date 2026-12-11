@@ -17,15 +17,15 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "calendar",
-             title: "在飞书里查自己的会",
-             detail: "私聊机器人发「今天的会」「明天的会」，或在闲聊里直接问。每人只查得到自己的日历，第一次用时私聊授权一次。管理员要在成员里勾上「查日程」。"),
-        Item(symbol: "sun.max",
-             title: "工作日早报",
-             detail: "管理员每个工作日到上班时间收到一张卡片：今天的会、待你审查的 MR、你的 MR 在等谁、会话、新需求和进行中的任务。随时发「早报」也能看。"),
-        Item(symbol: "checklist",
-             title: "设置引导",
-             detail: "第一次安装或更新后少了权限，会弹出一页清单告诉你还差哪一步，在系统设置里打开后那一行马上变绿。「设置 › 权限」里也能打开。"),
+        Item(symbol: "sidebar.left",
+             title: "宽窗口不再别扭",
+             detail: "最大化时，每个页面都从侧栏旁边开始，空白留在右边；切换页面时左边缘不再跳。"),
+        Item(symbol: "tray.full",
+             title: "写了的不会丢",
+             detail: "消息草稿、待发的文件、需求弹窗里写的内容，换页面再回来都还在；周报重写中离开也不会被盖掉。"),
+        Item(symbol: "checkmark.shield",
+             title: "危险操作先问一声",
+             detail: "放弃变基、拒绝申请、移除成员、删除消息都会先确认；需求「不做」要写理由。"),
     ]
 }
 

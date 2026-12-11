@@ -59,7 +59,7 @@ if [ -n "$LOCAL_LINKS" ] || [ -n "$LOCAL_COMMANDS" ] || [ -n "$LOCAL_TOOLBOX" ];
   APP="$ROOT/build/local/$APP_BASENAME"
 fi
 BUNDLE_ID="com.lumo.Lumo"
-VERSION="2.55.3"
+VERSION="2.57.0"
 
 cd "$ROOT"
 

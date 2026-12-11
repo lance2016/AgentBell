@@ -14,6 +14,8 @@ struct PortUsageCard: View {
     @State private var failure: String?
     /// A stop that failed; the list stays.
     @State private var stopFailure: String?
+    /// What came of the last stop that went through.
+    @State private var stopNote: String?
     @State private var stopping: PortUsage.Process?
     @State private var showOthers = false
     @State private var hovered: Int32?
@@ -57,6 +59,9 @@ struct PortUsageCard: View {
     @ViewBuilder private var content: some View {
         if let stopFailure {
             InlineError(stopFailure)
+        }
+        if let stopNote {
+            note(stopNote)
         }
         if let failure {
             InlineError(failure)
@@ -154,13 +159,15 @@ struct PortUsageCard: View {
             }
             Spacer(minLength: 0)
             if canStop {
-                // Shown on hover: a stop is rare, and a column of them reads as noise.
+                // Shown on hover, or on what was searched for: a stop is rare, and a column
+                // of them reads as noise, but a port looked up is often one to free.
+                let shown = hovered == process.pid || !term.isEmpty
                 Button("结束") { ask(process) }
                     .buttonStyle(.borderless)
                     .font(.rowDetail)
-                    .opacity(hovered == process.pid ? 1 : 0)
-                    .allowsHitTesting(hovered == process.pid)
-                    .focusable(hovered == process.pid)
+                    .opacity(shown ? 1 : 0)
+                    .allowsHitTesting(shown)
+                    .focusable(shown)
                     .accessibilityHidden(true)
                     .help("结束这个进程，释放它占用的端口")
             }
@@ -202,6 +209,7 @@ struct PortUsageCard: View {
 
     private func load() async {
         loading = true
+        stopNote = nil
         defer { loading = false }
         switch await PortUsage.list() {
         case .success(let found):
@@ -226,6 +234,7 @@ struct PortUsageCard: View {
 
     private func stop(_ process: PortUsage.Process) {
         stopFailure = nil
+        stopNote = nil
         // The list may be old: if the PID now runs another program, the one listed is gone.
         if Self.path(of: process.pid) != paths[process.pid] {
             stopFailure = "\(process.command) 已经退出了"
@@ -242,6 +251,12 @@ struct PortUsageCard: View {
         Task {
             try? await Task.sleep(for: .milliseconds(500))
             await load()
+            let ports = Self.portList(process.ports, limit: .max)
+            let message = processes.contains { $0.pid == process.pid }
+                ? "已让 \(process.command) 结束，它还没退出，端口 \(ports) 仍被占用。稍后点「刷新」再看"
+                : "已结束 \(process.command)，端口 \(ports) 空出来了"
+            stopNote = message
+            AccessibilityNotification.Announcement(message).post()
         }
     }
 }

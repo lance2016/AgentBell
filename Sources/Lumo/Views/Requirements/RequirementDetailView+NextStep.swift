@@ -94,13 +94,17 @@ extension RequirementDetailView {
             }
         case .review:
             if isBug {
-                Button(planTasks.count > 1 ? "转成 \(planTasks.count) 个修复任务" : "转成修复任务") { makeTasks(planTasks) }
+                Button(planTasks.count > 1 ? "转成 \(planTasks.count) 个修复任务…" : "转成修复任务") { confirmTasks(planTasks) }
                     .buttonStyle(.borderedProminent)
                 Button("不用改代码，标为已完成") { requirements.setStatus(.done, of: requirement.id) }
             } else {
-                Button(planTasks.count > 1 ? "通过并建 \(planTasks.count) 个任务" : "通过并建任务") {
-                    requirements.decidePlan(.approved, of: requirement.id)
-                    makeTasks(planTasks)
+                Button(planTasks.count > 1 ? "通过并建 \(planTasks.count) 个任务…" : "通过并建任务") {
+                    if planTasks.count > 1 {
+                        confirmTasks(planTasks, approving: true)
+                    } else {
+                        requirements.decidePlan(.approved, of: requirement.id)
+                        makeTasks(planTasks)
+                    }
                 }
                 .buttonStyle(.borderedProminent)
                 .help("任务说明里写上需求和方案的位置")
@@ -109,7 +113,7 @@ extension RequirementDetailView {
         case .ready:
             Button("建开发任务") {
                 if linkedTasks.isEmpty {
-                    makeTasks(requirement.planDecision == .approved ? planTasks : [])
+                    confirmTasks(requirement.planDecision == .approved ? planTasks : [])
                 } else {
                     splitTitle = ""
                     splitting = true
@@ -173,9 +177,20 @@ extension RequirementDetailView {
                 .buttonStyle(.borderedProminent)
                 .help(fromFeishu ? "30 秒后私聊告诉提出人；这期间改回去就不发" : "")
         }
-        Button("不做…") {
+        Button("不做…", role: .destructive) {
             rejectReason = ""
             rejecting = true
+        }
+    }
+
+    /// Several tasks are made only once their titles were seen: they cannot be taken back
+    /// in one go. One is made at once.
+    func confirmTasks(_ titles: [String], approving: Bool = false) {
+        if titles.count > 1 {
+            pendingTasks = PendingTasks(titles: titles, approving: approving)
+        } else {
+            if approving { requirements.decidePlan(.approved, of: requirement.id) }
+            makeTasks(titles)
         }
     }
 
@@ -198,6 +213,7 @@ extension RequirementDetailView {
             Divider()
             Button("选择文件夹…") { start(in: nil, feedback: feedback) }
         }
+        .menuStyle(.button)
         .fixedSize()
         .modifier(ProminentWhen(on: prominent))
     }
@@ -221,8 +237,8 @@ private struct ProminentWhen: ViewModifier {
     }
 }
 
-/// The steps of a requirement's kind in a row: done ones ticked, the current one in the
-/// accent, those ahead faint.
+/// The steps of a requirement's kind in a row: done ones ticked green, the current one in
+/// the accent, those ahead faint, as a task's delivery steps.
 private struct FlowBar: View {
     let steps: [String]
     /// `steps.count` once all are done.
@@ -240,7 +256,7 @@ private struct FlowBar: View {
                 HStack(spacing: 4) {
                     Image(systemName: index < current ? "checkmark.circle.fill" : index == current ? "circle.inset.filled" : "circle")
                         .font(.system(size: 12))
-                        .foregroundStyle(index == current ? Color.bellAccent : index < current ? Color.secondary : Color.secondary.opacity(0.5))
+                        .foregroundStyle(index == current ? Color.bellAccent : index < current ? Color.greenLamp : Color.secondary.opacity(0.5))
                         .accessibilityHidden(true)
                     Text(step)
                         .font(.rowDetail.weight(index == current ? .medium : .regular))

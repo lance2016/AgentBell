@@ -11,6 +11,8 @@ import SwiftUI
 final class WeeklyWindowState {
     var selection: Set<String> = []
     var period: WeeklyPeriod = .thisWeek
+    /// The panel's list search, kept while other pages are open.
+    var query = ""
     /// Nil until the user picks one: the default from Settings applies.
     var model: ClaudeModel?
 }
@@ -82,7 +84,7 @@ private struct WeeklyView: View {
 
     var body: some View {
         NavigationSplitView {
-            WeeklySidebar(weekly: weekly, selection: $state.selection, delete: { pendingDeletion = deletable($0) },
+            WeeklySidebar(weekly: weekly, store: store, selection: $state.selection, delete: { pendingDeletion = deletable($0) },
                           stop: { pendingStop = $0 })
                 .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 360)
         } detail: {
@@ -100,7 +102,7 @@ private struct WeeklyView: View {
             }
         }
         .confirmationDialog(
-            pendingDeletion.count > 1 ? "删除 \(pendingDeletion.count) 份周报？" : "删除这份周报？",
+            pendingDeletion.count > 1 ? "删除 \(pendingDeletion.count) 份报告？" : "删除这份\(kind(pendingDeletion.first))？",
             isPresented: Binding(get: { !pendingDeletion.isEmpty }, set: { if !$0 { pendingDeletion = [] } })
         ) {
             Button("删除", role: .destructive) {
@@ -109,10 +111,10 @@ private struct WeeklyView: View {
                 pendingDeletion = []
             }
         } message: {
-            Text("周报文件会一起删除，无法恢复，也不能再在终端继续这次会话。")
+            Text("报告文件会一起删除，无法恢复，也不能再在终端继续这次会话。")
         }
         .confirmationDialog(
-            "停止生成这份周报？",
+            "停止生成这份\(kind(pendingStop))？",
             isPresented: Binding(get: { pendingStop != nil }, set: { if !$0 { pendingStop = nil } })
         ) {
             Button("停止生成", role: .destructive) {
@@ -120,9 +122,14 @@ private struct WeeklyView: View {
                 pendingStop = nil
             }
         } message: {
-            Text("已经花掉的用量不会退回，也不会保存周报。")
+            Text("已经花掉的用量不会退回，也不会保存\(kind(pendingStop))。")
         }
         .onAppear { weekly.reload() }
+    }
+
+    /// 周报 or 月报, for what is asked about.
+    private func kind(_ id: String?) -> String {
+        id.flatMap { weekly.record($0)?.period ?? weekly.job($0)?.period }?.kind ?? "周报"
     }
 
     @ViewBuilder private var detail: some View {
@@ -137,7 +144,7 @@ private struct WeeklyView: View {
             WeeklyJobDetail(job: job, weekly: weekly, stop: { pendingStop = job.id },
                             remove: { weekly.delete([job.id]) })
         } else if let id = state.selection.first, let record = weekly.record(id) {
-            WeeklyReportDetail(record: record, archive: weekly.archive, store: store,
+            WeeklyReportDetail(record: record, weekly: weekly, store: store,
                                delete: { pendingDeletion = [record.id] })
         } else {
             NewWeeklyForm(store: store, weekly: weekly, state: state, openSettings: openSettings)
@@ -152,6 +159,7 @@ private struct WeeklyView: View {
 
 private struct WeeklySidebar: View {
     let weekly: WeeklyStore
+    let store: SessionStore
     @Binding var selection: Set<String>
     let delete: (Set<String>) -> Void
     let stop: (String) -> Void
@@ -178,11 +186,13 @@ private struct WeeklySidebar: View {
             if !failed.isEmpty || !records.isEmpty {
                 Section("已结束") {
                     ForEach(failed) { WeeklyJobRow(job: $0).tag($0.id) }
-                    ForEach(records) { WeeklyRecordRow(record: $0).tag($0.id) }
+                    ForEach(records) {
+                        WeeklyRecordRow(record: $0, revising: weekly.revisions.running.contains($0.id)).tag($0.id)
+                    }
                 }
             }
         }
-        .searchable(text: $query, placement: .sidebar, prompt: "搜索周报")
+        .searchable(text: $query, placement: .sidebar, prompt: "搜索周报和月报")
         .overlay {
             if weekly.jobs.isEmpty && weekly.records.isEmpty {
                 ContentUnavailableView("还没有周报", systemImage: "calendar",
@@ -199,8 +209,7 @@ private struct WeeklySidebar: View {
 
     @ViewBuilder private func menu(for ids: Set<String>) -> some View {
         if ids.count == 1, let id = ids.first, let record = weekly.record(id) {
-            Button("用默认应用打开") { WeeklyActions.open(record) }
-            Button("在访达中显示") { WeeklyActions.reveal(record) }
+            WeeklyRecordMenu(record: record, store: store, archive: weekly.archive)
             Divider()
             Button("删除…", role: .destructive) { delete(ids) }
         } else if ids.count == 1, let id = ids.first, let job = weekly.job(id) {
@@ -260,6 +269,8 @@ struct WeeklyJobRow: View {
 /// A saved report, in the window's list and on the panel's page.
 struct WeeklyRecordRow: View {
     let record: WeeklyRecord
+    /// Claude is rewriting it as asked.
+    var revising = false
 
     /// The row's words, for the lists' search.
     static func searchText(_ record: WeeklyRecord) -> [String] {
@@ -275,14 +286,45 @@ struct WeeklyRecordRow: View {
         TimelineView(.everyMinute) { context in
             VStack(alignment: .leading, spacing: 2) {
                 Text(record.title).fontWeight(.medium).lineLimit(1)
-                Text("\(record.sessionCount) 个会话 · \(record.turnCount) 轮对话 · \(RecordRow.day(record.finishedAt, now: context.date))")
+                if revising {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.mini)
+                        Text("Claude 正在按要求改写")
+                    }
                     .font(.rowMeta)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                } else {
+                    Text("\(record.sessionCount) 个会话 · \(record.turnCount) 轮对话 · \(RecordRow.day(record.finishedAt, now: context.date))")
+                        .font(.rowMeta)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
             .padding(.vertical, 2)
         }
         .help(record.title + "\n" + Self.finished(record) + " · " + record.model.title)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// A saved report's actions in a list's menu, the same in the window and on the panel's
+/// page, and as a review's: open, reveal, copy, continue in the terminal.
+struct WeeklyRecordMenu: View {
+    let record: WeeklyRecord
+    let store: SessionStore
+    let archive: WeeklyArchive
+
+    var body: some View {
+        Button("用默认应用打开") { WeeklyActions.open(record) }
+        Button("在访达中显示") { WeeklyActions.reveal(record) }
+        Button("复制\(record.period.kind)") {
+            guard let report = archive.report(record) else { return }
+            NSPasteboard.general.clearContents()
+            if NSPasteboard.general.setString(report, forType: .string) {
+                AccessibilityNotification.Announcement("已复制").post()
+            }
+        }
+        Button("在终端继续") { WeeklyActions.resume(record, store: store) }
+            .disabled(!WeeklyActions.canResume(record))
     }
 }

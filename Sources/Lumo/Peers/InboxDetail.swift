@@ -33,21 +33,23 @@ struct InboxDetail: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .safeAreaInset(edge: .top, spacing: 0) {
-            WorkspaceToolbar(columnWidth: BellLayout.reportWidth) {
+            WorkspaceToolbar(columnWidth: BellLayout.workspaceWidth) {
                 ReportBackButton(action: back)
                 Text("同事发来的报告").font(.rowTitle)
             } trailing: {
-                CopyReportButton(report: message.report)
-                HandledButton(handled: item.isHandled) { store.peers.setHandled(item.id, $0) }
-                ReviewTaskMenu(report: message.report, head: item.header?.head, branch: item.header?.sourceBranch,
-                               repository: localRepository, repositoryName: message.repository,
-                               tasks: store.tasks, attached: attached, openTask: openTask, suggestsMatch: true)
-                    .fixedSize()
-                Button("删除", systemImage: "trash", role: .destructive) {
-                    store.peers.delete(item.id)
-                    back()
+                ReportBarActions {
+                    CopyReportButton(report: message.report)
+                    HandledButton(handled: item.isHandled) { store.peers.setHandled(item.id, $0) }
+                    ReviewTaskMenu(report: message.report, head: item.header?.head, branch: item.header?.sourceBranch,
+                                   repository: localRepository, repositoryName: message.repository,
+                                   tasks: store.tasks, attached: attached, openTask: openTask, suggestsMatch: true)
+                        .fixedSize()
+                    Button("删除", systemImage: "trash", role: .destructive) {
+                        store.peers.delete(item.id)
+                        back()
+                    }
+                    .help("从收件箱删除，几秒内可以撤销。不会通知对方")
                 }
-                .help("从收件箱删除，几秒内可以撤销。不会通知对方")
             }
         }
         .onAppear { store.peers.opened(item.id) }
@@ -116,7 +118,7 @@ struct InboxList: View {
                 }
             }
             .padding(.top, BellLayout.inset)
-            .centeredColumn(maxWidth: BellLayout.readingWidth)
+            .pageColumn(maxWidth: BellLayout.workspaceWidth)
             ScrollView {
                 VStack(spacing: BellLayout.sectionGap) {
                     if let deleted = peers.recentlyDeleted { undoBar(deleted) }
@@ -149,7 +151,7 @@ struct InboxList: View {
                         }
                     }
                 }
-                .workspaceColumn(maxWidth: BellLayout.readingWidth, top: 10)
+                .workspaceColumn(maxWidth: BellLayout.workspaceWidth, top: 10)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

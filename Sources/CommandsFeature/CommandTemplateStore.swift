@@ -7,6 +7,9 @@ import Observation
 public final class CommandTemplateStore {
     public static let shared = CommandTemplateStore()
     public private(set) var templates: [CommandTemplate] = []
+    /// What was typed into each template's variables: kept while the app runs, so leaving
+    /// the page and coming back finds it, and never written to the file.
+    @ObservationIgnored var typedValues: [CommandTemplate.ID: [String: String]] = [:]
     private(set) var error: String?
     @ObservationIgnored let file: URL
     /// The saved file could not be read; nothing is written over it until it is reset.

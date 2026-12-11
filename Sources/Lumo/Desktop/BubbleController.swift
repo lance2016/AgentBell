@@ -268,11 +268,27 @@ final class BubbleController {
         show()
     }
 
+    /// At the mascot's level, just above it: when the mascot steps under LUMO's own
+    /// window, its bubble goes with it rather than pointing at it over the window.
+    func orderWithIcon() {
+        guard panel.isVisible else { return }
+        orderAboveIcon()
+    }
+
+    private func orderAboveIcon() {
+        panel.level = icon.level
+        if icon.level == .floating {
+            panel.orderFrontRegardless()
+        } else {
+            panel.order(.above, relativeTo: icon.windowNumber)
+        }
+    }
+
     /// Fades in, so a bubble arrives instead of popping up.
     private func show() {
         if !panel.isVisible { panel.alphaValue = 0 }
         panel.ignoresMouseEvents = false
-        panel.orderFrontRegardless()
+        orderAboveIcon()
         startPointerWatch()
         updateClickThrough()
         if panel.alphaValue < 1 { fade(to: 1, duration: 0.15) }
