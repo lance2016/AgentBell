@@ -176,7 +176,9 @@ public enum Notices {
             let before = old[id]
             // A new question while still waiting replaces the old one.
             let changed = before?.state != session.state || (session.state == .waiting && before?.detail != session.detail)
-            if changed, let notice = notice(for: session, prefs: prefs) {
+            // 标为未读 brings back a round that finished a while ago: nothing new to say.
+            let markedUnseen = before?.state == .idle && session.state == .completed
+            if changed, !markedUnseen, let notice = notice(for: session, prefs: prefs) {
                 changes.post.append(notice)
             }
         }

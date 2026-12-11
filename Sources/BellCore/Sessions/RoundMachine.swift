@@ -29,6 +29,14 @@ public struct HookState: Sendable, Equatable, Codable {
     public var waitSeenAt: Date?
     /// Only polling saw this round start; no hook has spoken for it.
     public var polled = false
+    /// When the round finished, while nobody has looked at it since. The mark is apart
+    /// from `turn`, so what polling reads next cannot take it away; it goes when the user
+    /// looks at the session, prompts it again or answers it.
+    public var unseenSince: Date?
+    /// When polling first saw the session idle after its round ended. Claude Code stays
+    /// busy for some seconds after Stop: busy before this is that round's tail, not a
+    /// new round.
+    public var quietAt: Date?
     /// Rounds before this one, oldest first. Hooks are the only source that reaches back:
     /// a transcript's tail can be all tool output and images.
     public var earlier: [TranscriptTurn] = []
@@ -41,9 +49,13 @@ public struct HookState: Sendable, Equatable, Codable {
 
     public var isLive: Bool { turn == .working || turn == .waiting }
 
+    /// What the row shows: a finished round nobody has looked at is 做完, also once
+    /// polling has read the session as idle again.
+    public var shown: RoundState { turn == .idle && unseenSince != nil ? .completed : turn }
+
     /// The row's second line.
     public var line: String? {
-        switch turn {
+        switch shown {
         case .waiting: return asking
         case .working: return activity ?? prompt
         case .completed, .background, .failed: return result
@@ -70,7 +82,9 @@ public struct HookState: Sendable, Equatable, Codable {
 
     /// Where the row's time counts from: a working round from its start.
     public var shownSince: Date {
-        turn == .working ? (startedAt ?? since) : since
+        if turn == .working { return startedAt ?? since }
+        if turn == .idle, let unseenSince { return unseenSince }
+        return since
     }
 
     mutating func set(_ next: RoundState, at: Date) {
@@ -172,8 +186,13 @@ public enum RoundMachine {
     /// A round no hook spoke for is not known to be cut short, so it just goes idle.
     /// A prompt Claude Code has confirmed on screen, turned down with Esc, ends the same way.
     public static func observeIdle(_ state: HookState, at now: Date, grace: TimeInterval = 3) -> HookState {
-        guard state.turn == .working || (state.turn == .waiting && state.waitSeenAt != nil) else { return state }
         var next = state
+        guard state.isLive else {
+            // Over, and idle now: the busy tail after Stop has passed.
+            if state.endedAt != nil, state.quietAt == nil { next.quietAt = now }
+            return next
+        }
+        guard state.turn == .working || state.waitSeenAt != nil else { return state }
         guard let seen = state.idleSeenAt else {
             next.idleSeenAt = now
             return next
@@ -199,6 +218,8 @@ public enum RoundMachine {
             return next
         }
         guard !state.isLive, state.turn != .background, now.timeIntervalSince(state.lastEventAt) > grace else { return next }
+        // Still busy from the round that just ended, however long that takes.
+        if state.endedAt != nil, state.quietAt == nil { return next }
         next.putAway()
         next.settle()
         next.result = nil
@@ -221,7 +242,7 @@ public enum RoundMachine {
     }
 
     /// A round interrupted a while ago reads as idle. A finished one stands out until it
-    /// is seen, and a failure until the next round: either may need a look.
+    /// is seen (`unseenSince`), and a failure until the next round: either may need a look.
     public static func fade(_ state: HookState, at now: Date) -> HookState {
         guard state.turn == .interrupted,
               now.timeIntervalSince(state.since) >= fadeAfter else { return state }
@@ -233,9 +254,19 @@ public enum RoundMachine {
     /// The user went to a finished round's terminal or opened its detail: it reads as
     /// idle, still counting from when it finished.
     public static func seen(_ state: HookState) -> HookState {
-        guard state.turn == .completed else { return state }
+        guard state.shown == .completed else { return state }
         var next = state
         next.turn = .idle
+        next.unseenSince = nil
+        return next
+    }
+
+    /// The user wants to come back to an idle session: it stands out as 做完 again,
+    /// counting from `since`, where its row counted from already.
+    public static func unseen(_ state: HookState, since: Date) -> HookState {
+        guard state.turn == .idle, state.unseenSince == nil else { return state }
+        var next = state
+        next.unseenSince = since
         return next
     }
 
@@ -245,6 +276,7 @@ public enum RoundMachine {
             return resume(state, at: at)
         }
         var next = state
+        next.unseenSince = nil
         let starting = (prompted && state.startedAt != at) || !state.isLive
         if starting {
             next.putAway()
@@ -264,6 +296,7 @@ public enum RoundMachine {
 
     private static func resume(_ state: HookState, at: Date) -> HookState {
         var next = state
+        next.unseenSince = nil
         next.settle()
         next.result = nil
         next.endedAt = nil
@@ -275,6 +308,7 @@ public enum RoundMachine {
 
     private static func ask(_ state: HookState, event: HookEvent, at: Date, tool: String?) -> HookState {
         var next = state
+        next.unseenSince = nil
         if !state.isLive {
             // Asked with no round known: count one from here.
             next.putAway()
@@ -293,7 +327,9 @@ public enum RoundMachine {
     }
 
     private static func finish(_ state: HookState, at: Date, reply: String?, background: Bool) -> HookState {
-        over(state, background ? .background : .completed, at: at, result: reply)
+        var next = over(state, background ? .background : .completed, at: at, result: reply)
+        if !background { next.unseenSince = at }
+        return next
     }
 
     private static func over(_ state: HookState, _ turn: RoundState, at: Date, result: String?) -> HookState {
@@ -301,6 +337,7 @@ public enum RoundMachine {
         next.settle()
         next.resumedAt = nil
         next.endedAt = at
+        next.quietAt = nil
         next.result = result
         next.set(turn, at: at)
         return next

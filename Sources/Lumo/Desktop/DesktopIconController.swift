@@ -700,9 +700,11 @@ final class DesktopIconController: NSObject {
         }
         updateStatus(PanelLayout.overallStatus(sessions))
         // A restored completed session has no previously observed state. Only a live
-        // transition counts; its 做完 bubble, if any, then decides how long it shows.
+        // transition counts, not an idle round marked unread again; its 做完 bubble, if
+        // any, then decides how long it shows.
         if mascot.isVisible, !mascot.needsAttention, sessions.contains(where: { session in
-            session.state == .completed && previousRoundStates[session.id].map { $0 != .completed } == true
+            session.state == .completed
+                && previousRoundStates[session.id].map { $0 != .completed && $0 != .idle } == true
         }) {
             startCelebration()
         }

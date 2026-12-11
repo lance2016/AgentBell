@@ -17,15 +17,12 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "sidebar.left",
-             title: "宽窗口不再别扭",
-             detail: "最大化时，每个页面都从侧栏旁边开始，空白留在右边；切换页面时左边缘不再跳。"),
-        Item(symbol: "tray.full",
-             title: "写了的不会丢",
-             detail: "消息草稿、待发的文件、需求弹窗里写的内容，换页面再回来都还在；周报重写中离开也不会被盖掉。"),
-        Item(symbol: "checkmark.shield",
-             title: "危险操作先问一声",
-             detail: "放弃变基、拒绝申请、移除成员、删除消息都会先确认；需求「不做」要写理由。"),
+        Item(symbol: "checkmark.circle",
+             title: "做完的会话不会再悄悄变空闲",
+             detail: "一轮做完后一直显示「做完」，直到你回到它的终端、打开详情，或者接着发了下一句。"),
+        Item(symbol: "circle.inset.filled",
+             title: "标为未读",
+             detail: "看过但还没处理完的会话，右键「标为未读」让它重新亮起来；「全部标为已读」一次清掉。"),
     ]
 }
 
