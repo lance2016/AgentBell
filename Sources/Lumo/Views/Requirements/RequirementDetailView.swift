@@ -10,6 +10,7 @@ import SwiftUI
 struct RequirementDetailView: View {
     let requirement: Requirement
     let requirements: RequirementStore
+    let intakes: RequirementIntakes
     let tasks: TaskStore
     let chat: FeishuChat
     let actions: RequirementActions
@@ -66,6 +67,7 @@ struct RequirementDetailView: View {
         }
         .confirmationDialog("删除 \(requirement.code)？", isPresented: $confirmingDelete) {
             Button("移到废纸篓", role: .destructive) {
+                intakes.cancel(requirement.id)
                 requirements.remove(requirement.id)
                 closed()
             }
@@ -229,12 +231,47 @@ struct RequirementDetailView: View {
     // MARK: 需求
 
     @ViewBuilder private var wordsTab: some View {
-        if requirement.needsTidying { tidyBanner }
+        if let intake = intakes.phase(of: requirement.id) {
+            intakeBanner(intake)
+        } else if requirement.needsTidying {
+            tidyBanner
+        }
         if requirement.kind == .supplement { parentCard }
         content
         let supplements = requirements.supplements(of: requirement.id)
         if !supplements.isEmpty { supplementsCard(supplements) }
         if requirement.kind != .supplement || !linkedTasks.isEmpty { tasksCard }
+    }
+
+    /// Claude writing it up from the words typed under the list, or why it could not.
+    private func intakeBanner(_ phase: RequirementIntakes.Phase) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            if case .failed(let reason) = phase {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Claude 没整理完")
+                    Text(reason)
+                        .font(.rowDetail)
+                        .foregroundStyle(Color.bellRed)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                Button("重试") { actions.retryTidying(requirement.id) }
+                Button("不用了") { intakes.dismiss(requirement.id) }
+                    .help("原话留在背景里，可以自己改")
+            } else {
+                ProgressView().controlSize(.small)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(phase == .reading ? "在读飞书文档" : "Claude 在整理")
+                    Text("整理好会填进下面各个部分，原话和飞书文档原文留在来源里")
+                        .font(.rowDetail)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(12)
+        .background(BellLayout.insetFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
     private var tidyBanner: some View {

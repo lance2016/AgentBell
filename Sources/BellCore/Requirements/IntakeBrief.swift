@@ -1,14 +1,12 @@
 import Foundation
 
-/// What a Claude session is handed to write a requirement up: from a few words typed in
-/// LUMO, from the conversation it already had, or, joined to a requirement already written,
-/// only its plan. It reads the Feishu documents named with `lark-cli` and keeps their text
-/// in the requirement's `sources/`, writes `requirement.md`, then talks the plan over and
-/// writes `plan.md` once agreed. It never changes code or `requirement.json`.
+/// What a Claude session is handed to write a requirement up: from the conversation it
+/// already had, or, joined to a requirement already written, only its plan. It reads the
+/// Feishu documents named with `lark-cli` and keeps their text in the requirement's
+/// `sources/`, writes `requirement.md`, then talks the plan over and writes `plan.md` once
+/// agreed. It never changes code or `requirement.json`.
 public enum IntakeBrief {
     public enum Origin: Sendable, Equatable {
-        /// Typed in LUMO: a new session starts from these words.
-        case words(String)
         /// A session turned into this requirement: written up from what was said in it.
         case conversation
         /// A session joined to a requirement already written: only the plan comes from it.
@@ -35,9 +33,6 @@ public enum IntakeBrief {
         var lines = [writes ? "# 整理需求：\(requirement.title)" : "# \(bug ? "排查" : "技术方案")：\(requirement.title)", ""]
         lines.append("这份说明是自动生成的。需求 \(requirement.code) 记在 `\(folder.path)`。")
         lines.append("")
-        if case .words(let words) = origin {
-            lines += ["## 我说的", "", words.trimmingCharacters(in: .whitespacesAndNewlines), ""]
-        }
         if !documents.isEmpty {
             lines += [
                 "## 飞书文档", "",
@@ -51,8 +46,6 @@ public enum IntakeBrief {
         }
         lines += ["## 怎么做", ""]
         switch origin {
-        case .words:
-            lines.append("1. 读我说的话\(documents.isEmpty ? "" : "和上面的文档")，需要的话看工作目录里的代码。有不清楚的先问我。")
         case .conversation:
             lines.append("1. 根据我们前面的对话整理这条需求。有不清楚的先问我。")
         case .joined:

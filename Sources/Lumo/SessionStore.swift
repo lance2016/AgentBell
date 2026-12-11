@@ -33,6 +33,10 @@ final class SessionStore {
     @ObservationIgnored let updates = UpdateChecker()
     @ObservationIgnored let tasks = TaskStore()
     @ObservationIgnored let requirements = RequirementStore()
+    /// Requirements Claude is writing up from typed words, in the background.
+    @ObservationIgnored let intakes = RequirementIntakes()
+    /// Questions about a project's code asked in LUMO, with their answers.
+    @ObservationIgnored let asks = ProjectAsks()
     /// The 数据 page's ledger and figures.
     @ObservationIgnored let stats = StatsStore()
     @ObservationIgnored let peers = PeerExchange()
@@ -347,7 +351,8 @@ final class SessionStore {
     private func refresh(executable: URL, revision: Int) async {
         do {
             let snapshot = try await ClaudeCLI.snapshot(executable: executable)
-            let records = snapshot.records
+            // LUMO's own question and requirement runs are not sessions of the user's.
+            let records = snapshot.records.filter { !BackgroundClaude.isUnlisted(cwd: $0.cwd) }
             let roots = Set(tracker.recent.map(\.project.root))
             let files = await Self.readFiles(records, roots: roots, cache: transcripts)
             guard !Task.isCancelled, revision == claudePathRevision else { return }

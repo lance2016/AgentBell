@@ -10,9 +10,10 @@ struct RequirementActions {
     /// A new session on the requirement in a checkout of the project, or in a folder picked
     /// when nil, told what was wrong with the last plan when there is feedback.
     let analyze: (_ requirement: UUID, _ project: String?, _ feedback: String?) -> Void
-    /// A requirement from a few words: a new session in the project, or in a folder picked
-    /// when nil, writes it up and talks the plan over.
-    let intake: (_ words: String, _ kind: Requirement.Kind, _ project: String?) -> Void
+    /// 整理成需求: the requirement made from the words at once, nil when Claude cannot run;
+    /// Claude writes it up in the background.
+    let tidy: (_ words: String) -> UUID?
+    let retryTidying: (UUID) -> Void
     /// Back to the session while it runs, resumed in a terminal after.
     let resume: (RequirementSession) -> Void
     /// 转成需求: a requirement from what was said in a session.
@@ -23,10 +24,11 @@ struct RequirementActions {
 }
 
 /// 需求: what people asked for, each with where it came from. The list beside the open
-/// requirement; narrow, one at a time. New ones are typed in, pasted, imported from files,
-/// or come from Feishu.
+/// requirement; narrow, one at a time. New ones are handed to Claude from the bar under the
+/// list, or typed in, pasted, imported from files, or come from Feishu.
 struct RequirementsPage: View {
     let requirements: RequirementStore
+    let intakes: RequirementIntakes
     let tasks: TaskStore
     let chat: FeishuChat
     @Binding var selection: UUID?
@@ -85,7 +87,7 @@ struct RequirementsPage: View {
     }
 
     enum Composer: String, Identifiable {
-        case intake, manual, paste
+        case manual, paste
         var id: String { rawValue }
     }
 
@@ -127,8 +129,6 @@ struct RequirementsPage: View {
         }
         .sheet(item: $composing) { composer in
             switch composer {
-            case .intake:
-                IntakeRequirementSheet(projects: projects) { actions.intake($0, $1, $2) }
             case .manual:
                 ManualRequirementSheet { draft, reporter in
                     let requirement = requirements.add(draft, reporter: reporter, source: manualSource(reporter: reporter, title: nil),
@@ -246,6 +246,7 @@ struct RequirementsPage: View {
                             Section {
                                 ForEach(section.rows) { requirement in
                                     RequirementRow(requirement: requirement, stage: stage(requirement),
+                                                   intake: intakes.phase(of: requirement.id),
                                                    picked: requirement.id == selection) {
                                         selection = requirement.id
                                     }
@@ -257,6 +258,16 @@ struct RequirementsPage: View {
                     }
                     .padding(BellLayout.rowInset + 4)
                 }
+            }
+            AskComposer(verb: "整理成需求", prompt: "几句话加飞书链接",
+                        help: "Claude 读你写的话和飞书文档，整理成一条需求") { words in
+                guard let id = actions.tidy(words) else { return false }
+                if !scope.includes(.new) { scope = .open }
+                selection = id
+                return true
+            } footer: { words in
+                let documents = FeishuDocument.documentURLs(in: words).count
+                Text(documents > 0 ? "飞书文档 \(documents) 篇，用 lark-cli 以你的身份读" : "整理好的需求是待评估，你看过再接受")
             }
         }
     }
@@ -294,7 +305,6 @@ struct RequirementsPage: View {
 
     private var newMenu: some View {
         Menu {
-            Button("让 Claude 整理…") { composing = .intake }
             Button("手动填写…") { composing = .manual }
             Button("粘贴一段文字…") { composing = .paste }
             Button("从文件导入…") { importFiles() }
@@ -305,14 +315,14 @@ struct RequirementsPage: View {
         }
         .menuStyle(.button)
         .fixedSize()
-        .help("新建需求：让 Claude 整理、手动填写、粘贴文字或从文件导入")
+        .help("自己录一条需求：手动填写、粘贴文字或从文件导入")
     }
 
     private var emptyList: some View {
         VStack(spacing: 8) {
             Text(!query.isEmpty ? "没有匹配的需求" : scope == .open ? "没有进行中的需求" : "这里还没有需求")
                 .font(.rowTitle)
-            Text("用「新建」让 Claude 整理、手动填写、粘贴文字或导入文件。飞书里有「提需求」权限的人发「提需求 内容」，确认后也会出现在这里")
+            Text("在下面写几句话、贴飞书链接，交给 Claude 整理成需求；或者用「新建」自己录。飞书里有「提需求」权限的人发「提需求 内容」，确认后也会出现在这里")
                 .font(.rowDetail)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -331,7 +341,7 @@ struct RequirementsPage: View {
     }
 
     private func detail(_ requirement: Requirement) -> some View {
-        RequirementDetailView(requirement: requirement, requirements: requirements, tasks: tasks, chat: chat,
+        RequirementDetailView(requirement: requirement, requirements: requirements, intakes: intakes, tasks: tasks, chat: chat,
                               actions: actions, projects: projects, isLive: isLive,
                               openTask: openTask, openRequirement: { selection = $0 }) {
             selection = nil
@@ -378,6 +388,8 @@ struct RequirementsPage: View {
 private struct RequirementRow: View {
     let requirement: Requirement
     let stage: RequirementStage
+    /// Claude still writing it up, or failed to.
+    let intake: RequirementIntakes.Phase?
     let picked: Bool
     let open: () -> Void
 
@@ -392,9 +404,15 @@ private struct RequirementRow: View {
                         .font(.rowTitle)
                         .lineLimit(1)
                     Spacer(minLength: 4)
-                    Text(stage.title(for: requirement.kind))
-                        .font(.rowMeta)
-                        .foregroundStyle(stage.waitsForMe ? Color.bellAccent : .secondary)
+                    if let intake {
+                        Text(intake.title)
+                            .font(.rowMeta)
+                            .foregroundStyle(intake.failed ? Color.bellRed : .secondary)
+                    } else {
+                        Text(stage.title(for: requirement.kind))
+                            .font(.rowMeta)
+                            .foregroundStyle(stage.waitsForMe ? Color.bellAccent : .secondary)
+                    }
                 }
                 HStack(spacing: 4) {
                     if let source = requirement.sources.first {

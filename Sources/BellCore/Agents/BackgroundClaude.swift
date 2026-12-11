@@ -114,6 +114,17 @@ public enum BackgroundClaude {
             : UserFacingError("Claude Code 出错：\(reason.prefix(300))")
     }
 
+    /// Runs that stay out of the session list: their folders are LUMO's own and they are
+    /// never resumed. Reviews, weekly reports and summaries are left in, to be resumed.
+    public static var unlistedRoots: [URL] { [ProjectQuestion.checkoutsRoot, RequirementIntake.workRoot] }
+
+    /// Whether a session in `cwd` is one of those runs. Asked on every poll, so only the
+    /// paths are compared: the support folder holds no links.
+    public static func isUnlisted(cwd: String, roots: [URL] = unlistedRoots) -> Bool {
+        let path = URL(fileURLWithPath: cwd).standardizedFileURL.path
+        return roots.contains { path.hasPrefix($0.standardizedFileURL.path + "/") }
+    }
+
     /// A folder of its own under `root`, only the user can enter.
     public static func makeWorkspace(in root: URL) throws -> URL {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

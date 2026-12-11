@@ -10,12 +10,10 @@ struct IntakeBriefTests {
         Requirement(number: 15, title: "导出报表", kind: kind, status: .accepted, createdAt: now)
     }
 
-    @Test func typedWordsAreTidiedThenThePlanIsTalkedOver() {
+    @Test func aConversationWithDocumentsIsTidiedThenThePlanIsTalkedOver() {
         let documents = [IntakeBrief.Document(url: "https://example.feishu.cn/docx/AbCd123", file: "2-feishu-doc.md")]
-        let brief = IntakeBrief.render(requirement(), folder: folder, origin: .words("要能导出报表，看这个文档"),
-                                       documents: documents)
+        let brief = IntakeBrief.render(requirement(), folder: folder, origin: .conversation, documents: documents)
         #expect(brief.hasPrefix("# 整理需求：导出报表"))
-        #expect(brief.contains("## 我说的\n\n要能导出报表，看这个文档"))
         #expect(brief.contains("lark-cli docs +fetch --doc"))
         #expect(brief.contains("https://example.feishu.cn/docx/AbCd123 → `/data/Requirements/R-0015/sources/2-feishu-doc.md`"))
         #expect(brief.contains("改写 `/data/Requirements/R-0015/requirement.md`"))
@@ -26,7 +24,7 @@ struct IntakeBriefTests {
     }
 
     @Test func aBugIsLookedIntoInstead() {
-        let brief = IntakeBrief.render(requirement(.bug), folder: folder, origin: .words("点导出就闪退"), documents: [])
+        let brief = IntakeBrief.render(requirement(.bug), folder: folder, origin: .conversation, documents: [])
         #expect(brief.contains("讨论排查结果"))
         #expect(brief.contains("## 修复建议"))
         #expect(!brief.contains("lark-cli"))
@@ -36,7 +34,6 @@ struct IntakeBriefTests {
         let brief = IntakeBrief.render(requirement(), folder: folder, origin: .conversation, documents: [])
         #expect(brief.contains("根据我们前面的对话"))
         #expect(brief.contains("改写 `/data/Requirements/R-0015/requirement.md`"))
-        #expect(!brief.contains("## 我说的"))
     }
 
     @Test func aJoinedConversationOnlyWritesThePlan() {

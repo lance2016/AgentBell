@@ -446,13 +446,12 @@ final class PanelState {
         reviewToOpen = nil
     }
 
-    /// The tasks page with the box for a new issue open, for a project when given. With
-    /// `startsSession`, a session starts on it once it is recorded.
+    /// The tasks page with the box for a new issue open, for a project when given.
     /// With `review`, it takes a review report instead and always starts a session on it.
-    func captureIssue(project: String?, startsSession: Bool = false, review: Bool = false) {
+    func captureIssue(project: String?, review: Bool = false) {
         showTasks(true)
         taskQuery = ""
-        issueCapture = IssueCapture(project: project, startsSession: startsSession || review, review: review)
+        issueCapture = IssueCapture(project: project, review: review)
     }
 
     /// Opens 代码审查 or 周报, or with nil goes back to the sessions.
@@ -881,13 +880,13 @@ final class TaskCaptureDraft {
     var review = ""
     var folder: String?
     var task: UUID?
+    /// 记下后马上开会话: the issue becomes a task of its own and a session starts on it.
+    var startsSession = false
 }
 
 struct IssueCapture: Hashable {
     /// The project it was recorded for, whose directory the new task gets.
     let project: String?
-    /// From 新建会话: a session starts on the issue right away.
-    var startsSession = false
     /// A review report, not an issue: it is hung on the task its branch belongs to, or a
     /// new one, and a session starts on it.
     var review = false
