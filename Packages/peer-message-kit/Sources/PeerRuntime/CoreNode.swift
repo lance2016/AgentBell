@@ -1,4 +1,4 @@
-import DaziCore
+import PeerCore
 import Foundation
 import PeerWire
 
@@ -137,7 +137,7 @@ struct CoreRegistration: Sendable {
     }
 }
 
-/// One Rust node, through the C interface in DaziCore. Calls block while they send, so
+/// One Rust node, through the C interface in PeerCore. Calls block while they send, so
 /// make them off the main actor. Once the last reference goes, the node is closed on a
 /// queue of its own: closing waits for callbacks that may be waiting for the main actor.
 final class CoreNode: @unchecked Sendable {
@@ -146,7 +146,7 @@ final class CoreNode: @unchecked Sendable {
 
     init(config: [String: Any], bridge: CoreBridge) throws {
         let retained = Unmanaged.passRetained(bridge)
-        var callbacks = DaziCallbacks()
+        var callbacks = PeerCallbacks()
         callbacks.context = retained.toOpaque()
         callbacks.event = { context, json in
             guard let context, let json else { return }
@@ -160,9 +160,9 @@ final class CoreNode: @unchecked Sendable {
         }
         callbacks.free_string = { _, string in free(string) }
         var error: UnsafeMutablePointer<CChar>?
-        guard let handle = dazi_node_open(Self.text(config), callbacks, &error) else {
+        guard let handle = peer_node_open(Self.text(config), callbacks, &error) else {
             let reason = error.map { String(cString: $0) } ?? "打不开"
-            if let error { dazi_string_free(error) }
+            if let error { peer_string_free(error) }
             retained.release()
             throw PeerError.unreachable(reason)
         }
@@ -175,7 +175,7 @@ final class CoreNode: @unchecked Sendable {
         let handle = UInt(bitPattern: handle)
         let bridge = UInt(bitPattern: context.toOpaque())
         DispatchQueue.global(qos: .utility).async {
-            dazi_node_close(OpaquePointer(bitPattern: handle))
+            peer_node_close(OpaquePointer(bitPattern: handle))
             if let context = UnsafeMutableRawPointer(bitPattern: bridge) {
                 Unmanaged<CoreBridge>.fromOpaque(context).release()
             }
@@ -185,8 +185,8 @@ final class CoreNode: @unchecked Sendable {
     /// One request; what the core answers, or its failure as a `PeerError`.
     @discardableResult
     func call(_ request: [String: Any]) throws -> Any? {
-        guard let answer = dazi_node_call(handle, Self.text(request)) else { throw PeerError.invalid }
-        defer { dazi_string_free(answer) }
+        guard let answer = peer_node_call(handle, Self.text(request)) else { throw PeerError.invalid }
+        defer { peer_string_free(answer) }
         guard let object = Self.object(answer) else { throw PeerError.invalid }
         if let failure = object["error"] as? [String: Any] { throw Self.failure(failure) }
         return object["ok"].flatMap { $0 is NSNull ? nil : $0 }

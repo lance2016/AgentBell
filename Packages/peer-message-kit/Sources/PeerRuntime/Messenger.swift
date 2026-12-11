@@ -8,7 +8,7 @@ import PeerWire
 /// copy, lists the others, sends any registered kind with its attachments, and hands
 /// what arrives to the kind's handler. Nothing received is acted on here: handlers decide.
 ///
-/// Underneath is dazi's Rust core (`CoreNode`): mDNS discovery, sealed and signed
+/// Underneath is the Rust core in `Packages/peer-core` (`CoreNode`): mDNS discovery, sealed and signed
 /// exchanges, trust on first use and the outbox, the same on macOS, Windows and Linux.
 @MainActor
 @Observable
