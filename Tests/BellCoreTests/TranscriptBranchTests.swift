@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import BellCore
 
-struct BranchReturnTests {
+struct TranscriptBranchTests {
     @Test func takesTheBranchOfTheLastStampedLine() {
         // The session itself moved to another branch mid-round: the later lines say so.
         let tail = """
@@ -34,33 +34,5 @@ struct BranchReturnTests {
         let json = #"{"modifiedAt":0,"turns":[]}"#
         let summary = try JSONDecoder().decode(TranscriptSummary.self, from: Data(json.utf8))
         #expect(summary.branch == nil)
-    }
-
-    @Test func nothingToDoOnTheSessionsBranch() {
-        #expect(BranchReturn.verdict(sessionBranch: "feat/a", current: "feat/a", changedFiles: 3, others: ["x"]) == .onBranch)
-        #expect(BranchReturn.verdict(sessionBranch: nil, current: "main", changedFiles: 0, others: []) == .onBranch)
-    }
-
-    @Test func switchesOnlyAQuietCleanCheckout() {
-        #expect(BranchReturn.verdict(sessionBranch: "feat/a", current: "feat/b", changedFiles: 0, others: []) == .canSwitch)
-        #expect(BranchReturn.verdict(sessionBranch: "feat/a", current: nil, changedFiles: 0, others: []) == .canSwitch)
-        guard case .blocked(let reasons) = BranchReturn.verdict(
-            sessionBranch: "feat/a", current: "feat/b", changedFiles: 2, others: ["jira5510"]
-        ) else {
-            Issue.record("expected blocked")
-            return
-        }
-        #expect(reasons.count == 2)
-        #expect(reasons[0].contains("2 个未提交的改动"))
-        #expect(reasons[1].contains("jira5510"))
-    }
-
-    @Test func checkoutsAreSharedOnlyInTheSameWorktree() {
-        let main = ProjectInfo(root: "/r", branch: "feat/a")
-        let mainAgain = ProjectInfo(root: "/r", branch: "feat/b")
-        let worktree = ProjectInfo(root: "/r", branch: "feat/c", worktree: "/r-wt")
-        #expect(main.sharesCheckout(with: mainAgain))
-        #expect(!main.sharesCheckout(with: worktree))
-        #expect(!main.sharesCheckout(with: ProjectInfo(root: "/other", branch: "feat/a")))
     }
 }
