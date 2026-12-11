@@ -1,7 +1,8 @@
 import Foundation
 
-/// What a person may ask the bot for. Each is granted on its own; a feature also has to be
-/// switched on where it has a switch (闲聊 in Settings).
+/// What a person may ask the bot for. Each is granted on its own, except that an admin has
+/// all of them, cases added later included; a feature also has to be switched on where it
+/// has a switch (闲聊 in Settings).
 public enum RemoteCapability: String, CaseIterable, Codable, Sendable, Comparable {
     /// `/agent list`, `status`, `sessions`, `session`, and replies to session notices.
     /// Never granted on its own: admins have it, and only in a direct chat.
@@ -57,9 +58,10 @@ public enum RemoteCapability: String, CaseIterable, Codable, Sendable, Comparabl
     /// is private to its admins.
     public static let grantable: [RemoteCapability] = allCases.filter { $0 != .sessions }
 
-    /// What someone may really do: their ticks, with sessions for admins and nobody else.
+    /// What someone may really do: everything for an admin, so a new feature needs no tick;
+    /// for anyone else their ticks, never sessions.
     public static func effective(_ capabilities: Set<RemoteCapability>, isAdmin: Bool) -> Set<RemoteCapability> {
-        isAdmin ? capabilities.union([.sessions]) : capabilities.subtracting([.sessions])
+        isAdmin ? Set(allCases) : capabilities.subtracting([.sessions])
     }
 
     public static func < (left: RemoteCapability, right: RemoteCapability) -> Bool {
