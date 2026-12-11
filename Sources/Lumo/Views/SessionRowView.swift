@@ -46,6 +46,12 @@ struct SessionRowView: View {
     /// What the row keeps clear inside its fill where the card has no inset around it.
     private var innerInset: CGFloat { fillsCard ? BellLayout.rowInset : 0 }
 
+    /// ⓘ and ···, shown on hover or selection, as UI_DESIGN.md §4.4 asks.
+    private var showsActions: Bool { hovered || selected }
+
+    /// The two buttons side by side; the time keeps at least this much room for them.
+    private static let actionsWidth = BellLayout.inlineControlSize * 2 + 2
+
     private var kind: LampKind { LampKind(session) }
 
     /// As the detail's main button says it: where it runs, a terminal until known.
@@ -104,7 +110,7 @@ struct SessionRowView: View {
 
     private var accessibilityValue: String {
         let parts: [String?] = [
-            statusPending ? "会话状态待确认" : nil,
+            statusPending ? "可能已关闭" : nil,
             kindDescription,
             movedTo.map { "目录现在检出的是 \($0)" },
             worktreeName.map { "Worktree \($0)" },
@@ -120,7 +126,7 @@ struct SessionRowView: View {
             if renaming {
                 // Not inside the row's button: clicks in the field must not go to the terminal.
                 rowContent {
-                    RenameField(title: session.title, size: .row,
+                    RenameField(title: session.title, size: .row, original: session.ownTitle,
                                 onSave: { try onRename($0); renaming = false },
                                 onCancel: { renaming = false })
                 }
@@ -139,8 +145,14 @@ struct SessionRowView: View {
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .fixedSize()
+                                // The buttons take its place on hover, as a sidebar count
+                                // gives way to its ···, so no room is held for them.
+                                .frame(minWidth: Self.actionsWidth, alignment: .trailing)
+                                .opacity(showsActions ? 0 : 1)
                         }
                     }
+                    .padding(.trailing, 6 + innerInset)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 // The full title, cut short in the row, and what a click does, as ↩ does.
@@ -158,7 +170,12 @@ struct SessionRowView: View {
                     if let task { Button("打开任务") { taskActions.open(task.id) } }
                     if let onClose { Button("关闭会话", action: onClose) }
                 }
-
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            // Left out, not hidden, while they do not show, so Tab never stops on them.
+            // The row's own actions keep them reachable.
+            if showsActions && !renaming {
                 HStack(spacing: 2) {
                     // Bare, as the ··· beside it is: two icon buttons side by side look alike.
                     Button(action: onDetail) {
@@ -172,12 +189,8 @@ struct SessionRowView: View {
                     .help("查看详情")
                     moreMenu
                 }
-                .padding(.leading, 6)
                 .padding(.trailing, 6 + innerInset)
                 .padding(.top, (compact ? 4 : 7) + innerInset)
-                // Shown on hover or selection, as UI_DESIGN.md §4.4 asks; the space stays so
-                // the time does not move. The row's own actions keep them reachable.
-                .opacity(hovered || selected ? 1 : 0)
             }
         }
         .background(selected ? BellLayout.selectionFill : hovered ? BellLayout.controlFill : .clear, in: shape)
@@ -225,8 +238,10 @@ struct SessionRowView: View {
     private var statusAndTime: Text {
         let time = Text(now.relativeLabel(since: Copy.since(session)))
         if !statusPending && !session.isEnded && session.state == .idle { return time }
-        let label = statusPending ? "待确认" : Copy.statusWord(session)
+        let label = statusPending ? "可能已关闭" : Copy.statusWord(session)
+        // Not the lamp's colour while it may be gone: nothing waits on the user there.
         let color: Color = switch kind {
+        case _ where statusPending: .secondary
         case .waiting: .amberText
         case .failed: .bellRed
         default: .secondary
@@ -288,11 +303,12 @@ struct SessionRowView: View {
         }
     }
 
-    /// Both lines sit below the title, which keeps the only primary text. The question is
-    /// one step lighter than the answer so the two never read as one wrapped sentence;
-    /// only what it waits for takes the amber.
+    /// Both lines sit below the title, which keeps the only primary text. The question
+    /// keeps the answer's grey, as tertiary is too faint to read on a card; its bold
+    /// "你：" keeps the two from reading as one wrapped sentence. Only what it waits for
+    /// takes the amber.
     private func summaryColor(_ line: Copy.Summary) -> AnyShapeStyle {
-        if line.asked { return AnyShapeStyle(.tertiary) }
+        if line.asked { return AnyShapeStyle(.secondary) }
         return kind == .waiting ? AnyShapeStyle(Color.amberText) : AnyShapeStyle(.secondary)
     }
 
@@ -303,7 +319,7 @@ struct SessionRowView: View {
         // A closed row keeps its branch: it says where resuming goes. Not when the header
         // above already says it, unless the checkout has moved off it.
         let branch = self.branch.flatMap { $0 == headerBranch && movedTo == nil ? nil : $0 }
-        let showsMeta = !compact || worktreeName != nil || branch != nil
+        let showsMeta = !compact || project != nil || worktreeName != nil || branch != nil
         let worktree = session.project.worktree
         let tag = kindTag
         if showsMeta, tag != nil || project != nil || branch != nil || worktree != nil {

@@ -4,7 +4,8 @@ import SwiftUI
 
 /// A session's or a task's name edited in place: the field as wide as the name, then save
 /// and cancel right after it. Return saves, Esc cancels (the panel's key handler turns it
-/// into `onCancel`). A blank name cannot be saved, and an unchanged one closes without saving.
+/// into `onCancel`). A blank name cannot be saved unless there is an `original` to go back
+/// to, and an unchanged one closes without saving.
 struct RenameField: View {
     enum Size {
         case row, heading, taskHeading
@@ -21,6 +22,9 @@ struct RenameField: View {
 
     let title: String
     let size: Size
+    /// The name a blank field saves back to, shown as its placeholder; nil where a name
+    /// cannot be blank, as for a task.
+    var original: String? = nil
     var placeholder = "会话名称"
     var help = "只改 \(AppBrand.displayName) 里显示的名字，Claude Code 里的会话名不变"
     /// Throws when the name could not be saved; the field then stays open with the error.
@@ -39,7 +43,7 @@ struct RenameField: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 field
-                SaveButton(size: size.height, enabled: !trimmed.isEmpty, action: save)
+                SaveButton(size: size.height, enabled: !trimmed.isEmpty || original != nil, action: save)
                 CancelButton(size: size.height, action: onCancel)
                 // The field keeps to its text, so the buttons stay beside the name.
                 Spacer(minLength: 0)
@@ -55,9 +59,15 @@ struct RenameField: View {
         .onAppear {
             draft = title
             focused = true
-            // Once the field holds the focus, select the old name so typing replaces it.
+        }
+        .onChange(of: focused) { _, isFocused in
+            // Once the field holds the focus, select the old name so typing replaces it. Sent
+            // to its own editor, not down the responder chain, which may end elsewhere.
+            guard isFocused, draft == title else { return }
             Task { @MainActor in
-                NSApp.sendAction(#selector(NSResponder.selectAll(_:)), to: nil, from: nil)
+                guard focused, let editor = NSApp.keyWindow?.firstResponder as? NSTextView, editor.isFieldEditor
+                else { return }
+                editor.selectAll(nil)
             }
         }
     }
@@ -65,14 +75,14 @@ struct RenameField: View {
     /// Sized by a hidden copy of the text: as wide as what is typed, with room for the
     /// cursor, and no wider than the row allows.
     private var field: some View {
-        Text(draft.isEmpty ? placeholder : draft)
+        Text(draft.isEmpty ? original ?? placeholder : draft)
             .font(size.font)
             .lineLimit(1)
             .padding(.trailing, 16)
             .frame(minWidth: 80, alignment: .leading)
             .hidden()
             .overlay(alignment: .leading) {
-                TextField(placeholder, text: $draft)
+                TextField(original ?? placeholder, text: $draft)
                     .textFieldStyle(.plain)
                     .font(size.font)
                     .focused($focused)
@@ -86,13 +96,14 @@ struct RenameField: View {
                 RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous)
                     .strokeBorder(Color.bellAccent, lineWidth: BellLayout.focusRingWidth)
             }
-            .help(help)
+            .help(original == nil ? help : help + "；清空后保存即恢复原名")
             .accessibilityLabel(placeholder)
     }
 
     private func save() {
-        guard !saved, !trimmed.isEmpty else { return }
-        guard trimmed != title else { onCancel(); return }
+        guard !saved, !trimmed.isEmpty || original != nil else { return }
+        // Blank with no name given in LUMO is the original already.
+        guard trimmed != title, !(trimmed.isEmpty && title == original) else { onCancel(); return }
         do {
             try onSave(trimmed)
             saved = true
