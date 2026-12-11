@@ -276,6 +276,9 @@ struct PanelView: View {
                         .layoutPriority(-1)
                 }
                 Spacer(minLength: 0)
+            } else {
+                // No project yet: search and 新建会话 still keep to the trailing edge.
+                Spacer(minLength: 0)
             }
             if detail == nil {
                 if !sessionPage || state.showsResults || state.needsAttentionOnly {
@@ -533,12 +536,14 @@ struct PanelView: View {
 
     @ViewBuilder private var launchPlaces: some View {
         let pinned = store.pinnedProjects
-        let recent = state.projects(store).map(\.id).filter { !pinned.contains($0) }
+        // A folder since deleted or moved cannot start a session.
+        let recent = Array(state.projects(store).lazy.map(\.id)
+            .filter { !pinned.contains($0) && FileManager.default.fileExists(atPath: $0) }.prefix(8))
         if !pinned.isEmpty {
             Section("置顶项目") { launchProjectButtons(pinned) }
         }
         if !recent.isEmpty {
-            Section("最近项目") { launchProjectButtons(Array(recent.prefix(8))) }
+            Section("最近项目") { launchProjectButtons(recent) }
         }
         Button("选择文件夹…", systemImage: "folder", action: actions.launchInFolder)
     }
@@ -578,9 +583,10 @@ struct PanelView: View {
     }
 
     /// "‹ 项目名": the way back says where it goes, as in a navigation bar. Opened from a
-    /// task's workspace, it goes back to the tasks.
+    /// task's workspace, search results or 待处理, it goes back there.
     private func detailBar(_ detail: Session) -> some View {
-        let back = state.tasksVisible ? "开发任务" : detail.project.name
+        let back = state.tasksVisible ? "开发任务" : state.showsResults ? "全局搜索"
+            : state.needsAttentionOnly ? "待处理" : detail.project.name
         return Group {
             Button { state.detailID = nil } label: {
                 HStack(spacing: 4) {
@@ -622,7 +628,7 @@ struct PanelView: View {
         }
         .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
         .accessibilityAddTraits(state.needsAttentionOnly ? .isSelected : [])
-        .help("跨项目查看待确认和失败的会话")
+        .help("跨项目查看等你和出错的会话")
     }
 
     /// What a feature page is told: the tools' project, the projects to offer for it, and
@@ -722,7 +728,9 @@ struct PanelView: View {
         }
         sessionScroll {
             TimelineView(.periodic(from: .now, by: 15)) { context in
-                if state.needsAttentionOnly && !state.showsResults {
+                if state.awaitsFirstPoll(store) {
+                    ProgressView().controlSize(.small).fillsPane()
+                } else if state.needsAttentionOnly && !state.showsResults {
                     attentionPage(now: context.date)
                 } else if showsSidebar && !state.showsResults {
                     if let picked = state.pickedEntry(store) {
@@ -761,12 +769,12 @@ struct PanelView: View {
         .frame(maxWidth: .infinity)
     }
 
-    /// 全部, 待确认 and 出错 with their counts, only while both kinds are waiting.
+    /// 全部, 等你 and 出错 with their counts, only while both kinds are waiting.
     private func attentionFilters(_ all: [Session]) -> some View {
         let filter = state.attentionFilter
         return HStack(spacing: 4) {
             FilterPill(title: "全部", count: all.count, picked: filter == nil) { state.attentionFilter = nil }
-            FilterPill(title: "待确认", count: all.count { $0.state == .waiting }, picked: filter == .waiting) {
+            FilterPill(title: "等你", count: all.count { $0.state == .waiting }, picked: filter == .waiting) {
                 state.attentionFilter = .waiting
             }
             FilterPill(title: "出错", count: all.count { $0.state == .failed }, picked: filter == .failed) {
@@ -837,7 +845,7 @@ struct PanelView: View {
         let working = sessions.count { $0.state == .working || $0.state == .background }
         let failed = sessions.count { $0.state == .failed }
         return HStack(spacing: 14) {
-            if waiting > 0 { status("\(waiting) 个待确认", kind: .waiting) }
+            if waiting > 0 { status("\(waiting) 个等你", kind: .waiting) }
             if working > 0 { status("\(working) 个在工作", kind: .working) }
             if failed > 0 { status("\(failed) 个出错", kind: .failed) }
             if waiting == 0 && working == 0 && failed == 0 {
@@ -891,7 +899,7 @@ struct PanelView: View {
                 }
             }
         } else if store.notifier.permission == .notAsked {
-            noticeRow("允许通知后可接收待确认和完成通知", actionTitle: "允许通知") {
+            noticeRow("允许通知后，会话等你或做完时会提醒你", actionTitle: "允许通知") {
                 Task { await store.notifier.requestPermission() }
             }
         } else if let release = store.updates.available {
@@ -987,11 +995,16 @@ struct PanelView: View {
 
     private func listContent(now: Date) -> some View {
         let groups = PanelLayout.groups(store.liveSessions.filter { state.matches($0) }, pinned: store.pinnedProjects)
-        let recent = PanelLayout.listed(store.tracker.recent).filter { state.matches($0) }
+        let recent = state.showsResults ? state.closedResults(store)
+            : PanelLayout.listed(store.tracker.recent).filter { state.matches($0) }
+        // Global search reads Claude Code's own saved sessions too, each file once.
+        let saved = state.showsResults && state.isFiltering ? state.searchableHistory(store) : []
         let asksRecords = state.isGlobalSearch && state.highlightTerm != nil && hasRecords
         return VStack(spacing: BellLayout.cardGap) {
             if groups.isEmpty && recent.isEmpty {
-                if asksRecords {
+                if store.history.isLoading(saved) {
+                    ProgressView().controlSize(.small).workspaceEmptyState()
+                } else if asksRecords {
                     // Not the full pane: the way to ask Claude below has to stay in sight.
                     ContentUnavailableView("没有匹配的会话", systemImage: "magnifyingglass")
                         .workspaceEmptyState()
@@ -1041,6 +1054,7 @@ struct PanelView: View {
             }
         }
         .frame(maxWidth: .infinity)
+        .task(id: saved.count) { store.history.load(saved) }
     }
 
     /// Below the results, found or not: the same words asked of Claude over the task,
@@ -1138,7 +1152,8 @@ struct PanelView: View {
             }
             if expanded {
                 CardDivider()
-                sessionRows(sessions, now: now, compact: true)
+                // Search mixes every project's closed sessions: each says whose it is.
+                sessionRows(sessions, now: now, compact: true, showProject: state.searchVisible)
             }
         }
     }
@@ -1257,7 +1272,9 @@ struct PanelView: View {
                 Button("选择文件…", action: actions.chooseClaude).buttonStyle(.bordered)
             }
         case .ready:
-            if store.listFailed {
+            if state.awaitsFirstPoll(store) {
+                ProgressView("正在读取会话…").controlSize(.small)
+            } else if store.listFailed {
                 setupMessage("无法读取会话", symbol: "exclamationmark.circle",
                              description: "请确认 Claude Code 支持 claude agents --json。") {
                     Button("重试", action: actions.refreshSessions).buttonStyle(.bordered)
