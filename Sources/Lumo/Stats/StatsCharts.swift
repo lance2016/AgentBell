@@ -40,6 +40,34 @@ enum StatsCalendar {
     }
 }
 
+/// A chart's title with a line about it beside, or under it when the card is narrow.
+private struct ChartHeading: View {
+    let title: String
+    let symbol: String
+    let caption: String
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline) {
+                WorkspaceSectionTitle(title: title, symbol: symbol).fixedSize()
+                Spacer(minLength: 8)
+                captionText.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                WorkspaceSectionTitle(title: title, symbol: symbol)
+                captionText.fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var captionText: some View {
+        Text(caption)
+            .font(.rowDetail)
+            .monospacedDigit()
+            .foregroundStyle(.secondary)
+    }
+}
+
 private struct DailyPrompts: View {
     let days: [DevReport.Day]
     let isMonth: Bool
@@ -49,23 +77,22 @@ private struct DailyPrompts: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                WorkspaceSectionTitle(title: "每天的提问", symbol: "text.bubble")
-                Text(selected.flatMap(caption) ?? "指针移到柱子上看当天")
-                    .font(.rowDetail)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .fixedSize()
-            }
+            // Without a pointer on a bar, the busiest day: read without hovering.
+            ChartHeading(title: "每天的提问", symbol: "text.bubble",
+                         caption: selected.flatMap(caption) ?? busiest ?? "")
             Chart {
                 ForEach(days) { day in
                     BarMark(x: .value("日期", day.date, unit: .day), y: .value("提问", day.claudePrompts), width: .ratio(0.6))
                         .foregroundStyle(by: .value("来源", "Claude Code"))
                         .cornerRadius(3)
+                        .accessibilityLabel(StatsCalendar.day(day.date) + (hasCodex ? " Claude Code" : ""))
+                        .accessibilityValue("\(day.claudePrompts) 次提问")
                     if hasCodex {
                         BarMark(x: .value("日期", day.date, unit: .day), y: .value("提问", day.codexPrompts), width: .ratio(0.6))
                             .foregroundStyle(by: .value("来源", "Codex"))
                             .cornerRadius(3)
+                            .accessibilityLabel(StatsCalendar.day(day.date) + " Codex")
+                            .accessibilityValue("\(day.codexPrompts) 次提问")
                     }
                 }
                 if let selected {
@@ -76,11 +103,19 @@ private struct DailyPrompts: View {
             .chartForegroundStyleScale(["Claude Code": Color.bellAccent, "Codex": Color.secondary.opacity(0.5)])
             .chartLegend(hasCodex ? .visible : .hidden)
             .chartXSelection(value: $selected)
+            .onHover { inside in if !inside { selected = nil } }
             .chartXAxis { dayAxis(isMonth: isMonth) }
             .chartYAxis { AxisMarks(position: .leading) { _ in AxisGridLine(); AxisValueLabel() } }
             .frame(height: 170)
+            .help("指针移到柱子上看当天")
         }
         .toolCard()
+    }
+
+    /// 最多：12月9日 周三 45 次提问.
+    private var busiest: String? {
+        guard let day = days.max(by: { $0.prompts < $1.prompts }), day.prompts > 0 else { return nil }
+        return "最多：\(StatsCalendar.day(day.date)) \(day.prompts) 次提问"
     }
 
     private func caption(_ date: Date) -> String? {
@@ -102,13 +137,8 @@ private struct BusiestDay: View {
         // From the hour before the first work to the hour after the last.
         let from = max(0, first / 12 * 12 - 12), to = min(UsageTally.slotsPerDay, (last / 12 + 2) * 12)
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                WorkspaceSectionTitle(title: "最忙的一天", symbol: "square.stack.3d.up")
-                Text("\(StatsCalendar.day(busiest.date))，最多 \(peak) 个会话同时在干活")
-                    .font(.rowDetail)
-                    .foregroundStyle(.secondary)
-                    .fixedSize()
-            }
+            ChartHeading(title: "最忙的一天", symbol: "square.stack.3d.up",
+                         caption: "\(StatsCalendar.day(busiest.date))，最多 \(peak) 个会话同时在干活")
             Chart {
                 ForEach(from..<to, id: \.self) { slot in
                     AreaMark(x: .value("时间", time(slot)), y: .value("会话", busiest.concurrency[slot]))
@@ -153,13 +183,8 @@ private struct WeekHeat: View {
     var body: some View {
         let most = max(heat.flatMap { $0 }.max() ?? 0, 1)
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                WorkspaceSectionTitle(title: "什么时候在提问", symbol: "calendar")
-                Text("颜色越深，那个钟点提问越多；最多一格 \(most) 次")
-                    .font(.rowDetail)
-                    .foregroundStyle(.secondary)
-                    .fixedSize()
-            }
+            ChartHeading(title: "什么时候在提问", symbol: "calendar",
+                         caption: "颜色越深，那个钟点提问越多；最多一格 \(most) 次")
             // Plotted on numbers, each cell an hour wide and a row tall: Monday on top.
             Chart {
                 ForEach(0..<7, id: \.self) { weekday in
@@ -205,6 +230,8 @@ private struct DailyTokens: View {
                 BarMark(x: .value("日期", day.date, unit: .day), y: .value("输出", day.output), width: .ratio(0.6))
                     .foregroundStyle(Color.bellAccent)
                     .cornerRadius(3)
+                    .accessibilityLabel(StatsCalendar.day(day.date))
+                    .accessibilityValue("输出 \(StatsFormat.tokens(day.output)) token")
             }
             .chartXAxis { dayAxis(isMonth: isMonth) }
             .chartYAxis {

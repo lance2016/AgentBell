@@ -9,23 +9,24 @@ struct StatsPage: View {
     let tasks: TaskStore
     let reviews: ReviewStore
 
+    /// The period stays on top; the figures scroll under it across the whole pane.
     var body: some View {
-        WorkspacePage(maxWidth: BellLayout.toolboxWidth) { width in
+        VStack(spacing: 0) {
+            toolbar
             ScrollView {
                 VStack(alignment: .leading, spacing: BellLayout.sectionGap) {
-                    toolbar
                     content
                 }
-                .frame(width: width, alignment: .leading)
-                .padding(.vertical, BellLayout.inset)
+                .workspaceColumn()
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear(perform: stats.pageAppeared)
         .onDisappear(perform: stats.pageDisappeared)
     }
 
     private var toolbar: some View {
-        HStack(spacing: 12) {
+        WorkspaceToolbar(columnWidth: BellLayout.workspaceWidth) {
             Picker("时间", selection: $stats.period) {
                 ForEach(WeeklyPeriod.allCases, id: \.self) { Text($0.title).tag($0) }
             }
@@ -35,11 +36,19 @@ struct StatsPage: View {
             Text(WeeklyPeriod.days(stats.period.interval()))
                 .font(.rowDetail)
                 .foregroundStyle(.secondary)
-            Spacer(minLength: 0)
+                .lineLimit(1)
+        } trailing: {
             if stats.updating {
                 ProgressView().controlSize(.small)
-                Text("正在读取会话记录…").font(.rowDetail).foregroundStyle(.secondary)
+                Text("正在读取会话记录…").font(.rowDetail).foregroundStyle(.secondary).lineLimit(1)
+            } else if let failure = stats.saveFailure {
+                InlineError("统计没能存下来，下次要重新读取")
+                    .lineLimit(1)
+                    .help(failure)
             }
+            Button { stats.refresh() } label: { Label("刷新", systemImage: "arrow.clockwise") }
+                .disabled(stats.updating)
+                .help("重新读取有变化的会话记录和提交")
         }
     }
 
@@ -85,24 +94,20 @@ struct StatsPage: View {
         let tokens = report.totals
         return VStack(alignment: .leading, spacing: 12) {
             WorkspaceSectionTitle(title: "交付和用量", symbol: "shippingbox")
-            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 24, verticalSpacing: 8) {
-                GridRow {
-                    StatsLine(label: "新建任务", value: "\(created) 个")
-                    StatsLine(label: "合并的 MR", value: "\(merged) 个")
-                    StatsLine(label: "代码审查", value: "\(reviewed) 次")
-                }
-                GridRow {
-                    StatsLine(label: "代码改动", value: lines)
-                    StatsLine(label: "输入 token", value: StatsFormat.tokens(tokens.input))
-                    StatsLine(label: "输出 token", value: StatsFormat.tokens(tokens.output))
-                }
-                GridRow {
-                    StatsLine(label: "缓存命中", value: tokens.cacheHitRate.map { "\(Int(($0 * 100).rounded()))%" } ?? "—")
-                    StatsLine(label: "用 AI 的时长", value: StatsFormat.duration(tokens.activeMinutes))
-                    StatsLine(label: "有提问的天数", value: "\(tokens.activeDays) 天")
-                }
+            // As many columns as fit: a narrow pane stacks them rather than wrap the figures.
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 24, alignment: .topLeading)],
+                      alignment: .leading, spacing: 8) {
+                StatsLine(label: "新建任务", value: "\(created) 个")
+                StatsLine(label: "合并的 MR", value: "\(merged) 个")
+                StatsLine(label: "代码审查", value: "\(reviewed) 次")
+                StatsLine(label: "代码改动", value: lines)
+                StatsLine(label: "输入 token", value: StatsFormat.tokens(tokens.input))
+                StatsLine(label: "输出 token", value: StatsFormat.tokens(tokens.output))
+                StatsLine(label: "缓存命中", value: tokens.cacheHitRate.map { "\(Int(($0 * 100).rounded()))%" } ?? "—")
+                StatsLine(label: "有 AI 在干活的时长", value: StatsFormat.duration(tokens.activeMinutes))
+                StatsLine(label: "有提问的天数", value: "\(tokens.activeDays) 天")
             }
-            Text("代码改动只算你自己的提交，所有分支，不含合并提交。用 AI 的时长：至少有一个会话在干活的时间。")
+            Text("代码改动只算你自己的提交，所有分支，不含合并提交。有 AI 在干活的时长：至少有一个会话在干活的时间，几个会话同时干活只算一次。")
                 .font(.rowMeta)
                 .foregroundStyle(.tertiary)
         }
@@ -120,14 +125,15 @@ struct StatsFigures: View {
     var body: some View {
         let now = report.totals
         let before = previous?.totals
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: BellLayout.sectionGap), count: 3),
+        // Three across when there is room, fewer in a narrow pane, so no figure wraps.
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: BellLayout.sectionGap)],
                   spacing: BellLayout.sectionGap) {
             tile("提问", "\(now.prompts)", now.prompts, before?.prompts, unit: "次")
             tile("会话", "\(now.sessions)", now.sessions, before?.sessions, unit: "个")
             tile("项目", "\(now.projects)", now.projects, before?.projects, unit: "个")
-            tile("AI 工作时长", StatsFormat.duration(now.busyMinutes), now.busyMinutes, before?.busyMinutes, unit: "分钟",
-                 note: "每个会话干活的时间加起来")
-            tile("同时最多", "\(now.peak) 个会话", now.peak, before?.peak, unit: "个")
+            tile("会话干活总时长", StatsFormat.duration(now.busyMinutes), now.busyMinutes, before?.busyMinutes, unit: "分钟",
+                 note: "每个会话干活的时间加起来，几个同时干活会各算一份")
+            tile("最多同时干活的会话", "\(now.peak)", now.peak, before?.peak, unit: "个")
             tile("提交", git.map { "\($0.commits)" } ?? "…", nil, nil, unit: "次", note: "你自己的 git 提交")
         }
     }
@@ -137,6 +143,8 @@ struct StatsFigures: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label).font(.rowDetail).foregroundStyle(.secondary)
             Text(value).font(.system(size: 22, weight: .semibold)).monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
             Text(change(now, before, unit: unit) ?? note ?? " ")
                 .font(.rowMeta)
                 .foregroundStyle(.secondary)
@@ -144,7 +152,7 @@ struct StatsFigures: View {
         }
         .toolCard()
         .accessibilityElement(children: .combine)
-        .help(note ?? "")
+        .help([note, change(now, before, unit: unit)].compactMap { $0 }.joined(separator: "\n"))
     }
 
     /// 比上周同期多 12 次. Plain text, no colour: more is not always better.
