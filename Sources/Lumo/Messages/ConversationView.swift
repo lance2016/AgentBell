@@ -230,13 +230,14 @@ struct ConversationView: View {
             }
             .defaultScrollAnchor(.bottom)
             // A new message pulls the thread down only when the user is at its end or sent
-            // it; reading further up, it is counted on a button instead.
-            .onChange(of: conversation.messages.last?.id) { _, _ in
-                guard let last = conversation.messages.last else { return }
+            // it; reading further up, it is counted on a button instead. Only arrivals count:
+            // deleting or revoking the last message changes it without anything new.
+            .onChange(of: conversation.messages.count) { old, new in
+                guard new > old, let last = conversation.messages.last else { return }
                 if atBottom || last.direction == .outgoing {
                     withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
                 } else {
-                    unseen += 1
+                    unseen += new - old
                 }
             }
             .overlay(alignment: .bottom) {

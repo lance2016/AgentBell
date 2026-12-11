@@ -173,15 +173,19 @@ struct PasteRequirementSheet: View {
                 Text("正在整理…").font(.rowDetail).foregroundStyle(.secondary)
             }
             Spacer()
+            // While the model tidies, the import still lands after a dismiss: closing then
+            // would keep the draft and invite a second import of the same text.
             Button("取消", role: .cancel) { dismiss() }
                 .keyboardShortcut(.cancelAction)
                 .help("Esc，写了的内容会留着")
+                .disabled(working)
             SubmitButton(title: "导入") {
                 guard !working, !trimmed.isEmpty else { return }
                 Task { await importText() }
             }
             .disabled(working || trimmed.isEmpty)
         }
+        .interactiveDismissDisabled(working)
     }
 
     private var trimmed: String { draft.text.trimmingCharacters(in: .whitespacesAndNewlines) }

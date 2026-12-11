@@ -46,8 +46,9 @@ struct SessionRowView: View {
     /// What the row keeps clear inside its fill where the card has no inset around it.
     private var innerInset: CGFloat { fillsCard ? BellLayout.rowInset : 0 }
 
-    /// ⓘ and ···, shown on hover or selection, as UI_DESIGN.md §4.4 asks.
-    private var showsActions: Bool { hovered || selected }
+    /// ⓘ and ···, shown on hover. They cover the status and time, so a row the arrow keys
+    /// select keeps those in view; ⌘I and the context menu act on it instead.
+    private var showsActions: Bool { hovered }
 
     /// The two buttons side by side; the time keeps at least this much room for them.
     private static let actionsWidth = BellLayout.inlineControlSize * 2 + 2

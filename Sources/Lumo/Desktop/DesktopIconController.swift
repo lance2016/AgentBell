@@ -203,6 +203,9 @@ final class DesktopIconController: NSObject {
         mascot.isVisible = visible
         if visible {
             panel.orderFrontRegardless()
+            // Shown in front, it floats until it is checked again against the window.
+            panel.level = .floating
+            updateLevel()
             updatePointerMonitoring()
             updatePresentation()
         } else {
@@ -567,6 +570,7 @@ final class DesktopIconController: NSObject {
         } else {
             panel.orderFrontRegardless()
         }
+        bubbles.orderWithIcon()
     }
 
     @objc private func occlusionChanged() {

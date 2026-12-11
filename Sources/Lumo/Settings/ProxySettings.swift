@@ -104,6 +104,8 @@ struct BackgroundProxySettings: View {
     }
 
     private func test() {
+        // A button click leaves the field focused, so what is typed is saved first.
+        commit()
         guard let claude = claudeExecutable, let proxy else { return }
         revision &+= 1
         let current = revision
