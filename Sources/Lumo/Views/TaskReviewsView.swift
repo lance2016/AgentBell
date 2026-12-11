@@ -280,6 +280,8 @@ struct ReviewComposer: View {
     var saveTitle = "保存审查报告"
     /// Something else still missing, such as the folder to start a session in.
     var blocked = false
+    /// A pane of its own, as on the tasks page: 取消 rather than 收起, and a taller box.
+    var fillsPane = false
     let onSave: (String) -> Void
     let onCancel: () -> Void
 
@@ -305,7 +307,7 @@ struct ReviewComposer: View {
                 Button("导入文件…", systemImage: "doc") { readFile() }
                     .help("读入一份 Markdown 或文本格式的报告")
                 Spacer(minLength: 0)
-                Button("收起", action: onCancel).help("Esc")
+                Button(fillsPane ? "取消" : "收起", action: onCancel).help(fillsPane ? "Esc，写了的内容会留着" : "Esc")
                 Button { if canSave { onSave(text) } } label: {
                     HStack(spacing: 6) {
                         Text(saveTitle)
@@ -339,7 +341,7 @@ struct ReviewComposer: View {
                     .accessibilityHidden(true)
             }
         }
-        .frame(minHeight: 120, maxHeight: 240)
+        .frame(minHeight: fillsPane ? 160 : 120, maxHeight: fillsPane ? 480 : 240)
         .padding(6)
         .background(BellLayout.controlFill, in: shape)
         .overlay { shape.strokeBorder(focused ? BellLayout.focusRing : BellLayout.hairline).allowsHitTesting(false) }

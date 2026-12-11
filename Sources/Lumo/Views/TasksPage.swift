@@ -517,7 +517,7 @@ struct TasksPage: View {
                 if capture.startsSession { folderPicker(folder, draft: draft) } else if !capture.review { taskPicker($draft.task) }
                 if capture.review {
                     ReviewComposer(context: "贴进报告。报告的分支对得上一个进行中的任务时挂到它下面，否则建一个新任务；然后在所选目录开会话处理。",
-                                   saveTitle: "开始处理", blocked: folder == nil, onSave: { text in
+                                   saveTitle: "开始处理", blocked: folder == nil, fillsPane: true, onSave: { text in
                         startReview(text, in: folder)
                     }, onCancel: {
                         state.closeIssueCapture()
@@ -530,6 +530,7 @@ struct TasksPage: View {
                                   repositories: target?.repositoryChoices ?? [],
                                   defaultRepository: target?.spansRepositories == true
                                       ? folder.map { ProjectInfo.lookup(cwd: $0).name } : nil,
+                                  fillsPane: true,
                                   onSave: { issue, attachments in
                         if let target {
                             guard tasks.addIssue(issue, attachments: attachments, to: target.id) != nil else { return }

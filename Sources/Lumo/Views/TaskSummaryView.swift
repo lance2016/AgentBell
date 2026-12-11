@@ -23,6 +23,8 @@ struct TaskSummaryView: View {
     @ViewState private var confirmingDelete = false
     /// Problems left unticked; all are ticked to start with.
     @ViewState private var unpicked: Set<String> = []
+    /// "已复制为 MR 描述" for a moment in the heading.
+    @ViewState private var copied = false
 
     private var summaries: TaskSummaries { store.summaries }
     private var key: DeliveryKey { DeliveryKey(task: task.id, repository: repository) }
@@ -49,6 +51,11 @@ struct TaskSummaryView: View {
                 problemsList(problems)
             }
         }
+        .task(id: copied) {
+            guard copied else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            if !Task.isCancelled { copied = false }
+        }
         .confirmationDialog("重新生成小结？", isPresented: $confirmingRegenerate) {
             Button("重新生成") { summaries.start(key) }
             Button("取消", role: .cancel) {}
@@ -73,7 +80,9 @@ struct TaskSummaryView: View {
     private var idleAndEmpty: Bool { stage == nil && summary.isEmpty && !editing }
 
     @ViewBuilder private var detail: some View {
-        if idleAndEmpty {
+        if copied {
+            Text("已复制为 MR 描述")
+        } else if idleAndEmpty {
             Text(task.spansRepositories ? "从 \(repository) 的会话里整理出改了什么、为什么这么做"
                  : "从会话里整理出改了什么、为什么这么做，可以直接当 MR 描述")
         } else if stage?.running == true {
@@ -253,5 +262,7 @@ struct TaskSummaryView: View {
     private func copy(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+        copied = true
+        AccessibilityNotification.Announcement("已复制为 MR 描述").post()
     }
 }

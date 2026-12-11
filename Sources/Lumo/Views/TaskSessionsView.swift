@@ -19,6 +19,8 @@ struct TaskSessionsView: View {
     @ViewState private var settingCheck: String?
     /// The directories whose earlier sessions are unfolded.
     @ViewState private var unfolded: Set<String> = []
+    /// "已复制…" for a moment in the heading, after a copy from a menu.
+    @ViewState private var copiedNote: String?
 
     /// A project first, as the header's 新建会话 offers them; a folder only when none fits.
     private var newSessionMenu: some View {
@@ -57,12 +59,14 @@ struct TaskSessionsView: View {
 
     var body: some View {
         TaskRecordRow(title: "工作区") {
-            if !task.workspaces.isEmpty { Text(summary) }
-        } actions: {
-            // Somewhere to start a task that has no directory yet.
-            if task.workspaces.isEmpty {
-                newSessionMenu
+            if let copiedNote {
+                Text(copiedNote)
+            } else if !task.workspaces.isEmpty {
+                Text(summary)
             }
+        } actions: {
+            // Also once there is a workspace: the next session may be in another repository.
+            newSessionMenu
         } content: {
             if task.workspaces.isEmpty {
                 Text("新建一个会话，或在会话详情、右键菜单里选择「加入任务」。")
@@ -93,6 +97,11 @@ struct TaskSessionsView: View {
             Button("取消", role: .cancel) {}
         } message: { _ in
             Text("这个会话不再挂在任务下，问题和审查里也不再记它。同一目录的其他会话留着；终端里的会话不受影响。")
+        }
+        .task(id: copiedNote) {
+            guard copiedNote != nil else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            if !Task.isCancelled { copiedNote = nil }
         }
         .sheet(isPresented: Binding(get: { settingCheck != nil }, set: { if !$0 { settingCheck = nil } })) {
             if let settingCheck {
@@ -282,7 +291,7 @@ struct TaskSessionsView: View {
 
     @ViewBuilder private func earlierCommands(_ session: TaskWorkspace) -> some View {
         if let command = session.resumeCommand {
-            Button("复制恢复命令", systemImage: "doc.on.doc") { copy(command) }
+            Button("复制恢复命令", systemImage: "doc.on.doc") { copy(command, note: "已复制恢复命令") }
         }
         Divider()
         Button("从任务中移除这个会话…", systemImage: "minus.circle", role: .destructive) {
@@ -320,10 +329,10 @@ struct TaskSessionsView: View {
             Button("查看会话详情", systemImage: "info.circle") { state.detailID = session.id }
         }
         if let command = workspace.resumeCommand {
-            Button("复制恢复命令", systemImage: "doc.on.doc") { copy(command) }
+            Button("复制恢复命令", systemImage: "doc.on.doc") { copy(command, note: "已复制恢复命令") }
         }
         Button("在终端打开", systemImage: "apple.terminal") { actions.openTerminal(workspace.workDirectory) }
-        Button("复制目录路径", systemImage: "doc.on.clipboard") { copy(workspace.workDirectory) }
+        Button("复制目录路径", systemImage: "doc.on.clipboard") { copy(workspace.workDirectory, note: "已复制目录路径") }
         Button("在访达中显示", systemImage: "folder") { actions.reveal(workspace.workDirectory) }
         Button("指定工作目录…", systemImage: "arrow.triangle.branch") { actions.pickCheckout(task.id, workspace) }
             .help("会话在别的 worktree 里改代码，这里却没认出来时，手动选它")
@@ -393,9 +402,11 @@ struct TaskSessionsView: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func copy(_ text: String) {
+    private func copy(_ text: String, note: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+        copiedNote = note
+        AccessibilityNotification.Announcement(note).post()
     }
 }
 

@@ -20,6 +20,8 @@ struct WorkspaceGitBar: View {
     }
 
     @ViewState private var status: WorkspaceGit.Status?
+    /// Read at least once: nil after that means git could not be read.
+    @ViewState private var checked = false
     @ViewState private var sheet: GitSheet?
     @ViewState private var installing = false
     @ViewState private var installError: String?
@@ -36,6 +38,13 @@ struct WorkspaceGitBar: View {
                     if let pullError { pullFailure(pullError) }
                     if status.preCommitHookMissing { hookHint(status) }
                 }
+            } else if checked {
+                // As the focus card says it, so the two never disagree.
+                Label(status == nil ? "无法读取分支状态，请在终端确认提交和推送情况" : "当前不在任何分支上",
+                      systemImage: "questionmark.circle")
+                    .labelStyle(TightLabelStyle())
+                    .font(.rowDetail)
+                    .foregroundStyle(.secondary)
             }
         }
         .task(id: cwd) {
@@ -61,6 +70,7 @@ struct WorkspaceGitBar: View {
         // A read that fails while a sheet is open keeps the last one, or the sheet,
         // drawn from it, would go blank.
         if fresh != nil || sheet == nil { status = fresh }
+        checked = true
     }
 
     // MARK: - Sync

@@ -457,7 +457,6 @@ final class PanelState {
     /// With `review`, it takes a review report instead and always starts a session on it.
     func captureIssue(project: String?, startsSession: Bool = false, review: Bool = false) {
         showTasks(true)
-        taskQuery = ""
         issueCapture = IssueCapture(project: project, startsSession: startsSession || review, review: review)
     }
 
