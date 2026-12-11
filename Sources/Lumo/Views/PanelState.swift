@@ -374,6 +374,35 @@ final class PanelState {
         searchOrigin = nil
     }
 
+    /// Claude Code is found but its sessions not read yet: until then the restored ones
+    /// all look closed, so the page waits rather than show a wrong list or empty state.
+    func awaitsFirstPoll(_ store: SessionStore) -> Bool {
+        guard case .ready = store.claude else { return false }
+        return !store.tracker.hasPolled && !store.listFailed
+    }
+
+    /// The closed sessions global search finds: the ones LUMO saw close and, once something
+    /// is typed, the ones only Claude Code's files hold, as far as they have been read.
+    func closedResults(_ store: SessionStore) -> [Session] {
+        let seen = PanelLayout.listed(store.tracker.recent).filter { matches($0) }
+        guard isFiltering else { return seen }
+        let known = Set(store.tracker.recent.map(\.id)).union(store.tracker.live.keys)
+        let saved = searchableHistory(store).compactMap { entry -> Session? in
+            guard !known.contains(entry.file.id), var session = store.history.session(entry) else { return nil }
+            session.alias = store.tracker.titles[entry.file.id]
+            return matches(session) ? session : nil
+        }
+        return (seen + saved).sorted { ($0.endedAt ?? .distantPast) > ($1.endedAt ?? .distantPast) }
+    }
+
+    /// Claude Code's saved sessions that global search reads: the projects the sidebar
+    /// would list, as for 更早的项目.
+    func searchableHistory(_ store: SessionStore) -> [SessionHistory.Entry] {
+        store.history.projects.values
+            .filter { PanelLayout.isAutomaticProject($0.id) || store.pinnedProjects.contains($0.id) }
+            .flatMap(\.entries)
+    }
+
     func canBrowse(_ store: SessionStore) -> Bool {
         guard case .ready = store.claude else { return false }
         return !store.liveSessions.isEmpty || !store.tracker.recent.isEmpty || !store.history.projects.isEmpty
@@ -411,7 +440,7 @@ final class PanelState {
         return PanelLayout.attentionOrder(sessions)
     }
 
-    /// 待处理 narrowed to 待确认 or 出错; nil for both.
+    /// 待处理 narrowed to 等你 or 出错; nil for both.
     var attentionFilter: RoundState?
 
     /// What 待处理 shows. The filter only counts while both kinds are there: with one
@@ -625,7 +654,7 @@ final class PanelState {
         if toolPage != nil || tasksVisible || reportPage != nil { return [] }
         if showsResults {
             return PanelLayout.groups(store.liveSessions.filter { matches($0) }, pinned: store.pinnedProjects).flatMap(\.sessions)
-                + PanelLayout.listed(store.tracker.recent).filter { matches($0) }
+                + closedResults(store)
         }
         if needsAttentionOnly { return shownAttentionSessions(store).filter { matches($0) } }
         switch PanelStyle.current {

@@ -19,6 +19,14 @@ struct SessionTrackerTests {
         #expect(tracker.live["b"]?.state == .idle)
     }
 
+    @Test func restoredSessionsWaitForTheFirstPoll() {
+        var tracker = SessionTracker()
+        tracker.restore([:], sessions: [])
+        #expect(!tracker.hasPolled)
+        tracker.applyPoll([], at: t0, project: project)
+        #expect(tracker.hasPolled)
+    }
+
     @Test func keepsStateSinceUntilStateChanges() {
         var tracker = SessionTracker()
         tracker.applyPoll([record("a", busy: true)], at: t0, project: project)

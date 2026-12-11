@@ -70,7 +70,6 @@ struct SessionDetailView: View {
     @ViewState private var branchingID: String?
     /// "已复制会话 ID" and the like, from the ··· menu.
     @ViewState private var copied: String?
-    @Environment(\.colorScheme) private var colorScheme
 
     /// Conversation cards added on each load.
     private static let recentRounds = 6
@@ -153,7 +152,7 @@ struct SessionDetailView: View {
         let kind = LampKind(session)
         return VStack(alignment: .leading, spacing: 6) {
             if renaming {
-                RenameField(title: session.title, size: .heading,
+                RenameField(title: session.title, size: .heading, original: session.ownTitle,
                             onSave: { try onRename($0); renaming = false },
                             onCancel: { renaming = false })
             } else {
@@ -169,8 +168,8 @@ struct SessionDetailView: View {
             }
             HStack(spacing: 6) {
                 LampView(kind: kind)
-                Text(statusPending ? "会话状态待确认" : Copy.statusWord(session))
-                    .foregroundStyle(kind == .faint || kind == .interrupted ? Color.secondary : kind.color)
+                Text(statusPending ? "可能已关闭" : Copy.statusWord(session))
+                    .foregroundStyle(statusPending || kind == .faint || kind == .interrupted ? Color.secondary : kind.color)
                     .fontWeight(.medium)
                 Text("·").foregroundStyle(.tertiary)
                 Text(now.relativeLabel(since: Copy.since(session)))
@@ -236,14 +235,13 @@ struct SessionDetailView: View {
         }
     }
 
-    /// Return presses it, except while renaming. A default button is drawn in the accent colour even when only
-    /// bordered, so it is prominent with a neutral tint instead.
+    /// Return presses it, except while renaming. Filled with the accent, as 新建会话 is
+    /// in the list's header: a page's main action has one look.
     private var primaryButton: some View {
         Button(session.isEnded ? "在终端恢复" : (host ?? .terminal).backTitle,
                systemImage: session.isEnded ? "arrow.uturn.forward" : (host ?? .terminal).symbol,
                action: onActivate)
             .buttonStyle(.borderedProminent)
-            .tint(.mainButtonTint(colorScheme))
             // While the title is being edited, Return keeps the name instead.
             .keyboardShortcut(renaming ? nil : .defaultAction)
     }
@@ -609,7 +607,7 @@ struct SessionDetailView: View {
     private var workspaceChanges: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
-                Text(session.workDirectory)
+                Text((session.workDirectory as NSString).abbreviatingWithTildeInPath)
                     .font(.rowDetail).foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                     .help(session.workDirectory)

@@ -74,6 +74,15 @@ struct TranscriptTests {
         #expect(ConversationText.firstLine("看这个 [Image #2] 列表", limit: 80) == "看这个 列表")
         #expect(ConversationText.firstLine("[Pasted text #1 +12 lines]", limit: 80) == nil)
         #expect(ConversationText.firstLine("已经提交并发布：v2.0.0-rc-2。", limit: 80) == "已经提交并发布：v2.0.0-rc-2")
+        // Terminal output pasted as a question: past the banner and the prompt lines.
+        let pasted = """
+        Last login: Thu Dec 11 09:12:01 on ttys003
+        me@mac-mini agent-bell % swift build
+        error: no such module 'BellUI'
+        """
+        #expect(ConversationText.firstLine(pasted, limit: 80) == "error: no such module 'BellUI'")
+        #expect(ConversationText.firstLine("➜  agent-bell git:(main) ✗ make\nmake: No rule to make target", limit: 80) == "make: No rule to make target")
+        #expect(ConversationText.firstLine("邮件发到 me@example.com 了", limit: 80) == "邮件发到 me@example.com 了")
     }
 
     @Test func slugMatchesClaudeCode() {
@@ -197,8 +206,26 @@ struct SessionTitleTests {
         fresh.heardTurns = [TranscriptTurn(prompt: "/unslop:unslop 分析一下标题")]
         #expect(fresh.title == "分析一下标题")
         #expect(Copy.asked(fresh) == nil)
+        // Alone it reads as running it, under its own name.
         fresh.heardTurns = [TranscriptTurn(prompt: "/review")]
-        #expect(fresh.title == "/review")
+        #expect(fresh.title == "运行 /review")
+        fresh.heardTurns = [TranscriptTurn(prompt: "/unslop:unslop")]
+        #expect(fresh.title == "运行 /unslop")
+        #expect(Copy.asked(fresh) == nil)
+        // An earlier question names the work better than a command run after it.
+        fresh.heardTurns = [TranscriptTurn(prompt: "修复提醒按钮"), TranscriptTurn(prompt: "/unslop:unslop")]
+        #expect(fresh.title == "修复提醒按钮")
+        #expect(Copy.asked(fresh) == "/unslop:unslop")
+        // A pasted path is no command.
+        fresh.heardTurns = [TranscriptTurn(prompt: "/Users/me/notes.txt")]
+        #expect(fresh.title == "/Users/me/notes.txt")
+    }
+
+    @Test func ownTitleLeavesOutTheNameGivenInLumo() {
+        var named = session(name: "ai-pet-7f", summary: TranscriptSummary(title: "重写电机驱动", modifiedAt: t0))
+        named.alias = "电机"
+        #expect(named.title == "电机")
+        #expect(named.ownTitle == "重写电机驱动")
     }
 
     @Test func namesTheUserGaveOutrankClaudes() {

@@ -168,6 +168,11 @@ final class DesktopIconController: NSObject {
             self, selector: #selector(reduceMotionChanged),
             name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil
         )
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
+                     NSWindow.didMoveNotification, NSWindow.didResizeNotification,
+                     NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(frontWindowChanged(_:)), name: name, object: nil)
+        }
         // On main: defaults can change on any thread.
         NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: nil, queue: .main
@@ -479,6 +484,8 @@ final class DesktopIconController: NSObject {
 
     private func undockForDrag() {
         cancelHover()
+        // Picked up from under a window, it comes out over it while it is carried.
+        updateLevel()
         guard dock != nil else { return }
         let origin = CGPoint(x: panel.frame.minX + hosting.frame.minX, y: panel.frame.minY)
         dock = nil
@@ -532,6 +539,34 @@ final class DesktopIconController: NSObject {
     @objc private func reduceMotionChanged() {
         updatePointerMonitoring()
         updateGaze()
+    }
+
+    /// The mascot's own moves are left out: one dropped onto the window stays over it
+    /// until the window moves or another one comes to the front.
+    @objc private func frontWindowChanged(_ notification: Notification) {
+        guard notification.object as? NSWindow !== panel else { return }
+        updateLevel()
+    }
+
+    /// While a window of LUMO's own is in front and over the mascot, the mascot steps down
+    /// to the normal level, under that window, so it no longer covers the sidebar's
+    /// corner. With another app in front, or while it is held, it floats again.
+    private func updateLevel() {
+        let front = NSApp.isActive ? NSApp.keyWindow : nil
+        let cover = front.flatMap { window in
+            window !== panel && window.level == .normal && window.isVisible && window.frame.intersects(panel.frame)
+                ? window : nil
+        }
+        let yields = cover != nil && !mouse.isPressed
+        let level: NSWindow.Level = yields ? .normal : .floating
+        guard panel.level != level else { return }
+        panel.level = level
+        guard panel.isVisible else { return }
+        if yields, let cover {
+            panel.order(.below, relativeTo: cover.windowNumber)
+        } else {
+            panel.orderFrontRegardless()
+        }
     }
 
     @objc private func occlusionChanged() {

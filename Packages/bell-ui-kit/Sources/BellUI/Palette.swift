@@ -8,9 +8,6 @@ public enum Palette {
     public static let greenLamp = dynamic(light: 0x237844, dark: 0x64D69A)
     public static let red = dynamic(light: 0xAD373D, dark: 0xFF9092)
     public static let graphite = rgb(0x3A3A3C)
-    /// The detail's main button in dark mode: light enough to stand above the plain
-    /// buttons, dark enough for its white title, drawn at full or half strength.
-    public static let graphiteRaised = rgb(0x737378)
     /// Branch names: a hue no lamp uses, so a branch never reads as a state. Both
     /// shades stay above 4.5:1 on the card.
     public static let branchText = dynamic(light: 0x5856D6, dark: 0xA09EF5)
@@ -65,12 +62,6 @@ extension Color {
     /// colour; white in dark mode, under a dark title.
     public static func mainButton(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? .white : Color(nsColor: Palette.graphite)
-    }
-
-    /// The tint of the detail's prominent main button. AppKit draws its title white
-    /// whatever the tint, so dark mode takes a mid grey rather than white.
-    public static func mainButtonTint(_ scheme: ColorScheme) -> Color {
-        Color(nsColor: scheme == .dark ? Palette.graphiteRaised : Palette.graphite)
     }
 }
 
