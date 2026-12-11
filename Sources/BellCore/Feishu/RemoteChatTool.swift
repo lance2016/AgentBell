@@ -11,6 +11,8 @@ public enum RemoteChatTool: String, CaseIterable, Sendable {
     case createRequirement = "create_requirement"
     /// A question about a project's code, handed to Claude; the answer comes later.
     case askProject = "ask_project"
+    /// What an admin wants built, as a confirmation card; nothing starts until they click.
+    case startDevelopment = "start_development"
 
     public var capability: RemoteCapability {
         switch self {
@@ -18,6 +20,7 @@ public enum RemoteChatTool: String, CaseIterable, Sendable {
         case .readDocument: .documents
         case .createRequirement: .requirements
         case .askProject: .projectQuestions
+        case .startDevelopment: .sessions
         }
     }
 
@@ -28,6 +31,7 @@ public enum RemoteChatTool: String, CaseIterable, Sendable {
         case .readDocument: "读飞书文档"
         case .createRequirement: "记需求草稿"
         case .askProject: "问项目"
+        case .startDevelopment: "发起开发"
         }
     }
 
@@ -43,13 +47,14 @@ public enum RemoteChatTool: String, CaseIterable, Sendable {
         case .readDocument: .readDocumentRule
         case .createRequirement: .createRequirementRule
         case .askProject: .askProjectRule
+        case .startDevelopment: .startDevelopmentRule
         }
     }
 
     /// What the asker is told to do instead, when they may not use the tool.
     public var fallbackPrompt: ChatPrompt? {
         switch self {
-        case .readMessages, .readDocument, .askProject: nil
+        case .readMessages, .readDocument, .askProject, .startDevelopment: nil
         case .createRequirement: .requirementHint
         }
     }
@@ -60,6 +65,7 @@ public enum RemoteChatTool: String, CaseIterable, Sendable {
         case .readDocument: .readDocumentDescription
         case .createRequirement: .createRequirementDescription
         case .askProject: .askProjectDescription
+        case .startDevelopment: .startDevelopmentDescription
         }
     }
 
@@ -69,6 +75,7 @@ public enum RemoteChatTool: String, CaseIterable, Sendable {
         case .readDocument: .readDocumentParameters
         case .createRequirement: .createRequirementParameters
         case .askProject: .askProjectParameters
+        case .startDevelopment: .startDevelopmentParameters
         }
     }
 
@@ -76,7 +83,7 @@ public enum RemoteChatTool: String, CaseIterable, Sendable {
     /// since they come from Settings, not from a prompt.
     public func spec(_ prompts: ChatPrompts, projects: [QuestionProject] = []) -> ChatTool {
         var description = prompts.text(descriptionPrompt)
-        if self == .askProject { description += "\n" + ProjectQuestion.projectList(projects) }
+        if self == .askProject || self == .startDevelopment { description += "\n" + ProjectQuestion.projectList(projects) }
         return ChatTool(name: rawValue, description: description, parameters: prompts.text(parametersPrompt))
     }
 }

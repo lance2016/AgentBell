@@ -23,6 +23,8 @@ public enum RemoteCommand: Equatable, Sendable {
     case myRequirements
     /// `问项目 …`: the text after the word, a question for Claude about a project's code.
     case question(String)
+    /// `开发 …`: what an admin wants built; answered with a confirmation card.
+    case develop(String)
     /// `/agent` followed by something it does not know.
     case unknown(String)
     /// Plain text, not addressed to `/agent`.
@@ -33,6 +35,7 @@ public enum RemoteCommand: Equatable, Sendable {
         guard let first = words.first?.lowercased() else { return .none }
         if let rest = requirementText(text) { return .requirement(rest) }
         if let rest = Self.text(after: questionWord, in: text) { return .question(rest) }
+        if let rest = developText(text) { return .develop(rest) }
         if text.trimmingCharacters(in: CharacterSet(charactersIn: "?？。.").union(.whitespacesAndNewlines)) == myRequirementsWord {
             return .myRequirements
         }
@@ -58,6 +61,17 @@ public enum RemoteCommand: Equatable, Sendable {
     static let requirementWord = "提需求"
     static let myRequirementsWord = "我的需求"
     static let questionWord = "问项目"
+    static let developWord = "开发"
+
+    /// The text after `开发` when a space or a colon follows it, so 「开发那边说…」 stays
+    /// small talk.
+    static func developText(_ text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix(developWord) else { return nil }
+        let rest = trimmed.dropFirst(developWord.count)
+        guard let next = rest.first, next.isWhitespace || ":：".contains(next) else { return nil }
+        return self.text(after: developWord, in: trimmed)
+    }
 
     /// The text after `提需求` and any punctuation after it; nil when the text does not
     /// start with the word. Other ways of asking go to small talk, whose model decides.
@@ -75,7 +89,7 @@ public enum RemoteCommand: Equatable, Sendable {
     /// The permission it needs; nil for help and what is not a command, which everyone known gets.
     public var capability: RemoteCapability? {
         switch self {
-        case .list, .status, .sessions, .session: .sessions
+        case .list, .status, .sessions, .session, .develop: .sessions
         case .review: .review
         case .requirement, .myRequirements: .requirements
         case .question: .projectQuestions
@@ -149,6 +163,7 @@ public struct RemoteReport: Sendable {
                 **/agent status**　各状态的会话数和进行中的任务
                 **/agent sessions**　开着的会话和最近关掉的
                 **/agent session <ID>**　一个会话的详情，ID 写前几位就行；回复会话提醒卡片时可以不写
+                **开发 <要做的事>**　让 Claude Code 在这台 Mac 上开发：先回确认卡片，点「开始开发」才开工；要先在麦麦设置里打开「飞书里开发」
                 """
             case .review:
                 "**发一个 GitLab MR 链接**　在这台 Mac 上审查代码，做完回复在原消息下面；也可以写 `/agent review <链接>`"
@@ -174,7 +189,7 @@ public struct RemoteReport: Sendable {
         let note: String? = if inGroup, granted.contains(.sessions) {
             "会话只在私聊里看：私聊机器人发 /agent help"
         } else if capabilities.contains(.sessions) {
-            "会话只能查看，不能操作"
+            "终端里开的会话只能查看；在飞书里发起的开发，可以在它的卡片上回答和操作"
         } else {
             nil
         }
@@ -199,7 +214,7 @@ public struct RemoteReport: Sendable {
     public func answer(_ command: RemoteCommand, about replied: String? = nil) -> FeishuCard {
         switch command {
         // Reviews, requirements and questions are answered by their own flows; asked here, they get the list.
-        case .help, .none, .review, .requirement, .myRequirements, .question:
+        case .help, .none, .review, .requirement, .myRequirements, .question, .develop:
             return FeishuCard(title: "AgentBell 能做什么", tone: .blue, blocks: [Self.helpText],
                               note: "只读：可以查看，不能操作会话")
         case .unknown(let word):

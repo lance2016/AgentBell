@@ -247,7 +247,7 @@ struct RemoteChatTests {
     @Test func toolsFollowThePermissions() {
         #expect(RemoteChatTool.offered(to: [.chat]).isEmpty)
         #expect(RemoteChatTool.offered(to: [.chat, .requirements]) == [.createRequirement])
-        #expect(RemoteChatTool.offered(to: Set(RemoteCapability.allCases)) == [.readMessages, .readDocument, .createRequirement, .askProject])
+        #expect(RemoteChatTool.offered(to: Set(RemoteCapability.allCases)) == [.readMessages, .readDocument, .createRequirement, .askProject, .startDevelopment])
         #expect(RemoteChatTool.offered(to: [.chat, .documents]) == [.readDocument])
     }
 
