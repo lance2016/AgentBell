@@ -28,11 +28,11 @@ struct AssignedList: View {
             if !assigned.requests.isEmpty {
                 ReportSearchField(prompt: "搜索 MR 标题或提交人", text: $query, focusRequest: searchFocusRequest)
                     .padding(.top, BellLayout.inset)
-                    .pageColumn(maxWidth: BellLayout.readingWidth)
+                    .pageColumn(maxWidth: BellLayout.workspaceWidth)
             }
             statusBar
                 .padding(.top, assigned.requests.isEmpty ? BellLayout.inset : 6)
-                .pageColumn(maxWidth: BellLayout.readingWidth)
+                .pageColumn(maxWidth: BellLayout.workspaceWidth)
             ScrollView {
                 VStack(spacing: BellLayout.sectionGap) {
                     if assigned.requests.isEmpty {
@@ -57,7 +57,7 @@ struct AssignedList: View {
                         }
                     }
                 }
-                .workspaceColumn(maxWidth: BellLayout.readingWidth, top: 10)
+                .workspaceColumn(maxWidth: BellLayout.workspaceWidth, top: 10)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

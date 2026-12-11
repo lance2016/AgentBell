@@ -406,7 +406,7 @@ struct WeeklyReportDetail: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if embedded {
-                WorkspaceToolbar(columnWidth: BellLayout.reportWidth) {
+                WorkspaceToolbar(columnWidth: BellLayout.workspaceWidth) {
                     if let back { ReportBackButton(action: back) }
                     modePicker.fixedSize()
                     if let saveStatus {
@@ -416,15 +416,17 @@ struct WeeklyReportDetail: View {
                             .lineLimit(1)
                     }
                 } trailing: {
-                    if let detach {
-                        ReportDetachButton {
-                            // Asked for, so a failed save is said again rather than the click doing nothing.
-                            save(sayingFailure: true)
-                            if text == saved { detach() }
+                    ReportBarActions {
+                        if let detach {
+                            ReportDetachButton {
+                                // Asked for, so a failed save is said again rather than the click doing nothing.
+                                save(sayingFailure: true)
+                                if text == saved { detach() }
+                            }
                         }
+                        Menu("更多操作", systemImage: "ellipsis.circle") { reportActions }
+                            .fixedSize()
                     }
-                    Menu("更多操作", systemImage: "ellipsis.circle") { reportActions }
-                        .fixedSize()
                 }
             }
         }

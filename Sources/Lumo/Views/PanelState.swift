@@ -187,7 +187,9 @@ final class PanelState {
     var draftToFocus: TaskDraftKey?
     /// The 代码审查 or 周报 page, shown instead of sessions.
     private(set) var reportPage: ReportPage?
-    private(set) var reportComposing = false
+    /// The pages showing their new-report form; each page keeps its own while away.
+    private var composingPages: Set<ReportPage> = []
+    var reportComposing: Bool { reportPage.map(composingPages.contains) ?? false }
     let reviewWorkspace = ReviewWindowState()
     /// Which list the 审查 page shows; kept while other pages are open.
     var reviewsSource = ReviewsSource.own
@@ -205,6 +207,7 @@ final class PanelState {
 
     func openReportRecord(_ id: String, on page: ReportPage) {
         showReportPage(page)
+        closeReportDetail()
         switch page {
         case .reviews: reviewWorkspace.selection = [id]
         case .weekly: weeklyWorkspace.selection = [id]
@@ -213,8 +216,9 @@ final class PanelState {
 
     func composeReport(on page: ReportPage, repository: String? = nil) {
         showReportPage(page)
+        closeReportDetail()
         if page == .reviews, let repository { reviewWorkspace.repository = repository }
-        reportComposing = true
+        composingPages.insert(page)
     }
 
     /// An MR to ready a review of, held while the form has another one not started.
@@ -224,7 +228,10 @@ final class PanelState {
     /// for another review is replaced only with `replacing`; otherwise it is asked first.
     func reviewAssigned(_ url: String?, replacing: Bool = false) {
         reviewsSource = .assigned
-        guard let url else { return showReportPage(.reviews) }
+        guard let url else {
+            showReportPage(.reviews)
+            return closeReportDetail()
+        }
         let form = reviewWorkspace
         let message = form.message.trimmingCharacters(in: .whitespacesAndNewlines)
         if message != url {
@@ -242,10 +249,14 @@ final class PanelState {
         composeReport(on: .reviews)
     }
 
+    /// Back to the list of the page in view; the other page keeps what it shows.
     func closeReportDetail() {
-        reportComposing = false
-        reviewWorkspace.selection = []
-        weeklyWorkspace.selection = []
+        guard let reportPage else { return }
+        composingPages.remove(reportPage)
+        switch reportPage {
+        case .reviews: reviewWorkspace.selection = []
+        case .weekly: weeklyWorkspace.selection = []
+        }
     }
 
     private(set) var toolPage: ToolPage?
@@ -461,9 +472,10 @@ final class PanelState {
         issueCapture = IssueCapture(project: project, startsSession: startsSession || review, review: review)
     }
 
-    /// Opens 代码审查 or 周报, or with nil goes back to the sessions.
+    /// Opens 代码审查 or 周报, or with nil goes back to the sessions. Back on a page, the
+    /// report left open there shows again; asked for the page already in view, its list.
     func showReportPage(_ page: ReportPage?) {
-        closeReportDetail()
+        if page == reportPage { closeReportDetail() }
         detailID = nil
         closeSearch()
         needsAttentionOnly = false

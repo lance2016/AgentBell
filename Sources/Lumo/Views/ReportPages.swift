@@ -16,10 +16,6 @@ struct ReviewsPage: View {
 
     @State private var pendingDeletion: String?
     @State private var pendingStop: String?
-    /// Kept here, not on the list, so it survives opening a report and coming back.
-    @State private var query = ""
-    @State private var assignedQuery = ""
-    @State private var incomingQuery = ""
     /// The first visit in a run lands on what waits for the user, once.
     private static var landedOnWaiting = false
 
@@ -80,7 +76,7 @@ struct ReviewsPage: View {
                 state.pendingAssignedReview = nil
             }
         } message: {
-            Text("新建审查里填的内容还没开始审查，换成这个 MR 会清掉它们。")
+            Text("新建代码审查里填的内容还没开始审查，换成这个 MR 会清掉它们。")
         }
         .alert("删除这条审查记录？", isPresented: pending($pendingDeletion)) {
             Button("取消", role: .cancel) { pendingDeletion = nil }
@@ -113,13 +109,15 @@ struct ReviewsPage: View {
             case .own:
                 ownReviews
             case .assigned:
-                AssignedList(assigned: reviews.assigned, peers: store.peers, query: $assignedQuery,
+                AssignedList(assigned: reviews.assigned, peers: store.peers,
+                             query: Bindable(state.reviewWorkspace).assignedQuery,
                              searchFocusRequest: searchFocusRequest,
                              repositories: ReviewPreference.projects(in: store),
                              review: { state.reviewAssigned($0.url) },
                              openReport: { state.openReportRecord($0, on: .reviews) })
             case .incoming:
-                InboxList(peers: store.peers, query: $incomingQuery, searchFocusRequest: searchFocusRequest,
+                InboxList(peers: store.peers, query: Bindable(state.reviewWorkspace).incomingQuery,
+                          searchFocusRequest: searchFocusRequest,
                           open: { state.openReportRecord(PeerExchange.selectionPrefix + $0.id, on: .reviews) })
             }
         }
@@ -160,13 +158,14 @@ struct ReviewsPage: View {
         .fixedSize()
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, BellLayout.inset)
-        .pageColumn(maxWidth: BellLayout.readingWidth)
+        .pageColumn(maxWidth: BellLayout.workspaceWidth)
     }
 
     private var ownReviews: some View {
         let running = reviews.jobs.filter(\.running).map(\.id)
         let finished = reviews.jobs.filter { !$0.running }.map(\.id) + reviews.records.map(\.id)
-        return ReportCards(running: ("进行中", running), finished: finished, query: $query,
+        return ReportCards(running: ("进行中", running), finished: finished,
+                           query: Bindable(state.reviewWorkspace).query,
                            searchPrompt: "搜索仓库、分支、MR 或提交人", searchFocusRequest: searchFocusRequest,
                            text: searchText, open: { state.openReportRecord($0, on: .reviews) },
                            delete: deleteFromList) { id in
@@ -179,7 +178,7 @@ struct ReviewsPage: View {
             menu(for: id)
         } empty: {
             ContentUnavailableView("还没有审查", systemImage: "text.magnifyingglass",
-                                   description: Text("用「新建审查」发起，完成的报告会列在这里。"))
+                                   description: Text("用「新建代码审查」发起，完成的报告会列在这里。"))
         }
     }
 
@@ -364,7 +363,7 @@ private struct ReportWorkspaceBar<Content: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            WorkspaceToolbar(columnWidth: BellLayout.reportWidth) {
+            WorkspaceToolbar(columnWidth: BellLayout.workspaceWidth) {
                 ReportBackButton(action: back)
             } trailing: {
                 if let detach {
@@ -384,6 +383,19 @@ struct ReportBackButton: View {
     var body: some View {
         Button(action: action) { Label("返回列表", systemImage: "chevron.left") }
             .buttonStyle(.borderless)
+    }
+}
+
+/// A report bar's trailing actions: with their words while they fit, as icons when the
+/// bar is narrow, so none is cut off. Each icon keeps its name for help and VoiceOver.
+struct ReportBarActions<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { content() }
+            HStack(spacing: 8) { content() }.labelStyle(.iconOnly)
+        }
     }
 }
 
@@ -439,7 +451,7 @@ private struct ReportCards<Row: View, Actions: View, Empty: View>: View {
                 ReportSearchField(prompt: searchPrompt, text: $query, focusRequest: searchFocusRequest,
                                   moveDown: ids.isEmpty ? nil : { listFocused = true })
                     .padding(.top, BellLayout.inset)
-                    .pageColumn(maxWidth: BellLayout.readingWidth)
+                    .pageColumn(maxWidth: BellLayout.workspaceWidth)
             }
             ScrollViewReader { proxy in
                 ScrollView {
@@ -456,7 +468,7 @@ private struct ReportCards<Row: View, Actions: View, Empty: View>: View {
                             card("已结束", ids: shownFinished)
                         }
                     }
-                    .workspaceColumn(maxWidth: BellLayout.readingWidth, top: isEmpty ? BellLayout.inset : 10)
+                    .workspaceColumn(maxWidth: BellLayout.workspaceWidth, top: isEmpty ? BellLayout.inset : 10)
                 }
                 .background(alignment: .topLeading) {
                     ListKeyboardTarget(enabled: !ids.isEmpty)
