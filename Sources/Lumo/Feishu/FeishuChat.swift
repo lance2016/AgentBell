@@ -74,8 +74,8 @@ final class FeishuChat {
 
     /// The whole system prompt the model gets: the persona, then the rules, then what the
     /// tools are for and the time.
-    func systemPrompt(tools: [RemoteChatTool] = []) -> String {
-        RemoteChat.systemPrompt(prompts, tools: tools)
+    func systemPrompt(offer: ChatOffer = ChatOffer(tools: [])) -> String {
+        RemoteChat.systemPrompt(prompts, offer: offer)
     }
     var rounds: Int { memory.rounds }
     var idleMinutes: Int { Int(memory.idle / 60) }
@@ -165,13 +165,15 @@ final class FeishuChat {
 
     /// The model's answer to one message, with the chat's recent turns as context. Each
     /// request is streamed: `onText` gets the whole text so far each time it grows. With
-    /// tools, the model may ask for them first; `run` carries each call out.
-    func converse(_ text: String, in chat: String, label: String, tools: [RemoteChatTool], projects: [QuestionProject] = [],
+    /// tools, the model may ask for them first; `run` carries each call out. The chat starts
+    /// over when `asker` was offered something else last time.
+    func converse(_ text: String, in chat: String, label: String, asker: String, offer: ChatOffer, projects: [QuestionProject] = [],
                   run: (ChatToolCall) async -> ToolResult, onText: (String) -> Void) async throws -> Outcome {
         guard let endpoint, let key = savedKey() else { throw ChatFailure("还没配置模型接口") }
         let started = Date()
-        let system = systemPrompt(tools: tools)
-        var turns = memory.history(for: chat) + [ChatTurn(.user, text)]
+        let tools = offer.tools
+        let system = systemPrompt(offer: offer)
+        var turns = memory.history(for: chat, asker: asker, offer: offer) + [ChatTurn(.user, text)]
         var calls = 0
         for round in 0...Self.toolRounds {
             let offered = round < Self.toolRounds ? tools.map { $0.spec(prompts, projects: projects) } : []
@@ -179,7 +181,7 @@ final class FeishuChat {
             guard !offered.isEmpty, !answer.toolCalls.isEmpty else {
                 let reply = answer.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !reply.isEmpty else { throw ChatFailure("模型没有返回内容") }
-                memory.record(question: text, answer: reply, in: chat, label: label)
+                memory.record(question: text, answer: reply, in: chat, label: label, asker: asker, offer: offer)
                 log.info("chat answered in \(Int(Date().timeIntervalSince(started) * 1000)) ms, \(reply.count) characters, \(calls) tool calls")
                 return .answer(reply)
             }
@@ -194,7 +196,7 @@ final class FeishuChat {
                 case .reply(let result):
                     turns.append(.result(of: call, result))
                 case .done(let note):
-                    memory.record(question: text, answer: note, in: chat, label: label)
+                    memory.record(question: text, answer: note, in: chat, label: label, asker: asker, offer: offer)
                     log.info("chat handed to \(call.name) after \(Int(Date().timeIntervalSince(started) * 1000)) ms")
                     return .handled(note)
                 }

@@ -7,11 +7,14 @@ import SwiftUI
 /// A row opens its own sheet, which saves on its own. Below them, how much each chat
 /// remembers and what it remembers now. Only the time is added by code.
 struct ChatContextEditor: View {
-    let chat: FeishuChat
+    let feishu: FeishuChannel
 
     @Environment(\.dismiss) private var dismiss
     @State private var editing: Item?
     @State private var showingMemory = false
+    @State private var previewing = false
+
+    private var chat: FeishuChat { feishu.chat }
 
     /// What a row opens.
     enum Item: Identifiable {
@@ -31,6 +34,8 @@ struct ChatContextEditor: View {
             Section {
                 promptRow(.persona)
                 promptRow(.rules)
+                ListRow(title: "发给模型的完整内容", detail: "选一个人和聊天，看拼好的提示词和给他的工具",
+                        changed: false) { previewing = true }
             } header: {
                 Text("提示词")
             } footer: {
@@ -42,6 +47,22 @@ struct ChatContextEditor: View {
                 Text("工具")
             } footer: {
                 SheetNote("模型只拿到提问人有权限的工具，自己决定要不要调用")
+            }
+            Section {
+                promptRow(.projectAnalysis)
+            } header: {
+                Text("问项目")
+            } footer: {
+                SheetNote("Claude 在这台 Mac 上读代码回答前先看到这段，不经过闲聊模型")
+            }
+            Section {
+                promptRow(.devBrief)
+                promptRow(.devBriefMerge)
+                promptRow(.devSession)
+            } header: {
+                Text("飞书里开发")
+            } footer: {
+                SheetNote("确认卡片上的说明由闲聊模型整理，不带人设和聊天记录；点「开始开发」后，Claude Code 第一轮先看到「给 Claude」")
             }
             Section {
                 promptRow(.tidyMany)
@@ -62,10 +83,11 @@ struct ChatContextEditor: View {
         .sheet(item: $editing) { item in
             switch item {
             case .prompt(let prompt): PromptSheet(chat: chat, prompt: prompt)
-            case .tool(let tool): ToolSheet(chat: chat, tool: tool)
+            case .tool(let tool): ToolSheet(chat: chat, tool: tool, status: status(of: tool))
             }
         }
         .sheet(isPresented: $showingMemory) { MemorySheet(chat: chat) }
+        .sheet(isPresented: $previewing) { ChatPromptPreview(feishu: feishu) }
     }
 
     // MARK: Rows
@@ -77,8 +99,21 @@ struct ChatContextEditor: View {
 
     private func toolRow(_ tool: RemoteChatTool) -> some View {
         let parts = tool.prompts
-        return ListRow(title: tool.title, code: tool.rawValue, detail: "需要「\(tool.capability.title)」",
+        return ListRow(title: tool.title, code: tool.rawValue, detail: tool.audience,
                        changed: parts.contains { !chat.prompts.isDefault($0) }) { editing = .tool(tool) }
+    }
+
+    /// What keeps a tool from being offered right now, beyond the asker's permissions.
+    private func status(of tool: RemoteChatTool) -> String? {
+        let noProjects = feishu.questions.projects.isEmpty
+        switch tool {
+        case .startDevelopment:
+            return !feishu.dev.isEnabled ? "现在没打开" : noProjects ? "还没添加项目" : "已打开"
+        case .askProject:
+            return noProjects ? "还没添加项目" : nil
+        default:
+            return nil
+        }
     }
 
     private var memorySection: some View {
@@ -191,14 +226,17 @@ private struct PromptSheet: View {
 private struct ToolSheet: View {
     let chat: FeishuChat
     let tool: RemoteChatTool
+    /// Whether it is offered at all right now, when a setting decides that.
+    let status: String?
 
     @Environment(\.dismiss) private var dismiss
     @State private var texts: [ChatPrompt: String]
     @State private var part: ChatPrompt
 
-    init(chat: FeishuChat, tool: RemoteChatTool) {
+    init(chat: FeishuChat, tool: RemoteChatTool, status: String?) {
         self.chat = chat
         self.tool = tool
+        self.status = status
         _texts = State(initialValue: Dictionary(uniqueKeysWithValues: tool.prompts.map { ($0, chat.prompts.text($0)) }))
         _part = State(initialValue: tool.rulePrompt)
     }
@@ -209,12 +247,14 @@ private struct ToolSheet: View {
 
     var body: some View {
         let original = part.defaultText(name: chat.prompts.name)
-        SettingsSheet(title: tool.title) {
+        SettingsSheet(title: tool.title, code: tool.rawValue) {
             Section {
-                LabeledContent("函数名") {
-                    Text(tool.rawValue).font(.system(.body, design: .monospaced)).textSelection(.enabled)
+                LabeledContent {
+                    if let status { Text(status).foregroundStyle(.secondary) }
+                } label: {
+                    Text("谁能用")
+                    Text(tool.audience)
                 }
-                LabeledContent("需要的权限", value: tool.capability.title)
             }
             Section {
                 Picker("部分", selection: $part) {
@@ -225,10 +265,10 @@ private struct ToolSheet: View {
                 PromptTextEditor(text: Binding(get: { texts[part] ?? "" }, set: { texts[part] = $0 }),
                                  json: part.isJSON, height: 220)
             } footer: {
-                SheetNote(part.note)
+                SheetNote(part.note + (texts[part] == original ? "" : " · 已修改"))
             }
         } buttons: {
-            Button("恢复默认") { texts[part] = original }
+            Button("恢复这一段默认") { texts[part] = original }
                 .disabled(texts[part] == original)
             Spacer()
             Button("取消", role: .cancel) { dismiss() }
@@ -320,9 +360,7 @@ private struct MemorySheet: View {
 private extension RemoteChatTool {
     /// The parts a tool's sheet edits, in the order they are sent.
     var prompts: [ChatPrompt] {
-        [rulePrompt] + [fallbackPrompt].compactMap { $0 } + [descriptionPrompt, parametersPrompt]
-            + (self == .askProject ? [.projectAnalysis] : [])
-            + (self == .startDevelopment ? [.devBrief, .devBriefMerge, .devSession] : [])
+        [rulePrompt] + [fallbackPrompt].compactMap { $0 } + hintPrompts + [descriptionPrompt, parametersPrompt]
     }
 }
 
@@ -333,6 +371,8 @@ private extension ChatPrompt {
         case .persona: "人设"
         case .rules: "规则"
         case .requirementHint: "没权限时"
+        case .startDevelopmentInGroup: "群聊里"
+        case .startDevelopmentOff: "没打开时"
         case .readMessagesRule, .readDocumentRule, .readCalendarRule, .createRequirementRule, .askProjectRule, .startDevelopmentRule: "使用说明"
         case .readMessagesDescription, .readDocumentDescription, .readCalendarDescription, .createRequirementDescription, .askProjectDescription,
              .startDevelopmentDescription: "工具描述"
@@ -353,6 +393,8 @@ private extension ChatPrompt {
         case .persona: "机器人是谁、怎么说话，放在 system 消息最前面"
         case .rules: "接在人设后面，说明能做什么、不能做什么，免得模型答应做不到的事"
         case .requirementHint: "提问人没有「提需求」权限时，改发这句"
+        case .startDevelopmentInGroup: "管理员在群里问时，代替使用说明接在规则后面"
+        case .startDevelopmentOff: "「飞书里开发」没打开或没有项目时，管理员问就代替使用说明接在规则后面"
         case .readMessagesRule, .readDocumentRule, .readCalendarRule, .createRequirementRule, .askProjectRule, .startDevelopmentRule:
             "接在规则后面，告诉模型什么时候用这个工具"
         case .readMessagesDescription, .readDocumentDescription, .readCalendarDescription, .createRequirementDescription, .askProjectDescription,
