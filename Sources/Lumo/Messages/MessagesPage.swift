@@ -11,13 +11,20 @@ struct MessagesPage: View {
     let chat: ChatCenter
     let stickers: StickerShelf
     @Binding var conversationID: String?
+    /// What each conversation holds unsent, kept on the panel's state while the page is away.
+    @Binding var drafts: [String: ChatDraft]
     let openSettings: () -> Void
     /// Bumped when ⌘V holds a picture for the open conversation.
     var pasteRequest = 0
+    /// The page's header already leads back to the list, as in the one-column panel: the
+    /// conversation then shows no back button of its own.
+    var backInHeader = false
 
-    /// What was typed in each conversation and not sent, kept while the page is away.
-    @State private var drafts: [String: String] = [:]
     @State private var deleting: Conversation?
+    @State private var query = ""
+    /// The list has the keyboard: ↑↓ move, ↩ opens.
+    @FocusState private var listFocused: Bool
+    @State private var keyboardID: String?
 
     static let listWidth: CGFloat = 264
     /// Narrower than this, the list and the conversation take turns.
@@ -34,7 +41,7 @@ struct MessagesPage: View {
                     detail(back: nil)
                 }
             } else if open != nil {
-                detail(back: { conversationID = nil })
+                detail(back: backInHeader ? nil : { conversationID = nil })
             } else {
                 list
             }
@@ -87,11 +94,14 @@ struct MessagesPage: View {
     }
 
     private var list: some View {
-        let talked = talked
-        let others = others
+        let allTalked = talked
+        let allOthers = others
+        let talked = ReportSearch.filter(allTalked, query: query) { [$0.name] }
+        let others = ReportSearch.filter(allOthers, query: query) { [$0.name] }
+        let ids = (talked + others).map(\.id)
         return VStack(spacing: 0) {
             if chat.messenger.status != .ready { networkNote }
-            if talked.isEmpty && others.isEmpty {
+            if allTalked.isEmpty && allOthers.isEmpty {
                 ContentUnavailableView {
                     Label("还没有同事", systemImage: "person.2")
                 } description: {
@@ -99,21 +109,59 @@ struct MessagesPage: View {
                 }
                 .frame(maxHeight: .infinity)
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(talked) { row($0) }
-                        if !others.isEmpty {
-                            Text("在线的同事")
-                                .font(.rowMeta)
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 8)
-                                .padding(.top, talked.isEmpty ? 4 : 16)
-                                .padding(.bottom, 4)
-                                .accessibilityAddTraits(.isHeader)
-                            ForEach(others) { row($0) }
+                ReportSearchField(prompt: "搜索同事", text: $query,
+                                  moveDown: ids.isEmpty ? nil : { listFocused = true })
+                    .padding(.horizontal, 8)
+                    .padding(.top, 8)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 2) {
+                            if ids.isEmpty {
+                                Text("没有匹配的同事")
+                                    .font(.rowDetail)
+                                    .foregroundStyle(.secondary)
+                                    .padding(8)
+                            }
+                            ForEach(talked) { row($0) }
+                            if !others.isEmpty {
+                                Text("在线的同事")
+                                    .font(.rowMeta)
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.top, talked.isEmpty ? 4 : 16)
+                                    .padding(.bottom, 4)
+                                    .accessibilityAddTraits(.isHeader)
+                                ForEach(others) { row($0) }
+                            }
                         }
+                        .padding(8)
                     }
-                    .padding(8)
+                    .background(alignment: .topLeading) {
+                        ListKeyboardTarget(enabled: !ids.isEmpty)
+                            .focused($listFocused)
+                            .accessibilityLabel("同事列表")
+                            .accessibilityHint("用上下方向键选择，回车打开对话")
+                            .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
+                                guard listFocused, press.modifiers.isEmpty, !ids.isEmpty else { return .ignored }
+                                let step = press.key == .upArrow ? -1 : 1
+                                let next = ids.firstIndex { $0 == keyboardID }.map { $0 + step } ?? 0
+                                let id = ids[min(max(next, 0), ids.count - 1)]
+                                keyboardID = id
+                                proxy.scrollTo(id)
+                                return .handled
+                            }
+                            .onKeyPress(keys: [.return], phases: .down) { press in
+                                guard listFocused, press.modifiers.isEmpty, let id = keyboardID, ids.contains(id)
+                                else { return .ignored }
+                                conversationID = id
+                                return .handled
+                            }
+                    }
+                    .onChange(of: listFocused) { _, focused in
+                        guard focused, !ids.contains(where: { $0 == keyboardID }) else { return }
+                        keyboardID = conversationID.flatMap { ids.contains($0) ? $0 : nil } ?? ids.first
+                        if let id = keyboardID { proxy.scrollTo(id) }
+                    }
                 }
             }
         }
@@ -128,7 +176,7 @@ struct MessagesPage: View {
                 .lineLimit(2)
             Spacer(minLength: 8)
             if chat.messenger.status != .starting {
-                Button("设置…", action: openSettings)
+                Button("打开同事互传设置…", action: openSettings)
                     .controlSize(.small)
             }
         }
@@ -185,6 +233,8 @@ struct MessagesPage: View {
                         in: RoundedRectangle(cornerRadius: BellLayout.rowRadius + 2, style: .continuous))
         }
         .buttonStyle(BellButtonStyle(radius: BellLayout.rowRadius + 2))
+        .modifier(ListRowFocus(focused: listFocused && keyboardID == row.id, radius: BellLayout.rowRadius + 2))
+        .id(row.id)
         .accessibilityLabel(row.name)
         .accessibilityValue([row.online ? PresenceAvatar.label(row.presence) : "不在线", row.pinned ? "已置顶" : nil, row.muted ? "免打扰" : nil,
                              row.unread > 0 ? "\(row.unread) 条未读" : nil,
@@ -224,7 +274,7 @@ struct MessagesPage: View {
     @ViewBuilder private func detail(back: (() -> Void)?) -> some View {
         if let open {
             ConversationView(chat: chat, stickers: stickers, conversation: open.conversation, peer: open.peer,
-                             draft: Binding(get: { drafts[open.conversation.id] ?? "" },
+                             draft: Binding(get: { drafts[open.conversation.id] ?? ChatDraft() },
                                             set: { drafts[open.conversation.id] = $0 }),
                              back: back, delete: { deleting = open.conversation }, pasteRequest: pasteRequest)
                 .id(open.conversation.id)

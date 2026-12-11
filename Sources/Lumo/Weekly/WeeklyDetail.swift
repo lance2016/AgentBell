@@ -117,7 +117,7 @@ struct NewWeeklyForm: View {
                     } header: {
                         Text("项目")
                     } footer: {
-                        Text("不勾选的项目不会写进周报，下次也会保持不勾选。")
+                        Text("不勾选的项目不会写进\(state.period.kind)，下次也会保持不勾选。")
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -273,7 +273,7 @@ struct WeeklyJobDetail: View {
                     HStack(spacing: 10) {
                         ProgressView().controlSize(.small)
                         TimelineView(.periodic(from: job.startedAt, by: 1)) { context in
-                            Text("\(job.stage == .collecting ? "正在读取会话记录" : "Claude 正在写周报")（\(ReviewActions.elapsed(since: job.startedAt, now: context.date))）")
+                            Text("\(job.stage == .collecting ? "正在读取会话记录" : "Claude 正在写\(job.period.kind)")（\(ReviewActions.elapsed(since: job.startedAt, now: context.date))）")
                                 .font(.title3)
                                 .monospacedDigit()
                         }
@@ -282,7 +282,7 @@ struct WeeklyJobDetail: View {
                         .foregroundStyle(.secondary)
                     Button("停止生成…", action: stop)
                 case .failed(let message):
-                    Label("周报没写成", systemImage: "exclamationmark.triangle.fill")
+                    Label("\(job.period.kind)没写成", systemImage: "exclamationmark.triangle.fill")
                         .font(.title3)
                         .foregroundStyle(Color.bellRed)
                         .accessibilityAddTraits(.isHeader)
@@ -318,7 +318,7 @@ struct WeeklyJobDetail: View {
 /// as you type, so there is nothing to forget to save.
 struct WeeklyReportDetail: View {
     let record: WeeklyRecord
-    let archive: WeeklyArchive
+    let weekly: WeeklyStore
     let store: SessionStore
     let delete: () -> Void
     var embedded = false
@@ -342,17 +342,17 @@ struct WeeklyReportDetail: View {
     @ViewState private var saveFailed = false
     @AppStorage(WeeklyPreference.reviseRequest) private var reviseRequest = "更简洁：每条一句话，只写做成了什么，去掉过程和细节。"
     @ViewState private var asking = false
-    /// The record Claude is rewriting; editing waits until it is back.
-    @ViewState private var revisingID: String?
-    /// The text before the last rewrite of the record shown, to put back.
-    @ViewState private var original: String?
 
-    private var revising: Bool { revisingID == record.id }
+    private var archive: WeeklyArchive { weekly.archive }
+    /// Claude is rewriting the record shown; editing waits until it is back.
+    private var revising: Bool { weekly.revisions.running.contains(record.id) }
+    /// The text before the last rewrite of the record shown, to put back.
+    private var original: String? { weekly.revisions.originals[record.id] }
 
     var body: some View {
         Group {
             if missing {
-                ContentUnavailableView("找不到周报文件", systemImage: "doc.questionmark",
+                ContentUnavailableView("找不到\(record.period.kind)文件", systemImage: "doc.questionmark",
                                        description: Text(record.reportURL.path))
             } else if mode == .edit {
                 TextEditor(text: $text)
@@ -360,7 +360,7 @@ struct WeeklyReportDetail: View {
                     .scrollContentBackground(.hidden)
                     .padding(.vertical, 16)
                     .pageColumn(maxWidth: BellLayout.reportWidth)
-                    .accessibilityLabel("周报内容")
+                    .accessibilityLabel("\(record.period.kind)内容")
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
@@ -381,6 +381,12 @@ struct WeeklyReportDetail: View {
             }
         }
         .task(id: record.id) { load() }
+        // A rewrite or a restore wrote the file: show it, so the next keystroke saves on top of it.
+        .onChange(of: weekly.revisions.landed[record.id]) { _, _ in
+            // A change of record is `load`'s, which first saves what was typed in the last one.
+            if loaded?.id == record.id { reread() }
+        }
+        .onChange(of: revising) { _, now in if now { mode = .preview } }
         .task(id: text) {
             do { try await Task.sleep(for: Self.saveDelay) } catch { return }
             save()
@@ -400,7 +406,7 @@ struct WeeklyReportDetail: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if embedded {
-                WorkspaceToolbar(columnWidth: BellLayout.reportWidth) {
+                WorkspaceToolbar(columnWidth: BellLayout.workspaceWidth) {
                     if let back { ReportBackButton(action: back) }
                     modePicker.fixedSize()
                     if let saveStatus {
@@ -410,14 +416,17 @@ struct WeeklyReportDetail: View {
                             .lineLimit(1)
                     }
                 } trailing: {
-                    if let detach {
-                        ReportDetachButton {
-                            save()
-                            if text == saved { detach() }
+                    ReportBarActions {
+                        if let detach {
+                            ReportDetachButton {
+                                // Asked for, so a failed save is said again rather than the click doing nothing.
+                                save(sayingFailure: true)
+                                if text == saved { detach() }
+                            }
                         }
+                        Menu("更多操作", systemImage: "ellipsis.circle") { reportActions }
+                            .fixedSize()
                     }
-                    Menu("更多操作", systemImage: "ellipsis.circle") { reportActions }
-                        .fixedSize()
                 }
             }
         }
@@ -441,9 +450,9 @@ struct WeeklyReportDetail: View {
             copied = NSPasteboard.general.setString(text, forType: .string)
             if copied { AccessibilityNotification.Announcement("已复制").post() }
         } label: {
-            Label(copied ? "已复制" : "复制周报", systemImage: copied ? "checkmark" : "doc.on.doc")
+            Label(copied ? "已复制" : "复制\(record.period.kind)", systemImage: copied ? "checkmark" : "doc.on.doc")
         }
-        .help("复制周报的 Markdown 内容")
+        .help("复制\(record.period.kind)的 Markdown 内容")
         .disabled(missing)
         Button { asking = true } label: { Label("按要求重写…", systemImage: "wand.and.stars") }
             .help("写下要求（比如更简洁），让 Claude 改写这份\(record.period.kind)")
@@ -456,11 +465,11 @@ struct WeeklyReportDetail: View {
             .disabled(missing)
         Button { WeeklyActions.resume(record, store: store) } label: { Label("在终端继续", systemImage: "terminal") }
             .help(WeeklyActions.canResume(record)
-                  ? "在终端里接着这次会话，让 Claude 改周报"
+                  ? "在终端里接着这次会话，让 Claude 改\(record.period.kind)"
                   : "这次会话的目录已不在，无法继续")
             .disabled(!WeeklyActions.canResume(record))
         Button(role: .destructive, action: delete) { Label("删除…", systemImage: "trash") }
-            .help("删除这份周报")
+            .help("删除这份\(record.period.kind)")
     }
 
     private var subtitle: String {
@@ -505,8 +514,12 @@ struct WeeklyReportDetail: View {
     private func load() {
         save()
         copied = false
+        reread()
+    }
+
+    /// Shows what the record's file holds now.
+    private func reread() {
         saveFailed = false
-        original = nil
         let report = archive.report(record)
         missing = report == nil
         text = report ?? ""
@@ -514,21 +527,24 @@ struct WeeklyReportDetail: View {
         loaded = record
     }
 
-    private func save() {
-        guard let loaded, text != saved else { return }
+    private func save(sayingFailure: Bool = false) {
+        // While Claude rewrites the file, its answer is what goes in.
+        guard let loaded, text != saved, !weekly.revisions.running.contains(loaded.id) else { return }
         do {
             try archive.write(text, to: loaded)
             saved = text
             saveFailed = false
         } catch {
             // Autosave runs at every pause in typing: alert once, not at each retry.
-            if !saveFailed { WeeklyActions.alert("无法保存周报", error.localizedDescription) }
+            if !saveFailed || sayingFailure {
+                WeeklyActions.alert("无法保存\(loaded.period.kind)", error.localizedDescription)
+            }
             saveFailed = true
         }
     }
 
-    /// Sends the text as it stands, edits included, and writes the answer to the file
-    /// itself: the page may show another record, or be closed, by the time it is back.
+    /// Sends the text as it stands, edits included. The store writes the answer to the
+    /// file: the page may show another record, or be closed, by the time it is back.
     private func revise() {
         guard case .ready(let executable) = store.claude else {
             WeeklyActions.alert("找不到 Claude Code", "请先在 \(AppBrand.displayName) 通用设置选择可用的 Claude。")
@@ -536,34 +552,16 @@ struct WeeklyReportDetail: View {
         }
         save()
         mode = .preview
-        let target = record
-        let before = text
-        let request = reviseRequest
-        revisingID = target.id
-        Task {
-            do {
-                let revised = try await WeeklyRunner.revise(
-                    report: before, request: request, kind: target.period.kind, claude: executable, model: target.model
-                )
-                try archive.write(revised, to: target)
-                if loaded?.id == target.id {
-                    original = before
-                    text = revised
-                    saved = revised
-                }
-            } catch {
-                WeeklyActions.alert("\(target.period.kind)没改成", error.localizedDescription)
-            }
-            if revisingID == target.id { revisingID = nil }
-        }
+        weekly.revise(record, from: text, request: reviseRequest, claude: executable)
     }
 
-    /// Puts back the text from before the rewrite; autosave writes it.
+    /// Puts back the text from before the rewrite.
     private func restore() {
-        guard let original else { return }
-        text = original
-        self.original = nil
-        save()
+        do {
+            try weekly.revisions.restore(record)
+        } catch {
+            WeeklyActions.alert("无法恢复原稿", error.localizedDescription)
+        }
     }
 }
 

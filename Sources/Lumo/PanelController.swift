@@ -1765,9 +1765,10 @@ final class PanelController {
         case (53, _, _) where state.reportPage != nil && editingText: panel.makeFirstResponder(nil)
         case (53, _, _) where state.showsReportDetail: state.closeReportDetail()
         case (53, _, _) where state.reportPage != nil: state.showReportPage(nil)
+        // In a field, Esc first ends the typing, so it never closes the conversation under it.
+        case (53, _, _) where state.toolPage != nil && editingText: panel.makeFirstResponder(nil)
         // From a conversation, Esc goes back to the colleagues; what was typed waits there.
         case (53, _, _) where state.toolPage == .messages && state.conversationID != nil: state.conversationID = nil
-        case (53, _, _) where state.toolPage != nil && editingText: panel.makeFirstResponder(nil)
         // From a requirement, Esc goes back to the list; beside the list it leaves the page.
         case (53, _, _) where state.toolPage == .requirements && state.requirementsNarrow && state.requirementID != nil:
             state.requirementID = nil

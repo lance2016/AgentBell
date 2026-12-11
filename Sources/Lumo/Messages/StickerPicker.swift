@@ -31,7 +31,7 @@ struct StickerPicker: View {
                         .foregroundStyle(.secondary)
                     Text("还没有收藏的表情")
                         .font(.rowTitle)
-                    Text("在对话里右键一张图片，选「添加到表情」，或者从文件添加")
+                    Text("在对话里右键一张图片，选「添加到收藏」，或者从文件添加")
                         .font(.rowDetail)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)

@@ -185,6 +185,10 @@ struct PanelView: View {
                 pageBar("开发任务") { state.showTasks(false) }
             } else if let page = state.reportPage {
                 pageBar(page.title) { state.showReportPage(nil) }
+            } else if state.toolPage == .messages && state.conversationID != nil && paneWidth < MessagesPage.splitWidth {
+                // The conversation in place of the list: one way back at a time, to the
+                // colleagues, then from there to the sessions.
+                pageBar(back: { state.conversationID = nil }, backTo: "消息") { EmptyView() }
             } else if let page = state.toolPage, !page.isTool {
                 pageBar(page.title) { state.showToolPage(nil, store) }
             } else if state.toolPage != nil {
@@ -319,13 +323,13 @@ struct PanelView: View {
     }
 
     private func pageBar<Title: View>(
-        back: @escaping () -> Void, iconOnly: Bool = false, @ViewBuilder title: () -> Title
+        back: @escaping () -> Void, backTo: String = "会话", iconOnly: Bool = false, @ViewBuilder title: () -> Title
     ) -> some View {
         Group {
             Button(action: back) {
                 HStack(spacing: 4) {
                     Image(systemName: "chevron.left").font(.system(size: 13, weight: .medium))
-                    if !iconOnly { Text("会话") }
+                    if !iconOnly { Text(backTo) }
                 }
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.secondary)
@@ -334,8 +338,8 @@ struct PanelView: View {
                 .frame(height: BellLayout.controlHeight)
             }
             .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
-            .accessibilityLabel("返回会话")
-            .help("返回会话（Esc）")
+            .accessibilityLabel("返回\(backTo)")
+            .help("返回\(backTo)（Esc）")
             title()
             Spacer(minLength: 0)
         }
@@ -679,7 +683,9 @@ struct PanelView: View {
                         StatsPage(stats: store.stats, tasks: store.tasks, reviews: reviews)
                     case .messages:
                         MessagesPage(chat: store.chat, stickers: store.stickers, conversationID: Bindable(state).conversationID,
-                                     openSettings: store.peers.openSettings, pasteRequest: state.chatPasteRequest)
+                                     drafts: Bindable(state).chatDrafts,
+                                     openSettings: store.peers.openSettings, pasteRequest: state.chatPasteRequest,
+                                     backInHeader: !showsSidebar)
                     }
                 }
             } else if state.tasksVisible || state.canBrowse(store) || session != nil {

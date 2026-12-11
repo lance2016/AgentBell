@@ -252,12 +252,12 @@ struct ReportDetail: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if embedded || editing {
-                WorkspaceToolbar(columnWidth: BellLayout.reportWidth) {
+                WorkspaceToolbar(columnWidth: BellLayout.workspaceWidth) {
                     if let back { ReportBackButton(action: back) }
                     Text(editing ? "编辑审查报告" : "审查报告").font(.rowTitle)
                 } trailing: {
-                    if let detach { ReportDetachButton(action: detach) }
                     if editing {
+                        if let detach { ReportDetachButton(action: detach) }
                         Button("收起") { editing = false }
                             .help("收起编辑器并保留草稿")
                         Menu("草稿操作", systemImage: "ellipsis.circle") {
@@ -274,12 +274,15 @@ struct ReportDetail: View {
                             .help("保存到报告文件（⌘S）")
                             .disabled(draft?.text == draft?.original)
                     } else {
-                        editButton
-                        sendMenu
-                        // Out on the bar beside 发给同事 when there is an MR to post to.
-                        if record.mergeRequest != nil { gitLabButton }
-                        Menu("更多操作", systemImage: "ellipsis.circle") { reportActions }
-                            .fixedSize()
+                        ReportBarActions {
+                            if let detach { ReportDetachButton(action: detach) }
+                            editButton
+                            sendMenu
+                            // Out on the bar beside 发给同事 when there is an MR to post to.
+                            if record.mergeRequest != nil { gitLabButton }
+                            Menu("更多操作", systemImage: "ellipsis.circle") { reportActions }
+                                .fixedSize()
+                        }
                     }
                 }
             }

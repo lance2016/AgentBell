@@ -92,14 +92,14 @@ struct PeerSettings: View {
             Section("接收") {
                 Toggle(isOn: $enabled) {
                     Text("接收同事发来的报告和消息")
-                    Text("同一局域网里装了 \(AppBrand.displayName) 的同事可以直接发给你。报告在「审查」›「同事发来」，消息在「消息」页。"
+                    Text("同一局域网里装了 \(AppBrand.displayName) 的同事可以直接发给你。报告在「代码审查」›「同事发来」，消息在「消息」页。"
                          + "发送方式、已读、戳一戳在「设置」›「消息」")
                 }
             }
             if enabled { colleagues }
             Section("复制同事的报告时") {
                 TextField("加在报告前面的话", text: $copyPrefix,
-                          prompt: Text("例如：先逐条分析下面的评审意见是否成立，等我确认后再改"), axis: .vertical)
+                          prompt: Text("例如：先逐条分析下面的审查意见是否成立，等我确认后再改"), axis: .vertical)
                     .lineLimit(2...5)
                 Text("贴进会话就能开工。留空只复制报告")
                     .font(.callout)
