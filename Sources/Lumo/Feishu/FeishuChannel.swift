@@ -204,6 +204,8 @@ final class FeishuChannel {
     let questions = ProjectQuestions()
     /// Development started from an admin's direct chat.
     let dev = RemoteDevSessions()
+    /// 催审查: reminders to reviewers of the admin's MRs.
+    let chase = RemoteChase()
 
     @ObservationIgnored private var gate = RemoteGate(allowed: [])
     @ObservationIgnored let log = AppLog("feishu")
@@ -217,6 +219,7 @@ final class FeishuChannel {
         access.channel = self
         questions.channel = self
         dev.channel = self
+        chase.channel = self
         makeTargetAdminIfNone()
         bots = Self.loadBots().map(makeBot)
     }
@@ -376,6 +379,7 @@ final class FeishuChannel {
             if let answer = onRequirementCard?(click) { return answer }
             if let answer = questions.handleCard(click) { return answer }
             if let answer = dev.handleCard(click) { return answer }
+            if let answer = chase.handleCard(click) { return answer }
             if let command = MenuCommand.parse(click.value) { return menu(command, click) }
             return nil
         case .message(let message, let eventID):
@@ -458,6 +462,15 @@ final class FeishuChannel {
             await dev.request(message, text: text)
             return
         }
+        if command == .chase {
+            guard granted.contains(.sessions) else {
+                log.info("audit: denied chase to \(message.senderID) in \(message.chatID)")
+                await reply(Self.chaseAdminsOnly, to: message, outcome: "催审查只有管理员能用")
+                return
+            }
+            await chase.start(replyingTo: message.messageID, via: message.bot, asker: message.senderID, mark: true)
+            return
+        }
         if case .review(let text) = command {
             log.info("audit: command review from \(message.senderID) in \(message.chatID)")
             onReview?(message, text)
@@ -497,6 +510,8 @@ final class FeishuChannel {
         await reply(card, to: message, outcome: "已回复 \(Self.auditName(command))")
     }
 
+    static let chaseAdminsOnly = FeishuCard(title: "没有权限", tone: .grey,
+                                             blocks: ["催审查只有机器人的管理员能用：它用管理员的 GitLab 账号查 MR。"])
     static let sentPrivately = FeishuCard(title: "", tone: .grey, blocks: ["会话信息只在私聊里看，已经私聊发给你了。"])
     static let notSentPrivately = FeishuCard(title: "", tone: .grey,
                                              blocks: ["会话信息只在私聊里看。私聊没发出去，直接私聊机器人发同样的指令。"])
@@ -522,6 +537,9 @@ final class FeishuChannel {
             guard let card = myRequirements?(click.operatorID) else { return nil }
             Task { await reply(card, to: click.messageID, via: click.bot, outcome: "已回复菜单 \(command.rawValue)") }
             return nil
+        case .chase:
+            Task { await chase.start(replyingTo: click.messageID, via: click.bot, asker: click.operatorID, mark: false) }
+            return FeishuAPI.cardAnswer(toast: "正在查你的 MR", kind: .info, card: nil)
         }
     }
 
@@ -882,6 +900,27 @@ final class FeishuChannel {
         }
     }
 
+    /// A new direct message to someone found by email, through the bot with this App ID.
+    /// Fails with a sentence saying why.
+    func send(_ card: FeishuCard, toEmail email: String, via botID: String, outcome: String) async -> Result<String, ChaseFailure> {
+        guard let bot = bot(botID), let client = bot.client else { return .failure(ChaseFailure("机器人没有连接")) }
+        guard isSwitchedOn(bot, outcome) else { return .failure(ChaseFailure("机器人已关闭")) }
+        do {
+            let id = try await client.send(.card(card), to: .email(email))
+            log.info("sent a card by email as \(id): \(outcome)")
+            return .success(id)
+        } catch {
+            let reason = Self.describe(error)
+            log.error("card by email failed: \(reason) (\(outcome))")
+            return .failure(ChaseFailure(reason))
+        }
+    }
+
+    struct ChaseFailure: Error {
+        let reason: String
+        init(_ reason: String) { self.reason = reason }
+    }
+
     /// A group's name when it is already known here; nil for a direct chat or a group
     /// never named.
     func knownGroupName(_ chatID: String) -> String? {
@@ -914,6 +953,7 @@ final class FeishuChannel {
         case .myRequirements: "myRequirements"
         case .question: "question"
         case .develop: "develop"
+        case .chase: "chase"
         case .none: "none"
         }
     }

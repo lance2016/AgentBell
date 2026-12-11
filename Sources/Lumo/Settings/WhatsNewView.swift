@@ -17,15 +17,15 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "sparkles",
-             title: "新名字 LUMO",
-             detail: "应用改名 LUMO，换了新图标。设置、菜单、通知和飞书机器人卡片里的名字都已换成 LUMO。"),
-        Item(symbol: "face.smiling",
-             title: "桌面宠物 LUMI",
-             detail: "桌面上的宠物叫 LUMI，样子和互动都没变。只保留这一个角色，设置和右键菜单里不再选角色。"),
-        Item(symbol: "shippingbox",
-             title: "数据已经搬过来",
-             detail: "任务、会话、审查、消息和设置都从旧版搬了过来，Claude Code 的 hooks 也指向了新程序。通知和控制终端的授权要按系统提示再允许一次。"),
+        Item(symbol: "bell.badge",
+             title: "在飞书里催审查",
+             detail: "私聊机器人发「催审查」，或在群里 @ 它说「帮我催一下」：列出你提的 MR 里还没审的人，确认后私聊每人一张卡片。只有管理员能用。"),
+        Item(symbol: "envelope",
+             title: "没装 LUMO 也能收到",
+             detail: "审查人按「GitLab 用户名@公司邮箱后缀」找，在「设置 › 飞书机器人 › 催审查」里填后缀。飞书应用的可用范围要包含他们。"),
+        Item(symbol: "checkmark.circle",
+             title: "审过的不催",
+             detail: "在 GitLab 上批准了、发回了最新提交的报告，或在卡片上点过「已看过」的人不再列出；同一个 MR 对同一个人半小时只催一次。"),
     ]
 }
 

@@ -15,10 +15,11 @@ final class SettingsModel {
 
         init(_ status: SMAppService.Status) {
             switch status {
-            case .notRegistered: self = .off
+            // macOS also says notFound for an app that never registered (a new bundle ID,
+            // even run from /Applications); register() still works, so offer the toggle.
+            case .notRegistered, .notFound: self = .off
             case .enabled: self = .on
             case .requiresApproval: self = .approvalRequired
-            case .notFound: self = .unavailable
             @unknown default: self = .unavailable
             }
         }
@@ -39,7 +40,7 @@ final class SettingsModel {
             case .off: "登录后不会自动打开"
             case .on: "下次登录时会自动打开"
             case .approvalRequired: "在 macOS「登录项」允许前不会自动打开"
-            case .unavailable: "macOS 找不到登录项，请先把应用放到「应用程序」后再试"
+            case .unavailable: "macOS 没有给出登录项状态，可以在系统设置的「登录项」里查看"
             }
         }
     }
