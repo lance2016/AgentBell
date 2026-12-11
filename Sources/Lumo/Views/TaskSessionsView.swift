@@ -119,7 +119,8 @@ struct TaskSessionsView: View {
         return VStack(alignment: .leading, spacing: 10) {
             workspaceFacts(workspace, live: live)
             latestSession(workspace, live: live)
-            WorkspaceGitBar(cwd: workspace.workDirectory, live: live, actions: actions)
+            WorkspaceGitBar(cwd: workspace.workDirectory, live: live, actions: actions,
+                            handOff: { actions.resolveConflicts(task.id, workspace.workDirectory) })
             if !earlier.isEmpty { earlierSessions(earlier, in: workspace.cwd) }
         }
         .padding(12)
@@ -128,12 +129,16 @@ struct TaskSessionsView: View {
         .accessibilityElement(children: .contain)
     }
 
-    /// Project, branch and directory, with ··· at the end. The path is what you look for
-    /// here, so it wraps rather than being cut.
+    /// Project, branch and the folder the work is in, with ··· at the end. A worktree says
+    /// so, with the folder the session was started in under it. The path is what you look
+    /// for here, so it wraps rather than being cut; 在终端打开 goes straight there.
     private func workspaceFacts(_ workspace: TaskWorkspace, live: Session?) -> some View {
         let branch = branch(of: workspace)
-        // Another session sharing the checkout may have switched it since.
-        let movedTo = live.flatMap { $0.project.branch == branch ? nil : $0.project.branch ?? "游离 HEAD" }
+        let elsewhere = workspace.workDirectory != workspace.cwd
+        // Another session sharing the checkout may have switched it since. A folder picked
+        // by hand is not the session's, so its branch says nothing about it.
+        let movedTo = workspace.pinnedCheckout != nil ? nil
+            : live.flatMap { $0.project.branch == branch ? nil : $0.project.branch ?? "游离 HEAD" }
         let path = (workspace.workDirectory as NSString).abbreviatingWithTildeInPath
         return HStack(alignment: .top, spacing: 8) {
             VStack(alignment: .leading, spacing: 4) {
@@ -143,10 +148,28 @@ struct TaskSessionsView: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                     if let branch { BranchTag(branch: branch) }
+                    if elsewhere { PurposeTag(text: "worktree") }
                 }
-                metaLine(path, symbol: "folder")
-                    .help(workspace.workDirectory)
-                    .accessibilityLabel("目录 \(workspace.workDirectory)")
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    metaLine(path, symbol: "folder")
+                        .help(workspace.workDirectory)
+                        .accessibilityLabel("目录 \(workspace.workDirectory)")
+                    Spacer(minLength: 8)
+                    Button { actions.openTerminal(workspace.workDirectory) } label: {
+                        controlLabel("在终端打开", symbol: "apple.terminal")
+                    }
+                    .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
+                    .fixedSize()
+                    .help("在 \(path) 开一个新的终端窗口")
+                }
+                if elsewhere {
+                    Text("会话从 \((workspace.cwd as NSString).abbreviatingWithTildeInPath) 启动"
+                         + (workspace.pinnedCheckout != nil ? "，工作目录是手动指定的" : ""))
+                        .font(.rowMeta)
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 18)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if let movedTo, let branch {
                     Label("目录现在检出的是 \(movedTo)", systemImage: "exclamationmark.triangle")
                         .labelStyle(TightLabelStyle())
@@ -278,7 +301,11 @@ struct TaskSessionsView: View {
     /// The branch the session last worked on, read from its transcript; the branch it was
     /// linked on when that is gone, and for a directory with no session.
     private func branch(of workspace: TaskWorkspace) -> String? {
-        workspace.sessionID.flatMap { store.workBranch(of: $0, cwd: workspace.cwd) } ?? workspace.branch
+        // Picked by hand: the session's own stamps are about another folder.
+        if workspace.pinnedCheckout != nil, let branch = ProjectInfo.lookup(cwd: workspace.workDirectory).branch {
+            return branch
+        }
+        return workspace.sessionID.flatMap { store.workBranch(of: $0, cwd: workspace.cwd) } ?? workspace.branch
     }
 
     // MARK: - Commands
@@ -295,9 +322,17 @@ struct TaskSessionsView: View {
         if let command = workspace.resumeCommand {
             Button("复制恢复命令", systemImage: "doc.on.doc") { copy(command) }
         }
-        Button("复制目录路径", systemImage: "doc.on.clipboard") { copy(workspace.cwd) }
-        Button("在访达中显示", systemImage: "folder") { actions.reveal(workspace.cwd) }
-        Button("推送前检查…", systemImage: "checklist") { settingCheck = workspace.cwd }
+        Button("在终端打开", systemImage: "apple.terminal") { actions.openTerminal(workspace.workDirectory) }
+        Button("复制目录路径", systemImage: "doc.on.clipboard") { copy(workspace.workDirectory) }
+        Button("在访达中显示", systemImage: "folder") { actions.reveal(workspace.workDirectory) }
+        Button("指定工作目录…", systemImage: "arrow.triangle.branch") { actions.pickCheckout(task.id, workspace) }
+            .help("会话在别的 worktree 里改代码，这里却没认出来时，手动选它")
+        if workspace.pinnedCheckout != nil {
+            Button("改回跟随会话", systemImage: "arrow.uturn.backward") {
+                store.tasks.pin(nil, for: workspace, in: task.id)
+            }
+        }
+        Button("推送前检查…", systemImage: "checklist") { settingCheck = workspace.workDirectory }
         Divider()
         // With one session, removing it and removing the directory are the same.
         if workspace.sessionID != nil, !task.earlierSessions(in: workspace.cwd).isEmpty {

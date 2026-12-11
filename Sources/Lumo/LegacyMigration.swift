@@ -4,7 +4,7 @@ import Security
 
 /// One-off move from the app's previous identity to LUMO, run once before anything reads
 /// the support folder, the defaults or the Keychain. The only place the old names appear.
-/// Delete this file (and its call in main.swift) in 2.53, once every copy has moved.
+/// Delete this file (and its call in main.swift) in 2.54, once every copy has moved.
 enum LegacyMigration {
     private static let oldBundleID = "com.agentbell.AgentBell"
     private static let oldFolder = "AgentBell"

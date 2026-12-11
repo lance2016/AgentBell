@@ -141,7 +141,7 @@ struct WorkspaceGitTests {
         // Even a plan that says nothing against it is checked again when pushing.
         let forced = WorkspaceGit.PushPlan(
             directory: plan.directory, branch: "main", head: plan.head, remoteHead: plan.remoteHead, force: true,
-            isProtected: false, outgoing: [], overwritten: [], fetchWarning: nil, refusal: nil
+            isProtected: false, behind: 0, outgoing: [], overwritten: [], fetchWarning: nil, refusal: nil
         )
         let before = try await repo.git(["rev-parse", "main"], in: repo.remote)
         await #expect(throws: WorkspaceGit.Failure.self) { try await WorkspaceGit.push(forced) }
@@ -160,7 +160,7 @@ struct WorkspaceGitTests {
         // A plan that says nothing against it is refused when pushing all the same.
         let forged = WorkspaceGit.PushPlan(
             directory: plan.directory, branch: "main", head: plan.head, remoteHead: plan.remoteHead, force: false,
-            isProtected: false, outgoing: [], overwritten: [], fetchWarning: nil, refusal: nil
+            isProtected: false, behind: 0, outgoing: [], overwritten: [], fetchWarning: nil, refusal: nil
         )
         let before = try await repo.git(["rev-parse", "main"], in: repo.remote)
         await #expect(throws: WorkspaceGit.Failure.self) { try await WorkspaceGit.push(forged) }
@@ -257,6 +257,143 @@ struct WorkspaceGitTests {
         try repo.write("scratch\n", to: "notes.txt")
         try await WorkspaceGit.switchBranch("feat/a", cwd: repo.clone.path)
         #expect(try await repo.git(["branch", "--show-current"]) == "feat/a")
+    }
+
+    @Test func fastForwardsToWhatOriginGot() async throws {
+        let repo = try await Repository()
+        defer { repo.remove() }
+        try await repo.git(["switch", "-q", "-c", "feat/ff"])
+        try await repo.git(["push", "-q", "-u", "origin", "feat/ff"])
+        let other = try await repo.secondClone(email: "mr@example.test")
+        try await repo.git(["switch", "-q", "feat/ff"], in: other)
+        try Data("theirs\n".utf8).write(to: other.appendingPathComponent("app.txt"))
+        try await repo.git(["commit", "-qam", "from the other machine"], in: other)
+        try await repo.git(["push", "-q", "origin", "feat/ff"], in: other)
+        // An untracked file and a change elsewhere stay.
+        try repo.write("notes\n", to: "notes.txt")
+
+        try await WorkspaceGit.fastForward(cwd: repo.clone.path)
+        #expect(try await repo.git(["log", "-1", "--format=%s"]) == "from the other machine")
+        #expect(await WorkspaceGit.status(cwd: repo.clone.path)?.sync == .synced)
+        #expect(FileManager.default.fileExists(atPath: repo.clone.appendingPathComponent("notes.txt").path))
+    }
+
+    @Test func rebasesOntoTheTargetOnlyWithNothingUncommitted() async throws {
+        let repo = try await Repository()
+        defer { repo.remove() }
+        try await repo.git(["switch", "-q", "-c", "feat/r"])
+        try repo.write("mine\n", to: "mine.txt")
+        try await repo.git(["add", "mine.txt"])
+        try await repo.git(["commit", "-qm", "mine"])
+        try await repo.git(["push", "-q", "-u", "origin", "feat/r"])
+        let other = try await repo.secondClone(email: "colleague@example.test")
+        try Data("theirs\n".utf8).write(to: other.appendingPathComponent("theirs.txt"))
+        try await repo.git(["add", "theirs.txt"], in: other)
+        try await repo.git(["commit", "-qm", "theirs"], in: other)
+        try await repo.git(["push", "-q", "origin", "main"], in: other)
+
+        try repo.write("work in progress\n", to: "app.txt")
+        await #expect(throws: WorkspaceGit.Failure.self) { try await WorkspaceGit.rebase(cwd: repo.clone.path, onto: "main") }
+        #expect(try await repo.git(["log", "-1", "--format=%s"]) == "mine")
+        try await repo.git(["checkout", "-q", "--", "app.txt"])
+
+        #expect(try await WorkspaceGit.rebase(cwd: repo.clone.path, onto: "main") == .done)
+        #expect(try await repo.git(["log", "--format=%s", "-3"]) == "mine\ntheirs\nbase")
+        // Already pushed: the rewritten commit now splits from origin, all of it the user's own.
+        let status = try #require(await WorkspaceGit.status(cwd: repo.clone.path))
+        #expect(status.sync == .diverged(ahead: 2, behind: 1))
+        #expect(status.rebase == nil)
+    }
+
+    @Test func readsConflictsInFilesWithChineseNames() async throws {
+        let repo = try await Repository()
+        defer { repo.remove() }
+        try repo.write("base\n", to: "说明.txt")
+        try await repo.git(["add", "说明.txt"])
+        try await repo.git(["commit", "-qm", "doc"])
+        try await repo.git(["push", "-q", "origin", "main"])
+        try await repo.git(["switch", "-q", "-c", "feat/zh"])
+        try repo.write("mine\n", to: "说明.txt")
+        try await repo.git(["commit", "-qam", "mine"])
+        let other = try await repo.secondClone(email: "colleague@example.test")
+        try Data("theirs\n".utf8).write(to: other.appendingPathComponent("说明.txt"))
+        try await repo.git(["commit", "-qam", "theirs"], in: other)
+        try await repo.git(["push", "-q", "origin", "main"], in: other)
+
+        #expect(try await WorkspaceGit.rebase(cwd: repo.clone.path, onto: "main") == .stopped(conflicts: ["说明.txt"]))
+        try repo.write("both\n", to: "说明.txt")
+        #expect(try await WorkspaceGit.continueRebase(cwd: repo.clone.path) == .done)
+    }
+
+    @Test func stopsOnAConflictThenContinuesOnceResolvedOrAborts() async throws {
+        let repo = try await Repository()
+        defer { repo.remove() }
+        try await repo.git(["switch", "-q", "-c", "feat/c"])
+        try repo.write("mine\n", to: "app.txt")
+        try await repo.git(["commit", "-qam", "mine"])
+        let before = try await repo.git(["rev-parse", "HEAD"])
+        let other = try await repo.secondClone(email: "colleague@example.test")
+        try Data("theirs\n".utf8).write(to: other.appendingPathComponent("app.txt"))
+        try await repo.git(["commit", "-qam", "theirs"], in: other)
+        try await repo.git(["push", "-q", "origin", "main"], in: other)
+
+        #expect(try await WorkspaceGit.rebase(cwd: repo.clone.path, onto: "main") == .stopped(conflicts: ["app.txt"]))
+        let stopped = try #require(await WorkspaceGit.status(cwd: repo.clone.path))
+        #expect(stopped.rebase == WorkspaceGit.Rebase(branch: "feat/c", conflicts: ["app.txt"]))
+        // Markers still in the file: not continued.
+        await #expect(throws: WorkspaceGit.Failure.self) { try await WorkspaceGit.continueRebase(cwd: repo.clone.path) }
+
+        try await WorkspaceGit.abortRebase(cwd: repo.clone.path)
+        #expect(try await repo.git(["rev-parse", "HEAD"]) == before)
+        #expect(await WorkspaceGit.status(cwd: repo.clone.path)?.rebase == nil)
+
+        _ = try await WorkspaceGit.rebase(cwd: repo.clone.path, onto: "main")
+        try repo.write("theirs and mine\n", to: "app.txt")
+        #expect(try await WorkspaceGit.continueRebase(cwd: repo.clone.path) == .done)
+        #expect(try await repo.git(["log", "--format=%s", "-3"]) == "mine\ntheirs\nbase")
+        #expect(try await repo.git(["branch", "--show-current"]) == "feat/c")
+    }
+
+    @Test func skipsACommitTheResolutionLeftEmpty() async throws {
+        let repo = try await Repository()
+        defer { repo.remove() }
+        try await repo.git(["switch", "-q", "-c", "feat/e"])
+        try repo.write("mine\n", to: "app.txt")
+        try await repo.git(["commit", "-qam", "mine"])
+        let other = try await repo.secondClone(email: "colleague@example.test")
+        try Data("theirs\n".utf8).write(to: other.appendingPathComponent("app.txt"))
+        try await repo.git(["commit", "-qam", "theirs"], in: other)
+        try await repo.git(["push", "-q", "origin", "main"], in: other)
+
+        _ = try await WorkspaceGit.rebase(cwd: repo.clone.path, onto: "main")
+        // Resolved by taking theirs: nothing of the commit is left.
+        try repo.write("theirs\n", to: "app.txt")
+        #expect(try await WorkspaceGit.continueRebase(cwd: repo.clone.path) == .done)
+        #expect(try await repo.git(["log", "--format=%s", "-2"]) == "theirs\nbase")
+    }
+
+    @Test func continuingKeepsAFixMadeBesideTheClash() async throws {
+        let repo = try await Repository()
+        defer { repo.remove() }
+        try repo.write("helper\n", to: "helper.txt")
+        try await repo.git(["add", "helper.txt"])
+        try await repo.git(["commit", "-qm", "helper"])
+        try await repo.git(["push", "-q", "origin", "main"])
+        try await repo.git(["switch", "-q", "-c", "feat/k"])
+        try repo.write("mine\n", to: "app.txt")
+        try await repo.git(["commit", "-qam", "mine"])
+        let other = try await repo.secondClone(email: "colleague@example.test")
+        try Data("theirs\n".utf8).write(to: other.appendingPathComponent("app.txt"))
+        try await repo.git(["commit", "-qam", "theirs"], in: other)
+        try await repo.git(["push", "-q", "origin", "main"], in: other)
+
+        _ = try await WorkspaceGit.rebase(cwd: repo.clone.path, onto: "main")
+        // The clash goes their way; a tracked file beside it was fixed and not staged.
+        try repo.write("theirs\n", to: "app.txt")
+        try repo.write("helper, fixed\n", to: "helper.txt")
+        #expect(try await WorkspaceGit.continueRebase(cwd: repo.clone.path) == .done)
+        #expect(try await repo.git(["log", "-1", "--format=%s"]) == "mine")
+        #expect(try await repo.git(["show", "HEAD:helper.txt"]) == "helper, fixed")
     }
 
     private struct Repository {

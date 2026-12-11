@@ -235,7 +235,7 @@ struct MergeRequestPublisherTests {
         let rebaseError = await #expect(throws: UserFacingError.self) {
             try await MergeRequestPublisher.publish(draft, check: behind, glab: glab, now: Date())
         }
-        #expect(rebaseError?.message.contains("rebase") == true)
+        #expect(rebaseError?.message.contains("变基到 origin/main") == true)
 
         try await repo.git(["rebase", "-q", "origin/main"])
         try await repo.git(["push", "-qf", "origin", "feat/x"])

@@ -11,6 +11,8 @@ struct MergeRequestSheet: View {
     let key: DeliveryKey
     let stage: TaskMergeRequests.Stage
     let mergeRequests: TaskMergeRequests
+    /// Hands a rebase stopped on clashes in the folder to Claude.
+    let resolveConflicts: (String) -> Void
 
     static let width: CGFloat = 400
 
@@ -46,7 +48,7 @@ struct MergeRequestSheet: View {
             // One case, so the fields keep what was typed while it is being sent.
             case .ready(let check), .submitting(let check):
                 MergeRequestForm(task: task, key: key, check: check, submitting: isSubmitting,
-                                 mergeRequests: mergeRequests)
+                                 mergeRequests: mergeRequests, resolveConflicts: resolveConflicts)
                     .id(check.directory.path + "\n" + check.branch)
             }
         }
@@ -82,6 +84,7 @@ private struct MergeRequestForm: View {
     let check: MergeRequestPublisher.Check
     let submitting: Bool
     let mergeRequests: TaskMergeRequests
+    let resolveConflicts: (String) -> Void
 
     @ViewState private var title: String
     @ViewState private var target: String
@@ -98,12 +101,13 @@ private struct MergeRequestForm: View {
     @ViewState private var parentHeight: CGFloat?
 
     init(task: DevTask, key: DeliveryKey, check: MergeRequestPublisher.Check, submitting: Bool,
-         mergeRequests: TaskMergeRequests) {
+         mergeRequests: TaskMergeRequests, resolveConflicts: @escaping (String) -> Void) {
         self.task = task
         self.key = key
         self.check = check
         self.submitting = submitting
         self.mergeRequests = mergeRequests
+        self.resolveConflicts = resolveConflicts
         let saved = mergeRequests.savedDrafts[key]
         // Another workspace may be another repository, with branches of its own.
         let savedTarget = mergeRequests.draftDirectories[key] == check.directory.path ? saved?.targetBranch : nil
@@ -115,9 +119,11 @@ private struct MergeRequestForm: View {
         _pushFirst = ViewState(initialValue: saved?.pushFirst ?? false)
     }
 
-    /// The repository's directories still on disk; with several, one is picked.
+    /// The folders the repository's work is in, still on disk; with several, one is picked.
     private var directories: [String] {
-        task.workspaces(in: key.repository).map(\.cwd).filter { FileManager.default.fileExists(atPath: $0) }
+        var seen: Set<String> = []
+        return task.workspaces(in: key.repository).map(\.workDirectory)
+            .filter { seen.insert($0).inserted && FileManager.default.fileExists(atPath: $0) }
     }
 
     private var delivery: TaskDelivery { task.delivery(key.repository) }
@@ -276,7 +282,12 @@ private struct MergeRequestForm: View {
                     Section { uncommittedChanges }
                 }
                 MergeRequestChecks(directory: check.directory.path, branch: check.branch, target: target,
-                                   passed: $checksPassed)
+                                   passed: $checksPassed,
+                                   handOff: {
+                                       mergeRequests.close(key, keeping: draft, typedIn: check.directory.path)
+                                       resolveConflicts(check.directory.path)
+                                   },
+                                   branchMoved: { recheck(in: check.directory.path) })
             }
             .formStyle(.grouped)
             .disabled(submitting)

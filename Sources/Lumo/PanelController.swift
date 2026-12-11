@@ -631,7 +631,10 @@ final class PanelController {
                 },
                 continueSummary: { [weak self] in self?.continueSummary($0) },
                 openSummary: { [weak self] in self?.openSummary?($0) },
-                reveal: { [weak self] in self?.revealDirectory($0) }
+                reveal: { [weak self] in self?.revealDirectory($0) },
+                openTerminal: { [weak self] in self?.openTerminal(in: $0) },
+                resolveConflicts: { [weak self] in self?.resolveConflicts(of: $0, in: $1) },
+                pickCheckout: { [weak self] in self?.pickCheckout($1, of: $0) }
             ),
             requirements: RequirementActions(
                 analyze: { [weak self] in self?.startAnalysis($0, project: $1, feedback: $2) },
@@ -1155,6 +1158,76 @@ final class PanelController {
             guard await launchClaude(executable: executable, directory: workspace.directory,
                                      extraArguments: arguments) else { return }
             record(sessionID, workspace.directory)
+        }
+    }
+
+    // MARK: - Workspace folders
+
+    /// A window of the chosen terminal opened on the folder: what the work there needs
+    /// beyond Claude, such as running the app or a test by hand.
+    private func openTerminal(in directory: String) {
+        let app = TerminalApp.current
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleID) else {
+            launchAlert("没有找到\(app.inSentence)，请在 \(AppBrand.displayName) 设置中换一个终端。".trimmingCharacters(in: .whitespaces))
+            return
+        }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        dismiss()
+        NSWorkspace.shared.open([URL(fileURLWithPath: directory)], withApplicationAt: url,
+                                configuration: configuration) { _, error in
+            guard let error else { return }
+            Task { @MainActor [weak self] in self?.launchAlert("没能在\(app.inSentence)打开这个目录：\(error.localizedDescription)".trimmingCharacters(in: .whitespaces)) }
+        }
+    }
+
+    /// The session already working in the folder takes the clash: it knows the change.
+    /// The request is copied for pasting, as nothing types into a running session. With
+    /// none, a new session starts there with the request, linked to the task.
+    private func resolveConflicts(of id: UUID?, in directory: String) {
+        let prompt = WorkspaceGit.conflictPrompt(directory: directory)
+        let here = Self.resolved(directory)
+        let linked = id.flatMap { store.tasks.task($0) }?.workspaces
+            .first { Self.resolved($0.workDirectory) == here }?.sessionID.flatMap { store.tracker.live[$0] }
+        if let live = linked ?? store.tracker.live.values.first(where: { Self.resolved($0.workDirectory) == here }) {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(prompt, forType: .string)
+            state.showFeedback("解决冲突的说明已复制，粘贴给会话发送", for: live.id)
+            activate(live)
+            return
+        }
+        guard launchTask == nil else { return }
+        launchTask = Task {
+            defer { launchTask = nil }
+            guard case .ready(let executable) = store.claude,
+                  FileManager.default.isExecutableFile(atPath: executable.path) else {
+                launchAlert("请在 \(AppBrand.displayName) 设置中选择可用的 Claude Code 可执行文件。")
+                return
+            }
+            let sessionID = UUID().uuidString.lowercased()
+            guard await launchClaude(executable: executable, directory: directory,
+                                     extraArguments: [prompt, "--session-id", sessionID]) else { return }
+            if let id { store.tasks.recordStart(of: sessionID, in: directory, for: [], of: id) }
+        }
+    }
+
+    /// For a session whose move into a worktree was not followed: the folder its work is
+    /// in, from the project's checkouts on a branch. Review checkouts are left out.
+    private func pickCheckout(_ workspace: TaskWorkspace, of id: UUID) {
+        guard launchTask == nil else { return }
+        launchTask = Task {
+            defer { launchTask = nil }
+            // A checkout stopped in a rebase is detached too; review and report checkouts are not work.
+            let checkouts = await ProjectCheckout.list(root: workspace.projectRoot)
+                .filter { let info = ProjectInfo.lookup(cwd: $0.path); return info.review == nil && info.weekly == nil }
+                .sorted { ($0.path == workspace.workDirectory ? 0 : 1) < ($1.path == workspace.workDirectory ? 0 : 1) }
+            guard !checkouts.isEmpty, isShown else { return }
+            guard case .checkout(let selected)? = chooseCheckout(
+                checkouts, projectRoot: workspace.projectRoot, title: "指定工作目录",
+                message: "会话的改动实际在哪个目录？提交、推送和 MR 都从这里走。", button: "设为工作目录"
+            ) else { return }
+            store.tasks.pin(selected, for: workspace, in: id)
+            state.openTask(id)
         }
     }
 
