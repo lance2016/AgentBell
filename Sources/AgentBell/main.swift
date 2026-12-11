@@ -231,6 +231,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return url
         }
         store.feishu.onRequirementCard = { [weak remoteRequirements] click in remoteRequirements?.handleCard(click) }
+        // Development started from Feishu: Claude hosted here, a task for each session.
+        store.feishu.dev.claude = store.feishu.questions.claude
+        store.feishu.dev.makeTask = { [weak store] title, note in
+            guard let store, let task = store.tasks.add(title: title) else { return nil }
+            store.tasks.update(task.id) { current in
+                var next = current
+                next.note = note
+                next.status = .inProgress
+                return next
+            }
+            return task.id
+        }
+        store.feishu.dev.linkTask = { [weak store] session, id in store?.tasks.link(session, to: id) }
+        store.feishu.dev.openInTerminal = { [weak store] record in
+            guard case .ready(let claude)? = store?.claude else { return false }
+            do {
+                try await TerminalJumper.launchClaude(in: TerminalApp.current, executable: claude,
+                                                      directory: record.directory, resumeSessionID: record.id) {}
+                return true
+            } catch {
+                return false
+            }
+        }
         store.feishu.draftRequirement = { [weak remoteRequirements] message, draft, document in
             await remoteRequirements?.written(draft, from: message, document: document) ?? ""
         }

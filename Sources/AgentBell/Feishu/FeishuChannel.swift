@@ -202,6 +202,8 @@ final class FeishuChannel {
     let access = RemoteAccess()
     /// Questions about a project's code, and the projects that may be asked about.
     let questions = ProjectQuestions()
+    /// Development started from an admin's direct chat.
+    let dev = RemoteDevSessions()
 
     @ObservationIgnored private var gate = RemoteGate(allowed: [])
     @ObservationIgnored let log = AppLog("feishu")
@@ -214,6 +216,7 @@ final class FeishuChannel {
         storedTarget = target
         access.channel = self
         questions.channel = self
+        dev.channel = self
         makeTargetAdminIfNone()
         bots = Self.loadBots().map(makeBot)
     }
@@ -237,6 +240,7 @@ final class FeishuChannel {
 
     /// On quit: closes the sockets so Feishu stops routing events here.
     func stop() {
+        dev.stopAll()
         for bot in bots { bot.stop() }
     }
 
@@ -371,6 +375,7 @@ final class FeishuChannel {
             if let answer = access.handle(click) { return answer }
             if let answer = onRequirementCard?(click) { return answer }
             if let answer = questions.handleCard(click) { return answer }
+            if let answer = dev.handleCard(click) { return answer }
             if let command = MenuCommand.parse(click.value) { return menu(command, click) }
             return nil
         case .message(let message, let eventID):
@@ -403,15 +408,20 @@ final class FeishuChannel {
     /// Each kind of request needs its own permission; help shows only what the person has.
     private func answer(_ message: RemoteMessage) async {
         let granted = capabilities(of: message.senderID)
-        let command = RemoteCommand.parse(message.text ?? "")
+        var command = RemoteCommand.parse(message.text ?? "")
+        // 「开发 …」 is a command only for admins; anyone else is just talking.
+        if case .develop = command, !granted.contains(.sessions) { command = .none }
         let replied = message.repliesTo.flatMap { cardSessions[$0] }
         let requirementCard = message.repliesTo.flatMap { isRequirementCard?($0) == true ? $0 : nil }
+        let devCard = message.repliesTo.flatMap { dev.isCard($0) ? $0 : nil }
 
         // What the message asks for: a reply to a requirement card is about that requirement,
         // plain text is small talk when that is on, otherwise the command decides.
         let needed: RemoteCapability?
         if requirementCard != nil, command == .none {
             needed = .requirements
+        } else if devCard != nil, command == .none {
+            needed = .sessions
         } else if command == .none {
             needed = replied != nil ? .sessions : chat.isActive && granted.contains(.chat) ? .chat : nil
         } else {
@@ -436,6 +446,16 @@ final class FeishuChannel {
             } else {
                 onRequirement?(message, message.text ?? "", requirementCard)
             }
+            return
+        }
+        // Dev cards only ever go to an admin's direct chat.
+        if let devCard, command == .none, message.chatKind == .direct {
+            log.info("audit: reply to a dev card from \(message.senderID)")
+            await dev.reply(message, card: devCard)
+            return
+        }
+        if case .develop(let text) = command {
+            await dev.request(message, text: text)
             return
         }
         if case .review(let text) = command {
@@ -569,6 +589,7 @@ final class FeishuChannel {
         let tools = RemoteChatTool.offered(to: capabilities(of: message.senderID))
             .filter { $0 != .createRequirement || draftRequirement != nil }
             .filter { $0 != .askProject || !questions.projects.isEmpty }
+            .filter { $0 != .startDevelopment || (dev.isEnabled && message.chatKind == .direct && !questions.projects.isEmpty) }
         let card = AnswerCard(client: client, replyingTo: message.messageID)
         defer { documentsRead[message.messageID] = nil }
         let quoted = await quotedText(message)
@@ -632,6 +653,9 @@ final class FeishuChannel {
             case .accepted(let project): return .done(ProjectQuestion.acceptedNote(project))
             case .refused(let reason): return .reply("没能交给分析：\(reason)")
             }
+        case .startDevelopment:
+            let proposed = await dev.propose(message, arguments: call.arguments)
+            return proposed.ok ? .done(proposed.note) : .reply(proposed.note)
         }
     }
 
@@ -889,6 +913,7 @@ final class FeishuChannel {
         case .requirement: "requirement"
         case .myRequirements: "myRequirements"
         case .question: "question"
+        case .develop: "develop"
         case .none: "none"
         }
     }
@@ -898,6 +923,7 @@ final class FeishuChannel {
     /// Called with the open sessions each time they change. The first call only sets the
     /// baseline, as the notifier does: a restart announces nothing that was already so.
     func sessionsChanged(_ live: [String: Session]) {
+        dev.sessionsChanged(live)
         guard let previous = previousSessions else {
             previousSessions = live
             return
@@ -911,7 +937,8 @@ final class FeishuChannel {
             return
         }
         let report = report()
-        for notice in changes.post {
+        // Sessions run for Feishu say it all on their own cards.
+        for notice in changes.post where !dev.isHosted(notice.session) {
             guard let session = live[notice.session] else { continue }
             Task { await push(report.notice(notice, session: session), about: session, kind: notice.kind, to: target) }
         }
