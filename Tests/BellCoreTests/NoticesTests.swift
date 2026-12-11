@@ -40,6 +40,14 @@ struct NoticesTests {
         #expect(still.withdraw.isEmpty)
     }
 
+    /// 标为未读 brings a round back as 做完: it finished long ago, so nothing is announced.
+    @Test func aRoundMarkedUnseenAgainIsNotAnnounced() {
+        let again = Notices.changes(
+            from: ["s": session(.idle)], to: ["s": session(.completed, round: 4 * 60 + 5)], prefs: NoticePrefs()
+        )
+        #expect(again.post.isEmpty)
+    }
+
     @Test func sameStateSaysNothingAgain() {
         let waiting = session(.waiting, detail: "有话问你")
         #expect(Notices.changes(from: ["s": waiting], to: ["s": waiting], prefs: NoticePrefs()) == Notices.Changes())

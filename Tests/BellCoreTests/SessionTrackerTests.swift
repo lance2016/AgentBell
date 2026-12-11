@@ -51,6 +51,60 @@ struct SessionTrackerTests {
         #expect(tracker.live["a"]?.stateSince == t0 + 10)
     }
 
+    /// What the logs of 2026-12-11 showed for four rounds in five: Claude Code stays busy
+    /// for some seconds after Stop, and the row went 做完 → 在工作 → 空闲 unread.
+    @Test func theBusyTailAfterAStopLeavesTheRoundDone() {
+        var tracker = SessionTracker()
+        tracker.applyPoll([record("a", busy: true)], at: t0, project: project)
+        let at = t0.timeIntervalSince1970 * 1000
+        tracker.applyHook(HookEvent(event: "UserPromptSubmit", session: "a", at: at + 1000, prompt: "改一下"))
+        tracker.applyHook(HookEvent(event: "Stop", session: "a", at: at + 10_000, reply: "改好了"))
+        for seconds in [14.0, 16, 19, 22, 25, 60] {
+            tracker.applyPoll([record("a", busy: seconds < 17)], at: t0 + seconds, project: project)
+            #expect(tracker.live["a"]?.state == .completed)
+        }
+        #expect(tracker.live["a"]?.detail == "改好了")
+        #expect(tracker.live["a"]?.stateSince == t0 + 10)
+    }
+
+    @Test func anIdleSessionCanBeMarkedUnseenAndAllSeenAtOnce() {
+        var tracker = SessionTracker()
+        tracker.applyPoll([record("a"), record("b"), record("c", busy: true)], at: t0, project: project)
+        let at = t0.timeIntervalSince1970 * 1000
+        tracker.applyHook(HookEvent(event: "UserPromptSubmit", session: "a", at: at + 1000))
+        tracker.applyHook(HookEvent(event: "Stop", session: "a", at: at + 10_000, reply: "改好了"))
+        tracker.markSeen("a")
+        // "b" never had a hook speak for it; "c" is at work and stays as it is.
+        tracker.markUnseen("a", at: t0 + 100)
+        tracker.markUnseen("b", at: t0 + 100)
+        tracker.markUnseen("c", at: t0 + 100)
+        #expect(tracker.live["a"]?.state == .completed)
+        #expect(tracker.live["a"]?.stateSince == t0 + 10)
+        #expect(tracker.live["b"]?.state == .completed)
+        #expect(tracker.live["b"]?.stateSince == t0)
+        #expect(tracker.live["c"]?.state == .working)
+        // Polling goes on saying idle; the mark stays.
+        tracker.applyPoll([record("a"), record("b"), record("c", busy: true)], at: t0 + 200, project: project)
+        #expect(tracker.live["b"]?.state == .completed)
+
+        tracker.markAllSeen()
+        #expect(tracker.live.values.map(\.state).sorted { $0.rawValue < $1.rawValue } == [.idle, .idle, .working])
+    }
+
+    /// Saved by a version before the mark existed: it reads, and a finished round is still done.
+    @Test func roundsSavedWithoutTheUnseenMarkStillRead() throws {
+        var tracker = SessionTracker()
+        tracker.applyPoll([record("a", busy: true)], at: t0, project: project)
+        let at = t0.timeIntervalSince1970 * 1000
+        tracker.applyHook(HookEvent(event: "UserPromptSubmit", session: "a", at: at + 1000))
+        tracker.applyHook(HookEvent(event: "Stop", session: "a", at: at + 10_000))
+        var saved = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(tracker.rounds)) as? [String: [String: Any]])
+        saved["a"]?["unseenSince"] = nil
+        let old = try JSONDecoder().decode([String: HookState].self, from: JSONSerialization.data(withJSONObject: saved))
+        #expect(old["a"]?.shown == .completed)
+        #expect(old["a"].map(RoundMachine.seen)?.shown == .idle)
+    }
+
     @Test func aNameGivenInLumoFollowsTheSession() {
         var tracker = SessionTracker()
         tracker.applyPoll([record("a")], at: t0, project: project)

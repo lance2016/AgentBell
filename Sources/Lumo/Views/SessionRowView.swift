@@ -40,6 +40,11 @@ struct SessionRowView: View {
     var feedbackFailed = false
     /// The branch the page's header already shows, which the row then leaves out.
     var headerBranch: String? = nil
+    /// 标为已读 on a finished round nobody looked at, 标为未读 on an idle one; nil for
+    /// a session at work, waiting or closed, which says more as it is.
+    var onToggleSeen: (() -> Void)? = nil
+    /// 全部标为已读; nil unless another session has a finished round to look at too.
+    var onAllSeen: (() -> Void)? = nil
 
     @ViewState private var hovered = false
 
@@ -216,6 +221,17 @@ struct SessionRowView: View {
             TaskMenuItems(session: session, tasks: tasks, actions: taskActions)
         }
         Button("生成小结", systemImage: "doc.text") { taskActions.summarize(session) }
+        if let onToggleSeen {
+            Divider()
+            if session.state == .completed {
+                Button("标为已读", systemImage: "checkmark.circle", action: onToggleSeen)
+            } else {
+                Button("标为未读", systemImage: "circle.inset.filled", action: onToggleSeen)
+            }
+            if let onAllSeen {
+                Button("全部标为已读", systemImage: "checkmark.circle.fill", action: onAllSeen)
+            }
+        }
         Divider()
         Button(primaryTitle, systemImage: primarySymbol, action: onActivate)
             .keyboardShortcut(showingKeys ? KeyboardShortcut(.return, modifiers: []) : nil)

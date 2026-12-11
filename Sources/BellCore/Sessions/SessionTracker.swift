@@ -172,6 +172,19 @@ public struct SessionTracker: Sendable, Equatable {
         }
     }
 
+    public mutating func markAllSeen() {
+        for id in live.keys { markSeen(id) }
+    }
+
+    /// An idle session the user wants to come back to: 做完 again, its time as it was.
+    /// One no hook spoke for gets a round of its own to carry the mark.
+    public mutating func markUnseen(_ id: String, at now: Date) {
+        guard var session = live[id], session.state == .idle else { return }
+        rounds[id] = RoundMachine.unseen(rounds[id] ?? HookState(turn: .idle, at: now), since: Copy.since(session))
+        show(&session)
+        live[id] = session
+    }
+
     public mutating func invalidatePendingClosures() {
         firstMissingAt.removeAll()
     }
@@ -180,7 +193,7 @@ public struct SessionTracker: Sendable, Equatable {
     private func show(_ session: inout Session) {
         session.alias = titles[session.id]
         if let round = rounds[session.id] {
-            session.state = round.turn
+            session.state = round.shown
             session.stateSince = round.shownSince
             session.detail = round.line
             session.roundStartedAt = round.startedAt
