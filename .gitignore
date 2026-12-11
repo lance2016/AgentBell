@@ -5,3 +5,6 @@ build/
 generated_images/
 # Pages kept on this machine only; see Package.swift.
 /LocalExtensions
+
+# Built from dazi by Packages/peer-message-kit/scripts/dazi-core.sh.
+/Packages/peer-message-kit/DaziCore.xcframework

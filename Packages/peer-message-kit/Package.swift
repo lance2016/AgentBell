@@ -20,7 +20,10 @@ let package = Package(
     targets: [
         .target(name: "PeerWire"),
         .target(name: "PeerTransport", dependencies: ["PeerWire"]),
-        .target(name: "PeerRuntime", dependencies: ["PeerWire", "PeerTransport"]),
+        // The Rust messaging core from dazi, built by scripts/dazi-core.sh: discovery,
+        // sealed exchanges, trust and the outbox. `Messenger` drives it.
+        .binaryTarget(name: "DaziCore", path: "DaziCore.xcframework"),
+        .target(name: "PeerRuntime", dependencies: ["PeerWire", "PeerTransport", "DaziCore"]),
         .target(name: "PeerChat", dependencies: ["PeerRuntime"]),
         .testTarget(name: "PeerWireTests", dependencies: ["PeerWire"]),
         .testTarget(name: "PeerTransportTests", dependencies: ["PeerTransport"]),
