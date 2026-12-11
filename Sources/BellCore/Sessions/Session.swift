@@ -92,15 +92,35 @@ public struct Session: Sendable, Equatable, Identifiable, Codable {
         if let review = project.review { return review.title }
         if let weekly = project.weekly { return weekly.title }
         if let title = transcript?.title { return title }
-        return (transcript?.lastPrompt ?? heardTurns.last?.prompt).map(Self.promptTitle) ?? "新会话"
+        // A bare slash command names a tool, not the work: an earlier question says more.
+        let prompts = ([transcript?.lastPrompt] + (transcript?.turns ?? []).reversed().map(\.prompt)
+            + heardTurns.reversed().map(\.prompt)).compactMap { $0 }
+        return (prompts.first { !Self.isBareCommand($0) } ?? prompts.first).map(Self.promptTitle) ?? "新会话"
+    }
+
+    /// The title without a name given in LUMO: what clearing that name goes back to.
+    public var ownTitle: String {
+        var own = self
+        own.alias = nil
+        return own.title
     }
 
     /// A prompt standing in for a title, without a leading slash command: the command
-    /// names a tool, the words after it name the work.
+    /// names a tool, the words after it name the work. A command alone reads as running
+    /// it, under its own name: "/unslop:unslop" is "运行 /unslop".
     static func promptTitle(_ prompt: String) -> String {
+        if isBareCommand(prompt), let name = prompt.split(separator: ":").last?.drop(while: { $0 == "/" }), !name.isEmpty {
+            return "运行 /\(name)"
+        }
         guard prompt.hasPrefix("/"), let space = prompt.firstIndex(of: " ") else { return prompt }
         let rest = prompt[space...].trimmingCharacters(in: .whitespaces)
         return rest.isEmpty ? prompt : rest
+    }
+
+    /// "/review" or "/unslop:unslop" with nothing after it; not a path such as "/Users/me".
+    static func isBareCommand(_ prompt: String) -> Bool {
+        prompt.count > 1 && prompt.hasPrefix("/")
+            && prompt.dropFirst().allSatisfy { $0.isLetter || $0.isNumber || "-_:".contains($0) }
     }
 
     /// `claude agents` names an unnamed session after the folder it started in plus a
