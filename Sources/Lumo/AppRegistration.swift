@@ -5,7 +5,8 @@ import CoreServices
 /// icon. After an update, a rename or a new icon, the first launch asks them to read
 /// the bundle again, so the new name and icon show without a restart or re-login.
 enum AppRegistration {
-    private static let key = "registeredBundle"
+    /// Also tells the setup window that LUMO ran on this Mac before.
+    static let key = "registeredBundle"
 
     static func refreshIfChanged(_ bundle: Bundle = .main, defaults: UserDefaults = .standard) {
         let app = bundle.bundleURL.resolvingSymlinksInPath()

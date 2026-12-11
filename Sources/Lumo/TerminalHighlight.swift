@@ -6,7 +6,7 @@ import ApplicationServices
 ///
 /// Ghostty's scripting places a terminal by window and tab, not on screen; its focused
 /// split can only be read through the accessibility API. Without that permission nothing
-/// is drawn and nothing is asked. The terminal comes forward after the jump returns, at
+/// is drawn and nothing is asked; `onSkipped` says why. The terminal comes forward after the jump returns, at
 /// times switching spaces on the way, so the ring waits until the app is in front and
 /// its focused terminal holds still.
 @MainActor
@@ -27,6 +27,10 @@ enum TerminalHighlight {
 
     static var isAllowed: Bool { AXIsProcessTrusted() }
 
+    /// Called when a jump lands but no ring is drawn for want of the permission, so the
+    /// user learns why instead of seeing nothing.
+    static var onSkipped: (() -> Void)?
+
     /// Shows the system prompt that leads to Privacy & Security › Accessibility.
     static func askPermission() {
         let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
@@ -35,7 +39,10 @@ enum TerminalHighlight {
 
     /// Rings the focused terminal of the app with this pid once it is in front.
     static func flash(pid: pid_t) {
-        guard isAllowed else { return }
+        guard isAllowed else {
+            onSkipped?()
+            return
+        }
         generation += 1
         let mine = generation
         Task {
