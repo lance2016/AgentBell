@@ -31,8 +31,8 @@ struct PersonRow: View {
     }
 
     static func summary(_ person: FeishuChannel.Person) -> String {
-        let granted = person.capabilities.isEmpty ? "没有勾选功能" : RemoteCapability.summary(person.capabilities)
-        return person.isAdmin ? "管理员 · \(granted)" : granted
+        if person.isAdmin { return "管理员 · 全部功能" }
+        return person.capabilities.isEmpty ? "没有勾选功能" : RemoteCapability.summary(person.capabilities)
     }
 }
 
@@ -167,19 +167,24 @@ struct MemberEditor: View {
                         : "申请说明：\(request.reason)")
                 }
             }
-            Section("功能") {
+            Section {
+                Toggle(isOn: $isAdmin) {
+                    Text("管理员")
+                    Text("在私聊里看会话和任务状态、收会话提醒，并审批别人的申请")
+                }
+            }
+            Section {
                 ForEach(RemoteCapability.grantable, id: \.self) { capability in
                     Toggle(isOn: binding(for: capability)) {
                         Text(capability.title)
                         Text(note(for: capability))
                     }
                 }
-            }
-            Section {
-                Toggle(isOn: $isAdmin) {
-                    Text("管理员")
-                    Text("在私聊里看会话和任务状态、收会话提醒，并审批别人的申请")
-                }
+                .disabled(isAdmin)
+            } header: {
+                Text("功能")
+            } footer: {
+                if isAdmin { SheetNote("管理员有全部功能，以后新加的功能也会自动开启") }
             }
             if gone {
                 Section { InlineError("这个申请已经在飞书里处理过了，结果见申请记录") }
@@ -231,7 +236,7 @@ struct MemberEditor: View {
     }
 
     private func binding(for capability: RemoteCapability) -> Binding<Bool> {
-        Binding(get: { capabilities.contains(capability) }, set: { on in
+        Binding(get: { isAdmin || capabilities.contains(capability) }, set: { on in
             if on { capabilities.insert(capability) } else { capabilities.remove(capability) }
         })
     }

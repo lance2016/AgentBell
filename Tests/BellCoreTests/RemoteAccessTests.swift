@@ -185,8 +185,14 @@ struct PrivateSessionsTests {
     @Test func onlyAdminsSeeSessions() {
         let all = Set(RemoteCapability.allCases)
         #expect(!RemoteCapability.effective(all, isAdmin: false).contains(.sessions))
-        #expect(RemoteCapability.effective([.chat], isAdmin: true) == [.chat, .sessions])
         #expect(RemoteCapability.effective([], isAdmin: false).isEmpty)
+    }
+
+    /// A feature added later reaches admins without anyone ticking it.
+    @Test func adminsHaveEveryCapability() {
+        #expect(RemoteCapability.effective([], isAdmin: true) == Set(RemoteCapability.allCases))
+        #expect(RemoteCapability.effective([.chat], isAdmin: true) == Set(RemoteCapability.allCases))
+        #expect(RemoteCapability.effective([.chat], isAdmin: false) == [.chat])
     }
 
     @Test func noGrantIncludesSessions() {
@@ -201,7 +207,7 @@ struct PrivateSessionsTests {
         #expect(direct.buttons.compactMap { MenuCommand.parse($0.value) }.contains(.list))
         let group = RemoteReport.helpCard(for: admin, inGroup: true)
         #expect(!group.blocks.joined().contains("/agent list"))
-        #expect(group.buttons.compactMap { MenuCommand.parse($0.value) } == [.requirement, .myRequirements])
+        #expect(group.buttons.compactMap { MenuCommand.parse($0.value) } == [.requirement, .myRequirements, .meetings])
         #expect(group.note?.contains("私聊") == true)
     }
 

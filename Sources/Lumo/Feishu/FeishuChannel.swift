@@ -151,7 +151,7 @@ final class FeishuChannel {
             bot = try container.decodeIfPresent(String.self, forKey: .bot) ?? ""
         }
 
-        /// What they may really do: sessions only for an admin.
+        /// What they may really do: everything for an admin, their ticks for anyone else.
         var effective: Set<RemoteCapability> { RemoteCapability.effective(capabilities, isAdmin: isAdmin) }
     }
 
