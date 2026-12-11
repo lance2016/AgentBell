@@ -13,7 +13,7 @@ public final class CommandTemplateStore {
     private(set) var unreadable = false
 
     init(
-        file: URL = .applicationSupportDirectory.appending(path: "AgentBell/Command Templates.json"),
+        file: URL = .applicationSupportDirectory.appending(path: "LUMO/Command Templates.json"),
         presets: URL? = Bundle.main.url(forResource: "CommandTemplates", withExtension: "json")
     ) {
         self.file = file

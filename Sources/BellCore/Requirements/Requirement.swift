@@ -282,7 +282,7 @@ public struct RequirementSource: Sendable, Equatable, Identifiable {
             self.rawValue = rawValue
         }
 
-        /// Typed in by hand in 麦麦.
+        /// Typed in by hand in LUMO.
         public static let manual = Kind(rawValue: "manual")
         /// Imported from a file; details hold its SHA-256.
         public static let file = Kind(rawValue: "file")

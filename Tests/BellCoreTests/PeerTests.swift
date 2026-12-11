@@ -71,7 +71,7 @@ struct PeerMessageTests {
         let message = PeerMessage.test(sender: "张三", at: now)
         #expect(message.kind == .test)
         let header = try #require(ReviewHeader(message.report))
-        #expect(header.sourceBranch == "test/agentbell-peer")
+        #expect(header.sourceBranch == "test/lumo-peer")
         #expect(message.report.contains("张三"))
         #expect(try PeerMessage.decode(message.encoded()) == message)
     }

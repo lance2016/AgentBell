@@ -6,7 +6,7 @@ import Foundation
 public struct ReviewCheckout: Sendable, Equatable, Codable {
     public var sourceBranch: String?
     public var targetBranch: String?
-    /// The first line of the prompt AgentBell sent: it is not a question of the user's.
+    /// The first line of the prompt LUMO sent: it is not a question of the user's.
     public var prompt: String?
 
     static let fileName = "review.json"
@@ -31,7 +31,7 @@ public struct ReviewCheckout: Sendable, Equatable, Codable {
     /// The session's name until the user gives one: Claude titles no `-p` session.
     public var title: String { sourceBranch.map { "审查 \($0)" } ?? "代码审查" }
 
-    /// True when `prompt` is the one AgentBell sent. Claude Code folds its lines into one.
+    /// True when `prompt` is the one LUMO sent. Claude Code folds its lines into one.
     public func isRequest(_ prompt: String) -> Bool {
         guard let sent = self.prompt, !sent.isEmpty else { return false }
         return prompt.hasPrefix(sent)

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Where a live session runs, as the rows name it: one of the terminals AgentBell can
+/// Where a live session runs, as the rows name it: one of the terminals LUMO can
 /// focus, VS Code (its Claude Code extension or its integrated terminal), or anything else.
 public enum SessionHost: String, Sendable, Equatable {
     case terminal

@@ -114,7 +114,7 @@ public enum ArchiveJSON {
 }
 
 extension CommandTemplate: TemplateTransferItem {
-    public static let archiveKind = "agentbell.command-templates"
+    public static let archiveKind = "lumo.command-templates"
 
     public func duplicates(_ other: Self) -> Bool {
         var comparable = other

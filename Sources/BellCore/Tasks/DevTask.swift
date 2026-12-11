@@ -358,7 +358,7 @@ public struct TaskWorkspace: Sendable, Equatable, Codable, Identifiable {
         linkedAt = date
     }
 
-    /// A session started by AgentBell, linked before Claude lists it.
+    /// A session started by LUMO, linked before Claude lists it.
     public init(sessionID: String, directory: String, project: ProjectInfo, at date: Date) {
         projectRoot = project.root
         cwd = directory

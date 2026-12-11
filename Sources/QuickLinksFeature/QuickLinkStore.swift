@@ -3,7 +3,7 @@ import Foundation
 import Observation
 
 public struct QuickLink: TemplateTransferItem, Equatable {
-    public static let archiveKind = "agentbell.quick-links"
+    public static let archiveKind = "lumo.quick-links"
     struct Destination: Codable, Identifiable, Equatable {
         var id = UUID()
         var environment = ""
@@ -107,7 +107,7 @@ public final class QuickLinkStore {
     /// The saved file could not be read; nothing is written over it until it is reset.
     private(set) var unreadable = false
 
-    init(file: URL = .applicationSupportDirectory.appending(path: "AgentBell/Quick Links.json")) {
+    init(file: URL = .applicationSupportDirectory.appending(path: "LUMO/Quick Links.json")) {
         self.file = file
         do {
             links = try JSONDecoder().decode([QuickLink].self, from: Data(contentsOf: file))

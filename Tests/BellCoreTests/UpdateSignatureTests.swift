@@ -5,7 +5,7 @@ import Testing
 
 struct UpdateSignatureTests {
     private let key = Curve25519.Signing.PrivateKey()
-    private let archive = Data("AgentBell.app".utf8)
+    private let archive = Data("LUMO.app".utf8)
 
     private var publicKey: String { key.publicKey.rawRepresentation.base64EncodedString() }
 
@@ -23,7 +23,7 @@ struct UpdateSignatureTests {
 
     @Test func rejectsAChangedArchive() throws {
         let signature = try sign(archive)
-        #expect(!UpdateSignature.isValid(Data("AgentBell.app!".utf8), signature: signature, publicKey: publicKey))
+        #expect(!UpdateSignature.isValid(Data("LUMO.app!".utf8), signature: signature, publicKey: publicKey))
     }
 
     @Test func rejectsAnotherKeysSignature() throws {

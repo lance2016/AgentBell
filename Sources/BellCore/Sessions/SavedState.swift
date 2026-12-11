@@ -6,7 +6,7 @@ import Foundation
 public enum SavedState {
     public static var roundsFile: URL { BellPaths.supportDirectory.appendingPathComponent("rounds.json") }
     public static var sessionsFile: URL { BellPaths.supportDirectory.appendingPathComponent("sessions.json") }
-    /// Names given to sessions in AgentBell, by session id.
+    /// Names given to sessions in LUMO, by session id.
     public static var titlesFile: URL { BellPaths.supportDirectory.appendingPathComponent("titles.json") }
 
     private static let log = AppLog("state")

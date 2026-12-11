@@ -8,7 +8,7 @@ public struct WeeklyCheckout: Sendable, Equatable, Codable {
     public var days: String?
     /// 周报 or 月报; nil in folders from before monthly reports.
     public var kind: String?
-    /// The first line of the prompt AgentBell sent: it is not a question of the user's.
+    /// The first line of the prompt LUMO sent: it is not a question of the user's.
     public var prompt: String?
 
     static let fileName = "weekly.json"
@@ -36,7 +36,7 @@ public struct WeeklyCheckout: Sendable, Equatable, Codable {
         return days.map { "\(kind) \($0)" } ?? kind
     }
 
-    /// True when `prompt` is the one AgentBell sent. Claude Code folds its lines into one.
+    /// True when `prompt` is the one LUMO sent. Claude Code folds its lines into one.
     public func isRequest(_ prompt: String) -> Bool {
         guard let sent = self.prompt, !sent.isEmpty else { return false }
         return prompt.hasPrefix(sent)

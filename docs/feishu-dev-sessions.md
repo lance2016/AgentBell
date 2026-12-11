@@ -1,6 +1,6 @@
 # 飞书里开发
 
-管理员在飞书私聊里说要开发什么，机器人先回一张确认卡片；点「开始开发」后，麦麦在这台 Mac 上新建一个 worktree，在里面跑 Claude Code。Claude 要你确认、问你问题、出方案、做完一轮或出错，都私聊发卡片；在卡片上点按钮或回复卡片，就是答它。
+管理员在飞书私聊里说要开发什么，机器人先回一张确认卡片；点「开始开发」后，LUMO 在这台 Mac 上新建一个 worktree，在里面跑 Claude Code。Claude 要你确认、问你问题、出方案、做完一轮或出错，都私聊发卡片；在卡片上点按钮或回复卡片，就是答它。
 
 ## 1. 定下来的规则（2026-12-10）
 
@@ -25,25 +25,25 @@
 
 | 问题 | 结论 |
 |---|---|
-| 权限请求能不能交给麦麦 | 能。要加 `--permission-prompt-tool stdio`，只有 `--input-format stream-json --output-format stream-json` 不够（不加时直接拒绝）。请求是 `{"type":"control_request","request":{"subtype":"can_use_tool",…}}`，回 `{"type":"control_response","response":{"subtype":"success","request_id":…,"response":{"behavior":"allow","updatedInput":…}}}`。 |
+| 权限请求能不能交给 LUMO | 能。要加 `--permission-prompt-tool stdio`，只有 `--input-format stream-json --output-format stream-json` 不够（不加时直接拒绝）。请求是 `{"type":"control_request","request":{"subtype":"can_use_tool",…}}`，回 `{"type":"control_response","response":{"subtype":"success","request_id":…,"response":{"behavior":"allow","updatedInput":…}}}`。 |
 | 拒绝 | `{"behavior":"deny","message":"…"}`，Claude 读到 message 后会换做法或停下。 |
 | 以后不再问 | 把请求里的 `permission_suggestions` 原样放进 `updatedPermissions`，Claude 自己写进 `.claude/settings.local.json`，和终端里选「不再问」一样。 |
 | AskUserQuestion | 也走 `can_use_tool`，`requires_user_interaction: true`。答案放进 `updatedInput.answers`（问题原文 → 选的选项）。 |
 | 多轮 | 同一进程里再发一条 user 消息就接着做，会话 ID 不变。每轮用 `--resume <id>` 另起进程也行。 |
-| 麦麦面板能不能看到 | 能。进程在跑时 `claude agents --json` 列出它，等确认时 `status` 是 `waiting`。用户自己的钩子照常触发。 |
+| LUMO 面板能不能看到 | 能。进程在跑时 `claude agents --json` 列出它，等确认时 `status` 是 `waiting`。用户自己的钩子照常触发。 |
 
 ## 3. 做法
 
-- **每轮一个进程**：第一轮用 `--session-id <新 UUID>`，之后每轮 `--resume <id>`。一轮的 `result` 到了就关 stdin，进程自己退出。这样轮与轮之间没有常驻进程，麦麦重启后回复卡片照样能接着做，回电脑用 `claude --resume` 接手时也不会撞上一个还开着的进程。
+- **每轮一个进程**：第一轮用 `--session-id <新 UUID>`，之后每轮 `--resume <id>`。一轮的 `result` 到了就关 stdin，进程自己退出。这样轮与轮之间没有常驻进程，LUMO 重启后回复卡片照样能接着做，回电脑用 `claude --resume` 接手时也不会撞上一个还开着的进程。
 - 参数：`-p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio`，再加模型。先出方案时，方案被接受之前的每一轮都加 `--permission-mode plan`（回复修改意见也不会直接动手）；Claude 用 `ExitPlanMode` 交方案时也走 `can_use_tool`，卡片上「按方案开始」就是允许它，之后的轮次不再加。
 - Claude 还没建好会话（`system init` 没到）就失败的，下一轮不用 `--resume`，而是带着开头的说明和任务重新开始，回复的话作为补充接在后面。
-- 进程退出后等 stdout 和 stderr 读完再算这一轮结束；Claude 的子进程占着管道不放时，最多再等 2 秒。往 stdin 写之前关掉 SIGPIPE（`F_SETNOSIGPIPE`），Claude 意外退出时写失败只记日志，不会带崩麦麦。
+- 进程退出后等 stdout 和 stderr 读完再算这一轮结束；Claude 的子进程占着管道不放时，最多再等 2 秒。往 stdin 写之前关掉 SIGPIPE（`F_SETNOSIGPIPE`），Claude 意外退出时写失败只记日志，不会带崩 LUMO 。
 - 不加 `BackgroundClaude.isolationArguments`：仓库是你自己的，项目的 `CLAUDE.md`、设置、钩子和 MCP 都照常加载，和终端里一样。
 - worktree 用 `NewWorktree.create`，从 `origin/<项目分支>` 拉出新分支，放在仓库旁边。分支名经 `check-ref-format` 检查；已存在的分支、默认分支和长期分支（`WorkspaceGit.isProtected`）一律不用。
-- 新建一个开发任务（进行中），会话一出现在面板里就挂上去。之后在麦麦里推送、提 MR 都走原来的流程和保护规则。
+- 新建一个开发任务（进行中），会话一出现在面板里就挂上去。之后在 LUMO 里推送、提 MR 都走原来的流程和保护规则。
 - 跑的时候用 `ProcessInfo.beginActivity(.idleSystemSleepDisabled)` 不让 Mac 空闲睡眠；没有在跑的轮次就放开。
 - 同一时间最多跑几轮，按设置（默认 2）。正在新建 worktree 的也算；等你回复的会话不算在跑。
-- 这些会话由麦麦托管，原来的「会话提醒」不再为它们发卡片，免得一件事两张卡。
+- 这些会话由 LUMO 托管，原来的「会话提醒」不再为它们发卡片，免得一件事两张卡。
 - 会话记录（ID、项目、目录、分支、模型、任务、管理员、卡片）存在 `feishu.dev.sessions`，最多 30 个；确认卡片和待回答的请求只在内存里，重启后点旧卡片会提示已过期。
 
 ## 4. 卡片

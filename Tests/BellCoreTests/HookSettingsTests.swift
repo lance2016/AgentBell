@@ -5,7 +5,7 @@ import Testing
 @testable import BellHooks
 
 struct HookSettingsTests {
-    let command = HookSettings.command(for: URL(fileURLWithPath: "/Users/me/Library/Application Support/AgentBell/bin/agent-bell-hook"))
+    let command = HookSettings.command(for: URL(fileURLWithPath: "/Users/me/Library/Application Support/LUMO/bin/lumo-hook"))
 
     let usersOwn = """
     {
@@ -50,8 +50,8 @@ struct HookSettingsTests {
     }
 
     @Test func commandIsQuotedForTheShell() {
-        let path = URL(fileURLWithPath: "/tmp/it's here/agent-bell-hook")
-        #expect(HookSettings.command(for: path) == #"[ -x '/tmp/it'\''s here/agent-bell-hook' ] && '/tmp/it'\''s here/agent-bell-hook' || true"#)
+        let path = URL(fileURLWithPath: "/tmp/it's here/lumo-hook")
+        #expect(HookSettings.command(for: path) == #"[ -x '/tmp/it'\''s here/lumo-hook' ] && '/tmp/it'\''s here/lumo-hook' || true"#)
     }
 
     @Test func addsOneAsyncHookPerEventAfterTheUsersOwn() throws {
@@ -78,7 +78,7 @@ struct HookSettingsTests {
     }
 
     @Test func connectingTwiceOrFromElsewhereLeavesOneEach() throws {
-        let old = HookSettings.command(for: URL(fileURLWithPath: "/old/agent-bell-hook"))
+        let old = HookSettings.command(for: URL(fileURLWithPath: "/old/lumo-hook"))
         let first = try HookSettings.addingOurs(to: OrderedJSON.parse(usersOwn), command: old)
         #expect(try HookSettings.connection(in: first, command: command) == .stale)
         let second = try HookSettings.addingOurs(to: first, command: command)
@@ -87,7 +87,7 @@ struct HookSettingsTests {
     }
 
     @Test func keepsAUsersHookSharingAGroupWithOurs() throws {
-        let shared = try OrderedJSON.parse(#"{"hooks": {"Stop": [{"hooks": [{"command": "mine"}, {"command": "x/agent-bell-hook"}]}]}}"#)
+        let shared = try OrderedJSON.parse(#"{"hooks": {"Stop": [{"hooks": [{"command": "mine"}, {"command": "x/lumo-hook"}]}]}}"#)
         let cleaned = try HookSettings.removingOurs(from: shared)
         #expect(cleaned["hooks"]?["Stop"]?.arrayValue?[0]["hooks"]?.arrayValue == [.object([("command", .string("mine"))])])
     }
@@ -139,7 +139,7 @@ struct HookSettingsTests {
         try HookSettings.disconnect(at: file)
         try HookSettings.connect(at: file, command: command)
 
-        let backup = dir.appendingPathComponent("settings.json.agent-bell-backup")
+        let backup = dir.appendingPathComponent("settings.json.lumo-backup")
         #expect(try String(contentsOf: backup, encoding: .utf8) == usersOwn)
         let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? NSNumber
         #expect(mode?.intValue == 0o640)

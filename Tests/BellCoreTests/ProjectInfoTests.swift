@@ -62,7 +62,7 @@ struct ProjectInfoTests {
         #expect(ProjectInfo.lookup(cwd: box.path("wt")).worktreeBranchLabel == "fix")
     }
 
-    /// AgentBell's review checkouts: `<reviews>/<review>/<repository>`, with what it
+    /// LUMO's review checkouts: `<reviews>/<review>/<repository>`, with what it
     /// reviews in `review.json` beside the checkout.
     @Test func reviewCheckoutSaysWhatItReviews() throws {
         let box = try Sandbox()

@@ -161,7 +161,7 @@ struct ReviewTests {
         let resumed = ProjectInfo.lookup(cwd: outcome.checkout.path, reviews: reviews.path)
         #expect(resumed.review == ReviewCheckout(sourceBranch: plan.sourceBranch, targetBranch: plan.targetBranch,
                                                  prompt: "关注：测试重试"))
-        #expect(try await command(["for-each-ref", "refs/agentbell/review"], in: repo).isEmpty)
+        #expect(try await command(["for-each-ref", "refs/lumo/review"], in: repo).isEmpty)
         #expect(try String(contentsOf: code, encoding: .utf8) == "local edits\n")
 
         await ReviewRunner.pruneCheckouts(git, repo, root: reviews)

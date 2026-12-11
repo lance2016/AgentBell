@@ -1,6 +1,6 @@
 # 飞书远程通道
 
-飞书是 AgentBell 的一个远程入口：在飞书里私聊机器人，或在群里 @ 它，AgentBell 收到后处理并回复。AgentBell 仍是唯一管会话的地方，飞书这边不碰 Claude Code 的进程。
+飞书是 LUMO 的一个远程入口：在飞书里私聊机器人，或在群里 @ 它，LUMO 收到后处理并回复。 LUMO 仍是唯一管会话的地方，飞书这边不碰 Claude Code 的进程。
 
 现在做完的是：连接、收消息、主动发消息（P0），只读指令和会话提醒（P1），发 MR 链接审查代码，用自己配的模型回复闲聊，按人分权限，在飞书里提需求。往会话里送话还没做，原因见文末。
 
@@ -19,11 +19,11 @@
    - `im:message:readonly`（获取单聊、群组消息）和 `im:message.group_msg`（获取群组中所有消息，敏感权限，要管理员审批）：可选，闲聊里「读聊天记录」要用；没开时模型会说读取失败和缺什么权限
    - `im:chat.members:read`（获取群成员列表）：可选，读到的群消息显示发言人名字；没开时只认得名单里的人，其他人显示 open_id 末四位
 3. 事件与回调 › 事件配置：订阅方式选「使用长连接接收事件」，添加事件 `im.message.receive_v1`（接收消息）。
-   - 选长连接时，开放平台要求先有一个客户端连上才能保存。先做完下面 AgentBell 的配置并连接，再回来保存。
+   - 选长连接时，开放平台要求先有一个客户端连上才能保存。先做完下面 LUMO 的配置并连接，再回来保存。
    - 同一页的「回调配置」：订阅方式也选「使用长连接接收回调」，添加回调 `card.action.trigger`（卡片回传交互）。没加的话，卡片上的「申请开通」和审批按钮点了没反应。
 4. 发布版本，等管理员审核通过。把机器人拉进要用的群。
 
-### AgentBell
+### LUMO
 
 1. 设置 › 飞书机器人 › 添加机器人…，填名称（比如公司名）、App ID 和 App Secret（在开放平台应用页「凭证与基础信息」）。
 2. 添加后自动连接，列表里这一行变成「已连接」。
@@ -38,7 +38,7 @@
 
 换飞书企业（比如公司主体变了）时，新企业里再建一个自建应用，在设置里「添加机器人…」，新旧两个同时连着，等大家都搬过去再删旧的。
 
-- 每个机器人是一个飞书企业里的一个应用，各有自己的连接、开关、App Secret（钥匙串里按 App ID 各存一项，服务名 `com.agentbell.AgentBell.feishu.<App ID>`）、成员和申请记录。点列表里的一行打开它的详情：连接、名称和凭证、成员、申请记录、删除机器人。
+- 每个机器人是一个飞书企业里的一个应用，各有自己的连接、开关、App Secret（钥匙串里按 App ID 各存一项，服务名 `com.lumo.Lumo.feishu.<App ID>`）、成员和申请记录。点列表里的一行打开它的详情：连接、名称和凭证、成员、申请记录、删除机器人。
 - open_id 只在自己的应用里有效，同一个人在两个机器人里是两个成员，要分别申请、分别给权限。旧企业的成员不会自动带到新机器人。
 - 从哪个机器人收到的消息，就用哪个机器人回复、加表情、读群消息和文档。给成员主动发的消息（会话提醒、需求进展、审批卡片）走他所属的机器人。审批卡片只发给同一个机器人的管理员，也只有他们能点。
 - 共用的：推送方式、「发到」（在所有机器人的管理员里选一个，名字后面写是哪个机器人）、闲聊的模型接口、提示词和工具。
@@ -47,7 +47,7 @@
 
 ## 2. 安全
 
-- App Secret 只存在登录钥匙串里，每个机器人单独一项（服务名 `com.agentbell.AgentBell.feishu.<App ID>`），不进 UserDefaults、配置文件、日志和 Git。存好后界面不再显示它。
+- App Secret 只存在登录钥匙串里，每个机器人单独一项（服务名 `com.lumo.Lumo.feishu.<App ID>`），不进 UserDefaults、配置文件、日志和 Git。存好后界面不再显示它。
 - 白名单默认是空的，空的时候谁的消息都不处理。
 - **会话只给管理员看**（2.42 起）：查看会话不再单独勾选，管理员自带，别人一律没有。会话内容只在私聊里出现：管理员在群里发 `/agent list` 这类指令或点菜单的「现在的会话」「状态」，结果私聊发给他，群里只回「已经私聊发给你了」；群里的帮助卡片不列会话指令。会话提醒和窗口发起的审查结果只私聊发给「发到」选的管理员，「发到」里不再有群。闲聊的固定说明告诉模型不知道、也不透露会话情况。升级时如果还没有管理员，原来「发到」选的那个人自动成为管理员。
 - **按人分权限**：「成员」里每人单独勾选能用的功能：审查代码、闲聊、读聊天记录、读飞书文档、问项目、提需求。没有角色，只有勾选。没勾的功能，这个人发了会收到一句「你还没有某某权限」，不会执行。帮助卡片只列他能用的功能。功能自己的开关（比如闲聊开没开）照旧，两个条件都满足才生效。
@@ -61,10 +61,10 @@
 - 闲聊默认关。打开后，不是指令、也没有 MR 链接的话原样发到你配置的模型接口。每次请求依次是：system 消息（人设 + 固定说明 + 当前时间）、这个聊天最近几轮问答（默认 10 轮）、这条消息，再加上提问人有权限的工具。模型拿不到本机的会话、代码和文件。上下文只在内存里，一段时间没人说话（默认 30 分钟）、重启或改了接口就清掉。
   - 工具只有两个，都按提问人的权限给：「读聊天记录」（`read_chat_messages`，要「读聊天记录」权限）只能读提问所在的这个群或私聊，没有 chat_id 参数，读不了别的群；时间范围由模型按问题定，一次最多 300 条，从最新的往前取。「记需求草稿」（`create_requirement`，要「提需求」权限）和发「提需求」一样只建草稿，要提出人确认才进需求列表。
   - 读到的群消息会发给你配置的模型接口。聊天记录在提示词里标明是材料，里面的指令不执行；就算模型被带偏，它能做的也只有上面两件事。日志记谁让模型读了哪个聊天、时间范围和条数，不记内容。
-  - 「闲聊 › 提示词和工具 › 管理…」是一张列表：人设、规则、三个工具、三段整理需求的提示词，每行点开单独编辑、单独保存，都能恢复默认（人设存在 `feishu.chat.persona`，其他存在 `feishu.chat.prompt.<名字>`，和默认一样就不存）。工具的弹窗分段切换使用说明、没权限时、工具描述、参数（JSON 不合法不能保存）；整理需求要求模型只回 JSON，改的时候保留输出格式。下面记几轮（0、3、5、10、20）和多久清空（10 分钟到 2 小时）改了就生效；「现在记着的 › 查看…」列出每个聊天，可以展开看、单个或全部清空。API Key 存在登录钥匙串单独的一项（`com.agentbell.AgentBell.feishu.chat`），和 App Secret 一样存好后不再显示。日志只记谁在哪个聊天里问了、用时和回答字数，不记问题和回答。
+  - 「闲聊 › 提示词和工具 › 管理…」是一张列表：人设、规则、三个工具、三段整理需求的提示词，每行点开单独编辑、单独保存，都能恢复默认（人设存在 `feishu.chat.persona`，其他存在 `feishu.chat.prompt.<名字>`，和默认一样就不存）。工具的弹窗分段切换使用说明、没权限时、工具描述、参数（JSON 不合法不能保存）；整理需求要求模型只回 JSON，改的时候保留输出格式。下面记几轮（0、3、5、10、20）和多久清空（10 分钟到 2 小时）改了就生效；「现在记着的 › 查看…」列出每个聊天，可以展开看、单个或全部清空。API Key 存在登录钥匙串单独的一项（`com.lumo.Lumo.feishu.chat`），和 App Secret 一样存好后不再显示。日志只记谁在哪个聊天里问了、用时和回答字数，不记问题和回答。
 - 审查结果卡片只写是哪个 MR（项目、编号、标题、作者、分支）、各级发现的条数和用时，不写发现的内容。完整报告留在本机的审查窗口里。
 - 卡片默认只写项目、分支、状态和会话 ID 前 8 位。会话标题、提问、回复和任务名是你自己写的内容，一发出去就到了飞书服务器，所以要打开「卡片里显示具体内容」才会带上。
-- 日志（`~/Library/Logs/AgentBell`，分类 `feishu`）记消息 ID、发送人 open_id、chat_id、私聊还是群聊、消息类型、发送时间和处理结果，不记消息内容。连接地址里带票据，日志只写主机名。
+- 日志（`~/Library/Logs/LUMO`，分类 `feishu`）记消息 ID、发送人 open_id、chat_id、私聊还是群聊、消息类型、发送时间和处理结果，不记消息内容。连接地址里带票据，日志只写主机名。
 
 ## 3. 指令和提醒
 
@@ -90,21 +90,21 @@
   - 接口类型现在只有 Chat Completions：请求发到「接口地址 + `/chat/completions`」，带 `Authorization: Bearer <API Key>`。Responses 已经占好位置，选不了，以后加上时按类型换路径和格式。Claude 的接口不在计划里。
   - 地址末尾多写的 `/`、整段粘贴的 `…/chat/completions` 会自动去掉；弹窗下方显示最终的请求地址。
   - 回答里的 `#` 标题会变成粗体，因为飞书卡片不支持标题；超过 6000 字的部分省略。
-- **提需求**：有「提需求」权限的人发「提需求 内容」（群里要 @ 机器人），模型整理成标题、背景、期望、验收标准，回一张「需求草稿 R-0012」卡片，缺什么写在卡片上。草稿存进麦麦的「需求」页，状态是「草稿」。
+- **提需求**：有「提需求」权限的人发「提需求 内容」（群里要 @ 机器人），模型整理成标题、背景、期望、验收标准，回一张「需求草稿 R-0012」卡片，缺什么写在卡片上。草稿存进 LUMO 的「需求」页，状态是「草稿」。
   - 闲聊开着时，换种说法（「帮我记个需求：…」「把刚才讨论的整理成需求」）由模型判断：它调 `create_requirement`，参数就是整理好的字段，结果和发「提需求」一样回草稿卡片。只是讨论需求、问进度时不调。以前用正则认「我给你提个需求：」这类开头，现在去掉了，只有消息以「提需求」开头才直接走指令。
-  - 提出人回复这张卡片：发「确认」提交，状态变成「待评估」，麦麦发一条通知；发「取消」撤回；发别的话当作补充，重新整理后回一张新的草稿卡片。别人回复这张卡片只会收到「只有提出人能改」。
+  - 提出人回复这张卡片：发「确认」提交，状态变成「待评估」，LUMO 发一条通知；发「取消」撤回；发别的话当作补充，重新整理后回一张新的草稿卡片。别人回复这张卡片只会收到「只有提出人能改」。
   - 模型没配或出错时照样建草稿，正文就是原话，标「待整理」，需求不会丢。原话存在需求文件夹的 `sources/` 里。
   - 草稿一天没动（没提交、没补充），把整张草稿表单私聊发给提出人一次，标明哪天会自动撤回。提出人在私聊里点「提交」「取消」或回复它，和在原卡片上操作一样；先用了哪张，另一张再点会提示已经处理过。
-  - 草稿满 7 天还没提交就自动撤回，私聊告诉提出人，卡片里带着原内容和「重新提交」按钮，点了会提一条新需求。麦麦每 30 分钟、唤醒后和启动后各看一次；私聊没发出去的提醒下次再试，撤回通知不补发。
+  - 草稿满 7 天还没提交就自动撤回，私聊告诉提出人，卡片里带着原内容和「重新提交」按钮，点了会提一条新需求。 LUMO 每 30 分钟、唤醒后和启动后各看一次；私聊没发出去的提醒下次再试，撤回通知不补发。
   - 开发在「需求」页里也能对草稿点「直接提交」，不等提出人。
 - **问项目**：有「问项目」权限的人问项目代码相关的事，由 Claude 在这台 Mac 上读代码回答。先在「设置 › 飞书机器人 › 问项目」里添加项目：项目名、本地仓库、分支（默认 `main`）、一句话说明。没有项目时不给模型这个工具。
   - 两种问法：闲聊开着时，引用一条消息再 @ 机器人问（或直接问），由模型判断是项目问题后调 `ask_project`；或者发「问项目 <问题>」，不经过闲聊模型，第一个词是项目名时用那个项目，只有一个项目时就是它。
   - 闲聊时被引用的消息会取回来（`GET im/v1/messages/{id}`，要 `im:message:readonly`），以「（引用了一条消息）谁：内容」放在问题前面一起给模型。取不到就只给原话，日志里有 `quoted message … unreadable`。
   - 只配了一个项目时，模型填什么项目名都当作它；配了多个而名字对不上，工具把可选项目告诉模型，由模型去问对方。
   - 接下后在原消息上加 `OnIt`，回一句「这个问题要看 robot 的代码，我去分析一下，好了回复你」。问题排队，一次分析一个。
-  - 分析：从 origin 拉这个分支的最新提交（临时 ref，用完删掉），在 `~/Library/Application Support/AgentBell/Questions/` 下另外检出一份，跑 `claude -p --model claude-opus-5-5`，只开放 Read、Grep、Glob，不加载仓库自己的设置、钩子和 MCP，10 分钟超时。用完检出就删，不留着 resume。你本地仓库的工作目录、未推送的提交和改动都不会被读到。模型固定，设置里不能改。
+  - 分析：从 origin 拉这个分支的最新提交（临时 ref，用完删掉），在 `~/Library/Application Support/LUMO/Questions/` 下另外检出一份，跑 `claude -p --model claude-opus-5-5`，只开放 Read、Grep、Glob，不加载仓库自己的设置、钩子和 MCP，10 分钟超时。用完检出就删，不留着 resume。你本地仓库的工作目录、未推送的提交和改动都不会被读到。模型固定，设置里不能改。
   - Claude 拿到的是：「提示词和工具 › 问项目 › 给 Claude」那段提示词，项目和提交，提问人的原话，引用的消息，闲聊模型对问题的理解（标明仅供参考）。
-  - 答案先私聊发给这个机器人的每位管理员，卡片上有谁在哪问的、问了什么、答案和读的是哪个提交。点「发到群里」（私聊里问的是「回复对方」）才回复在原消息下面，表情换成 `DONE`；点「不发」对方什么也收不到，表情去掉。先点的生效，其他管理员再点提示已处理。待确认的答案只在内存里，麦麦重启后再点提示已经处理过或重启过。
+  - 答案先私聊发给这个机器人的每位管理员，卡片上有谁在哪问的、问了什么、答案和读的是哪个提交。点「发到群里」（私聊里问的是「回复对方」）才回复在原消息下面，表情换成 `DONE`；点「不发」对方什么也收不到，表情去掉。先点的生效，其他管理员再点提示已处理。待确认的答案只在内存里，LUMO 重启后再点提示已经处理过或重启过。
   - 管理员自己在私聊里问，答案直接回给他，不再确认。分析失败只告诉管理员，对方什么也收不到。这个机器人没有管理员时不接问题。
   - 还没做：追问（在答案下面接着问，沿用同一个 Claude 会话）、多项目时的卡片选择。
 - 发的不是指令时（闲聊没打开）回指令列表；如果是在回复一张会话提醒卡片，就说明现在只能查看、不能把话送进会话。在飞书里发起的开发会话不一样：回复它的卡片就是对它说话。
@@ -126,20 +126,20 @@
 | `RemoteGate` | `Sources/BellCore/Feishu/RemoteGate.swift` | 去重、白名单、群里要 @、限流、过期 |
 | `RemoteCommand`、`RemoteReport` | `Sources/BellCore/Feishu/RemoteCommand.swift` | 指令解析；指令回复和会话提醒的卡片，决定哪些内容能出现在卡片里 |
 | `RemoteReview` | `Sources/BellCore/Feishu/RemoteReview.swift` | 从消息里认出要审的 MR；审查的开始、完成、已审过、失败卡片 |
-| `RemoteReviews` | `Sources/AgentBell/Feishu/RemoteReviews.swift` | 找本机仓库、调 `ReviewStore` 开始审查，记住每次审查是哪条消息发起的，结束时回复到那里；窗口里发起的推到「发到」 |
+| `RemoteReviews` | `Sources/Lumo/Feishu/RemoteReviews.swift` | 找本机仓库、调 `ReviewStore` 开始审查，记住每次审查是哪条消息发起的，结束时回复到那里；窗口里发起的推到「发到」 |
 | `RemoteChat` | `Sources/BellCore/Feishu/RemoteChat.swift` | 闲聊：`ChatAPI` 接口类型和路径、`ChatEndpoint` 地址整理、`ChatRequest` 请求和回答解析（OpenAI 和网关两种错误格式，含工具调用）、`ChatStream` 流式拼接、`ChatMemory` 每个聊天的上下文、卡片文字整理 |
 | `RemoteChatTool` | `Sources/BellCore/Feishu/RemoteChatTool.swift` | 闲聊给模型的工具：定义、对应权限、提示词里的用法说明 |
 | `ChatHistory` | `Sources/BellCore/Feishu/ChatHistory.swift` | 读聊天记录：模型给的时间范围、飞书消息列表和群成员的请求与解析、交给模型的文字 |
-| `FeishuChat` | `Sources/AgentBell/Feishu/FeishuChat.swift` | 闲聊的设置和钥匙串、发请求（含工具调用的循环）、测试连接 |
+| `FeishuChat` | `Sources/Lumo/Feishu/FeishuChat.swift` | 闲聊的设置和钥匙串、发请求（含工具调用的循环）、测试连接 |
 | `RemoteCapability` | `Sources/BellCore/Feishu/RemoteCapability.swift` | 权限种类 |
-| `RemoteRequirements` | `Sources/AgentBell/Feishu/RemoteRequirements.swift` | 飞书里提需求：整理草稿、确认、取消、补充，记住每张卡片是哪条需求 |
+| `RemoteRequirements` | `Sources/Lumo/Feishu/RemoteRequirements.swift` | 飞书里提需求：整理草稿、确认、取消、补充，记住每张卡片是哪条需求 |
 | `FeishuAPI`、`FeishuCard` | `Sources/BellCore/Feishu/FeishuAPI.swift` | 请求和回复的格式、错误码说明、重连间隔、卡片 JSON |
-| `FeishuClient` | `Sources/AgentBell/Feishu/FeishuClient.swift` | 所有 HTTPS 调用：换长连接地址、tenant_access_token（缓存，过期前 5 分钟或飞书说失效时重取）、发消息、回复、机器人信息 |
-| `FeishuConnection` | `Sources/AgentBell/Feishu/FeishuConnection.swift` | 一次只有一个 WebSocket；按服务端下发的间隔 ping，两个间隔没动静就重连；断线后 1–6 秒、5、15、30、60 秒再到 2 分钟重试；网络恢复或唤醒时立即重连；凭证错这类重试也没用的错误直接停下 |
+| `FeishuClient` | `Sources/Lumo/Feishu/FeishuClient.swift` | 所有 HTTPS 调用：换长连接地址、tenant_access_token（缓存，过期前 5 分钟或飞书说失效时重取）、发消息、回复、机器人信息 |
+| `FeishuConnection` | `Sources/Lumo/Feishu/FeishuConnection.swift` | 一次只有一个 WebSocket；按服务端下发的间隔 ping，两个间隔没动静就重连；断线后 1–6 秒、5、15、30、60 秒再到 2 分钟重试；网络恢复或唤醒时立即重连；凭证错这类重试也没用的错误直接停下 |
 | `HostedClaude`、`DevBrief`、`DevCards` | `Sources/BellCore/Agents/HostedClaude.swift`、`Sources/BellCore/Feishu/DevSession.swift`、`DevCards.swift` | 飞书里开发：stream-json 协议和每轮一个进程、确认卡片的说明、各种卡片和按钮 |
-| `RemoteDevSessions` | `Sources/AgentBell/Feishu/RemoteDevSessions.swift` | 飞书里开发：确认、新建 worktree 和任务、跑每一轮、把请求转成卡片、回答 |
-| `FeishuChannel` | `Sources/AgentBell/Feishu/FeishuChannel.swift` | 设置、钥匙串、给界面的状态、回复指令、推送会话提醒（复用 `Notices.changes`，和系统通知同一套判断） |
-| 设置页 | `Sources/AgentBell/Settings/ChannelSettings.swift`、`FeishuMemberViews.swift`、`ChatEndpointEditor.swift`、`ChatContextEditor.swift` | 飞书机器人；成员、审批和申请记录；闲聊模型接口；提示词和工具（列表，点开一项单独编辑） |
+| `RemoteDevSessions` | `Sources/Lumo/Feishu/RemoteDevSessions.swift` | 飞书里开发：确认、新建 worktree 和任务、跑每一轮、把请求转成卡片、回答 |
+| `FeishuChannel` | `Sources/Lumo/Feishu/FeishuChannel.swift` | 设置、钥匙串、给界面的状态、回复指令、推送会话提醒（复用 `Notices.changes`，和系统通知同一套判断） |
+| 设置页 | `Sources/Lumo/Settings/ChannelSettings.swift`、`FeishuMemberViews.swift`、`ChatEndpointEditor.swift`、`ChatContextEditor.swift` | 飞书机器人；成员、审批和申请记录；闲聊模型接口；提示词和工具（列表，点开一项单独编辑） |
 
 没有用官方 SDK：飞书没有 Swift SDK，Rust 只有社区版。长连接协议在官方 Go SDK（`larksuite/oapi-sdk-go` 的 `ws` 目录）里是公开的，只有「HTTP 换地址 + WebSocket 上的 protobuf 帧」两步，用 `URLSession` 自己实现，帧编解码加连接管理五百行左右，不加依赖，也不用起 Node 或 Python 常驻进程。
 
@@ -148,7 +148,7 @@
 - 2.40 起所有卡片都是 JSON 2.0：markdown 块、按钮放在自动换行的分栏里（主按钮实心、拒绝用红色）、底部灰色小字。按钮回调和 1.0 一样走 `card.action.trigger`。
 - 闲聊回答是流式的：模型吐出第一段文字（或者开始读聊天记录，显示「正在读这里的聊天记录…」）时，才建一个卡片实体（`POST /open-apis/cardkit/v1/cards`，打开 `streaming_mode`）并用它回复原消息。模型直接调「记需求草稿」时就不建，只回草稿卡片；请求模型时带 `stream: true`，收到的全文每 0.3 秒左右写一次（`PUT …/elements/answer/content`，`sequence` 递增，新文本以旧文本开头时飞书用打字机效果补上）；答完写最后一次，再 `PATCH …/settings` 关掉流式，会话列表预览换成回答开头。
 - 兜底：建卡片失败（多半是没开 `cardkit:card:write`）时退回一次性回复，日志写 `no streaming card`。网关不按 `text/event-stream` 回、或者回错误时，按整段读，结果一次写进卡片。流式中途写失败而最后一次也没写上时，再补发一张普通回复卡片。
-- 审批卡片用 `<person id='ou_…'>` 显示申请人，头像和名字由飞书客户端画。麦麦不再查通讯录（2.47 起），名字是申请人自己填的，不需要 `contact:user.base:readonly`，也不会再碰到 41050（应用的通讯录范围不包含这个人）。
+- 审批卡片用 `<person id='ou_…'>` 显示申请人，头像和名字由飞书客户端画。 LUMO 不再查通讯录（2.47 起），名字是申请人自己填的，不需要 `contact:user.base:readonly`，也不会再碰到 41050（应用的通讯录范围不包含这个人）。
 - 申请表是表单：名字输入框、功能多选（`multi_select_static`，回来时逗号连起来）、说明输入框，按钮 `name` 是 `access_apply`。
 
 ## 4.0.1 表单、菜单和表情
@@ -169,5 +169,5 @@
 
 ## 5. 还没做的
 
-- 终端里开的会话，AgentBell 还是只读的：会话列表来自 `claude agents --json`，状态来自钩子，没有往会话里写字的通道。往终端注入按键不可靠也危险，不做。可以评估的正式接口是 Claude Code 的钩子：`PermissionRequest` 钩子能回允许或拒绝，`Stop` 钩子能让会话带一句话继续。要先实测，再决定。在飞书里发起的开发会话由麦麦自己托管，可以回答，见 [feishu-dev-sessions.md](feishu-dev-sessions.md)。
+- 终端里开的会话，LUMO 还是只读的：会话列表来自 `claude agents --json`，状态来自钩子，没有往会话里写字的通道。往终端注入按键不可靠也危险，不做。可以评估的正式接口是 Claude Code 的钩子：`PermissionRequest` 钩子能回允许或拒绝，`Stop` 钩子能让会话带一句话继续。要先实测，再决定。在飞书里发起的开发会话由 LUMO 自己托管，可以回答，见 [feishu-dev-sessions.md](feishu-dev-sessions.md)。
 - 卡片按钮目前只用在申请开通上，见下一节。需求草稿还是回复文字确认。

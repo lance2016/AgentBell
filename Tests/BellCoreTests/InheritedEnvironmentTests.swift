@@ -15,7 +15,7 @@ struct InheritedEnvironmentTests {
     }
 
     @Test func aFinderLaunchHasNothingToRemove() {
-        let environment = ["HOME": "/Users/me", "PATH": "/usr/bin", "SHELL": "/bin/zsh", "__CFBundleIdentifier": "com.agentbell.AgentBell"]
+        let environment = ["HOME": "/Users/me", "PATH": "/usr/bin", "SHELL": "/bin/zsh", "__CFBundleIdentifier": "com.lumo.Lumo"]
         #expect(InheritedEnvironment.strayKeys(in: environment).isEmpty)
     }
 }

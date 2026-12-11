@@ -26,11 +26,11 @@ jobs:
       # Includes AppKit-target navigation and isolated updater rollback fixtures.
       - name: Run core, workspace, and upgrade regression tests
         env:
-          AGENTBELL_DEVELOPER_DIR: ${{ matrix.developer_dir }}
+          LUMO_DEVELOPER_DIR: ${{ matrix.developer_dir }}
         run: |
-          if [ -n "$AGENTBELL_DEVELOPER_DIR" ]; then
-            printf 'DEVELOPER_DIR=%s\n' "$AGENTBELL_DEVELOPER_DIR" >> "$GITHUB_ENV"
-            export DEVELOPER_DIR="$AGENTBELL_DEVELOPER_DIR"
+          if [ -n "$LUMO_DEVELOPER_DIR" ]; then
+            printf 'DEVELOPER_DIR=%s\n' "$LUMO_DEVELOPER_DIR" >> "$GITHUB_ENV"
+            export DEVELOPER_DIR="$LUMO_DEVELOPER_DIR"
           fi
           sw_vers
           swift --version
@@ -45,5 +45,5 @@ jobs:
         run: |
           bash scripts/build-app.sh --no-launch
           bash scripts/verify-release-package.sh
-      - name: Verify old and new updater archive layouts
+      - name: Verify the update archive layout
         run: bash scripts/verify-update-archives.sh

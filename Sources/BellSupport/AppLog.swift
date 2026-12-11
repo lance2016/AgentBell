@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-/// - error: something AgentBell set out to do did not happen (a review, a launch, a save).
+/// - error: something LUMO set out to do did not happen (a review, a launch, a save).
 /// - warning: something went wrong but was covered or will be tried again (Claude Code
 ///   out of quota, an update check offline, a task folder skipped).
 /// - info: what happened that matters later (a start, a session's state, a notice).
@@ -14,11 +14,11 @@ public enum LogLevel: String, Sendable, CaseIterable, Comparable {
     }
 }
 
-/// AgentBell's log. Each line goes to the system log and to the day's file in
-/// `~/Library/Logs/AgentBell`, so it outlives a crash or a restart. It holds what happened
+/// LUMO's log. Each line goes to the system log and to the day's file in
+/// `~/Library/Logs/LUMO`, so it outlives a crash or a restart. It holds what happened
 /// and why it failed, never prompts, replies or session titles (DESIGN.md §5).
 public struct AppLog: Sendable {
-    public static let subsystem = "com.agentbell.AgentBell"
+    public static let subsystem = "com.lumo.Lumo"
 
     private let category: String
     private let logger: Logger
@@ -146,18 +146,18 @@ public struct LogLimits: Sendable, Equatable {
     }
 }
 
-/// The day files in `~/Library/Logs/AgentBell`. Writes go out in order on a queue of
+/// The day files in `~/Library/Logs/LUMO`. Writes go out in order on a queue of
 /// their own, each one at once, so a crash loses nothing already logged.
 public final class LogStore: @unchecked Sendable {
     public static let shared = LogStore(
-        directory: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/AgentBell")
+        directory: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/LUMO")
     )
 
     public let directory: URL
     private let limits: LogLimits
     private let now: @Sendable () -> Date
     private let timeZone: TimeZone
-    private let queue = DispatchQueue(label: "com.agentbell.AgentBell.log")
+    private let queue = DispatchQueue(label: "com.lumo.Lumo.log")
     private let stamp: DateFormatter
 
     // Touched only on `queue`.

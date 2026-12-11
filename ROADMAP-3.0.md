@@ -1,4 +1,4 @@
-# AgentBell 3.0 路线图（草案）
+# LUMO 3.0 路线图（草案）
 
 > **状态：已定稿。** 2026-12-01 定下方向，做完调研和第 4 节的实验，按结果改了第 3 到 5 节。进度记在第 8 节，每做完一步更新一次。
 
@@ -19,7 +19,7 @@
 
 - **团队里很多人用 Codex，包括维护者自己。** 这是 3.0 选这条主线的原因。
 - **没有付费的 Apple 开发者账号，不做公证。** 软件直接发给同事安装，第一次打开要点「仍要打开」；之后靠应用内更新（GitHub Releases 加 Ed25519 签名），这条路已经通了。
-- **评审意见来自代码审查报告**（AgentBell 自己审的，或同事发来的文字和文件），不读 GitLab 上的 MR 评论。
+- **评审意见来自代码审查报告**（LUMO 自己审的，或同事发来的文字和文件），不读 GitLab 上的 MR 评论。
 - **2.0 的原则继续成立**，见 `ROADMAP.md` 第 2 节和 `DESIGN.md` 第 1 节。
 - **新增一条：两种工具一视同仁。** 面板上不分主次，会话行只用一个小标签标出来源。只装了一种工具的人，界面上看不到另一种的任何痕迹（标签、设置项、引导步骤都不出现）。
 
@@ -27,7 +27,7 @@
 
 2026-12-01 在维护者本机查的，Codex CLI 版本 0.153.4（Homebrew，`/opt/homebrew/bin/codex`）。**当天做实验时 Codex 启动即自动升级到了 0.172.0，进程结构也跟着变了（见第 4 节）。** 下表已按 0.172.0 的实测结果改过。Codex 升级很勤，解析它的文件和钩子输入时要容错，并在代码里记下实测过的版本。
 
-| AgentBell 依赖的能力 | Claude Code 现在怎么做 | Codex 有什么 | 结论 |
+| LUMO 依赖的能力 | Claude Code 现在怎么做 | Codex 有什么 | 结论 |
 |---|---|---|---|
 | 钩子 | `~/.claude/settings.json` 的 `hooks` | `~/.codex/hooks.json`（也可以写在 `config.toml` 的 `[hooks]`），`codex features list` 里 `hooks` 是 stable、默认开 | 有 |
 | 钩子事件 | `UserPromptSubmit`、`PreToolUse`、`PermissionRequest`、`Notification`、`PostToolUse`、`Stop`、`StopFailure`、`SessionStart`、`SessionEnd` | 每轮：`PreToolUse`、`PermissionRequest`、`PostToolUse`、`PreCompact`、`PostCompact`、`UserPromptSubmit`、`SubagentStop`、`Stop`；会话级：`SessionStart`、`SubagentStart`、`SessionEnd` | 基本对得上，**少了 `StopFailure` 和 `Notification`** |
@@ -57,7 +57,7 @@
 - **Codex 有两种运行方式，钩子由谁启动不一样。**
   - 普通的 `codex`：第一个打开的 TUI 会拉起一个共享的后台进程（app-server daemon，`~/.codex/packages/app-server-daemon/.../codex app-server --managed-daemon`）。之后所有会话的钩子都由它启动。标签页 B 的钩子，进程链里显示的是标签页 A 的终端。启动它的 TUI 退出后，它被 launchd 接管，继续活着。
   - 带 `-c` 覆盖配置启动时（`codex -c approvals_reviewer=user -a untrusted`），TUI 自己跑会话，钩子由 TUI 启动，进程链能找到正确的终端。具体哪些参数会切到这种方式没有查清。
-  - **所以钩子也补不上 `agents --json` 给的那个 pid。** AgentBell 现在先从 `claude agents --json` 拿到会话的 pid，再从 pid 往上找终端应用和 tty（`TerminalJumper`）。Codex 没有这个命令，钩子的进程链又可能指向别的终端，只能另找办法认出会话的 TUI 进程。
+  - **所以钩子也补不上 `agents --json` 给的那个 pid。** LUMO 现在先从 `claude agents --json` 拿到会话的 pid，再从 pid 往上找终端应用和 tty（`TerminalJumper`）。Codex 没有这个命令，钩子的进程链又可能指向别的终端，只能另找办法认出会话的 TUI 进程。
 - **`SessionEnd` 不可靠。** 共享后台模式下，TUI 退出（`/exit`）后**整 60 秒**才收到 `SessionEnd`，`reason` 是 `other`，两次都是这样。TUI 自己跑会话时，直接关掉标签页**收不到** `SessionEnd`。
 - **`SessionStart` 来得晚。** 要等第一次提问才触发。会话在打开 Codex 时就建好了（rollout 文件那时就写出来了），所以光开着不提问的会话，钩子看不到。
 - **会话和 TUI 进程没有直接的对应关系。** 钩子输入里没有 pid 或 tty；共享后台模式下，Codex 自己的日志库里 TUI 进程的日志也不带会话 ID。能用的线索：TUI 进程的 cwd 等于会话的 cwd；TUI 的启动时间和会话的创建时间只差几秒（实测 1 秒和 9 秒，9 秒那次中间有一次自动升级）；`codex resume <id>` 的命令行里直接有会话 ID。
@@ -77,7 +77,7 @@
 
 ### 实验 4：新会话能不能读任务文件夹
 
-- 在项目目录跑 Codex，不加参数：任务文件夹（`~/Library/Application Support/AgentBell/...`）**能读，不能写**。
+- 在项目目录跑 Codex，不加参数：任务文件夹（`~/Library/Application Support/LUMO/...`）**能读，不能写**。
 - 加 `--add-dir <任务文件夹>`：能写。和 Claude Code 的用法一样。
 
 ### 实验 5：ChatGPT 桌面应用里的会话
@@ -118,12 +118,12 @@
 
 **做什么**
 
-- 连接和断开 Codex 钩子：只增删 `~/.codex/hooks.json` 里命令带 `agent-bell-hook` 的条目，别人的（比如 herdr）一个不动。规则和 `DESIGN.md` 3.8 一样：先备份、先写临时文件再改名、保持键顺序。
+- 连接和断开 Codex 钩子：只增删 `~/.codex/hooks.json` 里命令带 `lumo-hook` 的条目，别人的（比如 herdr）一个不动。规则和 `DESIGN.md` 3.8 一样：先备份、先写临时文件再改名、保持键顺序。
 - 发现会话、判断状态，按第 4 节的结果分三路：
   - **开着还是关了，靠扫进程。** 定时找终端里的 Codex TUI 进程（有 tty、不是 app-server、不在 ChatGPT.app 里）。会话绑定的 TUI 进程不在了，就算关闭，不等 `SessionEnd`。
   - **会话对应哪个 TUI 进程，靠匹配。** 新的 rollout 文件出现（或收到钩子）时，在 cwd 相同的 TUI 进程里挑启动时间在会话创建之前、而且最接近的那个。`codex resume <id>` 直接从命令行认。同一个目录同时开了好几个、对不上的时候，会话照样显示，只是「跳回终端」退化成切到终端应用，不猜错。
   - **忙还是闲，靠钩子加 rollout。** `UserPromptSubmit`、`PostToolUse` 算在忙，`PermissionRequest` 算等你确认，`Stop` 算空闲。钩子覆盖不到的两种情况读 rollout 的结尾：`turn_aborted`（拒绝授权、按 Esc 打断）回到空闲，`task_complete` 带 `error` 算出错。状态机 `SessionTracker` 尽量共用。
-  - 过滤掉不该进面板的：只收 `originator` 是 `codex-tui` 的会话。`codex_exec`（包括 AgentBell 自己在后台跑的）和桌面应用的都不进面板。
+  - 过滤掉不该进面板的：只收 `originator` 是 `codex-tui` 的会话。`codex_exec`（包括 LUMO 自己在后台跑的）和桌面应用的都不进面板。
   - 备选（没验证）：直接连 Codex 的 app-server 问它加载了哪些会话。协议还在变，扫进程不够用时再看。
 - 标题和最近一句话从 rollout 文件读（`session_index.jsonl` 作备用）。
 - 跳回终端、恢复（`codex resume <id>`）、「新建会话」里可以选 Codex。
@@ -142,7 +142,7 @@
 **做什么**
 
 - Codex 会话可以「加入任务」，任务的工作区能恢复 Codex 会话。
-- 「开始处理」「处理评审意见」「带着一段文字开会话」可以选用 Codex 开，任务文件夹用 `--add-dir` 传进去。会话 ID 不能预先指定，开起来以后再关联到任务和问题（用阶段 2 的匹配：cwd 加启动时间，AgentBell 自己开的进程 pid 是知道的，更好认）。
+- 「开始处理」「处理评审意见」「带着一段文字开会话」可以选用 Codex 开，任务文件夹用 `--add-dir` 传进去。会话 ID 不能预先指定，开起来以后再关联到任务和问题（用阶段 2 的匹配：cwd 加启动时间，LUMO 自己开的进程 pid 是知道的，更好认）。
 - 回填解决办法、回填处置能读 Codex 会话的最后回复。
 - 小结和周报的素材读得到 Codex 会话的提问和回答。
 
@@ -175,7 +175,7 @@
 
 **验收**
 
-- 一台没装过 AgentBell 的 Mac，只看引导和说明就能装好、连上、收到第一条通知。
+- 一台没装过 LUMO 的 Mac，只看引导和说明就能装好、连上、收到第一条通知。
 
 ### 阶段 5：质量底线（贯穿全程）
 

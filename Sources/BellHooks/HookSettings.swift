@@ -15,11 +15,11 @@ public enum HookSettingsError: Error, Equatable, Sendable {
     case writeFailed
 }
 
-/// Adds and removes AgentBell's hooks in `~/.claude/settings.json` (DESIGN.md §3.8).
-/// Ours are the hooks whose command mentions `agent-bell-hook`; nothing else is touched,
+/// Adds and removes LUMO's hooks in `~/.claude/settings.json` (DESIGN.md §3.8).
+/// Ours are the hooks whose command mentions `lumo-hook`; nothing else is touched,
 /// so AI Pet's or AgentDock's hooks next to ours stay as they are.
 public enum HookSettings {
-    static let marker = "agent-bell-hook"
+    static let marker = "lumo-hook"
     /// The events forwarded; must match what `HookEvent` understands.
     public static let events = [
         "SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse",
@@ -27,7 +27,7 @@ public enum HookSettings {
     ]
     /// Only the notifications that mean Claude is stuck until the user answers.
     static let notificationMatcher = "permission_prompt|elicitation_dialog"
-    static let backupSuffix = ".agent-bell-backup"
+    static let backupSuffix = ".lumo-backup"
     static let timeoutSeconds = "5"
 
     /// Quiet and successful even after the program is removed.
@@ -178,7 +178,7 @@ public enum HookSettings {
         } else {
             try? fileManager.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
         }
-        let temp = target.deletingLastPathComponent().appendingPathComponent(".settings.json.agent-bell-tmp")
+        let temp = target.deletingLastPathComponent().appendingPathComponent(".settings.json.lumo-tmp")
         let text = settings.printed() + (newline ? "\n" : "")
         guard fileManager.createFile(atPath: temp.path, contents: Data(text.utf8), attributes: [.posixPermissions: permissions]) else {
             throw HookSettingsError.writeFailed

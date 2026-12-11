@@ -5,7 +5,7 @@
 - `KeyVaultCore`：`SecretEntry`、`SecretVault`、提供方识别、`.env`／JSON／TOML／YAML 导入解析、加密导出（PBKDF2 + AES-GCM）和 `.env` 导出。
 - `KeyVaultStore`：`VaultSession`，把上锁规则收在一处：解锁前不读钥匙串，离开、空闲、锁屏时上锁，每次导出都重新验证，同一时间只有一个验证弹窗。
 
-放在 AgentBell 仓库的 `Packages/key-vault-kit`，不单独发布。AgentBell 用 `.package(path: "Packages/key-vault-kit")` 引用；本机的其他 App 用指向这个目录的路径引用。改这里的代码要同时照顾两边，改完先跑本包的测试：
+放在 LUMO 仓库的 `Packages/key-vault-kit`，不单独发布。 LUMO 用 `.package(path: "Packages/key-vault-kit")` 引用；本机的其他 App 用指向这个目录的路径引用。改这里的代码要同时照顾两边，改完先跑本包的测试：
 
 ```sh
 swift test --package-path Packages/key-vault-kit

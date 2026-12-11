@@ -152,7 +152,7 @@ public enum ReviewRunner {
         for ref in [sourceRef, targetRef] {
             _ = try await runGit(git, directory, ["check-ref-format", ref], failure: "源分支或目标分支格式无效。")
         }
-        let namespace = "refs/agentbell/review/\(UUID().uuidString)"
+        let namespace = "refs/lumo/review/\(UUID().uuidString)"
         let headRef = namespace + "/head"
         let baseRef = namespace + "/target"
         do {

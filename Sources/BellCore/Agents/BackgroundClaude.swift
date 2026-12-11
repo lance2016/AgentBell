@@ -1,7 +1,7 @@
 import BellSupport
 import Foundation
 
-/// What AgentBell's own `claude -p` runs share: code review, weekly report, task summary.
+/// What LUMO's own `claude -p` runs share: code review, weekly report, task summary.
 /// Each brings its prompt and material, the tools it allows and the folder it runs in;
 /// this hands the input over as a file on stdin, keeps the folder's own settings, hooks
 /// and MCP servers out, and returns the answer with the session, to resume in a terminal.

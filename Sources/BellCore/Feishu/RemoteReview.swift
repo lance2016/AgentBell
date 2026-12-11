@@ -53,7 +53,7 @@ public enum RemoteReview {
         var blocks = [facts(record), findings(counts)]
         if let link = link(record) { blocks.append(link) }
         return FeishuCard(title: "审查完成 · \(name(record))", tone: serious ? .orange : .green, blocks: blocks,
-                          note: "完整报告在 AgentBell 的审查窗口里")
+                          note: "完整报告在 LUMO 的审查窗口里")
     }
 
     /// A report already covers the MR's latest commit: nothing ran again.
@@ -62,7 +62,7 @@ public enum RemoteReview {
         var blocks = ["最新提交 `\(record.head.prefix(7))` 在 \(finished) 审过，没有再跑一次", findings(severityCounts(report))]
         if let link = link(record) { blocks.append(link) }
         return FeishuCard(title: "已经审过 · \(name(record))", tone: .grey, blocks: blocks,
-                          note: "完整报告在 AgentBell 的审查窗口里")
+                          note: "完整报告在 LUMO 的审查窗口里")
     }
 
     public static func failed(_ request: ReviewRequest, repository: String, message: String) -> FeishuCard {

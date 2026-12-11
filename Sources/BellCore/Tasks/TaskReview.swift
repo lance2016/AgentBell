@@ -7,9 +7,9 @@ public struct TaskReview: Sendable, Equatable, Identifiable {
     public internal(set) var number: Int
     public var id: Int { number }
     public var title: String
-    /// The report as received, AgentBell's header included.
+    /// The report as received, LUMO's header included.
     public var report: String
-    /// The branch and the commit the report was written against, from AgentBell's
+    /// The branch and the commit the report was written against, from LUMO's
     /// header when it has one.
     public var branch: String?
     public var head: String?
@@ -24,7 +24,7 @@ public struct TaskReview: Sendable, Equatable, Identifiable {
     public let createdAt: Date
     public private(set) var handledAt: Date?
 
-    /// A report as received. AgentBell's header gives the branch, commit and MR.
+    /// A report as received. LUMO's header gives the branch, commit and MR.
     public init(report: String, repository: String? = nil, createdAt: Date) {
         let header = ReviewHeader(report)
         let text = report.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -82,7 +82,7 @@ public struct TaskReview: Sendable, Equatable, Identifiable {
     }
 }
 
-/// The lines AgentBell puts at the top of each review report (`ReviewRunner.run`).
+/// The lines LUMO puts at the top of each review report (`ReviewRunner.run`).
 public struct ReviewHeader: Sendable, Equatable {
     public let sourceBranch: String
     public let targetBranch: String
@@ -101,7 +101,7 @@ public struct ReviewHeader: Sendable, Equatable {
         return Int(url[marker.upperBound...].prefix { $0.isNumber })
     }
 
-    /// Nil when the text does not start with AgentBell's `## Review` header.
+    /// Nil when the text does not start with LUMO's `## Review` header.
     public init?(_ report: String) {
         let lines = report.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
         guard let start = lines.firstIndex(where: { !$0.isEmpty }), lines[start] == "## Review" else { return nil }
@@ -184,7 +184,7 @@ public enum ReviewDocument {
         return blocks.joined(separator: "\n\n") + "\n"
     }
 
-    /// The report may hold `## ` headings of its own (AgentBell's starts with one), so the
+    /// The report may hold `## ` headings of its own (LUMO's starts with one), so the
     /// disposition is only what follows the last `## 处置`.
     static func parse(_ text: String, number: Int) -> TaskReview {
         var lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")

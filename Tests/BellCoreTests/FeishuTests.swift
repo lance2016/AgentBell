@@ -80,7 +80,7 @@ struct FeishuEventTests {
         """.utf8)
     }
 
-    static let botMention = #"[{"key":"@_user_1","id":{"open_id":"ou_bot"},"name":"AgentBell"}]"#
+    static let botMention = #"[{"key":"@_user_1","id":{"open_id":"ou_bot"},"name":"LUMO"}]"#
 
     @Test func readsAGroupTextMentioningTheBot() throws {
         let data = Self.envelope(content: #"{"text":"@_user_1 hello"}"#, mentions: Self.botMention)
@@ -322,7 +322,7 @@ struct FeishuAPITests {
     }
 
     @Test func cardsSerializeAsInteractiveContent() throws {
-        let card = FeishuCard(title: "测试", tone: .blue, blocks: ["**粗体**"], note: "来自 AgentBell")
+        let card = FeishuCard(title: "测试", tone: .blue, blocks: ["**粗体**"], note: "来自 LUMO")
         let content = FeishuAPI.Content.card(card)
         #expect(content.messageType == "interactive")
         let object = try JSONSerialization.jsonObject(with: Data(content.serialized.utf8)) as? [String: Any]
@@ -347,8 +347,8 @@ struct FeishuAPITests {
     }
 
     @Test func readsBotInfo() throws {
-        let info = try FeishuAPI.parseBotInfo(Data(#"{"code":0,"msg":"ok","bot":{"app_name":"AgentBell","open_id":"ou_bot"}}"#.utf8), status: 200)
-        #expect(info == .init(name: "AgentBell", openID: "ou_bot"))
+        let info = try FeishuAPI.parseBotInfo(Data(#"{"code":0,"msg":"ok","bot":{"app_name":"LUMO","open_id":"ou_bot"}}"#.utf8), status: 200)
+        #expect(info == .init(name: "LUMO", openID: "ou_bot"))
     }
 
     @Test func readsAGroupsName() throws {

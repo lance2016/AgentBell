@@ -157,7 +157,7 @@ public enum RequirementCards {
     /// An empty form from the menu's 提需求: whoever submits it is the reporter.
     public static let blankForm = FeishuCard(
         title: "提需求", tone: .blue, blocks: ["写清楚现在是什么情况、想要什么、怎样算做完。标题必填，其余能填多少填多少。"],
-        note: "提交后进麦麦的需求页，开发会在那里评估",
+        note: "提交后进 LUMO 的需求页，开发会在那里评估",
         form: FeishuCard.Form(fields: RequirementForm.fields(title: "", body: RequirementBody(), priority: nil, kind: nil),
                               buttons: [.init(name: RequirementForm.create, text: "提交", style: .primary)]))
 
@@ -166,7 +166,7 @@ public enum RequirementCards {
 
     public static func submitted(_ requirement: Requirement) -> FeishuCard {
         FeishuCard(title: "已提交 \(requirement.code)", tone: .green,
-                   blocks: ["**\(escape(requirement.title))**", "开发会在麦麦里评估，接受、完成或者不做时会私聊告诉你。"],
+                   blocks: ["**\(escape(requirement.title))**", "开发会在 LUMO 里评估，接受、完成或者不做时会私聊告诉你。"],
                    note: "还想补充，直接回复这张卡片")
     }
 

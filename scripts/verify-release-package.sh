@@ -19,20 +19,14 @@ assert_value() {
 plutil -lint "$PLIST"
 assert_value CFBundleName "$DISPLAY_NAME"
 assert_value CFBundleDisplayName "$DISPLAY_NAME"
-assert_value AgentBellCanonicalAppBasename "$APP_BASENAME"
-i=0
-for previous in "${PREVIOUS_APP_BASENAMES[@]}"; do
-  assert_value "AgentBellPreviousAppBasenames:$i" "$previous"
-  i=$((i+1))
-done
 assert_value CFBundleIconFile AppIcon
-assert_value CFBundleIdentifier com.agentbell.AgentBell
-assert_value CFBundleExecutable AgentBell
+assert_value CFBundleIdentifier com.lumo.Lumo
+assert_value CFBundleExecutable Lumo
 assert_value CFBundleShortVersionString "$VERSION"
-[[ -x "$APP/Contents/MacOS/AgentBell" ]] || fail "app executable missing"
-[[ -x "$APP/Contents/MacOS/agent-bell-hook" ]] || fail "existing hook executable missing"
+[[ -x "$APP/Contents/MacOS/Lumo" ]] || fail "app executable missing"
+[[ -x "$APP/Contents/MacOS/lumo-hook" ]] || fail "hook executable missing"
 [[ -s "$APP/Contents/Resources/AppIcon.icns" ]] || fail "app icon missing"
 cmp -s "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns" || fail "app icon differs from source artwork"
-codesign --verify --strict "$APP/Contents/MacOS/agent-bell-hook"
+codesign --verify --strict "$APP/Contents/MacOS/lumo-hook"
 codesign --verify --strict "$APP"
-printf 'Verified %s %s package and preserved app/hook identity.\n' "$DISPLAY_NAME" "$VERSION"
+printf 'Verified %s %s package.\n' "$DISPLAY_NAME" "$VERSION"

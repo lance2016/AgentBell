@@ -1,4 +1,4 @@
-# AgentBell 界面设计
+# LUMO 界面设计
 
 界面以本文为准。`DESIGN.md` 第 3.6 节的草图只说明有哪些内容。
 
@@ -82,11 +82,11 @@
 | 在工作 | 这一轮结束，还有后台任务 | 后台在跑，后台任务唤醒后回到在工作 |
 | 在工作 | 报错 | 出错 |
 | 在工作 | 你按 Esc 打断 | 已打断，5 分钟后变空闲 |
-| 做完 | 你从 AgentBell 回到终端或打开详情 | 空闲 |
+| 做完 | 你从 LUMO 回到终端或打开详情 | 空闲 |
 | 做完、出错、空闲 | 你发了下一句 | 在工作 |
 | 任何 | 进程退出 | 已结束，进「已关闭」 |
 
-"做完"是未读的意思：绿灯一直亮着，直到你从 AgentBell 回到这个会话的终端、打开它的详情，或者它开始了下一轮，才变成"空闲"。变成空闲时用时仍从做完那一刻算，行不会跳到最前，也不会变成"刚刚"。不经过 AgentBell 直接切到终端，AgentBell 不知道你看过，绿灯会亮到下一轮开始。"已打断"5 分钟后变成空闲；"出错了"一直保留到下一轮。
+"做完"是未读的意思：绿灯一直亮着，直到你从 LUMO 回到这个会话的终端、打开它的详情，或者它开始了下一轮，才变成"空闲"。变成空闲时用时仍从做完那一刻算，行不会跳到最前，也不会变成"刚刚"。不经过 LUMO 直接切到终端，LUMO 不知道你看过，绿灯会亮到下一轮开始。"已打断"5 分钟后变成空闲；"出错了"一直保留到下一轮。
 
 ### 2.3 字体
 
@@ -139,7 +139,7 @@
 | 会议模式中 | 提示符＋暂停号（盖过上面几种） | 有人等时照样写个数 |
 
 - 不闪烁。符号、数字和 VoiceOver 状态随会话变化。会议模式中 VoiceOver 和悬停提示先说"会议模式中"，有结束时间时带上。
-- 左键打开工作台；右键或按住 Control 点按弹出菜单，VoiceOver 用「显示菜单」动作。菜单和桌面角色的右键菜单是同一份，依次是：打开工作台、快捷链接、回到等你的会话（有人等时才有）、收起所有气泡（有气泡时才有）、排列方式 ▸；会议模式 ▸（开着时换成「结束会议模式（15:30 自动结束）」）；桌面角色独有的角色 ▸、大小 ▸、显示气泡、回到右下角（不在右下角时才有）；设置…（打开上次看的设置页）、检查更新…；隐藏桌面角色（只在桌面角色的菜单里，且菜单栏图标开着时）、退出麦麦。右键菜单不显示快捷键（HIG：麦麦平时不在前台，看到 ⌘Q 在终端里按下去会退出终端）。
+- 左键打开工作台；右键或按住 Control 点按弹出菜单，VoiceOver 用「显示菜单」动作。菜单和桌面角色的右键菜单是同一份，依次是：打开工作台、快捷链接、回到等你的会话（有人等时才有）、收起所有气泡（有气泡时才有）、排列方式 ▸；会议模式 ▸（开着时换成「结束会议模式（15:30 自动结束）」）；桌面宠物独有的大小 ▸、显示气泡、回到右下角（不在右下角时才有）；设置…（打开上次看的设置页）、检查更新…；隐藏桌面角色（只在桌面角色的菜单里，且菜单栏图标开着时）、退出 LUMO 。右键菜单不显示快捷键（HIG：LUMO 平时不在前台，看到 ⌘Q 在终端里按下去会退出终端）。
 
 ## 4. 面板
 
@@ -173,7 +173,7 @@
 
 ### 4.2 标题行
 
-- **列表：** 左边是应用图标和"AgentBell"（面板也能以窗口打开，这时需要名字），右边是搜索按钮、「新建会话 ⌄」和 `···`。
+- **列表：** 左边是应用图标和"LUMO"（面板也能以窗口打开，这时需要名字），右边是搜索按钮、「新建会话 ⌄」和 `···`。
 - **侧栏：** 项目名是普通标题，不能点。后面是项目文件夹当前检出的分支（分支图标加 SF Mono 11，次文字色），只显示、不能点：在这里切分支等于在仓库里 checkout，会影响开着的会话。会话行显示会话自己最后工作的分支，从 Claude Code 对话记录每行带的 `gitBranch` 读出：几个会话共用一个目录时，别的会话切了分支，这一行仍写它自己的。开着的会话所在目录已经不在它的分支上时，分支改用琥珀色，悬停写出目录现在的分支。再往右一句状态，写待确认、出错、做完和在工作的数量（按这个顺序），都没有就省略。右端是搜索框、「新建会话 ⌄」和 `···`，和邮件、访达一样。搜索范围是所有项目，提示文字写"搜索会话或项目"。搜索也匹配会话分支和代码审查范围，命中的文字用系统查找的黄色高亮。内容区宽 560 以上时搜索框常驻（宽 200）；更窄时（600 宽的面板）收成放大镜按钮，点它或按 ⌘F 展开，展开后占满标题行，「新建会话」暂时让位。开发任务、代码审查、周报页不放搜索框，它们有自己的列表。
 - **详情：** 左边是返回按钮"‹ 项目名"。
 - 「新建会话」是拆分按钮，只管新建会话。点按钮本身，直接在当前项目里新建（⌘N 同样）：打开着详情时是这个会话的项目；侧栏模式是选中的项目；列表模式是选中那一行的项目。搜索、待处理、开发任务、代码审查、周报页没有当前项目，点按钮只展开菜单。点下拉箭头选别的地方：置顶项目、最近项目、选择文件夹…。旁边的 `···` 放其它操作：带着一段文字开会话…、处理评审意见…、新建代码审查…。侧栏的项目行悬停时，行尾的个数换成一个 `+`，点它在这个项目里新建会话；收起的侧栏放不下，不显示。项目有几个检出（主检出加 Git worktree）时，先弹框选在哪个目录开，每项写"主检出 · 目录名 · 分支"或"Worktree · 目录名 · 分支"，完整路径在悬停提示里；从任务恢复会话、原目录不能用时也是这个弹框。
@@ -190,20 +190,20 @@
 - **第一行：** 灯、会话名（13pt 600，行里最显眼；Claude 自己起的标题；没有就用这一轮提问的第一行；一行放不下就截断）、右对齐的状态字和用时（"等你 · 3 分钟前"）。状态字只在等你时用琥珀文字色、出错时用红色，其余次文字色；已结束、已关闭和状态待确认的行只写用时。空闲的行也只写用时：空心灯已经说明没事，一列"空闲"只是噪音。已结束的会话名用 500 和次文字色。
 - **第二行：** 最近一轮的摘要，只占一行，放不下截断，次文字色。等你时写想做什么（"想改 PetSpeech.tsx，等你点头""有话问你""写好计划了，等你过目"），用琥珀文字色；工作时写当前活动；做完时写回复的第一行；出错时写原因。只剩状态字（"在工作""空闲"）又不需要你处理时，改写这一轮问了什么，前面加次文字色、500 字重的"你："。会话列表本身宽 520 以上时（会话窗口，不是 600 宽的面板），摘要分两行：先是"你："加这一轮问了什么（弱文字色），再是上面这句（次文字色，等你时仍是琥珀），深浅差一级，两行不会被读成同一句话折行；主文字色只留给会话名，眼睛先落在标题上；两行间距 2，标题到摘要 4，摘要到分支那行 8；两句里有一句什么都不多说（只剩状态字、或问的就是标题）时，仍然只写一行。按列表的实际宽度判断，不按排列方式判断。
 - **第三行：** 有关联任务、会话类型、项目名或 Worktree 信息时才显示。项目名用于跨项目的列表。在独立工作目录里运行的会话标出它当前检出的分支，分支图标换成 Worktree 的图标（`rectangle.stack`），悬停写出 Worktree 路径；读不到分支时才单独写一个"Worktree"。都不加底色，这一行只有类型标签有底色。代码审查显示"源分支 → 目标分支"，范围取自 `review.json`。关闭的会话保留 Worktree 信息，普通会话行保持简洁。
-- **类型标签：** 让开发任务和代码审查会话和普通会话区分开，在摘要下方显示。代码审查会话写「代码审查」，周报会话写「周报」，加入了未完成开发任务的写「任务 · 任务名」。18pt 高，图标加文字，强调色字、10% 强调色底，空间不足时截断任务名。普通会话没有标签。代码审查只认 AgentBell 自己发起的审查；在普通会话里手动跑的审查认不出来。
+- **类型标签：** 让开发任务和代码审查会话和普通会话区分开，在摘要下方显示。代码审查会话写「代码审查」，周报会话写「周报」，加入了未完成开发任务的写「任务 · 任务名」。18pt 高，图标加文字，强调色字、10% 强调色底，空间不足时截断任务名。普通会话没有标签。代码审查只认 LUMO 自己发起的审查；在普通会话里手动跑的审查认不出来。
 - **用时：** 不到 1 分钟写"刚刚"，然后是"3 分""1 小时 5 分"。
 - **点一行：** 回到终端。查看详情（见 4.10）在行尾的 `···` 菜单里，也可以按 ⌘I。
 - **已结束的会话**没有终端可以回，点了就在新终端里、在它原来的目录执行 `claude --resume <id>`。目录已经不在时弹框说明。只想要命令的话，右键「复制恢复命令」（⌘C）。
 - **行尾：** 用时后面是查看详情（ⓘ）和 `···`，两个都只在悬停或选中时出现，位置一直留着，用时不会跳。菜单内容与右键菜单一致。
 - **关闭会话：** 先弹确认框，标题"关闭「会话名」？"，说明"会结束这个会话的 Claude 进程，正在进行的这一轮会中断。对话会保留，之后可以用 claude --resume 恢复。"，按钮「关闭会话」（破坏性）和「取消」（HIG：难以撤回的破坏性操作先确认）。确认后状态说明那一行临时写"正在关闭…"，下一次刷新时这一行移进「已关闭」；进程核对不上时写"没能关闭：找不到这个会话的 Claude 进程"。
 - **右键菜单：** 点一行已经是回到终端，所以菜单从其余的事开始，按"在哪里起作用"分三组：
-  - 在 AgentBell 里：查看详情（⌘I）、重命名…、加入任务 ▸
-  - 去 AgentBell 外面：回到终端（↩，会话开着时）或在终端恢复（↩，会话已结束时）、复制恢复命令（⌘C）、在访达中显示
+  - 在 LUMO 里：查看详情（⌘I）、重命名…、加入任务 ▸
+  - 去 LUMO 外面：回到终端（↩，会话开着时）或在终端恢复（↩，会话已结束时）、复制恢复命令（⌘C）、在访达中显示
   - 破坏性的单独放最后：关闭会话…（只有开着的会话有）
 
   菜单项右边写着快捷键，它们作用在选中的那一行。`···` 菜单里 ⌘C 不显示，因为和窗口的"拷贝"重复，AppKit 会把它去掉；⌘C 照样能用。这些命令在主界面里的入口是行尾的 `···`（HIG：右键菜单里的命令在主界面里要有别的入口）。
-- **重命名：** 行里和详情里都是就地改：标题换成输入框（自动聚焦、全选原名），右边一个强调色的 ✓ 保存、一个中性的 ✕ 取消。回车保存，Esc 取消。首尾空格去掉；空名字不能保存；没改就直接收起，不写文件；把会话自己原来的标题改回去，等于去掉 AgentBell 起的名字。先写文件、写成功才换名字，失败时保留原名，在输入框下面用红字说明。行里改名时不进详情，行高不变，点输入框不会回到终端；详情里改名时主按钮不响应回车。行里从 `···` 或右键菜单的「重命名…」进入；详情标题右边有一支铅笔，详情的「···」菜单里不放重命名。名字只存在 AgentBell 里（`titles.json`，按会话 id），会话关掉、被清出「已关闭」、再 `claude --resume` 回来都还在；Claude Code 没有外部改名的接口，所以终端和 `claude --resume` 列表里的名字不变。
-- **标题的来源：** AgentBell 里起的名字，然后是 `/rename` 的名字（开着时来自 `claude agents`，关掉后来自对话记录里的 `custom-title`），然后是代码审查会话的"审查 源分支"（旧检出写"代码审查"；审查用 `-p` 跑，Claude 不会起标题），然后是 Claude 自己的标题，最后是这一轮的提问。AgentBell 发出的审查提示词不算你的提问，不出现在"你："那一行。
+- **重命名：** 行里和详情里都是就地改：标题换成输入框（自动聚焦、全选原名），右边一个强调色的 ✓ 保存、一个中性的 ✕ 取消。回车保存，Esc 取消。首尾空格去掉；空名字不能保存；没改就直接收起，不写文件；把会话自己原来的标题改回去，等于去掉 LUMO 起的名字。先写文件、写成功才换名字，失败时保留原名，在输入框下面用红字说明。行里改名时不进详情，行高不变，点输入框不会回到终端；详情里改名时主按钮不响应回车。行里从 `···` 或右键菜单的「重命名…」进入；详情标题右边有一支铅笔，详情的「···」菜单里不放重命名。名字只存在 LUMO 里（`titles.json`，按会话 id），会话关掉、被清出「已关闭」、再 `claude --resume` 回来都还在；Claude Code 没有外部改名的接口，所以终端和 `claude --resume` 列表里的名字不变。
+- **标题的来源：** LUMO 里起的名字，然后是 `/rename` 的名字（开着时来自 `claude agents`，关掉后来自对话记录里的 `custom-title`），然后是代码审查会话的"审查 源分支"（旧检出写"代码审查"；审查用 `-p` 跑，Claude 不会起标题），然后是 Claude 自己的标题，最后是这一轮的提问。 LUMO 发出的审查提示词不算你的提问，不出现在"你："那一行。
 - **悬停：** 只换底色，不位移、不放大。
 - **跳转失败**（终端已经关了）：第二行临时显示"找不到这个终端，已复制恢复命令"。
 
@@ -211,11 +211,11 @@
 
 会话退出后收进「已关闭」，默认折叠成一张单独的卡片，一行标题后面写个数。点开就在原地展开，行高 32，只显示会话名和时间。侧栏模式下，开着的会话每个一张卡片（圆角 12，卡片之间隔 8，悬停和选中的底色在卡片里缩进 4），「已关闭」在它们下面另一张卡片，里面仍是紧凑列表；「待处理」页的会话也是每个一张卡片；待确认和出错的都有时，上面一排筛选「全部」「待确认」「出错」，带个数，只剩一种时这排不出现。列表模式（宽 400）仍按项目分组放在一张卡片里，只列 24 小时内关闭的会话；项目里没有开着的会话时，「已关闭」直接展开，不能折叠。
 
-**侧栏模式的「已关闭」只有一张卡片，一条规则：** 会话一直留到 Claude Code 清理它的记录为止（`~/.claude/projects`，默认 30 天，AgentBell 只读不删）。卡片里合着两种来源，用户看不出区别：AgentBell 亲眼看到关闭的会话（关闭后马上出现，不用等扫描），和只有 Claude Code 文件里有的会话（比如 AgentBell 没在运行时关掉的、或更早的）。同一个会话两边都有时用 AgentBell 的。全部按关闭时间倒序，按天分组（今天、昨天、"11月27日 周五"），一次显示 30 个，底部「显示更多」。文件里的会话标题在后台读，读的时候底部转圈。点一行在终端恢复。搜索暂时只搜 AgentBell 看到关闭的那部分。
+**侧栏模式的「已关闭」只有一张卡片，一条规则：** 会话一直留到 Claude Code 清理它的记录为止（`~/.claude/projects`，默认 30 天，LUMO 只读不删）。卡片里合着两种来源，用户看不出区别：LUMO 亲眼看到关闭的会话（关闭后马上出现，不用等扫描），和只有 Claude Code 文件里有的会话（比如 LUMO 没在运行时关掉的、或更早的）。同一个会话两边都有时用 LUMO 的。全部按关闭时间倒序，按天分组（今天、昨天、"11月27日 周五"），一次显示 30 个，底部「显示更多」。文件里的会话标题在后台读，读的时候底部转圈。点一行在终端恢复。搜索暂时只搜 LUMO 看到关闭的那部分。
 
 **更早的项目：** 30 天内有会话、但 24 小时内没开过也没关过会话的项目，收在侧栏项目列表最下面的「更早的项目」折叠组里，默认折叠，选中其中一个时自动展开。右键有新建会话、在访达中显示、从列表中移除。
 
-**从列表中移除：** 没有开着的会话的项目，右键最后一项（破坏性样式）。清掉它的已关闭记录，取消置顶，也不再出现在「更早的项目」里，直到这个项目有了新会话。只改 AgentBell 的列表，不动 Claude Code 的文件。
+**从列表中移除：** 没有开着的会话的项目，右键最后一项（破坏性样式）。清掉它的已关闭记录，取消置顶，也不再出现在「更早的项目」里，直到这个项目有了新会话。只改 LUMO 的列表，不动 Claude Code 的文件。
 
 ### 4.6 页脚
 
@@ -319,12 +319,12 @@
 - **分支和推送：** 工作区每行下面一行写分支和 origin 的关系，每 10 秒从 git 现读一次，所以在终端里提交、推送后这里也跟着变：和 origin/分支 一致（次文字色）、还没推送到 origin、有 N 个提交没推送（琥珀色）、origin 比本地多 N 个提交、和 origin 已分叉：本地多 N 个，origin 多 N 个（琥珀色）；有改动时后面加"· N 个文件未提交"。右边按状态出现「提交…」（有改动时）、「推送…」（没推送或有新提交时）、「强制推送…」（已分叉时，红字）；默认分支、main、master、develop、dev、trunk、release 开头的分支已分叉时不出现强制推送，状态里写"长期分支请在终端处理"。仓库有 `.pre-commit-config.yaml` 但本机没装提交钩子时，再加一行琥珀色提示和「安装钩子」（运行 `pre-commit install`；本机没有 pre-commit 时红字写安装命令）。
   - **提交：** 440pt 宽的 sheet。最上面的框用等宽粗体写"分支 名字"；在长期分支上提交时琥珀色提醒。下面列出全部改动（会 `git add -A` 一起提交）、提交信息、「修改上一次提交（amend）」（勾上时带出上次的信息；上次提交已推送时提醒之后要强制推送），最后一行灰色等宽字写实际命令。提交钩子用登录 shell 的 PATH 运行；失败时红字、钩子输出（可选中）、「复制输出」「回到终端」，按钮变成「再提交一次」。
   - **推送／强制推送：** 打开时先拉取这个分支在 origin 上的状态（只更新 `refs/remotes/origin/分支`）。最上面的框写"本地分支 X"和"推到 origin/X"：永远推到同名分支（`refs/heads/X:refs/heads/X`），不跟随分支的 upstream。下面列要推送的提交；强制推送再列 origin 上会被覆盖的提交（红字，带作者），说明用的是 `--force-with-lease`。拒绝的情况红字写原因、不给按钮：没有新提交、只是落后、长期分支要强推、被覆盖的提交里有别人（作者邮箱不是本机 `user.email`）的。然后是推送前检查的命令（没设时提示在 `···` 里设置）和实际的 git 命令。按钮「推送」或红色的「强制推送」（⌘↩）：先跑检查，过了再推；推送前再核对一次分支和 HEAD 没变，强推前再核对一次不是长期分支。失败时和提交一样显示输出，什么都没覆盖。
-  - **推送前检查：** 工作区 `···` 里「推送前检查…」，每个仓库一条 shell 命令（同一仓库的 worktree 共用），存在 AgentBell 的设置里，不写进仓库；留空就是不检查，默认不检查。在仓库根目录用登录 shell 运行，`$BASE_SHA` 是当前分支和 origin 默认分支的分叉点。按仓库里的文件给建议：有 pre-commit 配置时是 `pre-commit run --from-ref "$BASE_SHA" --to-ref HEAD --show-diff-on-failure`，否则 `make lint` 或 `npm run lint`，「用这条」填进去。推送、强制推送、提交 MR 勾了「先推送」时都会先跑它，没过就不推送。
+  - **推送前检查：** 工作区 `···` 里「推送前检查…」，每个仓库一条 shell 命令（同一仓库的 worktree 共用），存在 LUMO 的设置里，不写进仓库；留空就是不检查，默认不检查。在仓库根目录用登录 shell 运行，`$BASE_SHA` 是当前分支和 origin 默认分支的分叉点。按仓库里的文件给建议：有 pre-commit 配置时是 `pre-commit run --from-ref "$BASE_SHA" --to-ref HEAD --show-diff-on-failure`，否则 `make lint` 或 `npm run lint`，「用这条」填进去。推送、强制推送、提交 MR 勾了「先推送」时都会先跑它，没过就不推送。
 - **在开发记录里问 Claude：** 不占侧栏（侧栏只放页面，点了会打开终端的动作不放这里）。搜索时，结果最下面固定一张卡片「在开发记录里问 Claude」，第二行是搜索框里的字，图标 `arrow.up.forward.app` 对齐会话行的灯。搜到会话时它排在会话后面，没搜到时排在"没有匹配的会话"下面。点了在任务文件夹开一个新的 Claude 会话，周报和审查报告目录一起加进去，搜索框里的字直接作为问题发出。一个任务、一份周报、一次审查都没有时不出现。
 - **生成周报和月报：** 时间选择是四段：本周、上周、本月、上月。选了月份，"已有周报"一行写当月有几周已经写过周报，其余几周从会话记录补。"素材"一组是会话记录、开发记录、审查记录三个勾选框，后面写各有多少（开发记录列前三个任务名），这一期没有内容的来源不出现；脚注说关联到任务的会话写在任务下面、同一个会话只出现一次。按钮和标题随时间写"生成周报"或"生成月报"。
 - **从会话加入：** 会话详情的按钮行和会话行的右键菜单都有「加入任务」：新建任务（以会话标题命名，状态进行中，打开后标题可直接改），加入已有的未完成任务，或跳到它已经在的任务。同一个目录只算一个工作区，显示最新的会话；再加入同目录的会话，旧的会话仍然记在任务里。
 - **问题的文件：** 每条问题是任务文件夹里 `issues/` 下的一个 Markdown 文件，名字是"编号 标题"（`03 登录超时.md`），附件在它旁边（`03-截图.png`）。来源、状态、时间、不处理的理由写在文件头的属性区（Obsidian 显示为属性），正文是标题、描述、「链接」和「附件」两节。手动改了文件，应用里跟着变；没有编号开头的 Markdown 文件不算问题，原样留着。删除问题把文件和附件移到废纸篓。
-- **保存：** 每个任务一个文件夹，默认在 `~/Library/Application Support/AgentBell/Tasks/`，可以在「设置 › 工作流 › 开发任务」里换，换的时候已有任务一起移过去。文件夹名是"创建日期 标题"，改标题时跟着改；手动改过名的不动。里面的 `task.md` 是标题、下一步和说明，用任何编辑器改了，应用里跟着变；`task.json` 是 id、状态和关联的会话。详情右上角 `···` 里有「在访达中显示」。删除任务把文件夹移到废纸篓。某个任务的文件读不出来时只跳过它，原样留着，其他任务照常显示。1.x 的 `tasks.json` 在第一次启动时迁移过来，原文件改名成 `tasks.json.migrated` 留着。
+- **保存：** 每个任务一个文件夹，默认在 `~/Library/Application Support/LUMO/Tasks/`，可以在「设置 › 工作流 › 开发任务」里换，换的时候已有任务一起移过去。文件夹名是"创建日期 标题"，改标题时跟着改；手动改过名的不动。里面的 `task.md` 是标题、下一步和说明，用任何编辑器改了，应用里跟着变；`task.json` 是 id、状态和关联的会话。详情右上角 `···` 里有「在访达中显示」。删除任务把文件夹移到废纸篓。某个任务的文件读不出来时只跳过它，原样留着，其他任务照常显示。1.x 的 `tasks.json` 在第一次启动时迁移过来，原文件改名成 `tasks.json.migrated` 留着。
 
 ## 5. 通知
 
@@ -350,8 +350,8 @@
   | 每隔一段时间的提醒（久坐） | 次文字色写时间 | 露在外面、你又在电脑前时累计 30 秒，悬停时不计时 | 最先让位 | 「知道了」；不响，有桌面气泡时不发系统通知 |
 
   桌面角色已经在显示状态，所以气泡左边只放一个小标记：高 23 的圆角方块，13% 同色底，里面是 SF Symbols 图标（`questionmark`、`exclamationmark`、`checkmark`、`bell`）或等宽字的时间。靠形状就能分清，不只靠颜色。气泡宽 304。最上面的气泡朝机器人一侧有个小尾巴，对准角色的画面；机器人拖过屏幕中线，尾巴跟着换边。定时提醒的时间已经写在小屏幕上，气泡里不再重复"定时提醒 · 11:45"（系统通知照写）。同一刻到点的几条提醒合成一个气泡，内容用顿号连起来，只响一声；里面有几点提醒时就一直挂着。开会时不攒每隔一段时间的提醒，散会后也不补。标题短的提醒，按钮和标题在同一行。
-  折叠时只露一个：级别最高的里面最新的一个。折在后面的气泡还没被看到，不倒计时，轮到它露出来才开始算，所以关掉前面一条时后面的还在。桌面角色的「完成」样子跟着露在外面的「做完」气泡走：气泡在，角色就保持完成；气泡收起、被点开或被关掉，角色就变回去。没有「做完」气泡可露时（关了桌面气泡、关了做完通知、终端就在前面），完成样子留 12 秒。有会话在等确认或出错时先显示那个状态，处理完了「做完」气泡还在，就回到完成样子。点卡片的悬停提示写它会做什么：回到终端、打开审查、打开周报、打开任务，定时提醒写"知道了"。推迟的提醒到点后重新冒出来并响一声；推迟只在 AgentBell 开着时有效，退出就不再提醒。
-- **会议模式：** 右键菜单栏图标或桌面图标 →「会议模式」→ 30 分钟、1 小时、2 小时、直到手动结束。开着时不发系统通知，不冒气泡，也不响；已经在桌面上的气泡先收起来。这期间来的「等你确认」「出错」和提醒先攒着，每件事只留最新一条，问题在会上被答掉了就撤掉；「做完」是好消息，本来就会自己消失，不攒。到点或在菜单里点「结束会议模式（15:30 自动结束）」后，攒着的一次性发出来，收起的气泡也回来。重启 AgentBell 会议模式还在（攒着的不保留）。面板和菜单栏的灯照常亮：那是状态，不打扰人。桌面角色在待机时切换到开会姿态。麦麦亮起像素耳机，小夜盘腿听会、把笔搁在本子上。每隔 6 到 10 秒轻轻点两下头。工作中、等确认等任务状态优先显示，角色角落用小号静音铃铛提示会议模式。悬停提示写"会议模式中，提醒先攒着"。减少动态效果时不点头
+  折叠时只露一个：级别最高的里面最新的一个。折在后面的气泡还没被看到，不倒计时，轮到它露出来才开始算，所以关掉前面一条时后面的还在。桌面角色的「完成」样子跟着露在外面的「做完」气泡走：气泡在，角色就保持完成；气泡收起、被点开或被关掉，角色就变回去。没有「做完」气泡可露时（关了桌面气泡、关了做完通知、终端就在前面），完成样子留 12 秒。有会话在等确认或出错时先显示那个状态，处理完了「做完」气泡还在，就回到完成样子。点卡片的悬停提示写它会做什么：回到终端、打开审查、打开周报、打开任务，定时提醒写"知道了"。推迟的提醒到点后重新冒出来并响一声；推迟只在 LUMO 开着时有效，退出就不再提醒。
+- **会议模式：** 右键菜单栏图标或桌面图标 →「会议模式」→ 30 分钟、1 小时、2 小时、直到手动结束。开着时不发系统通知，不冒气泡，也不响；已经在桌面上的气泡先收起来。这期间来的「等你确认」「出错」和提醒先攒着，每件事只留最新一条，问题在会上被答掉了就撤掉；「做完」是好消息，本来就会自己消失，不攒。到点或在菜单里点「结束会议模式（15:30 自动结束）」后，攒着的一次性发出来，收起的气泡也回来。重启 LUMO 会议模式还在（攒着的不保留）。面板和菜单栏的灯照常亮：那是状态，不打扰人。桌面角色在待机时切换到开会姿态。LUMI 亮起像素耳机。每隔 6 到 10 秒轻轻点两下头。工作中、等确认等任务状态优先显示，角色角落用小号静音铃铛提示会议模式。悬停提示写"会议模式中，提醒先攒着"。减少动态效果时不点头
 - **隐私：** 设置里有一项"通知里显示具体内容"，默认打开。关掉后只写"ai-pet 等你确认"，不写提问和回复。屏幕共享、开会时用得上。
 - **申请通知权限的时机：** 连接成功之后，面板页脚上方出现提示条"还没允许通知，等你确认时不会提醒"，设置「通用」里连接状态下面也出现一行说明；用户读到用途、点"允许通知"，才弹系统的授权框。不在启动时、也不在连接的同时直接弹（HIG：在需要的时候、说清好处再申请）。
 
@@ -361,9 +361,9 @@
 
 | 标签页 | 内容 |
 |---|---|
-| 通用 | 开机时启动放第一行；系统要求批准时，下面一行给"打开登录项"。Claude Code：状态行（灯，加"已连接 · 上次收到 2 分钟前"或"未连接"，右边"连接"或"断开"），`claude` 的位置（SF Mono，弱文字色，右边"更改…"；找不到时红字"找不到 claude"，按钮变成"选择…"），最后一行"连接诊断"。还没问过通知权限时，Claude Code 下面单独一组提示"允许通知"。终端：新会话打开位置，Ghostty、iTerm2、「终端」三选一，没装的标"未安装"，版本太旧的标"需更新"（Ghostty 要 1.4.0 或更新：AgentBell 的 Ghostty 脚本是按 1.4.0 写的）；选中的版本太旧时，下面一行写"Ghostty 1.3.1 太旧，需要 1.4.0 或更新"，给"更新"链接；选中的没装、或没装 Ghostty 时，下面一行给"下载"链接。新建会话前也检查版本，太旧就直接说明要更新，不去跑脚本。选的是 Ghostty 时多一个开关"跳回后放大分屏"（只有 Ghostty 的脚本能放大分屏）；换成别的终端，开关收起，也不再放大，换回来时还是原来的设置。快捷键：打开面板、回到等你的会话，点一下录新的组合键；录制中按钮变成强调样式，被其他应用占用时说明用红字 |
+| 通用 | 开机时启动放第一行；系统要求批准时，下面一行给"打开登录项"。Claude Code：状态行（灯，加"已连接 · 上次收到 2 分钟前"或"未连接"，右边"连接"或"断开"），`claude` 的位置（SF Mono，弱文字色，右边"更改…"；找不到时红字"找不到 claude"，按钮变成"选择…"），最后一行"连接诊断"。还没问过通知权限时，Claude Code 下面单独一组提示"允许通知"。终端：新会话打开位置，Ghostty、iTerm2、「终端」三选一，没装的标"未安装"，版本太旧的标"需更新"（Ghostty 要 1.4.0 或更新：LUMO 的 Ghostty 脚本是按 1.4.0 写的）；选中的版本太旧时，下面一行写"Ghostty 1.3.1 太旧，需要 1.4.0 或更新"，给"更新"链接；选中的没装、或没装 Ghostty 时，下面一行给"下载"链接。新建会话前也检查版本，太旧就直接说明要更新，不去跑脚本。选的是 Ghostty 时多一个开关"跳回后放大分屏"（只有 Ghostty 的脚本能放大分屏）；换成别的终端，开关收起，也不再放大，换回来时还是原来的设置。快捷键：打开面板、回到等你的会话，点一下录新的组合键；录制中按钮变成强调样式，被其他应用占用时说明用红字 |
 | 消息 | 发送：回车键（弹出菜单，「↩ 发送，⇧↩ 换行」默认，或「⌘↩ 发送，↩ 换行」；说明行写 ⌥↩ 也换行、输入法选字时回车照常选字）、图片默认发原图（默认关）。同事看到的：开会或离开、已读回执；「同事互传」的接收关着时这组变灰并说明。收到消息时：接收戳一戳，最后一行「新消息通知」写开着还是关着，右边「前往通知设置」跳到「通知」页。这几项以前在「同事互传」里，那里只留身份、接收开关和同事列表 |
-| 外观 | 显示在：菜单栏、桌面两个开关放在同一组（至少保留一个，另一个关着时这个变灰并说明原因）。面板：排列方式。桌面角色：角色、实时生效的大小（小、中、大）、"其他应用全屏时隐藏"（默认关；打开后角色和气泡不进别的应用的全屏 Space，期间的提醒走系统通知）；关掉桌面图标时，桌面角色和角色图鉴两组收起。角色图鉴：各状态的预览，两种预览高度相同，切换时窗口不跳。内置两个角色：麦麦（水果面包终端）和小夜（夜猫子）。都可预览贴边探头、拖一拖和开会，麦麦还可预览打盹。右键桌面图标的"设置…"直接打开这一页；角色和大小在右键菜单里也能直接改 |
+| 外观 | 显示在：菜单栏、桌面两个开关放在同一组（至少保留一个，另一个关着时这个变灰并说明原因）。面板：排列方式。桌面角色：实时生效的大小（小、中、大）、"其他应用全屏时隐藏"（默认关；打开后角色和气泡不进别的应用的全屏 Space，期间的提醒走系统通知）；关掉桌面图标时，桌面角色和角色图鉴两组收起。角色图鉴：各状态的预览，两种预览高度相同，切换时窗口不跳。桌面宠物是 LUMI，可预览贴边偷瞄、拖一拖、打盹和开会。右键桌面图标的"设置…"直接打开这一页；大小在右键菜单里也能直接改 |
 | 通知 | 没允许或被关掉系统通知时，顶部一行说明，给"允许通知"，或"前往权限设置"（为什么没生效只在「权限」页解释）。通知方式：系统通知、桌面气泡。什么时候通知：等你确认时、出错时、长回合做完时：三个开关，下面选多长算长回合（30 秒、1 分钟、3 分钟、5 分钟）。时间节点快到时：一个开关。通知里显示具体内容：一个开关。最后一行「测试通知」：发一条系统通知，结果写在说明行 |
 | 提醒 | 你自己定的提醒，和会话的通知分开放。只有两种：**几点提醒**（点外卖、下班打卡），到点冒气泡，一直挂着直到点「知道了」；**上班时每隔多久提醒**（久坐），在上班时间里、你在电脑前每坐满这么久提醒一次，午休不提醒，离开电脑（键盘鼠标 5 分钟没动，或 Mac 睡着）就重新计时，不响，点「知道了」或过一会儿自己收起。没有级别、免打扰时段这类要用户理解的设置；临时不想被打扰用右键菜单的会议模式。列表至少 3 行高、最多 6 行高，多了在框里滚动；按时间排序，每行两行字：第一行是时间（等宽数字；每隔一段时间的写上班时间"09:00–18:00"）和提醒内容，第二行是哪些天和下一次什么时候响，比如"工作日 · 下一次 明天 11:00"，每隔一段时间的写"工作日 · 上班时间每 60 分钟"，跳过了法定假日时加"（跳过假日）"，指定日期过了写"已过"；右边一个开关。双击或右键「编辑…」弹出浮层，四行：提醒什么；重复（工作日、每天、每周几、指定日期；每周几下面一排「一」到「日」，最后一个选中的不能取消；指定日期下面一个日期框）；时间（固定时间、每隔一段时间）；固定时间是"几点"，每隔一段时间是"每隔"15、20、30、45、60、90、120 分钟，下面一行小字说明它怎么响。「删除」在浮层左下。「工作日」遇到法定假日不响、调休补班照常响；「每周几」按日历上的星期，不看假日。列表下面 `+`（预设：点外卖、午饭、饭后走走、下班打卡；久坐每 45 分钟；最后「自定义…」）、`−`（删选中的，也可以按 Delete）。没写内容就关掉浮层的提醒直接丢掉。下面「作息」一组：上班时间（两个时间框，默认 9:00–18:00）；午休（两个时间框加开关，默认 12:00–13:30 开着）；节假日数据（更新到哪一年，加"检查更新"）。下班时间不晚于上班时间、午休结束不晚于开始、午休不在上班时间里时，作息组里红字说明哪里不对、会怎样 |
 | 权限 | 通知、通知预览（"显示预览"设成"从不"时提示）、辅助功能（用来高亮跳到的分屏）。下面单独一组"控制终端"：每个装了的终端一行，用途在分组底部只写一次。每行右边是"已允许"（次文字色），或带边框的"打开系统设置"按钮。通知那一行的副标题写清当前状态，包括"已允许但横幅和通知中心都关着"。各页同一动作用同一文案：允许通知、打开系统设置、前往 xx 设置 |
@@ -382,7 +382,7 @@
 ## 8. 无障碍
 
 - 每一行的 VoiceOver 读法："ai-pet，修复提醒按钮挤在一起，等你确认，想改 PetSpeech.tsx，3 分钟"。灯本身不单独读。
-- 菜单栏图标的读法跟着状态变："麦麦，1 个会话等你"。
+- 菜单栏图标的读法跟着状态变："LUMO，1 个会话等你"。
 - 减弱动态效果：工作中的弧不转；面板直接出现，不做位移动画。
 - 增强对比度：分隔线和行的底色加深，靠系统颜色自动处理。
 
@@ -402,7 +402,7 @@
 ### 共同风格（每张都先粘这一段）
 
 ```
-You are designing a native macOS 15 menu bar utility called AgentBell, for developers who run several Claude Code terminal sessions at once. It tells them which session is waiting for them, which finished, and takes them back to that terminal.
+You are designing a native macOS 15 menu bar utility called LUMO, for developers who run several Claude Code terminal sessions at once. It tells them which session is waiting for them, which finished, and takes them back to that terminal.
 
 Visual direction: quiet, exact, considerate. Like a row of indicator lamps on a night-shift control desk: everything is calm grey, and only the lamp that matters is lit. Pure Apple Human Interface Guidelines look, as if Apple shipped it: system popover material, SF Pro for text, SF Mono for times and branch names, system label colors, hairline separators, 4pt spacing grid, generous but dense like a native macOS menu.
 
@@ -416,7 +416,7 @@ All interface text is Simplified Chinese and must be rendered exactly as quoted,
 ### 图 1：面板，浅色，有会话在等你
 
 ```
-Image: a cropped real macOS screenshot, 1600x1200, light appearance. Top of the image is the macOS menu bar on a plain soft grey desktop wallpaper (no landscape, no gradient art). In the menu bar, among a few ordinary system icons, is the AgentBell icon: a 16pt rounded-square terminal outline with a small "›" prompt in its lower left and a small solid amber dot at its top right corner slightly overlapping the outline, followed by the number "1" in SF Mono.
+Image: a cropped real macOS screenshot, 1600x1200, light appearance. Top of the image is the macOS menu bar on a plain soft grey desktop wallpaper (no landscape, no gradient art). In the menu bar, among a few ordinary system icons, is the LUMO icon: a 16pt rounded-square terminal outline with a small "›" prompt in its lower left and a small solid amber dot at its top right corner slightly overlapping the outline, followed by the number "1" in SF Mono.
 
 Directly under that icon hangs a native macOS popover, 360pt wide, with the small arrow pointing at the icon, light popover material, native window shadow. Contents from top to bottom, left padding 12pt:
 
@@ -448,7 +448,7 @@ Image: exactly the same composition, data and layout as the previous light-mode 
 ### 图 3：面板的空状态，还没连接
 
 ```
-Image: a cropped macOS screenshot, 1200x1000, light appearance. The AgentBell menu bar icon (rounded-square terminal outline with "›" and a hollow ring lamp at its top right, no number) with a native popover under it, 360pt wide, about 300pt tall.
+Image: a cropped macOS screenshot, 1200x1000, light appearance. The LUMO menu bar icon (rounded-square terminal outline with "›" and a hollow ring lamp at its top right, no number) with a native popover under it, 360pt wide, about 300pt tall.
 
 Inside, vertically centered with generous calm space: a single hollow grey ring lamp 32pt in diameter; below it 13pt medium text "连接 Claude Code 后，这里会列出你的会话"; below it, 12pt secondary grey, max two lines, centered: "会在 ~/.claude/settings.json 里加几条只读的钩子，改之前先备份" with the path in SF Mono. Below that a native macOS default push button "连接" using the system blue accent, and under it a small text link "会改动什么".
 
@@ -459,7 +459,7 @@ Nothing else on screen. No illustration, no mascot.
 ### 图 4：通知
 
 ```
-Image: a cropped macOS screenshot, 1400x900, the top right corner of a plain soft grey desktop showing three stacked native macOS notification banners in light appearance, the standard Notification Center style with the app icon on the left and the app name "AgentBell" with the time.
+Image: a cropped macOS screenshot, 1400x900, the top right corner of a plain soft grey desktop showing three stacked native macOS notification banners in light appearance, the standard Notification Center style with the app icon on the left and the app name "LUMO" with the time.
 
 The app icon: a macOS rounded-square icon, matte dark graphite tile, a light grey "›_" prompt in the lower left, and a single solid amber lamp at the top right with a tiny physical rim and a soft specular highlight, no glow.
 
@@ -473,7 +473,7 @@ Exactly the native macOS banner design; no extra buttons on the banners.
 ### 图 5：设置窗口
 
 ```
-Image: a macOS screenshot, 1400x1300, light appearance, a single native macOS settings window, 480pt wide, titled "AgentBell 设置", with traffic lights, centered on a plain soft grey desktop. It uses the native grouped Form style of macOS 15 System Settings (white rounded group boxes on a light grey window background, rows separated by hairlines, labels left, controls right).
+Image: a macOS screenshot, 1400x1300, light appearance, a single native macOS settings window, 480pt wide, titled "LUMO 设置", with traffic lights, centered on a plain soft grey desktop. It uses the native grouped Form style of macOS 15 System Settings (white rounded group boxes on a light grey window background, rows separated by hairlines, labels left, controls right).
 
 Group "Claude Code":
   Row: a small green solid lamp dot, then "已连接", then secondary grey "上次收到 2 分钟前"; at right a native button "断开".
@@ -498,7 +498,7 @@ Switches use the system accent color. No sidebar, no tabs, no icons in front of 
 ```
 Image: a clean design spec sheet, 1600x1000, plain very light grey background #F5F5F6, laid out like an Apple design resource page, small SF Pro labels in secondary grey under each item, no title banner.
 
-Top row, left to right, the AgentBell menu bar icon shown large (each 128pt) and at actual size beside it, in four states, each drawn as a monochrome template glyph: a rounded-square terminal outline (1.5pt stroke, corner radius 3.5 on a 16pt grid) with a "›" prompt in the lower left and a small lamp at the top right corner slightly overlapping the outline:
+Top row, left to right, the LUMO menu bar icon shown large (each 128pt) and at actual size beside it, in four states, each drawn as a monochrome template glyph: a rounded-square terminal outline (1.5pt stroke, corner radius 3.5 on a 16pt grid) with a "›" prompt in the lower left and a small lamp at the top right corner slightly overlapping the outline:
   "空闲": lamp is a hollow ring.
   "在工作": lamp is solid black.
   "等你": lamp is solid amber #F5A524, followed by the digit "2" in SF Mono.

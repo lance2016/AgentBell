@@ -58,7 +58,7 @@ struct TerminalAppTests {
         #expect(TerminalApp(bundleID: "com.microsoft.VSCode") == nil)
     }
 
-    /// AgentBell's Ghostty scripts need 1.4.0; the others have no floor.
+    /// LUMO's Ghostty scripts need 1.4.0; the others have no floor.
     @Test func ghosttyOlderThan140IsOutdated() {
         #expect(TerminalApp.ghostty.minimumVersion == "1.4.0")
         #expect(TerminalApp.ghostty.isOutdated(version: "1.3.1"))

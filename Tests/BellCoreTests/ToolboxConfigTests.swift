@@ -39,13 +39,13 @@ struct ToolboxConfigTests {
         let original = try ToolboxConfig.decode(Data(Self.json.utf8))
         let data = try original.exported()
         let text = String(decoding: data, as: UTF8.self)
-        #expect(text.contains("\"kind\" : \"agentbell.toolbox\""))
+        #expect(text.contains("\"kind\" : \"lumo.toolbox\""))
         #expect(try ToolboxConfig.decode(data) == original)
     }
 
     @Test(arguments: [
-        (#"{"kind": "agentbell.quick-links", "version": 1, "entries": []}"#, ToolboxConfig.ImportError.wrongKind),
-        (#"{"kind": "agentbell.toolbox", "version": 2}"#, .unsupportedVersion),
+        (#"{"kind": "lumo.quick-links", "version": 1, "entries": []}"#, ToolboxConfig.ImportError.wrongKind),
+        (#"{"kind": "lumo.toolbox", "version": 2}"#, .unsupportedVersion),
         (#"{"version": 1, "entries": []}"#, .noEnvironments),
         (#"{"workerLogs": {"environments": []}}"#, .noEnvironments),
         (#"{"workerLogs": {"environments": [{"name": "pre", "console": "https://example.com/"}]}}"#,

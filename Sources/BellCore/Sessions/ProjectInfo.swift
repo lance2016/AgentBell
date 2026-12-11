@@ -11,9 +11,9 @@ public struct ProjectInfo: Sendable, Equatable, Codable {
     /// The top folder of the linked worktree the session works in; nil in the main
     /// checkout, a submodule, or outside a repository.
     public var worktree: String?
-    /// Set when the worktree is one AgentBell made for a code review.
+    /// Set when the worktree is one LUMO made for a code review.
     public var review: ReviewCheckout?
-    /// Set when the folder is one AgentBell made for a weekly report.
+    /// Set when the folder is one LUMO made for a weekly report.
     public var weekly: WeeklyCheckout?
 
     public init(root: String, branch: String?, worktree: String? = nil, review: ReviewCheckout? = nil,

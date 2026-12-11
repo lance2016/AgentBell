@@ -3,18 +3,18 @@ import Foundation
 import PackageDescription
 
 /// Pages kept only on this machine: a Swift package at LocalExtensions/ (gitignored, usually a
-/// symlink) whose AgentBellExtensions product lists them. Without it the app builds as published.
+/// symlink) whose LumoExtensions product lists them. Without it the app builds as published.
 /// SwiftPM caches the evaluated manifest by its text, so after adding or removing the folder run
 /// `swift package purge-cache && swift package reset`.
 /// Only the entry itself is looked at: the manifest's sandbox cannot read where a symlink points.
-/// scripts/release.sh sets AGENTBELL_PUBLIC_BUILD, so what it uploads never carries them.
-let hasLocalExtensions = ProcessInfo.processInfo.environment["AGENTBELL_PUBLIC_BUILD"] == nil
+/// scripts/release.sh sets LUMO_PUBLIC_BUILD, so what it uploads never carries them.
+let hasLocalExtensions = ProcessInfo.processInfo.environment["LUMO_PUBLIC_BUILD"] == nil
     && (try? FileManager.default.attributesOfItem(
     atPath: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("LocalExtensions").path
     )) != nil
 
 let package = Package(
-    name: "AgentBell",
+    name: "Lumo",
     platforms: [.macOS(.v14)],
     dependencies: [
         // In this repository, so CI and anyone cloning can build; robot-api-console points here too.
@@ -50,7 +50,7 @@ let package = Package(
             .product(name: "KeyVaultStore", package: "key-vault-kit"),
         ]),
         // The menu bar app: status item, panel, notifications.
-        .executableTarget(name: "AgentBell", dependencies: [
+        .executableTarget(name: "Lumo", dependencies: [
             "BellSupport",
             "BellHooks",
             "BellCore",
@@ -65,15 +65,15 @@ let package = Package(
             .product(name: "PeerTransport", package: "peer-message-kit"),
             .product(name: "PeerRuntime", package: "peer-message-kit"),
             .product(name: "PeerChat", package: "peer-message-kit"),
-        ] + (hasLocalExtensions ? [.product(name: "AgentBellExtensions", package: "LocalExtensions")] : []),
+        ] + (hasLocalExtensions ? [.product(name: "LumoExtensions", package: "LocalExtensions")] : []),
         // Not canImport: a module left in .build from an earlier build would pass it.
         swiftSettings: hasLocalExtensions ? [.define("LOCAL_EXTENSIONS")] : []),
         // Run by Claude Code for each hook event; links only the hook layer, so it starts fast.
-        .executableTarget(name: "agent-bell-hook", dependencies: ["BellHooks"]),
+        .executableTarget(name: "lumo-hook", dependencies: ["BellHooks"]),
         .testTarget(name: "BellCoreTests", dependencies: ["BellSupport", "BellHooks", "BellCore"]),
         // Tests the real macOS navigation state with fixtures; never launches the app.
-        .testTarget(name: "AgentBellTests", dependencies: [
-            "AgentBell", "BellCore", "QuickLinksFeature", "CommandsFeature",
+        .testTarget(name: "LumoTests", dependencies: [
+            "Lumo", "BellCore", "QuickLinksFeature", "CommandsFeature",
             .product(name: "BellUI", package: "bell-ui-kit"),
         ]),
     ]

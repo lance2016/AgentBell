@@ -18,7 +18,7 @@ public struct Session: Sendable, Equatable, Identifiable, Codable {
     public var checkout: String?
     public var project: ProjectInfo
     public var name: String?
-    /// A name given in AgentBell; it is AgentBell's alone and never reaches Claude Code.
+    /// A name given in LUMO; it is LUMO's alone and never reaches Claude Code.
     public var alias: String?
     public var startedAt: Date
     public var state: RoundState
@@ -79,7 +79,7 @@ public struct Session: Sendable, Equatable, Identifiable, Codable {
     /// The folder the session works in: the checkout it moved to, else where it was launched.
     public var workDirectory: String { checkout ?? cwd }
 
-    /// A name given in AgentBell, else one given with /rename (from `claude agents` while
+    /// A name given in LUMO, else one given with /rename (from `claude agents` while
     /// open, from the transcript once closed), else what a review or a report covers, else Claude's
     /// own title, else the last prompt, from the transcript or, before the transcript has
     /// it, from the hooks.

@@ -100,7 +100,7 @@ public final class HookServer: @unchecked Sendable {
         chmod(path.path, 0o600)
         self.fd = fd
         let thread = Thread { [self] in acceptLoop(fd) }
-        thread.name = "AgentBell hook socket"
+        thread.name = "LUMO hook socket"
         thread.start()
     }
 

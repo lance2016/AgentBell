@@ -78,16 +78,16 @@ struct WeeklyTests {
         let projects = try folder()
         let week = WeeklyPeriod.thisWeek.interval(now: friday, timeZone: shanghai)
         try transcript([
-            prompt("旧问题", at: "2026-11-20T02:00:00.000Z", cwd: "/work/agent-bell"),
+            prompt("旧问题", at: "2026-11-20T02:00:00.000Z", cwd: "/work/lumo"),
             reply("旧回答", at: "2026-11-20T02:01:00.000Z"),
-            prompt("关闭会话关不了", at: "2026-11-24T02:00:00.000Z", cwd: "/work/agent-bell"),
+            prompt("关闭会话关不了", at: "2026-11-24T02:00:00.000Z", cwd: "/work/lumo"),
             reply("已修复：原生安装的进程名是版本号。", at: "2026-11-24T02:05:00.000Z"),
             #"{"type":"ai-title","aiTitle":"修复关闭会话","sessionId":"a"}"#,
         ], named: "a", in: projects)
-        // A `-p` run, such as a review AgentBell started.
-        try transcript([prompt("审查", at: "2026-11-24T03:00:00.000Z", cwd: "/work/agent-bell", entrypoint: "sdk-cli")],
+        // A `-p` run, such as a review LUMO started.
+        try transcript([prompt("审查", at: "2026-11-24T03:00:00.000Z", cwd: "/work/lumo", entrypoint: "sdk-cli")],
                        named: "b", in: projects)
-        // A session AgentBell's own folders host.
+        // A session LUMO's own folders host.
         try transcript([prompt("把第二条写详细点", at: "2026-11-24T04:00:00.000Z", cwd: "/bell/周报/W1")],
                        named: "c", in: projects)
         // Untouched since before the week.
@@ -98,12 +98,12 @@ struct WeeklyTests {
         #expect(material.sessionCount == 1)
         #expect(material.turnCount == 1)
         let item = try #require(material.items.first)
-        #expect(item.project == "agent-bell")
+        #expect(item.project == "lumo")
         #expect(item.branch == "feat/close")
         #expect(item.title == "修复关闭会话")
 
         let text = material.rendered(timeZone: shanghai)
-        #expect(text.contains("## 项目：agent-bell"))
+        #expect(text.contains("## 项目：lumo"))
         #expect(text.contains("### 会话：修复关闭会话（分支 feat/close）"))
         #expect(text.contains("11月24日 周二 10:00 问：关闭会话关不了"))
         #expect(text.contains("答：已修复：原生安装的进程名是版本号。"))

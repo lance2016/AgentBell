@@ -203,8 +203,8 @@ struct DevStatsTests {
     @Test func projectRootSkipsTemporaryFoldersAndFindsARemovedWorktreesRepository() {
         #expect(StatsProject.root(cwd: "/private/tmp/x", lookup: { $0 }) == nil)
         #expect(StatsProject.root(cwd: "/tmp", lookup: { $0 }) == nil)
-        #expect(StatsProject.root(cwd: "/Users/zhangsan/Library/Application Support/AgentBell/小结/A1",
-                                  support: "/Users/zhangsan/Library/Application Support/AgentBell", lookup: { $0 }) == nil)
+        #expect(StatsProject.root(cwd: "/Users/zhangsan/Library/Application Support/LUMO/小结/A1",
+                                  support: "/Users/zhangsan/Library/Application Support/LUMO", lookup: { $0 }) == nil)
         #expect(StatsProject.root(cwd: "/work/app/.claude/worktrees/feat", lookup: { $0 }) == "/work/app")
         #expect(StatsProject.root(cwd: "/work/app/src", lookup: { _ in "/work/app" }) == "/work/app")
     }

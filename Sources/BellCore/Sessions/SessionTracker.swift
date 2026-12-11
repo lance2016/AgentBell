@@ -19,7 +19,7 @@ public struct SessionTracker: Sendable, Equatable {
     public private(set) var live: [String: Session] = [:]
     /// Ended sessions, most recently ended first.
     public private(set) var recent: [Session] = []
-    /// Names given in AgentBell, by session id. Kept apart from the rows, so a name outlives
+    /// Names given in LUMO, by session id. Kept apart from the rows, so a name outlives
     /// its session leaving the list and comes back when it is resumed.
     public private(set) var titles: [String: String] = [:]
     /// What hooks say about each session's round.
@@ -138,7 +138,7 @@ public struct SessionTracker: Sendable, Equatable {
         unverified.formIntersection(rounds.keys)
     }
 
-    /// Names a session in AgentBell. A blank name, or the session's own title typed back,
+    /// Names a session in LUMO. A blank name, or the session's own title typed back,
     /// drops the name, so the session follows its own title again.
     public mutating func rename(_ id: String, to title: String) {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)

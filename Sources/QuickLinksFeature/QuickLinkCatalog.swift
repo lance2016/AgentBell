@@ -63,8 +63,8 @@ public struct QuickLinkCatalog: Codable, Equatable {
     var portalURL: URL? { QuickLink.Destination(address: portal).url }
 
     /// A local build can seed the catalog. Keep a copy with the user's other
-    /// AgentBell data so it stays available after a normal app update.
-    static func load(bundle: Bundle = .main, directory: URL = .applicationSupportDirectory.appending(path: "AgentBell")) -> Self? {
+    /// LUMO data so it stays available after a normal app update.
+    static func load(bundle: Bundle = .main, directory: URL = .applicationSupportDirectory.appending(path: "LUMO")) -> Self? {
         let file = directory.appending(path: "Quick Link Catalog.json")
         let saved = try? Data(contentsOf: file)
         let decoder = JSONDecoder()
@@ -83,7 +83,7 @@ public struct QuickLinkCatalog: Codable, Equatable {
 
 /// Transport catalogs separately from personal links, keeping the directory's full structure.
 public struct QuickLinkCatalogArchive: Codable {
-    static let kind = "agentbell.quick-link-catalog"
+    static let kind = "lumo.quick-link-catalog"
     static let version = 1
 
     let kind: String
@@ -127,7 +127,7 @@ public final class QuickLinkCatalogStore {
     public private(set) var catalog: QuickLinkCatalog?
     private let directory: URL
 
-    init(bundle: Bundle = .main, directory: URL = .applicationSupportDirectory.appending(path: "AgentBell")) {
+    init(bundle: Bundle = .main, directory: URL = .applicationSupportDirectory.appending(path: "LUMO")) {
         self.directory = directory
         let builtIn = QuickLinkCatalog.load(bundle: bundle, directory: directory)
         let imported = (try? Data(contentsOf: directory.appending(path: "Imported Quick Link Catalog.json")))

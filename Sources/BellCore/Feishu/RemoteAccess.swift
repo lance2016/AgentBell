@@ -108,7 +108,7 @@ public enum AccessCards {
     /// To someone not on the list, once a day: a form with their name and what they want.
     public static func stranger(appName: String) -> FeishuCard {
         FeishuCard(title: "还没有开通", tone: .grey,
-                   blocks: ["你还没有使用这个机器人的权限。填好下面的申请，管理员在飞书或\(appName)里同意后就能用。"],
+                   blocks: ["你还没有使用这个机器人的权限。填好下面的申请，管理员在飞书或 \(appName) 里同意后就能用。"],
                    form: FeishuCard.Form(fields: [
                        .text(name: AccessForm.name, label: "你的名字", value: "", placeholder: "管理员靠它认出你", required: true),
                        .choices(name: AccessForm.capabilities, label: "想用的功能",

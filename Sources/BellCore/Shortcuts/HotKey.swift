@@ -71,7 +71,7 @@ public struct HotKey: Sendable, Equatable, Codable {
     }
 }
 
-/// The shortcuts AgentBell offers. Three modifiers, so they stay clear of the shortcuts
+/// The shortcuts LUMO offers. Three modifiers, so they stay clear of the shortcuts
 /// apps and window managers already use; the bubble and meeting ones start unset.
 public enum Shortcut: String, CaseIterable, Sendable, Identifiable {
     case openPanel

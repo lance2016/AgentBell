@@ -2,7 +2,7 @@
   "schema_version": 2,
   "diagram_type": "workflow",
   "meta": {
-    "title": "AgentBell：一个功能从开工到沉淀",
+    "title": "LUMO：一个功能从开工到沉淀",
     "locale": "zh-CN",
     "quality_profile": "showcase",
     "output": "docs/diagrams/feature-workflow.html",

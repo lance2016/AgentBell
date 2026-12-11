@@ -1,9 +1,9 @@
 import BellSupport
 import Foundation
 
-/// Claude Code run by AgentBell instead of a terminal, for work started from Feishu. One
+/// Claude Code run by LUMO instead of a terminal, for work started from Feishu. One
 /// process per round: stream-json in and out, and every permission prompt, question and
-/// plan comes to AgentBell as a `can_use_tool` request (`--permission-prompt-tool stdio`)
+/// plan comes to LUMO as a `can_use_tool` request (`--permission-prompt-tool stdio`)
 /// for the user to answer. The user's own settings, hooks and MCP servers load as in a
 /// terminal. See docs/feishu-dev-sessions.md.
 public enum HostedClaude {
@@ -93,7 +93,7 @@ public enum HostedClaude {
     }
 
     /// The login shell's environment, as a terminal would give Claude, with the proxy
-    /// AgentBell resolved for its own runs and Claude's folder first on PATH.
+    /// LUMO resolved for its own runs and Claude's folder first on PATH.
     public static func environment(for claude: URL) async -> [String: String] {
         let proxy = await ClaudeProxy.resolve()
         var environment = await LoginShell.environment()
@@ -105,7 +105,7 @@ public enum HostedClaude {
 
     // MARK: Reading
 
-    /// One line of Claude's output; nil for what AgentBell does not act on.
+    /// One line of Claude's output; nil for what LUMO does not act on.
     public static func parse(_ line: Data) -> Event? {
         guard let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
               let type = object["type"] as? String else { return nil }
@@ -268,7 +268,7 @@ extension HostedClaude {
                 let code = process.terminationStatus
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.processDidExit(code) } }
             }
-            // A write after Claude has gone must fail, not raise SIGPIPE and end AgentBell.
+            // A write after Claude has gone must fail, not raise SIGPIPE and end LUMO.
             _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
             try process.run()
             Self.log.info("hosted round started for session \(AppLog.short(session)), pid \(process.processIdentifier)")

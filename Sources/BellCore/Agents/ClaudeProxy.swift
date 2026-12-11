@@ -1,7 +1,7 @@
 import BellSupport
 import Foundation
 
-/// The proxy AgentBell's own `claude -p` runs go through. An app opened from the Dock or
+/// The proxy LUMO's own `claude -p` runs go through. An app opened from the Dock or
 /// relaunched by an update lacks the variables a terminal gets from `.zshrc`, and `claude`
 /// ignores the macOS system proxy, so such a run goes out directly and may be refused by
 /// region. A proxy typed in settings wins; then the login shell's; then this process's own.
@@ -81,8 +81,8 @@ public enum ClaudeProxy {
     // MARK: - Blocked by region
 
     static var blockedMessage: String {
-        let app = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "麦麦"
-        return "请求没到 Anthropic 就被拦下了：出口网络所在地区不受支持，\(app)可能没走代理。"
+        let app = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "LUMO"
+        return "请求没到 Anthropic 就被拦下了：出口网络所在地区不受支持，\(app) 可能没走代理。"
             + "到「设置 › 工作流」查看后台任务的代理并测试连接。"
     }
 
