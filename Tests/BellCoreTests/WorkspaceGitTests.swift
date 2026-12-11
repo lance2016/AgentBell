@@ -25,7 +25,7 @@ struct WorkspaceGitTests {
     }
 
     @Test func readsThePathBetweenTheMarkers() {
-        let printed = "welcome!\n__AGENTBELL_PATH__/opt/homebrew/bin:/usr/bin__AGENTBELL_PATH__"
+        let printed = "welcome!\n__LUMO_PATH__/opt/homebrew/bin:/usr/bin__LUMO_PATH__"
         #expect(LoginShell.path(in: printed) == "/opt/homebrew/bin:/usr/bin")
         #expect(LoginShell.path(in: "no markers") == nil)
     }

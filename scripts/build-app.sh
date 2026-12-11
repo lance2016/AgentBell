@@ -58,8 +58,8 @@ APP="$ROOT/build/$APP_BASENAME"
 if [ -n "$LOCAL_LINKS" ] || [ -n "$LOCAL_COMMANDS" ] || [ -n "$LOCAL_TOOLBOX" ]; then
   APP="$ROOT/build/local/$APP_BASENAME"
 fi
-BUNDLE_ID="com.agentbell.AgentBell"
-VERSION="2.51.0"
+BUNDLE_ID="com.lumo.Lumo"
+VERSION="2.52.0"
 
 cd "$ROOT"
 
@@ -72,7 +72,7 @@ if [ "$(basename "$RESOLVED_SDK_PATH")" = "MacOSX27.0.sdk" ] \
   echo "==> using compatible SDK $(basename "$SWIFT_SDK_PATH")"
 fi
 
-SWIFT_CACHE_ROOT="${TMPDIR:-/tmp}/agentbell-swift-cache"
+SWIFT_CACHE_ROOT="${TMPDIR:-/tmp}/lumo-swift-cache"
 mkdir -p "$SWIFT_CACHE_ROOT/clang" "$SWIFT_CACHE_ROOT/swift"
 export CLANG_MODULE_CACHE_PATH="$SWIFT_CACHE_ROOT/clang"
 export SWIFTPM_MODULECACHE_OVERRIDE="$SWIFT_CACHE_ROOT/swift"
@@ -83,16 +83,16 @@ swift_build() {
 }
 
 echo "==> swift build -c release"
-swift_build -c release --product AgentBell
-swift_build -c release --product agent-bell-hook
+swift_build -c release --product Lumo
+swift_build -c release --product lumo-hook
 BIN_DIR="$(swift_build -c release --show-bin-path)"
 
 echo "==> assembling $APP"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN_DIR/AgentBell" "$APP/Contents/MacOS/AgentBell"
-# Copied to ~/Library/Application Support/AgentBell/bin on connect; settings.json points there.
-cp "$BIN_DIR/agent-bell-hook" "$APP/Contents/MacOS/agent-bell-hook"
+cp "$BIN_DIR/Lumo" "$APP/Contents/MacOS/Lumo"
+# Copied to ~/Library/Application Support/LUMO/bin on connect; settings.json points there.
+cp "$BIN_DIR/lumo-hook" "$APP/Contents/MacOS/lumo-hook"
 # Packaged by scripts/make-icon.swift; notification banners show it.
 cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 cp -R "$ROOT/Resources/DesktopMascot" "$APP/Contents/Resources/DesktopMascot"
@@ -113,7 +113,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
     <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
-    <key>CFBundleExecutable</key><string>AgentBell</string>
+    <key>CFBundleExecutable</key><string>Lumo</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
@@ -132,7 +132,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>NSLocalNetworkUsageDescription</key>
     <string>Product</string>
     <key>NSBonjourServices</key>
-    <array><string>_agentbell._tcp</string></array>
+    <array><string>_lumo._tcp</string></array>
 </dict>
 </plist>
 PLIST
@@ -141,13 +141,6 @@ PLIST_PATH="$APP/Contents/Info.plist"
 /usr/bin/plutil -replace CFBundleDisplayName -string "$DISPLAY_NAME" "$PLIST_PATH"
 /usr/bin/plutil -replace NSAppleEventsUsageDescription -string "$DISPLAY_NAME 要控制你的终端（Ghostty、iTerm2 或「终端」），回到会话所在的窗口和标签页，或在那里打开新会话。" "$PLIST_PATH"
 /usr/bin/plutil -replace NSLocalNetworkUsageDescription -string "$DISPLAY_NAME 要在局域网里找到装了 $DISPLAY_NAME 的同事，互相发消息和代码审查报告。" "$PLIST_PATH"
-/usr/bin/plutil -insert AgentBellCanonicalAppBasename -string "$APP_BASENAME" "$PLIST_PATH"
-/usr/bin/plutil -insert AgentBellPreviousAppBasenames -array "$PLIST_PATH"
-i=0
-for previous in "${PREVIOUS_APP_BASENAMES[@]}"; do
-  /usr/bin/plutil -insert "AgentBellPreviousAppBasenames.$i" -string "$previous" "$PLIST_PATH"
-  i=$((i+1))
-done
 
 echo "==> signing"
 # macOS keys the "control Ghostty" grant to the code signature. An ad-hoc signature
@@ -161,35 +154,34 @@ if [ -z "$IDENTITY" ]; then
 else
   echo "    $IDENTITY"
 fi
-codesign --force --sign "$IDENTITY" --identifier "$BUNDLE_ID.hook" "$APP/Contents/MacOS/agent-bell-hook"
+codesign --force --sign "$IDENTITY" --identifier "$BUNDLE_ID.hook" "$APP/Contents/MacOS/lumo-hook"
 codesign --force --sign "$IDENTITY" --identifier "$BUNDLE_ID" "$APP"
 
 quit_running_copy() {
-  pkill -x AgentBell 2>/dev/null && sleep 0.5 || true
+  pkill -x Lumo 2>/dev/null && sleep 0.5 || true
 }
 
 if [ "$INSTALL" = 1 ]; then
   echo "==> installing into /Applications"
-  # The prefix is UpdateSwap.directoryPrefix, a protocol name, not the brand.
-  STAGING="$(mktemp -d "/Applications/.CodeMarten-update-XXXXXX")"
+  # The prefix is UpdateSwap.directoryPrefix.
+  STAGING="$(mktemp -d "/Applications/.LUMO-update-XXXXXX")"
   STAGED_APP="$STAGING/$APP_BASENAME"
-  HELPER="$STAGED_APP/Contents/MacOS/AgentBell"
+  HELPER="$STAGED_APP/Contents/MacOS/Lumo"
 
   # Until the helper starts, this directory cannot contain a previous app.
   trap 'rm -rf "$STAGING"' EXIT
   ditto "$APP" "$STAGED_APP"
-  codesign --verify --strict "$STAGED_APP/Contents/MacOS/agent-bell-hook"
+  codesign --verify --strict "$STAGED_APP/Contents/MacOS/lumo-hook"
   codesign --verify --strict "$STAGED_APP"
 
   # The app decides where it lands, as the in-app update does: the copy under the
-  # current or an older name is replaced and renamed, other copies of this app are
-  # removed once the new one starts, and anything else is never touched.
-  if ! DEST="$("$HELPER" --codemarten-update-swap 0 "$STAGED_APP" /Applications "$STAGING" plan)"; then
+  # current name is replaced, and anything else is never touched.
+  if ! DEST="$("$HELPER" --lumo-update-swap 0 "$STAGED_APP" /Applications "$STAGING" plan)"; then
     echo "    not replacing it; move it away and run again" >&2
     exit 1
   fi
   quit_running_copy
-  if pgrep -x AgentBell >/dev/null; then
+  if pgrep -x Lumo >/dev/null; then
     echo "    the existing app did not quit; not replacing it" >&2
     exit 1
   fi
@@ -199,7 +191,7 @@ if [ "$INSTALL" = 1 ]; then
   trap - EXIT
   MODE=install
   if [ "$LAUNCH" = 0 ]; then MODE=install-no-launch; fi
-  if ! "$HELPER" --codemarten-update-swap 0 "$STAGED_APP" /Applications "$STAGING" "$MODE"; then
+  if ! "$HELPER" --lumo-update-swap 0 "$STAGED_APP" /Applications "$STAGING" "$MODE"; then
     echo "    installation did not complete; see $STAGING/install.log (if present) for recovery" >&2
     exit 1
   fi

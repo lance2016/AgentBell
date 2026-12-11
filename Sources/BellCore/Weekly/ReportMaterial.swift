@@ -7,7 +7,7 @@ public enum ReportSource: String, CaseIterable, Sendable {
     case sessions
     /// Development tasks: their summaries, issues dealt with, reviews handled.
     case tasks
-    /// The code reviews the user ran with AgentBell.
+    /// The code reviews the user ran with LUMO.
     case reviews
 
     public var title: String {
@@ -25,7 +25,7 @@ public struct ReviewedWork: Sendable {
     public let range: String
     public let mergeRequest: String?
     public let finishedAt: Date
-    /// The report without AgentBell's header.
+    /// The report without LUMO's header.
     public let findings: String
 
     public init(record: ReviewRecord, report: String) {

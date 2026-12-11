@@ -1,6 +1,6 @@
 import Foundation
 
-/// The text a user hands over when something goes wrong: AgentBell's view of the machine
+/// The text a user hands over when something goes wrong: LUMO's view of the machine
 /// (versions, terminals, permissions), then the latest of its log. The log viewer shows the same
 /// lines, so what the user sees is what they send.
 public enum DiagnosticReport {

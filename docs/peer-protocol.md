@@ -1,10 +1,10 @@
 # 同事互传协议
 
-同事互传在局域网里点对点传消息。读写这个格式的代码在 `Packages/peer-message-kit`，设计见那里的 `docs/design.md`。这份文档写的是线上格式：任何语言的实现，只要按这里读写，就能和麦麦互通。`docs/peer-protocol/examples/` 里是样例，`Tests/BellCoreTests/PeerWireTests.swift` 检查麦麦读写它们的结果和样例一致。改格式时，代码、样例和这份文档一起改。
+同事互传在局域网里点对点传消息。读写这个格式的代码在 `Packages/peer-message-kit`，设计见那里的 `docs/design.md`。这份文档写的是线上格式：任何语言的实现，只要按这里读写，就能和 LUMO 互通。`docs/peer-protocol/examples/` 里是样例，`Tests/BellCoreTests/PeerWireTests.swift` 检查 LUMO 读写它们的结果和样例一致。改格式时，代码、样例和这份文档一起改。
 
 ## 发现
 
-- 每份开着接收的麦麦用 Bonjour 广播 `_agentbell._tcp` 服务，服务名就是用户的显示名。
+- 每份开着接收的 LUMO 用 Bonjour 广播 `_lumo._tcp` 服务，服务名就是用户的显示名。
 - TXT 记录：
   - `id`：设备 ID，一个 UUID，装好后生成一次，之后不变。用来认出自己、区分同名的同事。
   - `avatar`：头像 emoji。
@@ -85,7 +85,7 @@
 | `limited` | 这台设备今天发得太多，对方暂时不收 |
 | `unverified` | 没有签名、签名不对，或这台设备换了公钥 |
 | `interactions_off` | 对方关闭了戳一戳 |
-| `unavailable` | 对方的麦麦正在退出，或同时在收的连接满了（8 个） |
+| `unavailable` | 对方的 LUMO 正在退出，或同时在收的连接满了（8 个） |
 
 2.26 之前的版本只回 `error`，没有 `code`。读到不认识的 `code` 时，按文字原因处理。
 

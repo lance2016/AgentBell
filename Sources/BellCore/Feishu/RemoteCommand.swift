@@ -163,7 +163,7 @@ public struct RemoteReport: Sendable {
                 **/agent status**　各状态的会话数和进行中的任务
                 **/agent sessions**　开着的会话和最近关掉的
                 **/agent session <ID>**　一个会话的详情，ID 写前几位就行；回复会话提醒卡片时可以不写
-                **开发 <要做的事>**　让 Claude Code 在这台 Mac 上开发：先回确认卡片，点「开始开发」才开工；要先在麦麦设置里打开「飞书里开发」
+                **开发 <要做的事>**　让 Claude Code 在这台 Mac 上开发：先回确认卡片，点「开始开发」才开工；要先在 LUMO 设置里打开「飞书里开发」
                 """
             case .review:
                 "**发一个 GitLab MR 链接**　在这台 Mac 上审查代码，做完回复在原消息下面；也可以写 `/agent review <链接>`"
@@ -197,7 +197,7 @@ public struct RemoteReport: Sendable {
         var blocks = unknownWord.map { ["没有 `\(escape($0))` 这条指令。"] } ?? []
         blocks.append(text.isEmpty ? "你还没有可以用的功能，找机器人的管理员开通。" : text)
         let menu = MenuCommand.allCases.filter { capabilities.contains($0.capability) }
-        return FeishuCard(title: unknownWord == nil ? "AgentBell 能做什么" : "不认识这条指令",
+        return FeishuCard(title: unknownWord == nil ? "LUMO 能做什么" : "不认识这条指令",
                           tone: unknownWord == nil ? .blue : .grey, blocks: blocks,
                           note: note,
                           buttons: menu.enumerated().map { index, command in
@@ -208,14 +208,14 @@ public struct RemoteReport: Sendable {
     /// A person asked for something they have no permission for.
     public static func deniedCard(_ capability: RemoteCapability) -> FeishuCard {
         FeishuCard(title: "没有权限", tone: .grey,
-                   blocks: ["你还没有「\(capability.title)」的权限，找机器人的管理员在麦麦里开通。", "发 `/agent help` 看你能用什么。"])
+                   blocks: ["你还没有「\(capability.title)」的权限，找机器人的管理员在 LUMO 里开通。", "发 `/agent help` 看你能用什么。"])
     }
 
     public func answer(_ command: RemoteCommand, about replied: String? = nil) -> FeishuCard {
         switch command {
         // Reviews, requirements and questions are answered by their own flows; asked here, they get the list.
         case .help, .none, .review, .requirement, .myRequirements, .question, .develop:
-            return FeishuCard(title: "AgentBell 能做什么", tone: .blue, blocks: [Self.helpText],
+            return FeishuCard(title: "LUMO 能做什么", tone: .blue, blocks: [Self.helpText],
                               note: "只读：可以查看，不能操作会话")
         case .unknown(let word):
             return FeishuCard(title: "不认识这条指令", tone: .grey,
@@ -319,7 +319,7 @@ public struct RemoteReport: Sendable {
             let stages = Dictionary(grouping: active, by: \.stage.title).map { "\($0.key) \($0.value.count)" }.sorted()
             blocks.append("开发任务：" + stages.joined(separator: "　"))
         }
-        return FeishuCard(title: "AgentBell 状态", tone: tone(for: live), blocks: blocks)
+        return FeishuCard(title: "LUMO 状态", tone: tone(for: live), blocks: blocks)
     }
 
     private func ordered(_ sessions: [Session]) -> [Session] {

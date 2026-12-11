@@ -21,18 +21,18 @@ struct DiagnosticReportTests {
             DiagnosticReport.Line(date: moment.addingTimeInterval(1), level: "error", category: "jump", message: "focus failed"),
         ]
         let text = DiagnosticReport.render(
-            appName: "麦麦",
-            environment: [("麦麦", "1.3.1 (42)"), ("Ghostty", "1.2.3 · 已允许")],
+            appName: "LUMO",
+            environment: [("LUMO", "1.3.1 (42)"), ("Ghostty", "1.2.3 · 已允许")],
             lines: lines,
             generatedAt: moment,
             timeZone: utc
         )
         #expect(text == """
-        麦麦 诊断报告
+        LUMO 诊断报告
         导出时间：2026-11-18 11:06:40
 
         == 环境 ==
-        麦麦：1.3.1 (42)
+        LUMO：1.3.1 (42)
         Ghostty：1.2.3 · 已允许
 
         == 日志（最近的 2 条）==
@@ -43,11 +43,11 @@ struct DiagnosticReportTests {
     }
 
     @Test func saysSoWhenThereIsNoLog() {
-        let text = DiagnosticReport.render(appName: "麦麦", environment: [], lines: [], generatedAt: moment, timeZone: utc)
+        let text = DiagnosticReport.render(appName: "LUMO", environment: [], lines: [], generatedAt: moment, timeZone: utc)
         #expect(text.hasSuffix("== 日志（最近的 0 条）==\n（没有日志）\n"))
     }
 
     @Test func namesTheFileByExportTime() {
-        #expect(DiagnosticReport.fileName(appName: "麦麦", at: moment, timeZone: utc) == "麦麦-log-20261118-110640.txt")
+        #expect(DiagnosticReport.fileName(appName: "LUMO", at: moment, timeZone: utc) == "LUMO-log-20261118-110640.txt")
     }
 }

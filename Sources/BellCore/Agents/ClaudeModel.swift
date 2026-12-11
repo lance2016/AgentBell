@@ -1,6 +1,6 @@
 import Foundation
 
-/// The models Claude Code can run on when 麦麦 starts it in the background (reviews,
+/// The models Claude Code can run on when LUMO starts it in the background (reviews,
 /// weekly reports, summaries), as Claude Code's `/model` offers them.
 public enum ClaudeModel: String, CaseIterable, Sendable, Codable {
     /// Claude Code's own default: no `--model`, as "Default (recommended)" in `/model`.

@@ -41,7 +41,7 @@ public enum RemoteCapability: String, CaseIterable, Codable, Sendable, Comparabl
         case .chatHistory: "闲聊时模型按问题读这个群或私聊的消息再回答，比如总结今天的讨论；要先有闲聊"
         case .documents: "闲聊时发飞书文档链接，模型读了再回答，或从中整理需求；机器人没权限的文档用本人授权读，要先有闲聊"
         case .projectQuestions: "问配置好的项目里代码相关的事，Claude 在这台 Mac 上读代码分析，管理员确认后才回复；闲聊时问要先有闲聊"
-        case .requirements: "发「提需求 …」、用表单，或闲聊时直接说，整理成需求草稿，提交后进麦麦"
+        case .requirements: "发「提需求 …」、用表单，或闲聊时直接说，整理成需求草稿，提交后进 LUMO"
         }
     }
 

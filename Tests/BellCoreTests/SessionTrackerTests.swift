@@ -43,7 +43,7 @@ struct SessionTrackerTests {
         #expect(tracker.live["a"]?.stateSince == t0 + 10)
     }
 
-    @Test func aNameGivenInAgentBellFollowsTheSession() {
+    @Test func aNameGivenInLumoFollowsTheSession() {
         var tracker = SessionTracker()
         tracker.applyPoll([record("a")], at: t0, project: project)
         tracker.rename("a", to: "  支付重构 ")

@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-/// Checks that an update archive was signed with the AgentBell release key
+/// Checks that an update archive was signed with the LUMO release key
 /// (`scripts/update-key.swift`). The app installs nothing that fails this.
 public enum UpdateSignature {
     /// Ed25519 public key, base64. Its private half stays with whoever publishes releases.

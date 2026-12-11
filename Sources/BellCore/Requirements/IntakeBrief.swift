@@ -1,13 +1,13 @@
 import Foundation
 
 /// What a Claude session is handed to write a requirement up: from a few words typed in
-/// 麦麦, from the conversation it already had, or, joined to a requirement already written,
+/// LUMO, from the conversation it already had, or, joined to a requirement already written,
 /// only its plan. It reads the Feishu documents named with `lark-cli` and keeps their text
 /// in the requirement's `sources/`, writes `requirement.md`, then talks the plan over and
 /// writes `plan.md` once agreed. It never changes code or `requirement.json`.
 public enum IntakeBrief {
     public enum Origin: Sendable, Equatable {
-        /// Typed in 麦麦: a new session starts from these words.
+        /// Typed in LUMO: a new session starts from these words.
         case words(String)
         /// A session turned into this requirement: written up from what was said in it.
         case conversation
@@ -70,7 +70,7 @@ public enum IntakeBrief {
             lines.append("2. 根据我们前面的讨论写\(planWord)。\(plan) 已经有内容的，在它的基础上改。还没讨论清楚的先问我。不要修改代码，也不要提交。")
             lines.append("3. 不要修改 `requirement.md` 和 `requirement.json`。")
         }
-        lines.append("4. 我说可以了，再把\(planWord)写到 \(plan)，按下面的结构。写完告诉我，我在麦麦里看。之后我让你改，就直接改这个文件。")
+        lines.append("4. 我说可以了，再把\(planWord)写到 \(plan)，按下面的结构。写完告诉我，我在 LUMO 里看。之后我让你改，就直接改这个文件。")
         if writes { lines.append("5. 不要修改 `requirement.json`。") }
         lines.append("")
         lines += AnalysisBrief.outline(requirement)

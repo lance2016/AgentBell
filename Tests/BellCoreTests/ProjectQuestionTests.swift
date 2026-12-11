@@ -149,7 +149,7 @@ struct ProjectQuestionTests {
         #expect(answer == ProjectQuestion.Answer(text: "支持断点续传。", commit: pushed))
         #expect(try FileManager.default.contentsOfDirectory(atPath: questions.path).isEmpty)
         #expect(try await command(["worktree", "list", "--porcelain"], in: repo) == worktrees)
-        #expect(try await command(["for-each-ref", "refs/agentbell"], in: repo).isEmpty)
+        #expect(try await command(["for-each-ref", "refs/lumo"], in: repo).isEmpty)
         #expect(try String(contentsOf: code, encoding: .utf8) == "local edits\n")
 
         // A branch origin does not have fails, and still leaves nothing behind.
@@ -157,6 +157,6 @@ struct ProjectQuestionTests {
             try await ProjectQuestion.answer(.init(text: "问"), about: QuestionProject(name: "robot", path: repo.path, branch: "gone"),
                                              prompt: "P", claude: claude, root: questions)
         }
-        #expect(try await command(["for-each-ref", "refs/agentbell"], in: repo).isEmpty)
+        #expect(try await command(["for-each-ref", "refs/lumo"], in: repo).isEmpty)
     }
 }

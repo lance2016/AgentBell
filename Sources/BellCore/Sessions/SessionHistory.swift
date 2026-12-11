@@ -1,7 +1,7 @@
 import Foundation
 
 /// The sessions Claude Code keeps on disk under `~/.claude/projects`, for the ones
-/// AgentBell's own list has let go of. Read only: Claude Code deletes them itself after
+/// LUMO's own list has let go of. Read only: Claude Code deletes them itself after
 /// its `cleanupPeriodDays` (30 by default).
 public enum SessionHistory {
     /// One saved session, known from the file system alone.
@@ -106,7 +106,7 @@ public enum SessionHistory {
                        startedAt: ended, state: .idle, stateSince: ended, endedAt: ended, transcript: summary)
     }
 
-    /// One row of a project's 已关闭 card: a session AgentBell saw close, or one only
+    /// One row of a project's 已关闭 card: a session LUMO saw close, or one only
     /// Claude Code's file still holds, read once its page shows.
     public enum Closed: Sendable, Equatable {
         case seen(Session)
@@ -132,7 +132,7 @@ public enum SessionHistory {
         }
     }
 
-    /// A project's closed sessions as one list, newest first. A session AgentBell saw close
+    /// A project's closed sessions as one list, newest first. A session LUMO saw close
     /// stands for its own file: it is the same session, known already.
     public static func closed(seen: [Session], saved: [Entry]) -> [Closed] {
         let seenIDs = Set(seen.map(\.id))

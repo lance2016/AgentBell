@@ -23,7 +23,7 @@ public enum LoginShell {
         return environment
     }
 
-    private static let marker = "__AGENTBELL_PATH__"
+    private static let marker = "__LUMO_PATH__"
     private static let loginPath = Task<String?, Never> {
         let script = "printf '\(marker)%s\(marker)' \"$PATH\""
         guard let output = try? await ProcessRunner.run(shell, arguments: ["-ilc", script], timeout: 10),

@@ -35,7 +35,7 @@ public struct InboxItem: Sendable, Equatable, Codable, Identifiable {
     }
 
     public var header: ReviewHeader? { ReviewHeader(message.report) }
-    /// A message's first line, the range for an AgentBell report, else the report's first line.
+    /// A message's first line, the range for an LUMO report, else the report's first line.
     public var title: String {
         if message.kind == .message { return TaskReview.firstLine(message.text ?? "") }
         return header.map { "审查 \($0.range)" } ?? TaskReview.firstLine(message.report)

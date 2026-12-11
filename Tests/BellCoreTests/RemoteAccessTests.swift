@@ -84,7 +84,7 @@ struct RemoteAccessTests {
     }
 
     @Test func strangerCardIsAnApplicationForm() throws {
-        let card = AccessCards.stranger(appName: "麦麦")
+        let card = AccessCards.stranger(appName: "LUMO")
         let form = try #require(card.form)
         #expect(form.buttons.map(\.name) == [AccessForm.submit])
         let names = form.fields.map { field -> String in

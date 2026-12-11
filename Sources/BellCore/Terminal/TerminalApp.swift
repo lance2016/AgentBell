@@ -1,6 +1,6 @@
 import Foundation
 
-/// The terminals AgentBell opens new sessions in and finds a session's tab in. Each is
+/// The terminals LUMO opens new sessions in and finds a session's tab in. Each is
 /// driven by AppleScript; paths and devices arrive as the script's arguments and are
 /// never spliced into its source. Every focus script answers "focused" or "missing",
 /// read with `GhosttyScript.outcome`.
@@ -43,7 +43,7 @@ public enum TerminalApp: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// The oldest version AgentBell's scripts work with; nil when any will do. The Ghostty
+    /// The oldest version LUMO's scripts work with; nil when any will do. The Ghostty
     /// scripts are written against 1.4.0 and fail on older releases.
     public var minimumVersion: String? {
         self == .ghostty ? "1.4.0" : nil

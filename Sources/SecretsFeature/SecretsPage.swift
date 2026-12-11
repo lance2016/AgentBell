@@ -20,7 +20,7 @@ public enum SecretsPage {
 @MainActor
 enum KeyVault {
     static let shared = VaultSession(
-        service: "\(Bundle.main.bundleIdentifier ?? "agent-bell").key-vault",
+        service: "\(Bundle.main.bundleIdentifier ?? "lumo").key-vault",
         label: "\(AppBrand.displayName) · 密钥库"
     )
 }

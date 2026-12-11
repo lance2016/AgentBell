@@ -2,7 +2,7 @@ import Foundation
 import PeerTransport
 import PeerWire
 
-/// What one AgentBell sends another for review work over the local network: a review
+/// What one LUMO sends another for review work over the local network: a review
 /// report, a test that takes the same path without a real review, or a nudge to review
 /// an MR, as the inbox keeps it. Text between colleagues is PeerChat's.
 ///
@@ -19,7 +19,7 @@ public struct PeerMessage: Sendable, Equatable, Codable, Identifiable {
         case message
     }
 
-    /// Bumped when an older AgentBell could no longer read what a newer one sends.
+    /// Bumped when an older LUMO could no longer read what a newer one sends.
     public static let protocolVersion = PeerHeader.protocolVersion
     static let maxRepository = 200
     static let maxTitle = 500
@@ -83,7 +83,7 @@ public struct PeerMessage: Sendable, Equatable, Codable, Identifiable {
         let time = date.formatted(date: .omitted, time: .standard)
         let report = """
         ## Review
-        - 审查范围 test/agentbell-peer → main
+        - 审查范围 test/lumo-peer → main
         - 源提交 0000000
 
         这是 \(sender) 在 \(time) 发出的测试消息。
@@ -216,7 +216,7 @@ public struct NudgePayload: PeerPayload {
     }
 }
 
-/// The reasons only AgentBell's own kinds turn a message down.
+/// The reasons only LUMO's own kinds turn a message down.
 extension PeerRefusal {
     public static let nudgesOff = PeerRefusal("nudges_off")
     public static let muted = PeerRefusal("muted")

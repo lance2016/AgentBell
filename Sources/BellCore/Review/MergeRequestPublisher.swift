@@ -359,7 +359,7 @@ public enum MergeRequestPublisher {
     /// (`WorkspaceGit.isProtected`), or the same branch on both sides.
     public static func sourceRefusal(branch: String, target: String, defaultBranch: String) -> String? {
         if WorkspaceGit.isProtected(branch, defaultBranch: defaultBranch) {
-            return "不能从 \(branch) 发起 MR：它是默认分支或长期分支，麦麦不会推送它，也不会用它当源分支。"
+            return "不能从 \(branch) 发起 MR：它是默认分支或长期分支，LUMO 不会推送它，也不会用它当源分支。"
                 + "请先在新分支上提交（git switch -c feat/…），再提交 MR。"
         }
         if branch == target { return "源分支和目标分支是同一个分支（\(branch)），GitLab 不会创建这样的 MR。" }

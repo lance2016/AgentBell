@@ -19,7 +19,7 @@ struct PeerWireTests {
         try #require(JSONSerialization.jsonObject(with: data) as? NSDictionary)
     }
 
-    /// The `message` examples are chat's, checked in AgentBellTests' ChatWireTests.
+    /// The `message` examples are chat's, checked in LUMOTests' ChatWireTests.
     @Test(arguments: ["review", "test", "nudge"])
     func anExampleMessageReadsAndIsWrittenBackTheSame(name: String) throws {
         let data = try example(name)

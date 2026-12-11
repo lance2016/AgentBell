@@ -4,13 +4,11 @@ import Darwin
 /// The post-exit half of an update. All paths are siblings on one volume, and directory
 /// renames are exclusive: an app that appears during an update is never replaced or nested.
 public enum UpdateSwap {
-    public static let directoryPrefix = ".CodeMarten-update-"
-    public static let readyArgument = "--codemarten-update-ready"
+    public static let directoryPrefix = ".LUMO-update-"
+    public static let readyArgument = "--lumo-update-ready"
     public static let readyFile = "startup-ready"
     public static let readyContents = "ready\n"
-    public static let helperArgument = "--codemarten-update-swap"
-    public static let canonicalApp = "CodeMarten.app"
-    public static let legacyApp = "AgentBell.app"
+    public static let helperArgument = "--lumo-update-swap"
 
     public enum Startup: Equatable {
         case ready
@@ -23,12 +21,6 @@ public enum UpdateSwap {
         case installed = 0
         case rolledBack = 1
         case preserved = 2
-    }
-
-    /// Migrate only the known old basename. Keep names chosen by the user.
-    public static func destination(for installed: URL) -> URL {
-        guard installed.lastPathComponent == legacyApp else { return installed }
-        return installed.deletingLastPathComponent().appendingPathComponent(canonicalApp)
     }
 
     /// A case-only rename on a case-insensitive volume can resolve to the same

@@ -159,7 +159,7 @@ public enum ProjectQuestion {
     private static func fetch(_ project: QuestionProject, git: URL, directory: URL) async throws -> String {
         let branch = "refs/heads/" + project.branch
         _ = try await ReviewRunner.runGit(git, directory, ["check-ref-format", branch], failure: "分支名 \(project.branch) 无效。")
-        let ref = "refs/agentbell/question/\(UUID().uuidString)"
+        let ref = "refs/lumo/question/\(UUID().uuidString)"
         do {
             _ = try await ReviewRunner.runGit(
                 git, directory,

@@ -62,7 +62,7 @@ public enum DevCards {
 
     public static let cancelled = FeishuCard(title: "已取消", tone: .grey, blocks: ["这次不开发了。"])
     public static let outdated = FeishuCard(title: "这张卡片已经过期", tone: .grey,
-                                            blocks: ["回复后有了新的确认卡片，或者麦麦重启过。请在最新那张上操作，或者重新发「开发 …」。"])
+                                            blocks: ["回复后有了新的确认卡片，或者 LUMO 重启过。请在最新那张上操作，或者重新发「开发 …」。"])
 
     public static func refused(_ reason: String) -> FeishuCard {
         FeishuCard(title: "没能开始开发", tone: .red, blocks: [RemoteReport.escape(reason)])
@@ -171,7 +171,7 @@ public enum DevCards {
             lead,
             "**目录**　`\(record.directory)`\n**分支**　`\(record.branch)`",
             "在终端里接着做：\n" + code(record.resumeCommand, limit: 400),
-        ], note: "推送和提 MR 请回麦麦的开发任务里做")
+        ], note: "推送和提 MR 请回 LUMO 的开发任务里做")
     }
 
     public static func busy(_ record: DevSessionRecord) -> FeishuCard {

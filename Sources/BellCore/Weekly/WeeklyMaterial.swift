@@ -50,7 +50,7 @@ public struct WeeklyMaterial: Sendable {
     /// The first line holding `cwd` is this far into the file at most.
     static let headBytes = 1024 * 1024
 
-    /// Reads every transcript touched since the week began. Sessions AgentBell ran
+    /// Reads every transcript touched since the week began. Sessions LUMO ran
     /// (reviews, reports, any `-p` run) and those under `excluding` are left out.
     public static func collect(
         in interval: DateInterval,

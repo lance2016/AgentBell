@@ -314,7 +314,7 @@ public enum WorkspaceGit {
     }
 
     static func protectedRefusal(_ branch: String) -> String {
-        "\(branch) 是默认分支或长期分支，麦麦不会推送它。请在新分支上提交（git switch -c feat/…），再提 MR 合进来。"
+        "\(branch) 是默认分支或长期分支，LUMO 不会推送它。请在新分支上提交（git switch -c feat/…），再提 MR 合进来。"
     }
 
     /// Why the branch cannot be pushed from here: a long-lived branch, nothing to send,

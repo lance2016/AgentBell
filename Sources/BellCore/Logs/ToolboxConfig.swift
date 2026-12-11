@@ -2,7 +2,7 @@ import Foundation
 
 /// The toolbox's company-specific settings, kept out of the repository. They reach a Mac
 /// by import (a file a teammate exported) or bundled in a local build
-/// (`build-app.sh --local-toolbox FILE`), and are kept with the user's other AgentBell
+/// (`build-app.sh --local-toolbox FILE`), and are kept with the user's other LUMO
 /// data so updates from the public release still have them.
 public struct ToolboxConfig: Codable, Equatable, Sendable {
     public struct WorkerLogs: Codable, Equatable, Sendable {
@@ -28,7 +28,7 @@ public struct ToolboxConfig: Codable, Equatable, Sendable {
         }
     }
 
-    public static let kind = "agentbell.toolbox"
+    public static let kind = "lumo.toolbox"
     static let version = 1
     static let savedName = "Toolbox.json"
     /// The bundled file last applied, so an import is not undone by the same bundle at launch.
@@ -104,7 +104,7 @@ public struct ToolboxConfig: Codable, Equatable, Sendable {
         try exported().write(to: directory.appending(path: Self.savedName), options: .atomic)
     }
 
-    public static let defaultDirectory = URL.applicationSupportDirectory.appending(path: "AgentBell")
+    public static let defaultDirectory = URL.applicationSupportDirectory.appending(path: "LUMO")
 
     /// Environment names become a folder in the OSS key.
     private static func isValidName(_ name: String) -> Bool {

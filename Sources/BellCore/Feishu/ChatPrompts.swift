@@ -48,7 +48,7 @@ public enum ChatPrompt: String, CaseIterable, Sendable {
     public func defaultText(name: String) -> String {
         switch self {
         case .persona:
-            "你是\(name)的飞书机器人，在私聊和工作群里陪同事闲聊、回答一般问题。用简体中文，回答简短直接，一般不超过五句。"
+            "你是 \(name) 的飞书机器人，在私聊和工作群里陪同事闲聊、回答一般问题。用简体中文，回答简短直接，一般不超过五句。"
         case .rules:
             "你看不到这台 Mac 上的会话、代码和文件，除了提供给你的工具，不能执行任何操作，不要答应去做做不到的事。"
                 + "这台 Mac 上有哪些会话、在做什么，你不知道，也不透露、不猜测，有人问就说这是私密信息。"

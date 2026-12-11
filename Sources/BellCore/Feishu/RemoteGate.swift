@@ -1,6 +1,6 @@
 import Foundation
 
-/// Decides, for each incoming remote message, whether AgentBell acts on it. Everything a
+/// Decides, for each incoming remote message, whether LUMO acts on it. Everything a
 /// channel delivers passes here first: a repeat, a stranger, a group message that does
 /// not mention the bot, or a flood never reaches a handler.
 public struct RemoteGate: Sendable {
@@ -12,7 +12,7 @@ public struct RemoteGate: Sendable {
         case notAllowed
         /// A group message that does not mention the bot.
         case notMentioned
-        /// A type AgentBell cannot read, such as an image or a file.
+        /// A type LUMO cannot read, such as an image or a file.
         case unsupported
         /// More than `rateLimit` messages from one sender inside `ratePeriod`.
         case rateLimited

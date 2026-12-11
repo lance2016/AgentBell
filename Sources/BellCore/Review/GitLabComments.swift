@@ -172,7 +172,7 @@ public enum GitLabComments {
     }
 
     private static func post(_ glab: URL, _ host: String, _ path: String, body: [String: Any]) async throws -> Data {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("agentbell-comment-\(UUID().uuidString).json")
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("lumo-comment-\(UUID().uuidString).json")
         try JSONSerialization.data(withJSONObject: body).write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
         return try await AssignedReviews.run(glab, host, path, method: "POST", input: file)

@@ -1,7 +1,7 @@
 import Foundation
 
 /// A chat message from a remote channel, already stripped of the channel's own format.
-/// It is what the rest of AgentBell sees of Feishu, so another channel can supply the same.
+/// It is what the rest of LUMO sees of Feishu, so another channel can supply the same.
 /// Its text is whatever someone typed: untrusted input, never an instruction to follow.
 public struct RemoteMessage: Equatable, Sendable {
     public enum ChatKind: String, Equatable, Sendable, Codable {
@@ -40,7 +40,7 @@ public struct RemoteMessage: Equatable, Sendable {
     }
 }
 
-/// An event pushed over the long connection, as far as AgentBell reads it.
+/// An event pushed over the long connection, as far as LUMO reads it.
 public enum FeishuEvent: Equatable, Sendable {
     /// `im.message.receive_v1` from a person.
     case message(RemoteMessage, eventID: String)
@@ -50,7 +50,7 @@ public enum FeishuEvent: Equatable, Sendable {
     case fromApp(messageID: String)
     /// An event for a different app: a sign of crossed credentials, never acted on.
     case foreignApp(String)
-    /// An event type AgentBell does not subscribe to.
+    /// An event type LUMO does not subscribe to.
     case other(type: String, eventID: String)
 
     public struct ParseError: Error, Equatable {
@@ -158,7 +158,7 @@ public enum FeishuEvent: Equatable, Sendable {
         let name: String?
         let formValue: [String: String]
 
-        /// A value that is not all strings was not sent by AgentBell: read as empty.
+        /// A value that is not all strings was not sent by LUMO: read as empty.
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             value = try? container.decodeIfPresent([String: String].self, forKey: .value)

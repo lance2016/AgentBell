@@ -16,7 +16,7 @@ import Foundation
 ///   of a worktree (`claude --worktree`, EnterWorktree, ExitWorktree), drops what came
 ///   before: the launch folder `claude agents` lists has moved with it.
 ///
-/// Folders outside the repository, and the checkouts AgentBell makes for reviews and
+/// Folders outside the repository, and the checkouts LUMO makes for reviews and
 /// reports, are not evidence. Sessions launched in one of those are not followed.
 public enum WorkCheckout {
     public struct Scan: Sendable, Equatable {
@@ -59,7 +59,7 @@ public enum WorkCheckout {
     /// Where `lines` leave the session, starting from `scan`. The offset is left as it was.
     static func follow(_ lines: Data, launch: ProjectInfo, from scan: Scan) -> Scan {
         // Outside a repository there is no other checkout to move to; a review or a report
-        // stays where AgentBell put it.
+        // stays where LUMO put it.
         guard launch.branch != nil, launch.review == nil, launch.weekly == nil else {
             return Scan(offset: scan.offset)
         }

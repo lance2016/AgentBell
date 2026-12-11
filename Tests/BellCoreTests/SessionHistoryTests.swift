@@ -99,7 +99,7 @@ struct SessionHistoryTests {
         #expect(SessionHistory.session(entry("empty")) == nil)
     }
 
-    /// One 已关闭 list: what AgentBell saw close and what only the files hold, by date.
+    /// One 已关闭 list: what LUMO saw close and what only the files hold, by date.
     @Test func closedSessionsMergeNewestFirstAndSeenOnesStandForTheirFile() {
         let t0 = Date(timeIntervalSince1970: 1_000_000)
         let project = ProjectInfo(root: "/w/robot", branch: "main")
@@ -114,7 +114,7 @@ struct SessionHistoryTests {
         }
         let closed = SessionHistory.closed(
             seen: [seen("a", t0 + 300), seen("b", t0 + 100)],
-            // "a" closed while AgentBell watched; its file is the same session.
+            // "a" closed while LUMO watched; its file is the same session.
             saved: [saved("a", t0 + 290), saved("c", t0 + 200), saved("d", t0)]
         )
         #expect(closed.map(\.id) == ["a", "c", "b", "d"])

@@ -60,7 +60,7 @@ public struct HookEvent: Codable, Sendable, Equatable {
     static let wakeUpPrefixes = ["<task-notification>", "<agent-message "]
 
     /// Builds the line from the JSON Claude Code passes a hook on stdin. Nil for an
-    /// event AgentBell does not follow or input it cannot read.
+    /// event LUMO does not follow or input it cannot read.
     public static func from(hookInput data: Data, now: Date) -> HookEvent? {
         guard let input = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let name = input["hook_event_name"] as? String,

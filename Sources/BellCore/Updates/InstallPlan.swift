@@ -2,14 +2,13 @@ import Darwin
 import Foundation
 
 /// Where an install or update lands. Every path that installs the app asks this one
-/// place: the in-app update, the rename on first launch and scripts/build-app.sh.
-/// The names come from the new bundle's Info.plist, so a rename is made in one file.
+/// place: the in-app update and scripts/build-app.sh. The name is the new bundle's own.
 public struct InstallPlan: Equatable, Sendable {
     /// The copy being replaced; nil on a fresh install.
     public let installed: URL?
     public let destination: URL
-    /// Other copies of this app under a known name. They are set aside during the swap
-    /// and removed once the new app has started, so one copy is left, under the new name.
+    /// Another copy of this app under its own name, when the one replaced has a name the
+    /// user gave it. Set aside during the swap and removed once the new app has started.
     public let duplicates: [URL]
 
     public enum Entry: Equatable, Sendable {
@@ -25,16 +24,15 @@ public struct InstallPlan: Equatable, Sendable {
         public let name: String
     }
 
-    /// `installed` is the copy that runs the update; nil for an install, which then
-    /// replaces the copy under the current name, or else under an older name.
+    /// `installed` is the copy that runs the update and keeps its name; nil for an install,
+    /// which then replaces the copy named `appName`.
     public static func resolve(
-        replacing installed: URL?, in folder: URL, brand: UpdateBrand?,
+        replacing installed: URL?, in folder: URL, appName: String,
         entry: (URL) -> Entry, sameItem: (URL, URL) -> Bool
     ) throws -> InstallPlan {
-        let names = brand.map { [$0.canonical] + $0.previous } ?? [UpdateSwap.canonicalApp, UpdateSwap.legacyApp]
-        let known = names.map { folder.appendingPathComponent($0, isDirectory: true) }
+        let known = [folder.appendingPathComponent(appName, isDirectory: true)]
         let current = installed ?? known.first { entry($0) == .ours }
-        let destination = current.map { brand?.destination(for: $0) ?? UpdateSwap.destination(for: $0) } ?? known[0]
+        let destination = current ?? known[0]
 
         // A case-only rename on a case-insensitive volume names the same directory.
         func isCurrent(_ url: URL) -> Bool {
@@ -52,11 +50,11 @@ public struct InstallPlan: Equatable, Sendable {
         return InstallPlan(installed: current, destination: destination, duplicates: duplicates)
     }
 
-    /// Reads the folder as it is now, with the names and bundle ID of the new app.
+    /// Reads the folder as it is now, with the name and bundle ID of the new app.
     public static func resolve(replacing installed: URL?, in folder: URL, staged: URL) throws -> InstallPlan {
         let info = NSDictionary(contentsOf: staged.appendingPathComponent("Contents/Info.plist")) as? [String: Any] ?? [:]
         let bundleID = info["CFBundleIdentifier"] as? String ?? ""
-        return try resolve(replacing: installed, in: folder, brand: UpdateBrand(info: info),
+        return try resolve(replacing: installed, in: folder, appName: staged.lastPathComponent,
                            entry: entry(bundleID: bundleID), sameItem: sameItem)
     }
 

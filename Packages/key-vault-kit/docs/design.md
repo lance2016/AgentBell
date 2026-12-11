@@ -60,9 +60,9 @@ JSON 信封：`kind`、`version`、`iterations`、`salt`、`sealed`。
 
 ## 使用方式
 
-这个包放在 AgentBell 仓库的 `Packages/key-vault-kit`，不单独发布，也没有单独的版本号。
+这个包放在 LUMO 仓库的 `Packages/key-vault-kit`，不单独发布，也没有单独的版本号。
 
-- AgentBell：`.package(path: "Packages/key-vault-kit")`。CI 会单独跑本包的测试。
+- LUMO：`.package(path: "Packages/key-vault-kit")`。CI 会单独跑本包的测试。
 - 本机的其他 App（例如 robot-api-console）：用路径引用这个目录。它们只在本机打包，所以路径依赖没有问题。
 
 改动要同时照顾所有使用方，接口有变化时一起改。

@@ -47,7 +47,7 @@ struct ClaudeProxyTests {
     }
 
     @Test func readsTheVariablesBetweenTheMarkers() {
-        let printed = "motd\n__AGENTBELL_PATH__https_proxy=http://h:1\nno_proxy=a=b\n__AGENTBELL_PATH__tail"
+        let printed = "motd\n__LUMO_PATH__https_proxy=http://h:1\nno_proxy=a=b\n__LUMO_PATH__tail"
         #expect(LoginShell.variables(in: printed) == ["https_proxy": "http://h:1", "no_proxy": "a=b"])
         #expect(LoginShell.variables(in: "no markers").isEmpty)
     }
@@ -58,7 +58,6 @@ struct ClaudeProxyTests {
         var message = ""
         do { _ = try BackgroundClaude.answer(from: output) } catch { message = error.localizedDescription }
         #expect(message.contains("设置 › 工作流"))
-        #expect(!message.contains("AgentBell"))
         #expect(!message.contains("HTTP 403"))
         #expect(BackgroundClaude.failure(reporting: "Invalid API key").message.contains("Invalid API key"))
     }

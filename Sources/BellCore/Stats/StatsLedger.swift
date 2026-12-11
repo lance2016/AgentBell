@@ -1,7 +1,7 @@
 import BellSupport
 import Foundation
 
-/// AgentBell's own record of every session file it has read, kept after Claude Code or
+/// LUMO's own record of every session file it has read, kept after Claude Code or
 /// Codex deletes the file: their files last about a month, monthly and yearly figures
 /// need longer. An entry is replaced only when its file changes, and never removed.
 public struct StatsLedger: Sendable, Equatable, Codable {
@@ -12,7 +12,7 @@ public struct StatsLedger: Sendable, Equatable, Codable {
     public struct Entry: Sendable, Equatable, Codable {
         public var agent: Agent
         /// The project the session worked for: its repository's root, or its folder. Nil
-        /// for sessions not counted, such as AgentBell's own reviews and reports.
+        /// for sessions not counted, such as LUMO's own reviews and reports.
         public var project: String?
         /// A subagent's file: only its tokens count, its time and prompts are its session's.
         public var subagent: Bool
@@ -136,7 +136,7 @@ public enum StatsScanner {
 public enum StatsProject {
     static let temporaryFolders = ["/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/"]
 
-    /// Nil for folders whose sessions are not the user's own work: AgentBell's own, run in
+    /// Nil for folders whose sessions are not the user's own work: LUMO's own, run in
     /// its support folder (reviews, reports, task summaries), and temporary folders.
     public static func root(cwd: String) -> String? {
         root(cwd: cwd, lookup: { ProjectInfo.lookup(cwd: $0).root })

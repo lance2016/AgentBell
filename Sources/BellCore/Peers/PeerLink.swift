@@ -2,9 +2,9 @@ import Foundation
 import PeerTransport
 import PeerWire
 
-/// AgentBell's Bonjour service, as listed in the app's `NSBonjourServices`.
+/// LUMO's Bonjour service, as listed in the app's `NSBonjourServices`.
 public enum PeerBonjour {
-    public static let type = "_agentbell._tcp"
+    public static let type = "_lumo._tcp"
     /// The TXT key for digests of the user's GitLab usernames (`PeerProfile.digest`),
     /// comma separated, so an MR's people can be found whatever display name they chose.
     public static let gitlabKey = "gitlab"

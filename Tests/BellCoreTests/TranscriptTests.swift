@@ -176,9 +176,9 @@ struct SessionTitleTests {
     /// Claude Code names a session after the folder it started in. Moved into one of the
     /// project's worktrees, the name no longer starts with the cwd's folder, only the project's.
     @Test func generatedNameSurvivesAMoveIntoAWorktree() {
-        let cwd = "/w/agent-bell/.claude/worktrees/weekly-report"
-        let moved = Session(id: "x", pid: 1, cwd: cwd, project: ProjectInfo(root: "/w/agent-bell", branch: nil),
-                            name: "agent-bell-93", startedAt: t0, state: .idle, stateSince: t0,
+        let cwd = "/w/lumo/.claude/worktrees/weekly-report"
+        let moved = Session(id: "x", pid: 1, cwd: cwd, project: ProjectInfo(root: "/w/lumo", branch: nil),
+                            name: "lumo-93", startedAt: t0, state: .idle, stateSince: t0,
                             transcript: TranscriptSummary(title: "周报功能", modifiedAt: t0))
         #expect(moved.title == "周报功能")
     }
@@ -212,13 +212,13 @@ struct SessionTitleTests {
         // A /rename survives the session closing, when `claude agents` no longer names it.
         var renamed = session(name: nil, summary: summary)
         #expect(renamed.title == "玩法优化")
-        // A name given in AgentBell comes before every other.
+        // A name given in LUMO comes before every other.
         renamed.alias = "支付重构"
         #expect(session(name: "我的名字", summary: summary).title == "我的名字")
         #expect(renamed.title == "支付重构")
     }
 
-    /// A review runs with AgentBell's prompt and gets no title of Claude's: what it
+    /// A review runs with LUMO's prompt and gets no title of Claude's: what it
     /// reviews names it, below any name the user gave.
     @Test func reviewIsNamedAfterWhatItReviews() {
         let request = "用简体中文审查以下改动。优先检查业务逻辑。"
@@ -227,7 +227,7 @@ struct SessionTitleTests {
         var reviewing = session(name: nil, summary: summary)
         reviewing.project.review = review
         #expect(reviewing.title == "审查 feat/x")
-        // AgentBell's own prompt is not the user's question.
+        // LUMO's own prompt is not the user's question.
         #expect(Copy.asked(reviewing) == nil)
         reviewing.transcript?.lastPrompt = "第二条再解释一下"
         #expect(Copy.asked(reviewing) == "第二条再解释一下")

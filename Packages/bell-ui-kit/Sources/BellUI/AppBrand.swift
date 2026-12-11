@@ -4,5 +4,5 @@ import Foundation
 /// paths are compatibility keys and never follow it.
 public enum AppBrand {
     public static let displayName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
-        ?? "麦麦"
+        ?? "LUMO"
 }

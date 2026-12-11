@@ -14,12 +14,12 @@ struct UpdateSwapTests {
         let failed: URL
         let log: URL
 
-        init(oldName: String = UpdateSwap.legacyApp, initiallyInstalled: Bool = true, brand: UpdateBrand? = nil) throws {
+        init(name: String = "LUMO.app", renamedTo: String? = nil, initiallyInstalled: Bool = true) throws {
             parent = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             directory = parent.appendingPathComponent(UpdateSwap.directoryPrefix + UUID().uuidString)
-            installed = parent.appendingPathComponent(oldName)
-            destination = brand?.destination(for: installed) ?? UpdateSwap.destination(for: installed)
-            staged = directory.appendingPathComponent(UpdateSwap.canonicalApp)
+            installed = parent.appendingPathComponent(name)
+            destination = parent.appendingPathComponent(renamedTo ?? name)
+            staged = directory.appendingPathComponent("LUMO.app")
             backup = directory.appendingPathComponent("previous.app")
             failed = directory.appendingPathComponent("failed.app")
             log = directory.appendingPathComponent("install.log")
@@ -39,7 +39,7 @@ struct UpdateSwapTests {
         func cleanUp() { try? fm.removeItem(at: parent) }
     }
 
-    @Test func migratesLegacyNameOnlyAfterConfirmedStartup() throws {
+    @Test func replacesTheAppOnlyAfterConfirmedStartup() throws {
         let f = try Fixture()
         defer { f.cleanUp() }
         let result = UpdateSwap.apply(staged: f.staged, installed: f.installed, destination: f.destination,
@@ -51,21 +51,16 @@ struct UpdateSwapTests {
             return .ready
         }, reopen: { _ in Issue.record("should not reopen the old app") })
         #expect(result == .installed)
-        #expect(f.contents(of: f.installed) == nil)
         #expect(f.contents(of: f.destination) == "new")
         #expect(!f.fm.fileExists(atPath: f.directory.path))
     }
 
-    @Test func adoptsSignedBrandDestinationFromCompatibilityWrapper() throws {
-        let brand = try #require(UpdateBrand(info: [
-            UpdateBrand.basenameKey: "New Workbench.app",
-            UpdateBrand.previousNamesKey: ["CodeMarten.app", "AgentBell.app"]
-        ]))
-        let f = try Fixture(oldName: "CodeMarten.app", brand: brand)
+    @Test func installsUnderAnotherNameWhenAsked() throws {
+        let f = try Fixture(name: "My Lumo.app", renamedTo: "LUMO.app")
         defer { f.cleanUp() }
         let result = UpdateSwap.apply(staged: f.staged, installed: f.installed, destination: f.destination,
                                       directory: f.directory, launch: { app, _ in
-            #expect(app.lastPathComponent == "New Workbench.app")
+            #expect(app.lastPathComponent == "LUMO.app")
             #expect(f.contents(of: f.backup) == "old")
             return .ready
         }, reopen: { _ in Issue.record("should not reopen old app") })
@@ -75,7 +70,7 @@ struct UpdateSwapTests {
     }
 
     @Test func danglingDestinationSymlinkIsNeverOverwritten() throws {
-        let f = try Fixture()
+        let f = try Fixture(name: "My Lumo.app", renamedTo: "LUMO.app")
         defer { f.cleanUp() }
         try f.fm.createSymbolicLink(at: f.destination, withDestinationURL: f.parent.appendingPathComponent("missing"))
         #expect(UpdateSwap.destinationConflicts(f.destination, replacing: f.installed))
@@ -89,20 +84,17 @@ struct UpdateSwapTests {
     }
 
     @Test func caseOnlyRenameIsSupported() throws {
-        let brand = try #require(UpdateBrand(info: [
-            UpdateBrand.basenameKey: "CODEMARTEN.app", UpdateBrand.previousNamesKey: ["CodeMarten.app"]
-        ]))
-        let f = try Fixture(oldName: "CodeMarten.app", brand: brand)
+        let f = try Fixture(name: "Lumo.app", renamedTo: "LUMO.app")
         defer { f.cleanUp() }
         #expect(!UpdateSwap.destinationConflicts(f.destination, replacing: f.installed))
         #expect(UpdateSwap.apply(staged: f.staged, installed: f.installed, destination: f.destination,
                                  directory: f.directory, launch: { _, _ in .ready }, reopen: { _ in }) == .installed)
-        #expect(try f.fm.contentsOfDirectory(atPath: f.parent.path) == ["CODEMARTEN.app"])
+        #expect(try f.fm.contentsOfDirectory(atPath: f.parent.path) == ["LUMO.app"])
     }
 
     @Test func normalAndCustomNamesRemainInPlace() throws {
-        for name in [UpdateSwap.canonicalApp, "My Local Developer App.app"] {
-            let f = try Fixture(oldName: name)
+        for name in ["LUMO.app", "My Local Developer App.app"] {
+            let f = try Fixture(name: name)
             defer { f.cleanUp() }
             let result = UpdateSwap.apply(staged: f.staged, installed: f.installed, destination: f.destination,
                                           directory: f.directory, launch: { _, _ in .ready }, reopen: { _ in })
@@ -112,7 +104,7 @@ struct UpdateSwapTests {
         }
     }
 
-    @Test func launchExitRestoresOldLegacyBasename() throws {
+    @Test func launchExitRestoresTheOldApp() throws {
         let f = try Fixture()
         defer { f.cleanUp() }
         let result = UpdateSwap.apply(staged: f.staged, installed: f.installed, destination: f.destination,
@@ -122,13 +114,12 @@ struct UpdateSwapTests {
         })
         #expect(result == .rolledBack)
         #expect(f.contents(of: f.installed) == "old")
-        #expect(f.contents(of: f.destination) == nil)
         #expect(f.contents(of: f.failed) == "new")
         #expect(f.fm.fileExists(atPath: f.log.path))
     }
 
     @Test func launchProcessFailureRestoresSameBasename() throws {
-        let f = try Fixture(oldName: UpdateSwap.canonicalApp)
+        let f = try Fixture()
         defer { f.cleanUp() }
         let result = UpdateSwap.apply(staged: f.staged, installed: f.installed, destination: f.destination,
                                       directory: f.directory, launch: { _, _ in throw CocoaError(.executableNotLoadable) },
@@ -153,7 +144,7 @@ struct UpdateSwapTests {
     }
 
     @Test func blockedRestorePreservesOnlyOldBackup() throws {
-        let f = try Fixture()
+        let f = try Fixture(name: "My Lumo.app", renamedTo: "LUMO.app")
         defer { f.cleanUp() }
         let result = UpdateSwap.apply(staged: f.staged, installed: f.installed, destination: f.destination,
                                       directory: f.directory, launch: { _, _ in
@@ -168,7 +159,7 @@ struct UpdateSwapTests {
     }
 
     @Test func failedPlacementKeepsAnUnrelatedDestinationIntact() throws {
-        let f = try Fixture()
+        let f = try Fixture(name: "My Lumo.app", renamedTo: "LUMO.app")
         defer { f.cleanUp() }
         let result = UpdateSwap.apply(staged: f.staged, installed: f.installed, destination: f.destination,
                                       directory: f.directory, move: { from, to in
@@ -200,33 +191,26 @@ struct UpdateSwapTests {
     // MARK: Other copies beside the app
 
     @Test func otherCopiesAreRemovedOnlyAfterTheNewAppStarts() throws {
-        let brand = try #require(UpdateBrand(info: [
-            UpdateBrand.basenameKey: "New Workbench.app",
-            UpdateBrand.previousNamesKey: ["AgentBell.app", "CodeMarten.app"]
-        ]))
-        let f = try Fixture(oldName: "CodeMarten.app", brand: brand)
+        let f = try Fixture(name: "My Lumo.app", renamedTo: "LUMO.app")
         defer { f.cleanUp() }
-        // A copy already under the new name, and one under the oldest name.
-        let agentBell = f.parent.appendingPathComponent("AgentBell.app")
+        // A copy already under the app's own name, and one more under a name of the user's.
+        let another = f.parent.appendingPathComponent("Lumo Copy.app")
         try f.writeApp(f.destination, "manual")
-        try f.writeApp(agentBell, "older")
+        try f.writeApp(another, "older")
         let result = UpdateSwap.apply(staged: f.staged, installed: f.installed, destination: f.destination,
-                                      directory: f.directory, duplicates: [f.destination, agentBell],
+                                      directory: f.directory, duplicates: [f.destination, another],
                                       launch: { _, _ in
             #expect(f.contents(of: f.destination) == "new")
-            #expect(f.contents(of: agentBell) == nil)
+            #expect(f.contents(of: another) == nil)
             return .ready
         }, reopen: { _ in Issue.record("should not reopen") })
         #expect(result == .installed)
-        #expect(try f.fm.contentsOfDirectory(atPath: f.parent.path) == ["New Workbench.app"])
+        #expect(try f.fm.contentsOfDirectory(atPath: f.parent.path) == ["LUMO.app"])
         #expect(f.contents(of: f.destination) == "new")
     }
 
     @Test func otherCopiesComeBackWhenTheNewAppFails() throws {
-        let brand = try #require(UpdateBrand(info: [
-            UpdateBrand.basenameKey: "New Workbench.app", UpdateBrand.previousNamesKey: ["CodeMarten.app"]
-        ]))
-        let f = try Fixture(oldName: "CodeMarten.app", brand: brand)
+        let f = try Fixture(name: "My Lumo.app", renamedTo: "LUMO.app")
         defer { f.cleanUp() }
         try f.writeApp(f.destination, "manual")
         let result = UpdateSwap.apply(staged: f.staged, installed: f.installed, destination: f.destination,
@@ -241,9 +225,9 @@ struct UpdateSwapTests {
     }
 
     @Test func aCopyThatCannotBeSetAsideStopsBeforeAnythingMoves() throws {
-        let f = try Fixture(oldName: UpdateSwap.canonicalApp)
+        let f = try Fixture()
         defer { f.cleanUp() }
-        let other = f.parent.appendingPathComponent(UpdateSwap.legacyApp)
+        let other = f.parent.appendingPathComponent("My Lumo.app")
         try f.writeApp(other, "older")
         let result = UpdateSwap.apply(staged: f.staged, installed: f.installed, destination: f.destination,
                                       directory: f.directory, duplicates: [other], move: { from, to in
