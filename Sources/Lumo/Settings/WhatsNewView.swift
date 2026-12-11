@@ -17,15 +17,15 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "questionmark.bubble",
-             title: "问项目收进头部",
-             detail: "项目页「新建会话」左边的气泡按钮（⌘L）弹出提问框和回答，会话列表不再被底部输入栏挤占。"),
-        Item(symbol: "ellipsis.bubble",
-             title: "看图标就知道答完没",
-             detail: "Claude 读代码时气泡显示省略号，回答出来还没看会有小蓝点，打开就消失。"),
-        Item(symbol: "text.bubble",
-             title: "整理成需求也一样",
-             detail: "需求页「新建需求」左边的气泡按钮弹出整理框；没发出去的字，关掉再打开还在。"),
+        Item(symbol: "arrow.triangle.2.circlepath",
+             title: "消息换了新底层",
+             detail: "收发消息改由 Rust 核心负责，和 Windows、Linux 上的同事用同一套协议。界面和用法不变。"),
+        Item(symbol: "person.2",
+             title: "请同事一起更新",
+             detail: "旧版本和新版本互相看不见。聊天记录还在，和每位同事会自动重新认识。"),
+        Item(symbol: "arrow.clockwise.circle",
+             title: "没发出去的消息可以重发",
+             detail: "升级时还在等对方上线的消息显示「发送被中断」，点一下重发。"),
     ]
 }
 
