@@ -483,6 +483,8 @@ final class PanelState {
 
     /// The conversation open on the 消息 page, by its id; nil shows the list alone.
     var conversationID: String?
+    /// What each conversation holds unsent, by its id: kept while the page is away.
+    var chatDrafts: [String: ChatDraft] = [:]
     /// Bumped when ⌘V on the 消息 page holds a picture, which the conversation takes.
     var chatPasteRequest = 0
 
