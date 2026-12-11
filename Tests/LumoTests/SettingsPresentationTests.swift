@@ -6,6 +6,36 @@ import Testing
 
 @MainActor
 struct SettingsPresentationTests {
+    /// The proxy is saved when the field is left, never mid-way through typing a port.
+    @Test func proxyAddressSavesOnlyAValidChange() {
+        #expect(BackgroundProxySettings.change(typed: " 127.0.0.1:7890 ", saved: "") == "127.0.0.1:7890")
+        #expect(BackgroundProxySettings.change(typed: "127.0.0.1:7890", saved: "127.0.0.1:7890") == nil)
+        // Not a proxy: the last good address stays.
+        #expect(BackgroundProxySettings.change(typed: "127.0.0.1", saved: "127.0.0.1:7890") == nil)
+        // Emptied: back to the terminal's proxy.
+        #expect(BackgroundProxySettings.change(typed: "", saved: "127.0.0.1:7890") == "")
+    }
+
+    /// Allowed with banners and Notification Center both off shows nothing: not done.
+    @Test func setupCountsNotificationsOnlyWhenTheyCanShow() {
+        #expect(SetupModel.notificationsOn(.allowed, canPresent: true))
+        #expect(!SetupModel.notificationsOn(.allowed, canPresent: false))
+        #expect(!SetupModel.notificationsOn(.denied, canPresent: false))
+        #expect(!SetupModel.notificationsOn(.notAsked, canPresent: false))
+    }
+
+    /// A tool page's import is acted on once, by whichever pane takes it first.
+    @Test func toolPageImportRequestIsTakenOnce() {
+        let request = TransferImportRequest()
+        #expect(request.take() == nil)
+        request.ask(scope: "/tmp/demo")
+        let pending = request.take()
+        #expect(pending?.scope == "/tmp/demo")
+        #expect(request.take() == nil)
+        request.ask(scope: nil)
+        #expect(request.take().map { $0.scope == nil } == true)
+    }
+
     @Test func loginRequirementDoesNotAppearAsEnabled() {
         let pending = SettingsModel.LoginItemState(.requiresApproval)
         #expect(pending == .approvalRequired)

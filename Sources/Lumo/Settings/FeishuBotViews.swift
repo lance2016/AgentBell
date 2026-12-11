@@ -67,11 +67,13 @@ struct BotRow: View {
                     LampView(kind: BotStatusText.lamp(bot))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(bot.title)
+                        // A failure can be long: two lines here, all of it on hover and in the sheet.
                         Text(detail)
                             .font(.rowDetail)
                             .foregroundStyle(failed ? Color.bellRed : .secondary)
-                            .lineLimit(1)
+                            .lineLimit(failed ? 2 : 1)
                             .truncationMode(.tail)
+                            .help(detail)
                     }
                     Spacer(minLength: 8)
                     if requests > 0 {
@@ -175,8 +177,15 @@ struct BotSheet: View {
             Spacer()
             Button("完成") { dismiss() }
                 .keyboardShortcut(.defaultAction)
+                // Esc closes it too: changes here take effect at once, so there is nothing to cancel.
+                .background {
+                    Button("关闭") { dismiss() }
+                        .keyboardShortcut(.cancelAction)
+                        .hidden()
+                }
         }
-        .frame(height: 560)
+        // No taller than the settings window at its smallest; the list scrolls.
+        .frame(height: SettingsWindowController.minContentHeight)
         .sheet(isPresented: $editing) { BotEditor(feishu: feishu, bot: bot) }
         .sheet(item: $member) { MemberEditor(feishu: feishu, mode: $0) }
         .sheet(isPresented: $showingHistory) { AccessHistorySheet(access: feishu.access, bot: bot.appID) }

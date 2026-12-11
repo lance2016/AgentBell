@@ -1,4 +1,5 @@
 import BellCore
+import BellUI
 import SwiftUI
 
 /// 催审查: how a reviewer's Feishu account is found from their GitLab username.
@@ -8,20 +9,29 @@ struct ChaseSection: View {
 
     var body: some View {
         Section {
-            TextField(text: $domain, prompt: Text("example.com")) {
+            LabeledContent {
+                TextField("公司邮箱后缀", text: $domain, prompt: Text("example.com"))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 220)
+            } label: {
                 Text("公司邮箱后缀")
                 Text(domain.isEmpty ? "不填就找不到审查人" : "审查人按「GitLab 用户名@\(domain)」找")
             }
-            TextField(text: $overrides, prompt: Text("zhangsan zhang.san@example.com"), axis: .vertical) {
+            LabeledContent {
+                TextField("单独设置邮箱", text: $overrides, prompt: Text("zhangsan zhang.san@example.com"), axis: .vertical)
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .lineLimit(1...6)
+                    .frame(width: 220)
+            } label: {
                 Text("单独设置邮箱")
                 Text(overridesNote)
             }
-            .lineLimit(1...6)
         } header: {
             Text("催审查")
         } footer: {
-            Text("只有管理员能用：私聊机器人发「催审查」，或在群里 @ 机器人说「帮我催一下」。机器人用你的 glab 查你提的 MR，"
-                + "列出还没审的人，点「发送」后按邮箱私聊每人一张卡片。审查人要在飞书应用的可用范围内，不用装 LUMO")
+            Text("管理员私聊机器人发「催审查」，或在群里 @ 它说「帮我催一下」，确认后按邮箱私聊每位还没审的人。对方要在飞书应用的可用范围内，不用装 \(AppBrand.displayName)")
         }
     }
 
