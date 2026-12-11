@@ -487,6 +487,12 @@ final class PanelState {
 
     /// The requirement open on the 需求 page; nil shows the list alone.
     var requirementID: UUID?
+    /// The 需求 list's scope, grouping and search, kept while other pages are open.
+    var requirementList = RequirementListState()
+    /// What was typed in the 新建需求 sheets and not added yet.
+    var requirementDrafts = RequirementDrafts()
+    /// The 需求 page is too narrow for the list and a requirement side by side.
+    var requirementsNarrow = false
 
     func openRequirement(_ id: UUID, _ store: SessionStore) {
         showToolPage(.requirements, store)

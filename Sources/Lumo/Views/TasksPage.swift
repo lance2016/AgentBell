@@ -50,11 +50,6 @@ struct TasksPage: View {
     @Environment(\.presentOpenPanel) private var presentOpenPanel
     /// The list's width, dragged at the divider and kept across launches.
     @AppStorage("tasks.listWidth") private var listWidth: Double = TaskSplitLayout.defaultWidth
-    /// The width when the drag began; nil while not dragging.
-    @ViewState private var dragStartWidth: Double?
-    @ViewState private var hoveringDivider = false
-    /// Whether this page pushed the resize cursor and still owes its pop.
-    @ViewState private var dividerCursorPushed = false
     private var statusFilter: DevTask.Status? {
         get { state.taskStatusFilter }
         nonmutating set { state.taskStatusFilter = newValue }
@@ -116,7 +111,7 @@ struct TasksPage: View {
                     HStack(spacing: 0) {
                         list(splitWidth: geometry.size.width)
                             .frame(width: clampedListWidth(listWidth, total: geometry.size.width))
-                        divider(total: geometry.size.width)
+                        SplitDivider(listWidth: $listWidth, total: geometry.size.width, listName: "任务列表")
                         if let capture = state.issueCapture {
                             capturePane(capture)
                         } else {
@@ -145,64 +140,8 @@ struct TasksPage: View {
         CGFloat(TaskSplitLayout.clamped(width, total: Double(total)))
     }
 
-    /// A hairline with a wider grip around it: drag to resize the list, double-click to
-    /// put it back.
-    private func divider(total: CGFloat) -> some View {
-        Rectangle()
-            .fill(BellLayout.hairline.opacity(0.6))
-            .frame(width: 1)
-            .overlay {
-                Color.clear
-                    .frame(width: 9)
-                    .contentShape(Rectangle())
-                    .onHover { inside in
-                        hoveringDivider = inside
-                        updateDividerCursor()
-                    }
-                    .onDisappear {
-                        hoveringDivider = false
-                        dragStartWidth = nil
-                        updateDividerCursor()
-                    }
-                    .gesture(
-                        DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                            .onChanged { drag in
-                                let start = dragStartWidth ?? Double(clampedListWidth(listWidth, total: total))
-                                dragStartWidth = start
-                                listWidth = Double(clampedListWidth(start + drag.translation.width, total: total))
-                            }
-                            .onEnded { _ in
-                                dragStartWidth = nil
-                                updateDividerCursor()
-                            }
-                    )
-                    .onTapGesture(count: 2) { listWidth = TaskSplitLayout.defaultWidth }
-                    .help("拖动调整列表宽度，双击恢复")
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("任务列表分隔线")
-            .accessibilityValue("\(Int(clampedListWidth(listWidth, total: total))) 点")
-            .accessibilityHint("向上或向下调整列表宽度，也可从任务列表的布局菜单中调整")
-            .accessibilityAdjustableAction { direction in
-                switch direction {
-                case .increment: resizeList(by: TaskSplitLayout.step, total: total)
-                case .decrement: resizeList(by: -TaskSplitLayout.step, total: total)
-                @unknown default: break
-                }
-            }
-    }
-
     private func resizeList(by offset: Double, total: CGFloat) {
         listWidth = TaskSplitLayout.adjusted(listWidth, by: offset, total: Double(total))
-    }
-
-    /// The resize cursor while over the grip or dragging it: pushed once and popped once,
-    /// however the hover and the drag interleave.
-    private func updateDividerCursor() {
-        let wanted = hoveringDivider || dragStartWidth != nil
-        guard wanted != dividerCursorPushed else { return }
-        if wanted { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
-        dividerCursorPushed = wanted
     }
 
     private func taskLayoutMenu(total: CGFloat) -> some View {

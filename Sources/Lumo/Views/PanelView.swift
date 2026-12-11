@@ -201,7 +201,7 @@ struct PanelView: View {
             }
             if detail != nil { QuickLinksButton(project: state.currentProject(store)) }
             // As beside the sidebar: a narrow header gives the open field the new session's room.
-            if detail == nil && state.toolPage == nil
+            if detail == nil && (state.toolPage == nil || state.toolPage == .requirements)
                 && !(state.searchVisible && paneWidth < BellLayout.headerSearchWidth) {
                 headerAction
             }
@@ -293,7 +293,8 @@ struct PanelView: View {
             }
             if detail != nil { QuickLinksButton(project: state.currentProject(store)) }
             // A narrow header gives the open field the new session's room.
-            if detail == nil && state.toolPage == nil && (roomy || !(sessionPage && state.searchVisible)) {
+            if detail == nil && (state.toolPage == nil || state.toolPage == .requirements)
+                && (roomy || !(sessionPage && state.searchVisible)) {
                 headerAction
             }
         }
@@ -359,6 +360,8 @@ struct PanelView: View {
                 newIssueButton
                 newTaskButton
             }
+        } else if state.toolPage == .requirements {
+            newRequirementButton
         } else if let page = state.reportPage {
             newReportButton(page)
         } else {
@@ -402,6 +405,16 @@ struct PanelView: View {
         .buttonStyle(PrimarySegmentStyle())
         .modifier(PrimaryActionSurface(glass: glass))
         .help("记一条任务，只填标题也行（⌘N）")
+    }
+
+    private var newRequirementButton: some View {
+        Button { state.requestRequirementComposer() } label: {
+            Label("新建需求", systemImage: "plus")
+                .padding(.horizontal, 10)
+        }
+        .buttonStyle(PrimarySegmentStyle())
+        .modifier(PrimaryActionSurface(glass: glass))
+        .help("手动填写一条需求（⌘N）；让 Claude 整理、粘贴文字和导入文件在列表上方的「新建」里")
     }
 
     private func tasksButton(compact: Bool) -> some View {
@@ -652,7 +665,7 @@ struct PanelView: View {
                         }
                     case .requirements:
                         RequirementsPage(requirements: store.requirements, tasks: store.tasks, chat: store.feishu.chat,
-                                         selection: Bindable(state).requirementID,
+                                         state: state, selection: Bindable(state).requirementID,
                                          openTask: { state.openTask($0) },
                                          actions: actions.requirements, projects: state.projects(store),
                                          isLive: { store.tracker.live[$0] != nil })

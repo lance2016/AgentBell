@@ -1768,8 +1768,9 @@ final class PanelController {
         // From a conversation, Esc goes back to the colleagues; what was typed waits there.
         case (53, _, _) where state.toolPage == .messages && state.conversationID != nil: state.conversationID = nil
         case (53, _, _) where state.toolPage != nil && editingText: panel.makeFirstResponder(nil)
-        // From a requirement, Esc goes back to the list.
-        case (53, _, _) where state.toolPage == .requirements && state.requirementID != nil: state.requirementID = nil
+        // From a requirement, Esc goes back to the list; beside the list it leaves the page.
+        case (53, _, _) where state.toolPage == .requirements && state.requirementsNarrow && state.requirementID != nil:
+            state.requirementID = nil
         case (53, _, _) where state.toolPage != nil: state.showToolPage(nil, store)
         case (53, _, _) where state.searchVisible: state.closeSearch(restorePage: true)
         case (53, _, _) where state.needsAttentionOnly: state.showAttention(false, store)
