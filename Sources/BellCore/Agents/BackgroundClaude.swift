@@ -24,9 +24,13 @@ public enum BackgroundClaude {
         arguments(tools: tools, modelArguments: model.arguments)
     }
 
-    static func arguments(tools: [String], modelArguments: [String]) -> [String] {
-        ["-p", "--output-format", "json", "--permission-mode", "dontAsk"] + isolationArguments
-            + ["--tools", tools.joined(separator: ","), "--disallowedTools", "mcp__*"] + modelArguments
+    /// `allowed` are the tools that would otherwise ask first, such as Bash: with nobody to
+    /// ask, they run only when named here.
+    static func arguments(tools: [String], allowed: [String] = [], modelArguments: [String]) -> [String] {
+        var arguments = ["-p", "--output-format", "json", "--permission-mode", "dontAsk"] + isolationArguments
+        arguments += ["--tools", tools.joined(separator: ","), "--disallowedTools", "mcp__*"]
+        if !allowed.isEmpty { arguments += ["--allowedTools", allowed.joined(separator: ",")] }
+        return arguments + modelArguments
     }
 
     private static let log = AppLog("claude")
@@ -46,7 +50,7 @@ public enum BackgroundClaude {
     /// The same with a model id of the caller's own, such as one that may not be changed.
     public static func run(
         purpose: String, claude: URL, input: Data, inputFile: URL, in directory: URL, tools: [String],
-        modelArguments: [String], modelName: String, timeout: TimeInterval = 900, timeoutMessage: String
+        allowed: [String] = [], modelArguments: [String], modelName: String, timeout: TimeInterval = 900, timeoutMessage: String
     ) async throws -> Answer {
         let proxy = await ClaudeProxy.resolve()
         log.info("\(purpose) started: model=\(modelName) proxy=\(proxy.source?.rawValue ?? "none") input=\(input.count / 1024) KB")
@@ -54,7 +58,8 @@ public enum BackgroundClaude {
         let elapsed = { "\(Int(Date().timeIntervalSince(started))) s" }
         do {
             let answer = try await runOnce(claude: claude, input: input, inputFile: inputFile, in: directory,
-                                           tools: tools, modelArguments: modelArguments, proxy: proxy, timeout: timeout,
+                                           tools: tools, allowed: allowed, modelArguments: modelArguments, proxy: proxy,
+                                           timeout: timeout,
                                            timeoutMessage: timeoutMessage)
             log.info("\(purpose) finished after \(elapsed()): \(answer.text.count) characters")
             return answer
@@ -65,15 +70,15 @@ public enum BackgroundClaude {
     }
 
     private static func runOnce(
-        claude: URL, input: Data, inputFile: URL, in directory: URL, tools: [String], modelArguments: [String],
-        proxy: ClaudeProxy.Resolved, timeout: TimeInterval, timeoutMessage: String
+        claude: URL, input: Data, inputFile: URL, in directory: URL, tools: [String], allowed: [String],
+        modelArguments: [String], proxy: ClaudeProxy.Resolved, timeout: TimeInterval, timeoutMessage: String
     ) async throws -> Answer {
         try input.write(to: inputFile)
         defer { try? FileManager.default.removeItem(at: inputFile) }
         let output: ProcessOutput
         do {
             output = try await ProcessRunner.run(
-                claude, arguments: arguments(tools: tools, modelArguments: modelArguments),
+                claude, arguments: arguments(tools: tools, allowed: allowed, modelArguments: modelArguments),
                 environment: ClaudeProxy.environment(for: claude, proxy: proxy), timeout: timeout,
                 currentDirectory: directory, inputFile: inputFile
             )
@@ -116,7 +121,7 @@ public enum BackgroundClaude {
 
     /// Runs that stay out of the session list: their folders are LUMO's own and they are
     /// never resumed. Reviews, weekly reports and summaries are left in, to be resumed.
-    public static var unlistedRoots: [URL] { [ProjectQuestion.checkoutsRoot, RequirementIntake.workRoot] }
+    public static var unlistedRoots: [URL] { [ProjectQuestion.checkoutsRoot, RequirementIntake.workRoot, CustomTool.workRoot] }
 
     /// Whether a session in `cwd` is one of those runs. Asked on every poll, so only the
     /// paths are compared: the support folder holds no links.

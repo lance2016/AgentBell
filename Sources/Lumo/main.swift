@@ -250,6 +250,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.feishu.onRequirementCard = { [weak remoteRequirements] click in remoteRequirements?.handleCard(click) }
         // Development started from Feishu: Claude hosted here, a task for each session.
         store.feishu.dev.claude = store.feishu.questions.claude
+        store.feishu.tools.claude = store.feishu.questions.claude
         store.feishu.dev.makeTask = { [weak store] title, note in
             guard let store, let task = store.tasks.add(title: title) else { return nil }
             store.tasks.update(task.id) { current in

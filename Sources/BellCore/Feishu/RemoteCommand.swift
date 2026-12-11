@@ -32,6 +32,8 @@ public enum RemoteCommand: Equatable, Sendable {
     case meetings(Int)
     /// 「早报」: the admin's morning card, the same one sent on workday mornings.
     case brief
+    /// 「任务」: the background jobs that wait or run now, for an admin to stop.
+    case jobs
     /// `/agent` followed by something it does not know.
     case unknown(String)
     /// Plain text, not addressed to `/agent`.
@@ -50,6 +52,7 @@ public enum RemoteCommand: Equatable, Sendable {
         let plain = normalized(text)
         if let day = meetingWords.firstIndex(where: { $0.contains(plain) }) { return .meetings(day) }
         if briefWords.contains(plain) { return .brief }
+        if jobsWords.contains(plain) { return .jobs }
         if ["help", "帮助", "/help"].contains(first), words.count == 1 { return .help }
         guard first == "/agent" else { return text.contains(Self.mergeRequestMarker) ? .review(text) : .none }
         guard words.count > 1 else { return .help }
@@ -62,6 +65,7 @@ public enum RemoteCommand: Equatable, Sendable {
         case "sessions": return .sessions
         case "session": return .session(argument)
         case "review": return .review(words.dropFirst(2).joined(separator: " "))
+        case "jobs": return .jobs
         default: return .unknown(words[1])
         }
     }
@@ -84,6 +88,9 @@ public enum RemoteCommand: Equatable, Sendable {
         ["明天的会", "明天的会议", "明天有什么会", "明天有哪些会", "我明天有什么会", "我明天有哪些会"],
     ]
     static let briefWords: Set<String> = ["早报", "今日早报", "看早报", "发早报", "今天的早报"]
+    static let jobsWord = "任务"
+    /// The whole message, so 「任务做完了吗」 stays small talk.
+    static let jobsWords: Set<String> = [jobsWord, "后台任务", "看任务", "任务列表"]
 
     /// Only the whole message: 「催一下张三」 or 「帮我催一下进度」 stay small talk.
     static func isChase(_ text: String) -> Bool {
@@ -124,7 +131,7 @@ public enum RemoteCommand: Equatable, Sendable {
     /// The permission it needs; nil for help and what is not a command, which everyone known gets.
     public var capability: RemoteCapability? {
         switch self {
-        case .list, .status, .sessions, .session, .develop: .sessions
+        case .list, .status, .sessions, .session, .develop, .jobs: .sessions
         case .review: .review
         case .requirement, .myRequirements: .requirements
         case .question: .projectQuestions
@@ -148,6 +155,8 @@ public enum MenuCommand: String, CaseIterable, Sendable {
     case meetings
     /// The morning card, for admins.
     case brief
+    /// Background jobs that wait or run, for admins.
+    case jobs
 
     public var title: String {
         switch self {
@@ -158,13 +167,14 @@ public enum MenuCommand: String, CaseIterable, Sendable {
         case .chase: "催审查"
         case .meetings: "今天的会"
         case .brief: "早报"
+        case .jobs: "后台任务"
         }
     }
 
     /// Sessions mean admins: only they have it.
     public var capability: RemoteCapability {
         switch self {
-        case .list, .status, .chase, .brief: .sessions
+        case .list, .status, .chase, .brief, .jobs: .sessions
         case .requirement, .myRequirements: .requirements
         case .meetings: .calendar
         }
@@ -214,6 +224,7 @@ public struct RemoteReport: Sendable {
                 **开发 <要做的事>**　让 Claude Code 在这台 Mac 上开发：先回确认卡片，点「开始开发」才开工；要先在 LUMO 设置里打开「飞书里开发」
                 **催审查**　列出你提的 MR 里还没审的人，确认后私聊每人一张卡片；群里 @ 机器人说「帮我催一下」也行
                 **早报**　今天的会、待你审查的 MR、你的 MR 卡在谁、会话和需求，一张卡片私聊给你；工作日上班时也会自动发
+                **任务**　正在跑和排队的后台任务（问项目、自定义工具），可以在卡片上取消
                 """
             case .review:
                 "**发一个 GitLab MR 链接**　在这台 Mac 上审查代码，做完回复在原消息下面；也可以写 `/agent review <链接>`"
@@ -233,10 +244,24 @@ public struct RemoteReport: Sendable {
         }.joined(separator: "\n")
     }
 
+    /// One line per custom tool: how to ask for it and what it is for. A tool without a
+    /// keyword is left out when the person cannot reach the model.
+    static func helpText(for tools: [CustomTool], canChat: Bool) -> String {
+        tools.compactMap { tool in
+            let what = "\(escape(tool.title))：\(escape(tool.trigger))"
+            if !tool.keyword.isEmpty {
+                return "**\(escape(tool.keyword)) <要做的事>**　\(what)" + (canChat ? "；闲聊时直接说也行" : "")
+            }
+            return canChat ? "**直接说**　\(what)" : nil
+        }.joined(separator: "\n")
+    }
+
     /// The help card for one person: only what they may use. In a group the sessions are
     /// left out, since everyone there reads the card; an admin is told where to look.
+    /// `tools` are the custom tools this person may use here; `chatOn` says whether plain
+    /// words reach the model, which is the only way to a tool without a keyword.
     public static func helpCard(for granted: Set<RemoteCapability>, unknownWord: String? = nil,
-                                inGroup: Bool = false) -> FeishuCard {
+                                inGroup: Bool = false, tools: [CustomTool] = [], chatOn: Bool = true) -> FeishuCard {
         let capabilities = inGroup ? granted.subtracting([.sessions]) : granted
         let note: String? = if inGroup, granted.contains(.sessions) {
             "会话只在私聊里看：私聊机器人发 /agent help"
@@ -245,7 +270,8 @@ public struct RemoteReport: Sendable {
         } else {
             nil
         }
-        let text = helpText(for: capabilities)
+        let text = [helpText(for: capabilities), helpText(for: tools, canChat: chatOn && granted.contains(.chat))]
+            .filter { !$0.isEmpty }.joined(separator: "\n")
         var blocks = unknownWord.map { ["没有 `\(escape($0))` 这条指令。"] } ?? []
         blocks.append(text.isEmpty ? "你还没有可以用的功能，找机器人的管理员开通。" : text)
         let menu = MenuCommand.allCases.filter { capabilities.contains($0.capability) }
@@ -273,7 +299,7 @@ public struct RemoteReport: Sendable {
     public func answer(_ command: RemoteCommand, about replied: String? = nil) -> FeishuCard {
         switch command {
         // Reviews, requirements and questions are answered by their own flows; asked here, they get the list.
-        case .help, .none, .review, .requirement, .myRequirements, .question, .develop, .chase, .meetings, .brief:
+        case .help, .none, .review, .requirement, .myRequirements, .question, .develop, .chase, .meetings, .brief, .jobs:
             return FeishuCard(title: "LUMO 能做什么", tone: .blue, blocks: [Self.helpText],
                               note: "只读：可以查看，不能操作会话")
         case .unknown(let word):

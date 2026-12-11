@@ -17,15 +17,15 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "arrow.triangle.2.circlepath",
-             title: "消息换了新底层",
-             detail: "收发消息改由 Rust 核心负责，和 Windows、Linux 上的同事用同一套协议。界面和用法不变。"),
-        Item(symbol: "person.2",
-             title: "请同事一起更新",
-             detail: "旧版本和新版本互相看不见。聊天记录还在，和每位同事会自动重新认识。"),
-        Item(symbol: "arrow.clockwise.circle",
-             title: "没发出去的消息可以重发",
-             detail: "升级时还在等对方上线的消息显示「发送被中断」，点一下重发。"),
+        Item(symbol: "wrench.and.screwdriver",
+             title: "飞书机器人能加自己的工具",
+             detail: "设置 › 飞书机器人 ›「能力和权限」里添加，或从本机 skill 生成。同事提到它时，用你的 Claude Code 跑一次，结果回成卡片。"),
+        Item(symbol: "lock.shield",
+             title: "每个工具自己管权限",
+             detail: "选只读或可以执行命令、给谁用。能执行命令的只给管理员，模型选中时先发确认卡片，点了才开始。"),
+        Item(symbol: "list.bullet.rectangle",
+             title: "后台任务看得见、停得了",
+             detail: "问项目和自定义工具排队执行，失败会告诉提问的人。在飞书里发「任务」查看和取消。"),
     ]
 }
 

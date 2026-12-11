@@ -371,7 +371,8 @@ public enum RemoteChat {
 
     public static func rules(_ prompts: ChatPrompts, offer: ChatOffer) -> String {
         let fallbacks = RemoteChatTool.allCases.filter { !offer.tools.contains($0) }.compactMap(\.fallbackPrompt)
-        return ([.rules] + fallbacks + offer.hints + offer.tools.map(\.rulePrompt)).map(prompts.text).joined(separator: "\n")
+        return (([.rules] + fallbacks + offer.hints + offer.tools.map(\.rulePrompt)).map(prompts.text) + offer.custom.map(\.rule))
+            .joined(separator: "\n")
     }
 
     /// The persona, then the rules. With tools, also the time now, so the model can turn
@@ -384,7 +385,7 @@ public enum RemoteChat {
     public static func systemPrompt(_ prompts: ChatPrompts, offer: ChatOffer,
                                     now: Date = Date(), timeZone: TimeZone = .current) -> String {
         let prompt = prompts.text(.persona) + "\n\n" + rules(prompts, offer: offer)
-        return offer.tools.isEmpty ? prompt : prompt + "\n" + clock(now, timeZone: timeZone)
+        return offer.isEmpty ? prompt : prompt + "\n" + clock(now, timeZone: timeZone)
     }
 
     /// `现在是 2026-12-09 星期三 15:04，时区 UTC+08:00。`

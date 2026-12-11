@@ -115,23 +115,34 @@ public enum RemoteChatTool: String, CaseIterable, Sendable {
 public struct ChatOffer: Hashable, Sendable {
     public let tools: [RemoteChatTool]
     public let hints: [ChatPrompt]
+    /// The owner's own tools this asker may use here.
+    public let custom: [CustomTool]
 
-    public init(tools: [RemoteChatTool], hints: [ChatPrompt] = []) {
+    public init(tools: [RemoteChatTool], hints: [ChatPrompt] = [], custom: [CustomTool] = []) {
         self.tools = tools
         self.hints = hints
+        self.custom = custom
+    }
+
+    /// Nothing for the model to call.
+    public var isEmpty: Bool { tools.isEmpty && custom.isEmpty }
+
+    /// Every function offered, the built-in ones first.
+    public func specs(_ prompts: ChatPrompts, projects: [QuestionProject] = []) -> [ChatTool] {
+        tools.map { $0.spec(prompts, projects: projects) } + custom.map(\.spec)
     }
 
     /// `capabilities` are the asker's effective ones; an admin has `.sessions`.
     public static func make(capabilities: Set<RemoteCapability>, chatKind: RemoteMessage.ChatKind, developmentOn: Bool,
-                            hasProjects: Bool, canDraftRequirements: Bool) -> ChatOffer {
+                            hasProjects: Bool, canDraftRequirements: Bool, custom: [CustomTool] = []) -> ChatOffer {
         let developmentReady = developmentOn && hasProjects
         let tools = RemoteChatTool.offered(to: capabilities)
             .filter { $0 != .createRequirement || canDraftRequirements }
             .filter { $0 != .askProject || hasProjects }
             .filter { $0 != .startDevelopment || (developmentReady && chatKind == .direct) }
         guard capabilities.contains(RemoteChatTool.startDevelopment.capability), !tools.contains(.startDevelopment) else {
-            return ChatOffer(tools: tools)
+            return ChatOffer(tools: tools, custom: custom)
         }
-        return ChatOffer(tools: tools, hints: [developmentReady ? .startDevelopmentInGroup : .startDevelopmentOff])
+        return ChatOffer(tools: tools, hints: [developmentReady ? .startDevelopmentInGroup : .startDevelopmentOff], custom: custom)
     }
 }

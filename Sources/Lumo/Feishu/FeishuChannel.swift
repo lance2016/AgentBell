@@ -129,13 +129,17 @@ final class FeishuChannel {
         var isAdmin: Bool
         /// The App ID of the bot they talk to: their open_id is that bot's.
         var bot: String
+        /// The custom tools ticked for them, by id; an admin has every one without a tick.
+        var tools: Set<String>
 
-        init(id: String, name: String, capabilities: Set<RemoteCapability>, isAdmin: Bool = false, bot: String = "") {
+        init(id: String, name: String, capabilities: Set<RemoteCapability>, isAdmin: Bool = false, bot: String = "",
+             tools: Set<String> = []) {
             self.id = id
             self.bot = bot
             self.name = name
             self.capabilities = capabilities
             self.isAdmin = isAdmin
+            self.tools = tools
         }
 
         /// Saved before permissions existed: everything they could do then.
@@ -149,10 +153,13 @@ final class FeishuChannel {
                 .subtracting([.sessions])
             isAdmin = try container.decodeIfPresent(Bool.self, forKey: .isAdmin) ?? false
             bot = try container.decodeIfPresent(String.self, forKey: .bot) ?? ""
+            tools = try container.decodeIfPresent(Set<String>.self, forKey: .tools) ?? []
         }
 
         /// What they may really do: everything for an admin, their ticks for anyone else.
         var effective: Set<RemoteCapability> { RemoteCapability.effective(capabilities, isAdmin: isAdmin) }
+        /// Whether the bot answers them at all.
+        var hasAccess: Bool { !effective.isEmpty || !tools.isEmpty }
     }
 
     /// What the channel reads of LUMO: open and recent sessions, and the tasks. Set by
@@ -210,6 +217,12 @@ final class FeishuChannel {
     let dev = RemoteDevSessions()
     /// 催审查: reminders to reviewers of the admin's MRs.
     let chase = RemoteChase()
+    /// Background work for people in Feishu, one at a time: project questions and custom tools.
+    let jobs = RemoteJobs()
+    /// The tools the Mac's owner added themselves.
+    let tools = CustomTools()
+    /// What was said about messages the bot did not act on, so it is not said over and over.
+    @ObservationIgnored private var gateNotices = GateNotices()
 
     @ObservationIgnored private var gate = RemoteGate(allowed: [])
     @ObservationIgnored let log = AppLog("feishu")
@@ -224,6 +237,14 @@ final class FeishuChannel {
         questions.channel = self
         dev.channel = self
         chase.channel = self
+        jobs.outlet = RemoteJobs.Outlet(
+            admins: { [weak self] bot in self?.people(of: bot).filter(\.isAdmin).map(\.id) ?? [] },
+            mark: { [weak self] message in await self?.markWorking(message.messageID, via: message.bot) },
+            settle: { [weak self] message, mark, ok in await self?.settle(message.messageID, via: message.bot, mark: mark, ok: ok) },
+            reply: { [weak self] card, message, outcome in await self?.reply(card, to: message, outcome: outcome) != nil },
+            send: { [weak self] card, id, outcome in await self?.send(card, to: .person(id), outcome: outcome) != nil }
+        )
+        tools.channel = self
         meetings.channel = self
         briefs.channel = self
         makeTargetAdminIfNone()
@@ -266,7 +287,8 @@ final class FeishuChannel {
 
     /// Adds someone who talks to `bot`, or changes their name and permissions when already
     /// there. `isAdmin` nil keeps what they had.
-    func allow(_ openID: String, bot: String, name: String, capabilities: Set<RemoteCapability>, isAdmin: Bool? = nil) {
+    func allow(_ openID: String, bot: String, name: String, capabilities: Set<RemoteCapability>, isAdmin: Bool? = nil,
+               tools: Set<String>? = nil) {
         let id = openID.trimmingCharacters(in: .whitespacesAndNewlines)
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !id.isEmpty else { return }
@@ -275,8 +297,10 @@ final class FeishuChannel {
             people[index].name = name
             people[index].capabilities = capabilities
             if let isAdmin { people[index].isAdmin = isAdmin }
+            if let tools { people[index].tools = tools }
         } else {
-            people.append(Person(id: id, name: name, capabilities: capabilities, isAdmin: isAdmin ?? false, bot: bot))
+            people.append(Person(id: id, name: name, capabilities: capabilities, isAdmin: isAdmin ?? false, bot: bot,
+                                 tools: tools ?? []))
         }
         log.info("permissions of \(id): \(capabilities.sorted().map(\.rawValue).joined(separator: ","))")
         savePeople()
@@ -287,6 +311,18 @@ final class FeishuChannel {
         savePeople()
         userGrants.remove(openID)
         log.info("removed \(openID) from the allowlist")
+    }
+
+    /// A custom tool is gone: nobody keeps a tick for it.
+    func untick(tool id: String) {
+        guard people.contains(where: { $0.tools.contains(id) }) else { return }
+        for index in people.indices { people[index].tools.remove(id) }
+        savePeople()
+    }
+
+    /// The people a custom tool is ticked for, admins aside.
+    func members(ticked tool: String) -> [Person] {
+        people.filter { !$0.isAdmin && $0.tools.contains(tool) }
     }
 
     func savePeople() {
@@ -383,20 +419,24 @@ final class FeishuChannel {
             log.info("card action \(eventID) from \(click.operatorID) on \(click.messageID)")
             if let answer = access.handle(click) { return answer }
             if let answer = onRequirementCard?(click) { return answer }
-            if let answer = questions.handleCard(click) { return answer }
+            if let answer = jobs.handleCard(click) { return answer }
             if let answer = dev.handleCard(click) { return answer }
             if let answer = chase.handleCard(click) { return answer }
             if let command = MenuCommand.parse(click.value) { return menu(command, click) }
             return nil
         case .message(let message, let eventID):
             // Only the people of the bot it came to: an open_id means nothing in another bot.
-            gate.allowed = Set(people.filter { !$0.effective.isEmpty && $0.bot == message.bot }.map(\.id))
+            gate.allowed = Set(people.filter { $0.hasAccess && $0.bot == message.bot }.map(\.id))
             let verdict = gate.check(message, eventID: eventID)
             log.info("message \(message.messageID) from \(message.senderID) in \(message.chatID) "
                 + "(\(message.chatKind.rawValue), \(message.type), sent \(Int(message.sentAt.timeIntervalSince1970))): \(verdict.rawValue)")
             // A redelivery was handled as its first copy.
             guard verdict != .duplicate else { return nil }
             if verdict == .notAllowed { Task { await tellStranger(message) } }
+            // Not acted on, but not left in silence either: the sender is told why, once in a while.
+            if let text = gateNotices.text(for: verdict, message: message, maxAge: gate.maxAge) {
+                Task { await reply(FeishuCard(title: "", tone: .grey, blocks: [text]), to: message, outcome: "没处理（\(verdict.rawValue)），已说明") }
+            }
             guard verdict == .accept else { return nil }
             // Groups are offered for session notices only where someone who may see them asked.
             if message.chatKind == .group, capabilities(of: message.senderID).contains(.sessions) {
@@ -424,6 +464,16 @@ final class FeishuChannel {
         let replied = message.repliesTo.flatMap { cardSessions[$0] }
         let requirementCard = message.repliesTo.flatMap { isRequirementCard?($0) == true ? $0 : nil }
         let devCard = message.repliesTo.flatMap { dev.isCard($0) ? $0 : nil }
+
+        // A custom tool named by its keyword. The bot's own commands come first, and a reply
+        // to a card stays about that card.
+        // A link after the keyword belongs to the tool: only a message that is not the
+        // tool's is reviewed for the MR link in it.
+        if command == .none || Self.isBareLink(command, in: message.text ?? ""), replied == nil, requirementCard == nil, devCard == nil,
+           let (tool, request) = CustomTool.match(message.text ?? "", in: tools.tools) {
+            await use(tool, request: request, for: message)
+            return
+        }
 
         // What the message asks for: a reply to a requirement card is about that requirement,
         // plain text is small talk when that is on, otherwise the command decides.
@@ -513,9 +563,13 @@ final class FeishuChannel {
                 "LUMO 对 Claude Code 是只读的，还不能把文字送进会话。回复这张卡片发 `/agent session` 可以看这个会话的详情。",
             ])
         case .help, .none:
-            card = RemoteReport.helpCard(for: granted, inGroup: message.chatKind == .group)
+            card = RemoteReport.helpCard(for: granted, inGroup: message.chatKind == .group,
+                                         tools: tools.offered(to: message.senderID, in: message.chatKind), chatOn: chat.isActive)
         case .unknown(let word):
-            card = RemoteReport.helpCard(for: granted, unknownWord: word, inGroup: message.chatKind == .group)
+            card = RemoteReport.helpCard(for: granted, unknownWord: word, inGroup: message.chatKind == .group,
+                                         tools: tools.offered(to: message.senderID, in: message.chatKind), chatOn: chat.isActive)
+        case .jobs:
+            card = JobCards.list(jobs.lines(of: message.bot))
         default:
             card = report().answer(command, about: replied)
         }
@@ -569,6 +623,10 @@ final class FeishuChannel {
         case .brief:
             Task { await briefs.send(to: click.operatorID) }
             return FeishuAPI.cardAnswer(toast: "正在准备早报，私聊发给你", kind: .info, card: nil)
+        case .jobs:
+            let card = JobCards.list(jobs.lines(of: click.bot))
+            Task { await send(card, to: .person(click.operatorID), outcome: "已私聊回复菜单 \(command.rawValue)") }
+            return FeishuAPI.cardAnswer(toast: "已私聊发给你", kind: .info, card: nil)
         }
     }
 
@@ -581,16 +639,6 @@ final class FeishuChannel {
         } catch {
             noteReactionFailure(error, bot: bot)
             return nil
-        }
-    }
-
-    /// Takes the working mark away and puts nothing in its place.
-    func unmark(_ messageID: String, via botID: String, mark: String?) async {
-        guard let mark, let bot = bot(botID), !bot.reactionsRefused, let client = bot.client else { return }
-        do {
-            try await client.removeReaction(from: messageID, reaction: mark)
-        } catch {
-            noteReactionFailure(error, bot: bot)
         }
     }
 
@@ -634,7 +682,6 @@ final class FeishuChannel {
         log.info("audit: chat from \(message.senderID) in \(message.chatID)")
         guard let client = bot(message.bot)?.client else { return }
         let offer = chatOffer(for: message.senderID, in: message.chatKind)
-        let tools = offer.tools
         let card = AnswerCard(client: client, replyingTo: message.messageID)
         defer { documentsRead[message.messageID] = nil }
         let quoted = await quotedText(message)
@@ -642,7 +689,7 @@ final class FeishuChannel {
         do {
             let outcome = try await chat.converse(
                 text, in: message.chatID, label: chatLabel(message), asker: message.senderID, offer: offer, projects: questions.projects,
-                run: { call in await self.run(call, for: message, quoted: quoted, offered: tools, card: card) },
+                run: { call in await self.run(call, for: message, quoted: quoted, offer: offer, card: card) },
                 onText: { text in card.show(RemoteChat.cardText(text)) }
             )
             switch outcome {
@@ -669,14 +716,18 @@ final class FeishuChannel {
     /// What small talk gives this person in this kind of chat; Settings previews it too.
     func chatOffer(for openID: String, in kind: RemoteMessage.ChatKind) -> ChatOffer {
         ChatOffer.make(capabilities: capabilities(of: openID), chatKind: kind, developmentOn: dev.isEnabled,
-                       hasProjects: !questions.projects.isEmpty, canDraftRequirements: draftRequirement != nil)
+                       hasProjects: !questions.projects.isEmpty, canDraftRequirements: draftRequirement != nil,
+                       custom: tools.offered(to: openID, in: kind))
     }
 
     /// One tool call of the model. Only tools offered to this sender run; what comes back
     /// goes to the model, which never sees ids beyond this chat's.
-    private func run(_ call: ChatToolCall, for message: RemoteMessage, quoted: String?, offered: [RemoteChatTool],
+    private func run(_ call: ChatToolCall, for message: RemoteMessage, quoted: String?, offer: ChatOffer,
                      card: AnswerCard) async -> FeishuChat.ToolResult {
-        guard let tool = RemoteChatTool(rawValue: call.name), offered.contains(tool) else {
+        if let custom = CustomTool.called(call.name, in: offer.custom) {
+            return await run(custom, arguments: call.arguments, for: message, quoted: quoted)
+        }
+        guard let tool = RemoteChatTool(rawValue: call.name), offer.tools.contains(tool) else {
             log.warning("model asked for tool \(call.name.prefix(40)), not offered")
             return .reply("没有这个工具：\(call.name.prefix(40))")
         }
@@ -710,6 +761,50 @@ final class FeishuChannel {
             let proposed = await dev.propose(message, arguments: call.arguments)
             return proposed.ok ? .done(proposed.note) : .reply(proposed.note)
         }
+    }
+
+    /// A review asked for only by an MR link somewhere in the text, not by `/agent review`.
+    private static func isBareLink(_ command: RemoteCommand, in text: String) -> Bool {
+        guard case .review = command else { return false }
+        return !text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("/agent")
+    }
+
+    /// A custom tool the model picked: its request goes to Claude Code as a background job.
+    private func run(_ tool: CustomTool, arguments: String, for message: RemoteMessage, quoted: String?) async -> FeishuChat.ToolResult {
+        let request: String
+        do {
+            request = try CustomTool.request(arguments: arguments)
+        } catch {
+            return .reply("参数不对：\(FeishuChat.describe(error))")
+        }
+        switch await tools.ask(tool, request: request, quoted: quoted, message: message, confirmed: false) {
+        case .accepted(let note), .confirming(let note): return .done(note)
+        case .refused(let reason): return .reply("没能交给「\(tool.title)」：\(reason)")
+        }
+    }
+
+    /// A custom tool asked for by its keyword: no model in between, so it starts at once.
+    private func use(_ tool: CustomTool, request: String, for message: RemoteMessage) async {
+        let quoted = await quotedText(message)
+        guard !request.isEmpty || quoted != nil else {
+            await reply(FeishuCard(title: "", tone: .grey, blocks: ["在「\(tool.keyword)」后面写上要做的事，或者引用一条消息再发「\(tool.keyword)」。"]),
+                        to: message, outcome: "自定义工具没写要求")
+            return
+        }
+        let note = switch await tools.ask(tool, request: request, quoted: quoted, message: message, confirmed: true) {
+        case .accepted(let note), .confirming(let note): note
+        case .refused(let reason): reason
+        }
+        await reply(FeishuCard(title: "", tone: .grey, blocks: [note]), to: message, outcome: "自定义工具 \(tool.function) 已回复")
+    }
+
+    /// Who asked and where, as the admins' cards of a background job show it.
+    func origin(of message: RemoteMessage, text: String, quoted: String?) async -> JobOrigin {
+        let asker = name(of: message.senderID).flatMap { $0.isEmpty ? nil : $0 } ?? "…\(message.senderID.suffix(6))"
+        let place = message.chatKind == .group
+            ? "群聊「\(await groupName(message.chatID, via: message.bot) ?? "…\(message.chatID.suffix(6))")」"
+            : "私聊"
+        return JobOrigin(asker: asker, place: place, inGroup: message.chatKind == .group, text: text, quoted: quoted)
     }
 
     /// `问项目 …`: straight to Claude, without small talk's model. The project is the only
@@ -992,6 +1087,7 @@ final class FeishuChannel {
         case .chase: "chase"
         case .meetings(let day): "meetings \(day)"
         case .brief: "brief"
+        case .jobs: "jobs"
         case .none: "none"
         }
     }

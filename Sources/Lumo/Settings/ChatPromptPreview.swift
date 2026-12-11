@@ -38,7 +38,7 @@ struct ChatPromptPreview: View {
                         EmptyView()
                     } label: {
                         Text("给的工具")
-                        Text(offer.tools.isEmpty ? "没有" : offer.tools.map(\.title).joined(separator: "、"))
+                        Text(offer.isEmpty ? "没有" : (offer.tools.map(\.title) + offer.custom.map(\.title)).joined(separator: "、"))
                     }
                 }
                 Section {
