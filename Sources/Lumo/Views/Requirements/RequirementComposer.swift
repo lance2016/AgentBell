@@ -7,7 +7,6 @@ import SwiftUI
 struct RequirementDrafts {
     var manual = Manual()
     var paste = Paste()
-    var intake = Intake()
 
     struct Manual {
         var title = ""
@@ -21,11 +20,6 @@ struct RequirementDrafts {
         var text = ""
         var reporter = ""
         var useModel = true
-    }
-
-    struct Intake {
-        var words = ""
-        var kind = Requirement.Kind.feature
     }
 }
 
@@ -231,93 +225,5 @@ struct PasteRequirementSheet: View {
         save(result.drafts, trimmed, person, true)
         draft = RequirementDrafts.Paste()
         dismiss()
-    }
-}
-
-/// 让 Claude 整理: a few words, often with Feishu links. A Claude session in the project
-/// picked reads them and the documents, writes the requirement up and talks the plan over.
-struct IntakeRequirementSheet: View {
-    let projects: [ProjectEntry]
-    @Binding var draft: RequirementDrafts.Intake
-    let start: (_ words: String, _ kind: Requirement.Kind, _ project: String?) -> Void
-
-    @Environment(\.dismiss) private var dismiss
-    /// A project's id, or nil for a folder picked after.
-    @State private var project: String?
-
-    private var trimmed: String { draft.words.trimmingCharacters(in: .whitespacesAndNewlines) }
-
-    var body: some View {
-        RequirementSheetFrame(title: "让 Claude 整理需求", width: 560) {
-            VStack(spacing: 0) {
-                wordsBox
-                form
-            }
-            .padding(.top, 8)
-        } buttons: {
-            Spacer()
-            Button("取消", role: .cancel) { dismiss() }
-                .keyboardShortcut(.cancelAction)
-                .help("Esc，写了的内容会留着")
-            SubmitButton(title: "开始整理") {
-                guard !trimmed.isEmpty else { return }
-                start(trimmed, draft.kind, project)
-                draft = RequirementDrafts.Intake()
-                dismiss()
-            }
-            .disabled(trimmed.isEmpty)
-        }
-        .onAppear { project = projects.first?.id }
-    }
-
-    private var wordsBox: some View {
-        TextEditor(text: $draft.words)
-            .font(.body)
-            .scrollContentBackground(.hidden)
-            .padding(8)
-            .frame(height: 160)
-            .background(BellLayout.insetFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(alignment: .topLeading) {
-                if draft.words.isEmpty {
-                    Text("几句话说要什么，可以贴飞书文档链接")
-                        .foregroundStyle(.tertiary)
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 8)
-                        .allowsHitTesting(false)
-                }
-            }
-            .padding(.horizontal, 16)
-    }
-
-    private var form: some View {
-        Form {
-            Section {
-                Picker("类型", selection: $draft.kind) {
-                    ForEach([Requirement.Kind.feature, .bug], id: \.self) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                Picker("在哪个项目里", selection: $project) {
-                    ForEach(projects.prefix(10)) { Text($0.name).tag(String?.some($0.id)) }
-                    Text("选择文件夹…").tag(String?.none)
-                }
-            } footer: {
-                Text(footer)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .formStyle(.grouped)
-        .scrollDisabled(true)
-        .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private var footer: String {
-        let what = draft.kind == .bug ? "排查原因" : "技术方案"
-        var text = "会在终端开一个 Claude 会话：读你写的话，整理成需求，再和你讨论\(what)，你说可以了才写进「方案」。原话留在来源里"
-        if !FeishuDocument.documentURLs(in: draft.words).isEmpty {
-            text += "。飞书文档用 lark-cli 读，原文也存进来源；没装或没登录的，先在终端运行 lark-cli auth login"
-        }
-        return text
     }
 }

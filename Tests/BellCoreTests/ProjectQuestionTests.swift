@@ -159,4 +159,48 @@ struct ProjectQuestionTests {
         }
         #expect(try await command(["for-each-ref", "refs/lumo"], in: repo).isEmpty)
     }
+
+    /// A developer's own question: Claude reads the working tree as it is, edits included,
+    /// from a folder of its own, with the same read-only tools and model.
+    @Test func answersFromTheLocalWorkingTree() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let project = root.appendingPathComponent("robot")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data("local edits\n".utf8).write(to: project.appendingPathComponent("upload.txt"))
+        let claude = root.appendingPathComponent("claude")
+        try Data("""
+        #!/bin/sh
+        [ "$(pwd -P)" != "$(cd '\(project.path)' && pwd -P)" ] || exit 10
+        [ "$(cat '\(project.path)/upload.txt')" = 'local edits' ] || exit 11
+        case " $* " in *" --permission-mode dontAsk "*" --tools Read,Grep,Glob "*" --model claude-opus-5-5 --add-dir \(project.path) "*) ;; *) exit 12 ;; esac
+        input=$(cat)
+        printf '%s' "$input" | grep -q '\(project.path)' || exit 13
+        printf '%s' "$input" | grep -q '断点续传在哪' || exit 14
+        printf '%s' '{"is_error":false,"result":"在 upload.txt。","session_id":"abc"}'
+        """.utf8).write(to: claude)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: claude.path)
+
+        let questions = root.appendingPathComponent("questions")
+        let answer = try await ProjectQuestion.answerLocally("断点续传在哪", project: project, claude: claude, root: questions)
+        #expect(answer == "在 upload.txt。")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: questions.path).isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: project.path) == ["upload.txt"])
+    }
+
+    @Test func theRunsStayOutOfTheSessionList() {
+        let roots = [URL(fileURLWithPath: "/data/Questions"), URL(fileURLWithPath: "/data/Intakes")]
+        #expect(BackgroundClaude.isUnlisted(cwd: "/data/Questions/ABC/robot", roots: roots))
+        #expect(BackgroundClaude.isUnlisted(cwd: "/data/Intakes/ABC", roots: roots))
+        #expect(!BackgroundClaude.isUnlisted(cwd: "/data/Questions", roots: roots))
+        #expect(!BackgroundClaude.isUnlisted(cwd: "/data/QuestionsOld/ABC", roots: roots))
+        #expect(!BackgroundClaude.isUnlisted(cwd: "/work/robot", roots: roots))
+    }
+
+    @Test func goingOnCarriesTheQuestionAndTheAnswer() {
+        let prompt = ProjectQuestion.followUpPrompt(question: "断点续传在哪", answer: "在 upload.txt。")
+        #expect(prompt.hasPrefix("我刚才问过这个项目一个问题"))
+        #expect(prompt.contains("问题：\n断点续传在哪"))
+        #expect(prompt.hasSuffix("回答：\n在 upload.txt。"))
+    }
 }

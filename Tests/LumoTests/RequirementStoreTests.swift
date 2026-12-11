@@ -247,7 +247,7 @@ struct RequirementFlowStoreTests {
         #expect(store.requirement(made.id)?.events.last?.text == "Claude 会话在整理，在 /work/robot")
         #expect(store.requirements(withSession: "s1").map(\.id) == [made.id])
 
-        let written = try #require(try store.writeIntakeBrief(for: made.id, origin: .words("要导出报表"), documents: documents))
+        let written = try #require(try store.writeIntakeBrief(for: made.id, origin: .conversation, documents: documents))
         let brief = try String(contentsOf: written.brief, encoding: .utf8)
         #expect(brief.hasPrefix("# 整理需求：导出报表"))
         #expect(brief.contains(written.folder.appendingPathComponent("sources/2-feishu-doc.md").path))

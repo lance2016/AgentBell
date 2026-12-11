@@ -617,6 +617,9 @@ final class PanelController {
                 self?.dismiss()
             },
             askRecords: { [weak self] in self?.askRecords($0) },
+            askProject: { [weak self] in self?.askProject($0, in: $1) ?? false },
+            continueAsk: { [weak self] in self?.continueAsk($0) },
+            askToRequirement: { [weak self] in self?.requirement(from: $0) },
             tasks: TaskActions(
                 newTask: { [weak self] session in
                     guard let self else { return }
@@ -652,7 +655,8 @@ final class PanelController {
             ),
             requirements: RequirementActions(
                 analyze: { [weak self] in self?.startAnalysis($0, project: $1, feedback: $2) },
-                intake: { [weak self] in self?.startIntake($0, kind: $1, project: $2) },
+                tidy: { [weak self] in self?.tidyRequirement($0) },
+                retryTidying: { [weak self] in self?.retryTidying($0) },
                 resume: { [weak self] session in
                     self?.resume(TaskWorkspace(sessionID: session.id, directory: session.directory,
                                                project: ProjectInfo.lookup(cwd: session.directory), at: session.startedAt))
@@ -975,62 +979,68 @@ final class PanelController {
         }
     }
 
-    // MARK: - Requirements written up by a session
+    // MARK: - Requirements written up by Claude
 
-    /// A requirement from a few words typed in LUMO: kept as they are, then a new session
-    /// reads them and the Feishu documents they name, writes the requirement up and talks
-    /// the plan over (`IntakeBrief`).
-    private func startIntake(_ words: String, kind: Requirement.Kind, project: String?) {
+    /// The Claude Code LUMO runs in the background, or nil after saying it is missing.
+    private var backgroundClaude: URL? {
+        guard case .ready(let executable) = store.claude,
+              FileManager.default.isExecutableFile(atPath: executable.path) else {
+            launchAlert("请在 \(AppBrand.displayName) 设置中选择可用的 Claude Code 可执行文件。")
+            return nil
+        }
+        return executable
+    }
+
+    /// 整理成需求: the requirement is in the list at once, Claude writes it up behind it.
+    private func tidyRequirement(_ words: String) -> UUID? {
+        guard let claude = backgroundClaude else { return nil }
+        return store.intakes.start(words, requirements: store.requirements, claude: claude).id
+    }
+
+    private func retryTidying(_ id: UUID) {
+        guard let claude = backgroundClaude else { return }
+        store.intakes.retry(id, requirements: store.requirements, claude: claude)
+    }
+
+    // MARK: - Questions about a project
+
+    /// False when nothing was asked, so the words stay in the field.
+    private func askProject(_ question: String, in project: String) -> Bool {
+        // Claude may read all of the folder: never the whole home folder or disk.
+        let path = URL(fileURLWithPath: project).standardizedFileURL.path
+        guard path != "/", path != URL(fileURLWithPath: NSHomeDirectory()).standardizedFileURL.path else {
+            launchAlert("这个「项目」是整个主目录或磁盘，不能让 Claude 读。请在项目目录里开会话后再问")
+            return false
+        }
+        guard let claude = backgroundClaude else { return false }
+        store.asks.ask(question, in: project, claude: claude)
+        return true
+    }
+
+    /// 开会话深入: a new session in the project that starts from the question and answer.
+    private func continueAsk(_ ask: ProjectAsks.Ask) {
+        guard case .answered(let answer) = ask.state else { return }
         guard launchTask == nil else {
-            // The sheet is gone already: say so, or the words are lost without a word.
-            launchAlert("上一个会话还在打开，稍后再试。刚才写的话没有保存")
+            launchAlert("上一个会话还在打开，稍后再试")
             return
         }
         launchTask = Task {
             defer { launchTask = nil }
-            guard case .ready(let executable) = store.claude,
-                  FileManager.default.isExecutableFile(atPath: executable.path) else {
-                launchAlert("请在 \(AppBrand.displayName) 设置中选择可用的 Claude Code 可执行文件。")
-                return
-            }
-            let chosen: String? = if let project {
-                await chooseNewSessionFolder(project: project)
-            } else {
-                chooseLaunchFolder(prompt: "开始整理")
-            }
-            guard let directory = chosen else { return }
-            let requirements = store.requirements
-            let title = ConversationText.firstLine(words, limit: ConversationText.maxTitleChars) ?? "未命名需求"
-            let source = RequirementSource(kind: .manual, capturedAt: Date(), capturedBy: RequirementStore.me, title: "在 LUMO 里输入")
-            let made = requirements.add(RequirementDraft(title: title, body: RequirementBody(background: words), kind: kind),
-                                        status: .accepted, reporter: nil, source: source, original: words,
-                                        actor: RequirementStore.me, event: "让 Claude 整理")
-            let documents = requirements.addDocuments(FeishuDocument.documentURLs(in: words), to: made.id)
-            let written: (brief: URL, folder: URL)
-            do {
-                guard let result = try requirements.writeIntakeBrief(for: made.id, origin: .words(words), documents: documents) else {
-                    requirements.remove(made.id)
-                    launchAlert("需求还没写进文件夹，没法写给会话的说明。看看需求页顶部有没有写入失败的提示")
-                    return
-                }
-                written = result
-            } catch {
-                requirements.remove(made.id)
-                launchAlert("没能写出给会话的说明：\(error.localizedDescription)")
-                return
-            }
-            let sessionID = UUID().uuidString.lowercased()
-            let arguments = AnalysisBrief.arguments(prompt: AnalysisBrief.prompt(briefPath: written.brief.path),
-                                                    sessionID: sessionID, folder: written.folder)
-            guard await launchClaude(executable: executable, directory: directory, extraArguments: arguments) else {
-                // No session to write it up: taken back, so trying again makes no second one.
-                requirements.remove(made.id)
-                return
-            }
-            state.openRequirement(made.id, store)
-            requirements.recordSession(RequirementSession(id: sessionID, directory: directory, startedAt: Date()),
-                                       of: made.id, event: "开 Claude 会话整理需求")
+            guard let claude = backgroundClaude else { return }
+            await launchClaude(executable: claude, directory: ask.project,
+                               extraArguments: [ProjectQuestion.followUpPrompt(question: ask.question, answer: answer)])
         }
+    }
+
+    /// 转成需求: the question and its answer, written up by Claude like any typed words.
+    private func requirement(from ask: ProjectAsks.Ask) {
+        guard case .answered(let answer) = ask.state else { return }
+        let project = (ask.project as NSString).lastPathComponent
+        let words = "问 \(project)：\(ask.question)\n\nClaude 读代码后的回答：\n\(answer)"
+        guard let claude = backgroundClaude else { return }
+        // Links in the answer are Claude's, not the user's: only the question's are read.
+        let made = store.intakes.start(words, linksIn: ask.question, requirements: store.requirements, claude: claude)
+        state.openRequirement(made.id, store)
     }
 
     /// 转成需求: the session's conversation becomes a requirement, its words kept as the

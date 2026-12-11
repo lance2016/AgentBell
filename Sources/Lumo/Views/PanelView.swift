@@ -36,6 +36,13 @@ struct PanelActions {
     let installUpdate: () -> Void
     /// A Claude session in the records folder, asked this question about past work.
     let askRecords: (String) -> Void
+    /// 问 <项目>: Claude reads the project's code on this Mac and answers below the list;
+    /// false when nothing was asked.
+    let askProject: (_ question: String, _ project: String) -> Bool
+    /// A new session in the project, starting from the question and answer.
+    let continueAsk: (ProjectAsks.Ask) -> Void
+    /// The question and answer, handed to Claude to write up as a requirement.
+    let askToRequirement: (ProjectAsks.Ask) -> Void
     let tasks: TaskActions
     let requirements: RequirementActions
 }
@@ -568,9 +575,6 @@ struct PanelView: View {
     /// What else starts from the header, kept out of 新建会话 so it only makes sessions.
     private var moreMenu: some View {
         MoreMenu(size: BellLayout.controlHeight, label: "更多操作") {
-            Button("带着一段文字开会话…", systemImage: "text.bubble") {
-                state.captureIssue(project: nil, startsSession: true)
-            }
             Button("处理审查意见…", systemImage: "text.badge.checkmark") {
                 state.captureIssue(project: nil, review: true)
             }
@@ -674,8 +678,8 @@ struct PanelView: View {
                             FeaturePageView(page: feature, context: featureContext(for: feature)).id(id)
                         }
                     case .requirements:
-                        RequirementsPage(requirements: store.requirements, tasks: store.tasks, chat: store.feishu.chat,
-                                         state: state, selection: Bindable(state).requirementID,
+                        RequirementsPage(requirements: store.requirements, intakes: store.intakes, tasks: store.tasks,
+                                         chat: store.feishu.chat, state: state, selection: Bindable(state).requirementID,
                                          openTask: { state.openTask($0) },
                                          actions: actions.requirements, projects: state.projects(store),
                                          isLive: { store.tracker.live[$0] != nil })
@@ -766,6 +770,9 @@ struct PanelView: View {
             .workspaceColumn()
         }
         .id(browserID)
+        if showsSidebar, !state.showsResults, !state.needsAttentionOnly, let picked = state.pickedEntry(store) {
+            ProjectAskPanel(project: picked, asks: store.asks, actions: actions)
+        }
     }
 
     private func attentionPage(now: Date) -> some View {

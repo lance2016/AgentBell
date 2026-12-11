@@ -17,12 +17,15 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "checkmark.circle",
-             title: "做完的会话不会再悄悄变空闲",
-             detail: "一轮做完后一直显示「做完」，直到你回到它的终端、打开详情，或者接着发了下一句。"),
-        Item(symbol: "circle.inset.filled",
-             title: "标为未读",
-             detail: "看过但还没处理完的会话，右键「标为未读」让它重新亮起来；「全部标为已读」一次清掉。"),
+        Item(symbol: "text.magnifyingglass",
+             title: "直接问项目",
+             detail: "侧栏选中项目，在会话列表下面的「问 项目名」里提问，Claude 只读本机代码回答，不用开终端。"),
+        Item(symbol: "doc.badge.plus",
+             title: "几句话变成需求",
+             detail: "需求页列表下面写几句话、贴飞书链接，Claude 读完文档整理成一条待评估的需求。"),
+        Item(symbol: "exclamationmark.bubble",
+             title: "记问题马上开会话",
+             detail: "「记问题」上勾选「记下后马上开会话」，记下就在所选目录开会话处理。"),
     ]
 }
 

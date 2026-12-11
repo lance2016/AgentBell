@@ -441,19 +441,28 @@ struct TasksPage: View {
     /// makes a task of its own.
     private func capturePane(_ capture: IssueCapture) -> some View {
         @Bindable var draft = state.captureDraft(for: capture)
-        let folder = capture.startsSession ? draft.folder ?? capture.project : capture.project
-        let target = capture.startsSession ? nil : draft.task.flatMap(tasks.task)
-        let context = capture.startsSession
-            ? "贴进要处理的内容。记下后建成一个新任务，并在所选目录开一个会话去处理。"
+        let startsSession = capture.review || draft.startsSession
+        let folder = startsSession ? draft.folder ?? capture.project : capture.project
+        let target = startsSession ? nil : draft.task.flatMap(tasks.task)
+        let context = startsSession
+            ? "记下后建成一个新任务，并在所选目录开一个会话去处理。"
             : target.map { "记到「\($0.title.isEmpty ? "未命名任务" : $0.title)」的问题里。" }
                 ?? folder.map { "建成「\(ReviewPreference.displayName($0))」的新任务，以问题标题命名。" }
                 ?? "建成一个新任务，以问题标题命名。"
         return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text(capture.review ? "处理审查意见" : capture.startsSession ? "带着一段文字开会话" : "记一条问题")
+                Text(capture.review ? "处理审查意见" : "记一条问题")
                     .font(.panelHeader)
                     .accessibilityAddTraits(.isHeader)
-                if capture.startsSession { folderPicker(folder, draft: draft) } else if !capture.review { taskPicker($draft.task) }
+                if !capture.review {
+                    HStack(spacing: 16) {
+                        if !startsSession { taskPicker($draft.task) }
+                        Toggle("记下后马上开会话", isOn: $draft.startsSession)
+                            .toggleStyle(.checkbox)
+                            .help("建成一个新任务，并在所选目录开 Claude 会话处理这条问题")
+                    }
+                }
+                if startsSession { folderPicker(folder, draft: draft) }
                 if capture.review {
                     ReviewComposer(context: "贴进报告。报告的分支对得上一个进行中的任务时挂到它下面，否则建一个新任务；然后在所选目录开会话处理。",
                                    saveTitle: "开始处理", blocked: folder == nil, fillsPane: true, onSave: { text in
@@ -464,8 +473,8 @@ struct TasksPage: View {
                     .padding(12)
                     .modifier(SessionGroupSurface())
                 } else {
-                    IssueComposer(context: context, saveTitle: capture.startsSession ? "开始处理" : "保存问题",
-                                  blocked: capture.startsSession && folder == nil,
+                    IssueComposer(context: context, saveTitle: startsSession ? "开始处理" : "保存问题",
+                                  blocked: startsSession && folder == nil,
                                   repositories: target?.repositoryChoices ?? [],
                                   defaultRepository: target?.spansRepositories == true
                                       ? folder.map { ProjectInfo.lookup(cwd: $0).name } : nil,
@@ -480,7 +489,7 @@ struct TasksPage: View {
                         let task = tasks.addTask(for: issue, attachments: attachments, project: folder)
                         revealCapturedTask(task.id)
                         state.show(.issues, of: task)
-                        if capture.startsSession, let number = task.issues.first?.number {
+                        if startsSession, let number = task.issues.first?.number {
                             actions.startIssues(task.id, [number])
                         }
                     }, onCancel: {
