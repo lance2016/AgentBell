@@ -148,7 +148,7 @@ swift test
 scripts/build-app.sh
 ```
 
-换图标时，把 1024 px 的 `Resources/AppIcon-1024.png` 换掉（主体放在 macOS 图标网格的 824 px 内），再生成图标包：
+换图标时，把 1024 px 的 `Resources/AppIcon-1024.png` 换掉，再生成图标包。图标主体要正好是居中的 824 px 圆角方形（连续圆角，半径 22.37%），外面不能有发光或阴影，否则 macOS 26 及以后会把它缩小放进一块灰色底板：
 
 ```bash
 swift scripts/make-icon.swift
