@@ -75,6 +75,41 @@ struct WorkCheckoutTests {
         #expect(try scan(box, [line(cwd: one), edit(file: "\(app)/Fix.swift", cwd: one), line(cwd: app), line(cwd: one)])?.checkout == one)
     }
 
+    func bash(_ command: String, cwd: String) -> String {
+        json(["type": "assistant", "cwd": cwd, "message": ["role": "assistant", "content": [
+            ["type": "tool_use", "name": "Bash", "input": ["command": command]],
+        ]]])
+    }
+
+    /// The shell is put back in the launch folder after each command, so `cwd` never
+    /// moves: only the commands say where the work went.
+    @Test func followsCommandsThatCdIntoAWorktreeWhileTheShellStaysAtLaunch() throws {
+        let box = try repository()
+        let app = box.path("app"), one = box.path("app/.claude/worktrees/one")
+        let two = box.path("app/.claude/worktrees/two")
+        // Relative to the shell, after creating it.
+        let created = bash("git worktree add -b feat/one .claude/worktrees/one origin/main && cd .claude/worktrees/one && grep -n x a.swift", cwd: app)
+        #expect(try scan(box, [line(cwd: app), created, line(cwd: app)])?.checkout == one)
+        // Absolute and quoted, and `git -C`.
+        #expect(try scan(box, [bash("cd '\(two)' && python3 - <<'EOF'\nprint(1)\nEOF", cwd: app)])?.checkout == two)
+        #expect(try scan(box, [bash("git -C \(two) commit -qm fix", cwd: app)])?.checkout == two)
+        // The last `cd` of a command wins; one back into the launch checkout moves back.
+        #expect(try scan(box, [bash("cd \(one) && cd \(app) && git status", cwd: app)])?.checkout == nil)
+        #expect(try scan(box, [bash("cd \(one) && make", cwd: app), bash("cd \(app) && ls", cwd: app)])?.checkout == nil)
+        // Outside the repository, or a word that only looks like cd, is not evidence.
+        #expect(try scan(box, [bash("cd \(one) && ls", cwd: app), bash("cd \(box.path("outside")) && ls", cwd: app)])?.checkout == one)
+        #expect(try scan(box, [bash("echo cd \(one); abcd \(one)", cwd: app)])?.checkout == nil)
+        // What cannot be read as a folder leaves it where it was.
+        for command in [#"cd "$WT" && make"#, "cd - && ls", "cd $(git rev-parse --show-toplevel)", "cd no-such-folder",
+                        "cd\n\(app)", "cat > run.sh <<'EOF'\ncd \(app)\nEOF\nsh run.sh"] {
+            #expect(try scan(box, [bash("cd \(one) && ls", cwd: app), bash(command, cwd: app)])?.checkout == one, "\(command)")
+        }
+        // Looking at the launch checkout with `git -C` is not going back to it.
+        #expect(try scan(box, [bash("cd \(one) && ls", cwd: app), bash("git -C \(app) log -1", cwd: app)])?.checkout == one)
+        #expect(try scan(box, [bash("(cd \(two) && make)", cwd: app)])?.checkout == two)
+        #expect(try scan(box, [bash("git --no-pager -C \(two) diff", cwd: app)])?.checkout == two)
+    }
+
     @Test func claudeCodesOwnWorktreeMoveDropsWhatCameBefore() throws {
         let box = try repository()
         let app = box.path("app"), one = box.path("app/.claude/worktrees/one")

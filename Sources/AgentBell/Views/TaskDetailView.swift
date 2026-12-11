@@ -50,7 +50,8 @@ struct TaskDetailView: View {
                                     set: { if !$0, let key = mergeRequestForm?.key { store.mergeRequests.close(key) } })) {
             if let mergeRequestForm {
                 MergeRequestSheet(task: task, key: mergeRequestForm.key, stage: mergeRequestForm.stage,
-                                  mergeRequests: store.mergeRequests)
+                                  mergeRequests: store.mergeRequests,
+                                  resolveConflicts: { actions.resolveConflicts(task.id, $0) })
             }
         }
         .confirmationDialog("删除「\(task.title.isEmpty ? "未命名任务" : task.title)」？", isPresented: $confirmingDelete) {

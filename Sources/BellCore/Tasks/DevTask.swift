@@ -253,6 +253,16 @@ public struct DevTask: Sendable, Equatable, Identifiable {
         return copy
     }
 
+    /// Sets the folder the workspace's work is in by hand, or with nil goes back to following
+    /// its session (`TaskWorkspace.pinnedCheckout`).
+    public func pinning(_ folder: String?, for workspace: TaskWorkspace) -> DevTask {
+        var copy = self
+        copy.sessions = sessions.map {
+            $0.sessionID == workspace.sessionID && $0.cwd == workspace.cwd ? $0.pinning(folder) : $0
+        }
+        return copy
+    }
+
     /// Removes the directory with every session linked in it.
     public func unlinking(workspace cwd: String) -> DevTask {
         let ids = sessions.filter { $0.cwd == cwd }.compactMap(\.sessionID)
@@ -332,6 +342,9 @@ public struct TaskWorkspace: Sendable, Equatable, Codable, Identifiable {
     /// The worktree the session moved its work to (`Session.checkout`); nil while it
     /// works where it was launched.
     public private(set) var checkout: String?
+    /// Picked by hand when the session's move was not followed; wins over `checkout` until
+    /// cleared. May be the launch folder itself.
+    public private(set) var pinnedCheckout: String?
     public private(set) var branch: String?
     public let sessionID: String?
     public let linkedAt: Date
@@ -366,7 +379,13 @@ public struct TaskWorkspace: Sendable, Equatable, Codable, Identifiable {
     public var projectName: String { (projectRoot as NSString).lastPathComponent }
 
     /// Where the work is: its branch is read, committed, pushed and sent from here.
-    public var workDirectory: String { checkout ?? cwd }
+    public var workDirectory: String { pinnedCheckout ?? checkout ?? cwd }
+
+    func pinning(_ folder: String?) -> TaskWorkspace {
+        var copy = self
+        copy.pinnedCheckout = folder
+        return copy
+    }
 
     /// Only a move changes it: the branch is the moved-to checkout's.
     func following(_ session: Session) -> TaskWorkspace {

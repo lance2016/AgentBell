@@ -49,6 +49,25 @@ struct DevTaskTests {
         #expect(following.following(moved) == following)
     }
 
+    @Test func aWorktreePickedByHandWinsUntilCleared() throws {
+        var moved = session("tts-1", cwd: "/work/robot", root: "/work/robot", branch: "main")
+        let task = DevTask(title: "记录 TTS", createdAt: now).linking(TaskWorkspace(session: moved, at: now))
+        let launched = try #require(task.workspaces.first)
+
+        let pinned = task.pinning("/work/robot-tts", for: launched)
+        #expect(pinned.workspaces.first?.workDirectory == "/work/robot-tts")
+        #expect(pinned.workspaces.first?.cwd == "/work/robot")
+        // The session moving elsewhere later does not undo the pick.
+        moved.checkout = "/work/robot-other"
+        moved.project = ProjectInfo(root: "/work/robot", branch: "feat/other", worktree: "/work/robot-other")
+        #expect(pinned.following(moved).workspaces.first?.workDirectory == "/work/robot-tts")
+        // Cleared, it follows the session again.
+        let cleared = pinned.following(moved).pinning(nil, for: try #require(pinned.workspaces.first))
+        #expect(cleared.workspaces.first?.workDirectory == "/work/robot-other")
+        // Pinning the launch folder itself is a pick too.
+        #expect(cleared.pinning("/work/robot", for: try #require(cleared.workspaces.first)).workspaces.first?.workDirectory == "/work/robot")
+    }
+
     @Test func aLinkedSessionStartsATaskThatWasWaiting() {
         let waiting = DevTask(title: "分享照片", status: .todo, createdAt: now)
         #expect(waiting.linking(TaskWorkspace(session: web, at: now)).status == .inProgress)

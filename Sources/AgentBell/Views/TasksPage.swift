@@ -27,6 +27,14 @@ struct TaskActions {
     /// A repository's summary in a window of its own, to read and edit beside a terminal.
     let openSummary: (DeliveryKey) -> Void
     let reveal: (String) -> Void
+    /// A new terminal window in the folder, with a plain shell.
+    let openTerminal: (String) -> Void
+    /// A rebase stopped on clashes in the folder, handed to Claude: the session working
+    /// there gets the request to paste, else a new session starts with it. The task, when
+    /// given, takes in a new session.
+    let resolveConflicts: (UUID?, String) -> Void
+    /// 指定工作目录: one of the project's checkouts, picked by hand.
+    let pickCheckout: (UUID, TaskWorkspace) -> Void
 }
 
 /// 开发任务: the tasks on the left, the picked one on the right. Too narrow for that, it
