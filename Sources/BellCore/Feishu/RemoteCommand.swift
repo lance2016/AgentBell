@@ -28,6 +28,10 @@ public enum RemoteCommand: Equatable, Sendable {
     /// 「催审查」「帮我催一下」: the admin's MRs that still wait on reviewers, listed before
     /// each reviewer gets a reminder in Feishu.
     case chase
+    /// 「今天的会」「明天的会」: the sender's own meetings of that day, 0 today, 1 tomorrow.
+    case meetings(Int)
+    /// 「早报」: the admin's morning card, the same one sent on workday mornings.
+    case brief
     /// `/agent` followed by something it does not know.
     case unknown(String)
     /// Plain text, not addressed to `/agent`.
@@ -43,6 +47,9 @@ public enum RemoteCommand: Equatable, Sendable {
             return .myRequirements
         }
         if isChase(text) { return .chase }
+        let plain = normalized(text)
+        if let day = meetingWords.firstIndex(where: { $0.contains(plain) }) { return .meetings(day) }
+        if briefWords.contains(plain) { return .brief }
         if ["help", "帮助", "/help"].contains(first), words.count == 1 { return .help }
         guard first == "/agent" else { return text.contains(Self.mergeRequestMarker) ? .review(text) : .none }
         guard words.count > 1 else { return .help }
@@ -70,12 +77,25 @@ public enum RemoteCommand: Equatable, Sendable {
     static let chaseWords: Set<String> = ["催审查", "催审", "催一下", "催一下审查", "帮我催一下", "帮我催催", "帮我催一下审查",
                                           "催review", "催一下review", "帮我催一下review"]
 
+    /// Asking for the day's meetings, today's first, then tomorrow's; the whole message,
+    /// once normalized, so 「今天的会开得怎么样」 stays small talk.
+    static let meetingWords: [Set<String>] = [
+        ["今天的会", "今天的会议", "今天有什么会", "今天有哪些会", "我今天有什么会", "我今天有哪些会", "今日会议", "我的会"],
+        ["明天的会", "明天的会议", "明天有什么会", "明天有哪些会", "我明天有什么会", "我明天有哪些会"],
+    ]
+    static let briefWords: Set<String> = ["早报", "今日早报", "看早报", "发早报", "今天的早报"]
+
     /// Only the whole message: 「催一下张三」 or 「帮我催一下进度」 stay small talk.
     static func isChase(_ text: String) -> Bool {
+        chaseWords.contains(normalized(text))
+    }
+
+    /// Lowercased, without spaces and punctuation.
+    private static func normalized(_ text: String) -> String {
         let kept = text.lowercased().unicodeScalars.filter {
             !CharacterSet.whitespacesAndNewlines.contains($0) && !CharacterSet.punctuationCharacters.contains($0)
         }
-        return chaseWords.contains(String(String.UnicodeScalarView(kept)))
+        return String(String.UnicodeScalarView(kept))
     }
 
     /// The text after `开发` when a space or a colon follows it, so 「开发那边说…」 stays
@@ -108,8 +128,9 @@ public enum RemoteCommand: Equatable, Sendable {
         case .review: .review
         case .requirement, .myRequirements: .requirements
         case .question: .projectQuestions
-        // Admins only, checked where it is answered: it reads GitLab as the Mac's user.
-        case .help, .unknown, .none, .chase: nil
+        case .meetings: .calendar
+        // Admins only, checked where it is answered: they read GitLab as the Mac's user.
+        case .help, .unknown, .none, .chase, .brief: nil
         }
     }
 }
@@ -123,6 +144,10 @@ public enum MenuCommand: String, CaseIterable, Sendable {
     case myRequirements
     /// 催审查, for admins.
     case chase
+    /// Today's meetings.
+    case meetings
+    /// The morning card, for admins.
+    case brief
 
     public var title: String {
         switch self {
@@ -131,14 +156,17 @@ public enum MenuCommand: String, CaseIterable, Sendable {
         case .requirement: "提需求"
         case .myRequirements: "我的需求"
         case .chase: "催审查"
+        case .meetings: "今天的会"
+        case .brief: "早报"
         }
     }
 
     /// Sessions mean admins: only they have it.
     public var capability: RemoteCapability {
         switch self {
-        case .list, .status, .chase: .sessions
+        case .list, .status, .chase, .brief: .sessions
         case .requirement, .myRequirements: .requirements
+        case .meetings: .calendar
         }
     }
 
@@ -185,6 +213,7 @@ public struct RemoteReport: Sendable {
                 **/agent session <ID>**　一个会话的详情，ID 写前几位就行；回复会话提醒卡片时可以不写
                 **开发 <要做的事>**　让 Claude Code 在这台 Mac 上开发：先回确认卡片，点「开始开发」才开工；要先在 LUMO 设置里打开「飞书里开发」
                 **催审查**　列出你提的 MR 里还没审的人，确认后私聊每人一张卡片；群里 @ 机器人说「帮我催一下」也行
+                **早报**　今天的会、待你审查的 MR、你的 MR 卡在谁、会话和需求，一张卡片私聊给你；工作日上班时也会自动发
                 """
             case .review:
                 "**发一个 GitLab MR 链接**　在这台 Mac 上审查代码，做完回复在原消息下面；也可以写 `/agent review <链接>`"
@@ -194,6 +223,8 @@ public struct RemoteReport: Sendable {
                 "**问这里聊过的事**　比如「总结今天的讨论」，模型先读这个聊天的消息再回答"
             case .documents:
                 "**发飞书文档链接**　让模型读了总结、回答，或从中整理需求；机器人没权限的文档，第一次会私聊你授权"
+            case .calendar:
+                "**今天的会 / 明天的会**　看你自己飞书日历上的会；闲聊时也可以直接问，比如「下周一下午有会吗」。第一次会私聊你授权，只查得到你自己的"
             case .projectQuestions:
                 "**问项目代码相关的事**　引用一条消息再 @ 机器人问，或发「问项目 <问题>」；机器人读代码分析，确认后回复在原消息下面，要等几分钟"
             case .requirements:
@@ -235,7 +266,7 @@ public struct RemoteReport: Sendable {
     public func answer(_ command: RemoteCommand, about replied: String? = nil) -> FeishuCard {
         switch command {
         // Reviews, requirements and questions are answered by their own flows; asked here, they get the list.
-        case .help, .none, .review, .requirement, .myRequirements, .question, .develop, .chase:
+        case .help, .none, .review, .requirement, .myRequirements, .question, .develop, .chase, .meetings, .brief:
             return FeishuCard(title: "LUMO 能做什么", tone: .blue, blocks: [Self.helpText],
                               note: "只读：可以查看，不能操作会话")
         case .unknown(let word):

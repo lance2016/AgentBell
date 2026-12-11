@@ -7,6 +7,8 @@ public enum RemoteChatTool: String, CaseIterable, Sendable {
     case readMessages = "read_chat_messages"
     /// A Feishu document someone linked to, as plain text.
     case readDocument = "read_feishu_doc"
+    /// The asker's own meetings in a range the model picks.
+    case readCalendar = "read_my_calendar"
     /// A requirement draft the asker then confirms, adds to or cancels.
     case createRequirement = "create_requirement"
     /// A question about a project's code, handed to Claude; the answer comes later.
@@ -18,6 +20,7 @@ public enum RemoteChatTool: String, CaseIterable, Sendable {
         switch self {
         case .readMessages: .chatHistory
         case .readDocument: .documents
+        case .readCalendar: .calendar
         case .createRequirement: .requirements
         case .askProject: .projectQuestions
         case .startDevelopment: .sessions
@@ -29,6 +32,7 @@ public enum RemoteChatTool: String, CaseIterable, Sendable {
         switch self {
         case .readMessages: "读聊天记录"
         case .readDocument: "读飞书文档"
+        case .readCalendar: "查日程"
         case .createRequirement: "记需求草稿"
         case .askProject: "问项目"
         case .startDevelopment: "发起开发"
@@ -45,6 +49,7 @@ public enum RemoteChatTool: String, CaseIterable, Sendable {
         switch self {
         case .readMessages: .readMessagesRule
         case .readDocument: .readDocumentRule
+        case .readCalendar: .readCalendarRule
         case .createRequirement: .createRequirementRule
         case .askProject: .askProjectRule
         case .startDevelopment: .startDevelopmentRule
@@ -54,7 +59,7 @@ public enum RemoteChatTool: String, CaseIterable, Sendable {
     /// What the asker is told to do instead, when they may not use the tool.
     public var fallbackPrompt: ChatPrompt? {
         switch self {
-        case .readMessages, .readDocument, .askProject, .startDevelopment: nil
+        case .readMessages, .readDocument, .readCalendar, .askProject, .startDevelopment: nil
         case .createRequirement: .requirementHint
         }
     }
@@ -63,6 +68,7 @@ public enum RemoteChatTool: String, CaseIterable, Sendable {
         switch self {
         case .readMessages: .readMessagesDescription
         case .readDocument: .readDocumentDescription
+        case .readCalendar: .readCalendarDescription
         case .createRequirement: .createRequirementDescription
         case .askProject: .askProjectDescription
         case .startDevelopment: .startDevelopmentDescription
@@ -73,6 +79,7 @@ public enum RemoteChatTool: String, CaseIterable, Sendable {
         switch self {
         case .readMessages: .readMessagesParameters
         case .readDocument: .readDocumentParameters
+        case .readCalendar: .readCalendarParameters
         case .createRequirement: .createRequirementParameters
         case .askProject: .askProjectParameters
         case .startDevelopment: .startDevelopmentParameters

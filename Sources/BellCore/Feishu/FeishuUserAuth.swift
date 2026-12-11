@@ -1,12 +1,22 @@
 import Foundation
 
-/// Reading documents as the person who asked, for those not shared with the bot. Each
-/// person grants it once with the OAuth device flow: they open a link in Feishu and agree,
-/// while this Mac polls for the token. Nothing has to call back to this Mac.
+/// Acting as the person who asked: reading documents not shared with the bot, and their
+/// own calendar. Each person grants it with the OAuth device flow: they open a link in
+/// Feishu and agree, while this Mac polls for the token. Nothing has to call back to this
+/// Mac. A later grant asks for what the earlier one had and what is needed now.
 public enum FeishuUserAuth {
     public static let accountsURL = URL(string: "https://accounts.feishu.cn")!
-    /// Reading documents and wiki pages; `offline_access` brings a refresh token.
-    public static let documentScopes = "docx:document:readonly wiki:wiki:readonly offline_access"
+    /// Reading documents and wiki pages.
+    public static let documentScopes: Set<String> = ["docx:document:readonly", "wiki:wiki:readonly"]
+    /// Reading the person's own calendar and its meetings.
+    public static let calendarScopes: Set<String> = ["calendar:calendar:readonly"]
+    /// Brings a refresh token, so a grant lasts beyond two hours.
+    static let offlineAccess = "offline_access"
+
+    /// What to ask for: what the person granted before and what is needed now.
+    public static func scope(needing needed: Set<String>, granted: Grant?) -> String {
+        needed.union(granted?.scopes ?? []).union([offlineAccess]).sorted().joined(separator: " ")
+    }
 
     /// One person's tokens.
     public struct Grant: Codable, Equatable, Sendable {
@@ -15,14 +25,26 @@ public enum FeishuUserAuth {
         public var refreshToken: String
         public var refreshExpiresAt: Date
         public var grantedAt: Date
+        /// The permissions agreed to, space separated as Feishu writes them. Nil for grants
+        /// from before it was kept, which were for documents only.
+        public var scope: String?
 
-        public init(accessToken: String, expiresAt: Date, refreshToken: String, refreshExpiresAt: Date, grantedAt: Date) {
+        public init(accessToken: String, expiresAt: Date, refreshToken: String, refreshExpiresAt: Date, grantedAt: Date,
+                    scope: String? = nil) {
             self.accessToken = accessToken
             self.expiresAt = expiresAt
             self.refreshToken = refreshToken
             self.refreshExpiresAt = refreshExpiresAt
             self.grantedAt = grantedAt
+            self.scope = scope
         }
+
+        public var scopes: Set<String> {
+            guard let scope else { return FeishuUserAuth.documentScopes }
+            return Set(scope.split(separator: " ").map(String.init))
+        }
+
+        public func covers(_ needed: Set<String>) -> Bool { needed.isSubset(of: scopes) }
 
         /// Five minutes early, so a request never carries one about to lapse.
         public func isUsable(at now: Date = Date()) -> Bool { now < expiresAt.addingTimeInterval(-300) }
@@ -49,7 +71,7 @@ public enum FeishuUserAuth {
     }
 
     /// `POST /oauth/v1/device_authorization` on the accounts host.
-    public static func deviceAuthorizationRequest(appID: String, appSecret: String, scope: String = documentScopes) -> URLRequest {
+    public static func deviceAuthorizationRequest(appID: String, appSecret: String, scope: String) -> URLRequest {
         var request = form(accountsURL.appendingPathComponent("oauth/v1/device_authorization"),
                            ["client_id": appID, "scope": scope])
         let basic = Data("\(appID):\(appSecret)".utf8).base64EncodedString()
@@ -88,7 +110,8 @@ public enum FeishuUserAuth {
         return request
     }
 
-    public static func parseToken(_ data: Data, status: Int, now: Date = Date()) -> TokenReply {
+    /// `asked` is the scope the grant was asked with, kept when the reply does not say.
+    public static func parseToken(_ data: Data, status: Int, asked: String? = nil, now: Date = Date()) -> TokenReply {
         let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         let error = object["error"] as? String ?? ""
         if error.isEmpty, let token = object["access_token"] as? String, !token.isEmpty {
@@ -97,7 +120,8 @@ public enum FeishuUserAuth {
             let refreshIn = refresh.isEmpty ? expiresIn : object["refresh_token_expires_in"] as? Int ?? 604_800
             return .granted(Grant(accessToken: token, expiresAt: now.addingTimeInterval(TimeInterval(expiresIn)),
                                   refreshToken: refresh, refreshExpiresAt: now.addingTimeInterval(TimeInterval(refreshIn)),
-                                  grantedAt: now))
+                                  grantedAt: now,
+                                  scope: (object["scope"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? asked))
         }
         if error.isEmpty && (status >= 500 || status == 429 || object.isEmpty) {
             return .unavailable(describe(object, fallback: "HTTP \(status)"))
@@ -139,19 +163,45 @@ public enum FeishuUserAuth {
     }
 }
 
-/// The cards a person gets in a direct chat about letting the bot read as them.
-public enum DocumentGrantCards {
-    public static func request(url: String, minutes: Int) -> FeishuCard {
-        FeishuCard(title: "授权读文档", tone: .blue, blocks: [
-            "你刚才让我读的文档没有分享给机器人。授权后，我会用**你自己的身份**读文档：你能看的我才读得到，只在你提问时用。",
+/// The cards a person gets in a direct chat about letting the bot act as them.
+public enum UserGrantCards {
+    /// What the grant is asked for this time.
+    public enum Purpose: Sendable {
+        /// A document not shared with the bot.
+        case documents
+        /// Their own calendar.
+        case calendar
+
+        var title: String {
+            switch self {
+            case .documents: "授权读文档"
+            case .calendar: "授权看日程"
+            }
+        }
+
+        var reason: String {
+            switch self {
+            case .documents: "你刚才让我读的文档没有分享给机器人。授权后，我会用**你自己的身份**读文档：你能看的我才读得到，只在你提问时用。"
+            case .calendar: "查会议要看你自己的飞书日历。授权后，我会用**你自己的身份**读你的日程，只在你问起或发早报时用，别人查不到你的日程。"
+            }
+        }
+    }
+
+    /// `scope` is what the link asks for, as `FeishuUserAuth.scope` wrote it.
+    public static func request(url: String, minutes: Int, purpose: Purpose, scope: String) -> FeishuCard {
+        let asked = Set(scope.split(separator: " ").map(String.init))
+        let what = [(FeishuUserAuth.documentScopes, "查看文档和知识库"), (FeishuUserAuth.calendarScopes, "查看日历")]
+            .filter { !$0.0.isDisjoint(with: asked) }.map(\.1).joined(separator: "、")
+        return FeishuCard(title: purpose.title, tone: .blue, blocks: [
+            purpose.reason,
             "[点这里在飞书里授权](\(url))，\(minutes) 分钟内有效。授权好了回到原来的聊天再问一次。",
-        ], note: "只申请查看文档和知识库的权限，不能改。想撤销，找管理员在设置里移除授权。")
+        ], note: "只申请\(what)的权限，不能改。想撤销，找管理员在设置里移除授权。")
     }
 
     public static let granted = FeishuCard(title: "已授权", tone: .green,
-                                          blocks: ["以后读不到的文档，我会用你的身份读。回到原来的聊天再问一次就行。"])
+                                          blocks: ["回到原来的聊天再问一次就行。"])
 
     public static func failed(_ reason: String) -> FeishuCard {
-        FeishuCard(title: "没有授权成功", tone: .grey, blocks: ["\(reason)。需要时再让我读一次文档，我会重新发授权链接。"])
+        FeishuCard(title: "没有授权成功", tone: .grey, blocks: ["\(reason)。需要时再问我一次，我会重新发授权链接。"])
     }
 }

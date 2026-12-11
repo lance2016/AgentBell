@@ -54,11 +54,7 @@ final class RemoteChase {
         let card: FeishuCard
         var groups: [ReviewChase.Group] = []
         do {
-            let (requests, usernames) = try await ReviewChase.fetch()
-            forgetSeen(except: Set(requests.map(\.url)))
-            groups = ReviewChase.plan(requests, me: usernames, sent: nudges.load().sent) { [weak self] request, reviewer in
-                self?.isDone(request, reviewer) ?? false
-            }
+            groups = try await owed()
             card = ChaseCards.list(groups)
         } catch {
             card = ChaseCards.failed(error.localizedDescription)
@@ -68,6 +64,15 @@ final class RemoteChase {
             pending[id] = Pending(groups: groups, bot: bot, asker: channel.name(of: openID) ?? "管理员")
         }
         if mark { await channel.settle(messageID, via: bot, mark: working, ok: id != nil) }
+    }
+
+    /// The admin's open MRs read from GitLab, by the reviewers who still owe them a review.
+    func owed() async throws -> [ReviewChase.Group] {
+        let (requests, usernames) = try await ReviewChase.fetch()
+        forgetSeen(except: Set(requests.map(\.url)))
+        return ReviewChase.plan(requests, me: usernames, sent: nudges.load().sent) { [weak self] request, reviewer in
+            self?.isDone(request, reviewer) ?? false
+        }
     }
 
     private func isDone(_ request: ReviewChase.Request, _ reviewer: ReviewChase.Reviewer) -> Bool {
