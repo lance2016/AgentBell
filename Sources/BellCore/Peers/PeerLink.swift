@@ -2,9 +2,8 @@ import Foundation
 import PeerTransport
 import PeerWire
 
-/// LUMO's Bonjour service, as listed in the app's `NSBonjourServices`.
+/// LUMO's own entries in what the messaging core advertises on the network.
 public enum PeerBonjour {
-    public static let type = "_lumo._tcp"
     /// The TXT key for digests of the user's GitLab usernames (`PeerProfile.digest`),
     /// comma separated, so an MR's people can be found whatever display name they chose.
     public static let gitlabKey = "gitlab"

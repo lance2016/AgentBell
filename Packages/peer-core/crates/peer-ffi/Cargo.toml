@@ -1,0 +1,23 @@
+[package]
+name = "peer-ffi"
+description = "A C interface to peer-runtime, for apps in other languages: requests and events are JSON."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["staticlib", "lib"]
+
+[dependencies]
+peer-wire.workspace = true
+peer-runtime.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+uuid.workspace = true
+
+# Not the workspace lints: a C interface needs `unsafe`, which they forbid.
+[lints.clippy]
+all = { level = "warn", priority = -1 }

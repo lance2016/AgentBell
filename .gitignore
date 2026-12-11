@@ -5,3 +5,7 @@ build/
 generated_images/
 # Pages kept on this machine only; see Package.swift.
 /LocalExtensions
+
+# Built from Packages/peer-core by its scripts/build-xcframework.sh.
+/Packages/peer-message-kit/PeerCore.xcframework
+/Packages/peer-core/target

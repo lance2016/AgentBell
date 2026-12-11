@@ -2,13 +2,16 @@
 
 2026-12-08 定下。目标：把局域网发消息从「审查」里拆出来，做成别的 App 也能用的底层；以后的业务都在上面加消息类型，不改底层；支持图片和表情包。
 
+> 2026-12-11 起，发现、交换、签名、发件箱和收件限额改由 Rust 核心（`Packages/peer-core`）负责，线上格式见那里的 `docs/protocol.md`。下文「一次交换」「版本和兼容」两节和扩展点 7–9 里的线上细节，写的是换成核心之前 Swift 自己的协议，只作参考；消息类型、会话、存储和聊天的约定不变。
+
 ## 分层
 
 | 模块 | 内容 | 依赖 |
 |---|---|---|
-| `PeerWire` | 帧、信封、消息类型协议、答复和拒收码、能力、附件清单、签名（`PeerSigner`）、一次交换的过程（`PeerDialogue`） | Foundation、CryptoKit |
-| `PeerTransport` | Bonjour 发现（`PeerBrowser`）、广播（`PeerAdvert`）、监听（`PeerListener`）、连接（`PeerConnection`） | Network |
-| `PeerRuntime` | `Messenger`：身份和签名密钥、启停、对端列表、类型注册和分发、发送和重试、发件箱（等对方上线再发）、能力缓存、附件仓库、收件限流、拉黑 | 上面两个 |
+| `PeerCore`（Rust，`Packages/peer-core`） | mDNS 发现、加密签名的交换、首次见面记下密钥、发件箱、每日收件上限、发送进度 | — |
+| `PeerWire` | 消息类型协议、头字段、答复和拒收码、能力、附件清单 | Foundation |
+| `PeerTransport` | `PeerEndpoint`：一个在线的同事 | Network |
+| `PeerRuntime` | `Messenger`：身份、启停、对端列表、类型注册和分发，通过 C 接口驱动核心；附件仓库；拉黑 | 上面几个 |
 | `PeerChat` | 聊天：文字、图片、表情三种内容，会话存储，表情库，图片处理（ImageIO） | `PeerRuntime` |
 
 界面由各个 App 自己写。
@@ -71,7 +74,7 @@
 ```
 <App 支持目录>/Messages/
   Conversations/<设备 ID>.json        一个会话一个文件，收到的和发出的都在里面，带发送状态
-  Outbox/<消息 ID>.json               等对方上线的消息，已签名，送达或放弃后删除
+  Core/                               Rust 核心的目录：本机密钥、信任的设备、收过的消息 ID、发件箱
   Attachments/<前两位>/<sha256>       附件，只用哈希做文件名
   Stickers/index.json
 ```

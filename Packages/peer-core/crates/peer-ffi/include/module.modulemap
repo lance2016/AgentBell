@@ -1,0 +1,4 @@
+module PeerCore {
+    header "peer_core.h"
+    export *
+}

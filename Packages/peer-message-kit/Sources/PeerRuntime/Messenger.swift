@@ -4,9 +4,12 @@ import Observation
 import PeerTransport
 import PeerWire
 
-/// What an app holds to talk to its copies on the local network. It advertises this
+/// What an app holds to talk to its colleagues on the local network. It advertises this
 /// copy, lists the others, sends any registered kind with its attachments, and hands
 /// what arrives to the kind's handler. Nothing received is acted on here: handlers decide.
+///
+/// Underneath is the Rust core in `Packages/peer-core` (`CoreNode`): mDNS discovery, sealed and signed
+/// exchanges, trust on first use and the outbox, the same on macOS, Windows and Linux.
 @MainActor
 @Observable
 public final class Messenger {
@@ -17,89 +20,64 @@ public final class Messenger {
         case failed(String)
     }
 
+    /// The core advertises itself as `_dazi._tcp`: the app lists it in `NSBonjourServices`.
     public struct Configuration: Sendable {
-        /// Also listed in the app's `NSBonjourServices`.
-        public var serviceType: String
         public var identity: PeerIdentity
         /// Where attachments are kept.
         public var attachments: URL
-        /// Fields every message carries for older copies that require them.
-        public var compatibility: [String: String]
         /// The largest attachment taken; 0 takes none.
         public var maxAttachment: Int
+        /// What one sender may send in a day, counted by the core.
         public var limits: PeerLimits
-        /// Where messages wait for a colleague who is away; nil keeps none, and `post`
-        /// cannot be used.
+        /// The core's folder: its keys, whom it trusts, the messages it kept and those
+        /// waiting for a colleague who is away. Nil keeps it in a temporary folder.
         public var outbox: URL?
         /// How long a message waits before it is given up.
         public var outboxLifetime: Duration
-        /// Where the ids of messages kept lately are remembered, so one sent again is not
-        /// taken twice; nil remembers them only while running.
-        public var seen: URL?
 
-        public init(serviceType: String, identity: PeerIdentity, attachments: URL, compatibility: [String: String] = [:],
-                    maxAttachment: Int = 20 << 20, limits: PeerLimits = PeerLimits(), outbox: URL? = nil,
-                    outboxLifetime: Duration = .seconds(7 * 86_400), seen: URL? = nil) {
-            self.serviceType = serviceType
+        public init(identity: PeerIdentity, attachments: URL, maxAttachment: Int = 20 << 20,
+                    limits: PeerLimits = PeerLimits(), outbox: URL? = nil,
+                    outboxLifetime: Duration = .seconds(7 * 86_400)) {
             self.identity = identity
             self.attachments = attachments
-            self.compatibility = compatibility
             self.maxAttachment = maxAttachment
             self.limits = limits
             self.outbox = outbox
             self.outboxLifetime = outboxLifetime
-            self.seen = seen
         }
     }
 
-    /// The protocol level this package speaks: `hello` and attachments.
+    /// The protocol level every copy on the core speaks: `hello` and attachments.
     public static let level = 2
-    /// Connections served at once.
-    static let inboundLimit = 8
-    /// Of those, from one host: half, so a colleague sending a few pictures at once still
-    /// gets through, and one host never holds them all.
-    static let inboundPerHost = 4
-    /// Waits before each further try of a `.retry` message.
-    static let retryDelays: [Duration] = [.seconds(1), .seconds(3)]
-    /// How often waiting messages are tried again while their receiver stays listed but
-    /// could not be reached.
-    static let outboxInterval: Duration = .seconds(60)
+    /// The TXT key for what the person is doing.
+    static let presenceKey = PeerAdvert.presenceKey
+    /// TXT keys the core writes itself, or this messenger does.
+    static let reservedKeys: Set<String> = ["id", "name", "pv", "avatar", presenceKey]
 
     public private(set) var status: Status = .off
     /// The others on the network, without this copy.
     public private(set) var peers: [PeerEndpoint] = []
-    @ObservationIgnored private let advertisedKeys = AdvertisedKeys()
-    /// Longer than a message may wait in a sender's outbox, so a late one still counts as new.
-    @ObservationIgnored private lazy var seenMessages = SeenMessages(
-        file: configuration.seen,
-        retention: TimeInterval(configuration.outboxLifetime.components.seconds) + 86_400)
     /// Messages waiting for their receiver, oldest first.
     public private(set) var queued: [PeerQueued] = []
 
     @ObservationIgnored public let configuration: Configuration
     @ObservationIgnored public let blobs: PeerBlobStore
-    /// The app's own TXT entries, read whenever the network side (re)starts.
+    /// The app's own TXT entries, read whenever the profile is applied.
     @ObservationIgnored public var extras: () -> [String: String] = { [:] }
     /// What the person is doing, read by `apply`; nil for plain online.
     @ObservationIgnored public var presence: () -> PeerPresence? = { nil }
     /// Something went wrong that the app may want to log.
     @ObservationIgnored public var log: (String) -> Void = { _ in }
 
-    @ObservationIgnored private var registry: [PeerKindName: Registration] = [:]
-    @ObservationIgnored private var listener: PeerListener?
-    @ObservationIgnored private var browser: PeerBrowser?
+    @ObservationIgnored private var registry: [PeerKindName: CoreRegistration] = [:]
+    @ObservationIgnored private let bridge: CoreBridge
+    @ObservationIgnored private var core: CoreNode?
     @ObservationIgnored private var port: UInt16?
-    /// This copy as Bonjour lists it, for a message to itself.
-    @ObservationIgnored private var ownEndpoint: NWEndpoint?
     @ObservationIgnored private var applied: Advertised?
-    @ObservationIgnored private var capabilityCache: [String: PeerCapabilities] = [:]
     @ObservationIgnored private var observer: NSObjectProtocol?
-    @ObservationIgnored private let outbox: PeerOutbox?
     @ObservationIgnored private var settled: [PeerKindName: (_ id: String, _ error: Error?) -> Void] = [:]
-    /// Waiting messages being tried now, and the devices being worked through.
-    @ObservationIgnored private var inFlight: Set<String> = []
-    @ObservationIgnored private var flushing: Set<String> = []
-    @ObservationIgnored private var outboxTimer: Task<Void, Never>?
+    /// Bumped on each start and stop, so a start that finishes late knows it is stale.
+    @ObservationIgnored private var generation = 0
 
     private struct Advertised: Equatable {
         let enabled: Bool
@@ -112,8 +90,11 @@ public final class Messenger {
     public init(_ configuration: Configuration) {
         self.configuration = configuration
         blobs = PeerBlobStore(root: configuration.attachments)
-        outbox = configuration.outbox.map(PeerOutbox.init(root:))
-        queued = outbox?.load() ?? []
+        bridge = CoreBridge(identity: configuration.identity, blobs: blobs)
+        bridge.listen { [weak self] json in
+            Task { @MainActor in self?.handle(CoreNode.object(json) ?? [:]) }
+        }
+        refreshQueued()
     }
 
     public var identity: PeerIdentity { configuration.identity }
@@ -124,11 +105,11 @@ public final class Messenger {
     /// many attachments one message of it may carry.
     public func register<P: PeerPayload>(_ type: P.Type, maxAttachments: Int = 0,
                                          handler: @escaping @Sendable (PeerIncoming<P>) async throws -> Void) {
-        precondition(listener == nil, "register \(P.kind) before start")
-        registry[P.kind] = Registration(type, maxAttachments: maxAttachments, handler: handler)
+        precondition(port == nil, "register \(P.kind) before start")
+        registry[P.kind] = CoreRegistration(type, maxAttachments: maxAttachments, handler: handler)
     }
 
-    /// What this copy answers to `hello`.
+    /// What this copy takes.
     public var capabilities: PeerCapabilities {
         PeerCapabilities(level: Self.level, kinds: registry.keys.sorted { $0.rawValue < $1.rawValue },
                          maxAttachment: configuration.maxAttachment)
@@ -139,6 +120,7 @@ public final class Messenger {
     /// Starts, and from then on follows the identity's settings.
     public func start() {
         apply()
+        guard observer == nil else { return }
         observer = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -146,89 +128,54 @@ public final class Messenger {
         }
     }
 
-    /// Starts, stops or re-advertises to match the settings, `presence` and `extras`. Only
-    /// a new name, avatar or switch restarts the network side; the rest is advertised in place.
+    /// Starts, stops or re-advertises to match the settings, `presence` and `extras`.
     public func apply() {
         let identity = configuration.identity
         let wanted = Advertised(enabled: identity.isEnabled, name: identity.displayName, avatar: identity.avatar,
                                 presence: presence(), extras: extras())
         guard wanted != applied else { return }
-        if let applied, let listener, wanted.enabled, applied.enabled, wanted.name == applied.name,
-           wanted.avatar == applied.avatar {
-            self.applied = wanted
-            listener.advertise(advert(wanted))
+        let wasOn = applied?.enabled == true
+        applied = wanted
+        guard wanted.enabled else {
+            stopNetwork()
+            status = .off
             return
         }
-        stopNetwork()
-        applied = wanted
-        if wanted.enabled {
-            startNetwork(wanted)
-        } else {
-            status = .off
+        if wasOn, let core {
+            do {
+                try core.call(["op": "setProfile"].merging(profile(wanted)) { $1 })
+            } catch {
+                log("peer profile not applied: \(error.localizedDescription)")
+            }
+            return
         }
+        startNetwork(wanted)
     }
 
-    private func startNetwork(_ advertised: Advertised) {
+    private func startNetwork(_ wanted: Advertised) {
         status = .starting
-        let deviceID = configuration.identity.deviceID
-        let intake = Intake(registry: registry, store: blobs, identity: configuration.identity,
-                            maxAttachment: configuration.maxAttachment, capabilities: capabilities,
-                            tally: Tally(limits: configuration.limits), advertised: advertisedKeys,
-                            seen: seenMessages)
-        let gate = Gate(limit: Self.inboundLimit, perHost: Self.inboundPerHost)
-        let listener: PeerListener
+        generation += 1
+        let started = generation
+        bridge.registry = registry
+        let core: CoreNode
         do {
-            listener = try PeerListener(type: configuration.serviceType, advert: advert(advertised), handler: { connection in
-                let host = connection.remoteHost
-                switch gate.enter(host: host) {
-                case .entered:
-                    break
-                case .hostFull:
-                    // Not read from at all: the sender sees a broken connection, which a
-                    // waiting message takes as "try again later".
-                    return
-                case .full:
-                    // Read what was sent first: closing on unread data resets the line,
-                    // and the sender would see a broken connection rather than why.
-                    _ = try? await connection.readFrame()
-                    let busy = PeerReply(PeerError.refused("对方正忙，请稍后再试", code: .unavailable))
-                    if let data = try? busy.encoded() { try? await connection.writeFrame(data) }
-                    return
-                }
-                var served = intake
-                served.source = host
-                await PeerDialogue.receive(over: connection, with: served)
-                gate.leave(host: host)
-            }, onFailure: { [weak self] reason in
-                Task { @MainActor in self?.failed(reason) }
-            })
+            core = try openCore()
+            try core.call(["op": "setKinds", "kinds": registry.keys.map(\.rawValue).sorted()])
+            try core.call(["op": "setProfile"].merging(profile(wanted)) { $1 })
         } catch {
             failed(error.localizedDescription)
             return
         }
-        self.listener = listener
         Task {
             do {
-                let port = try await listener.start()
-                guard self.listener === listener else { return }
-                self.port = port
-                if status == .starting { status = .ready }
+                let answer = try await core.send(CoreNode.text(["op": "start"])) as? [String: Any]
+                guard started == generation else { return }
+                port = (answer?["port"] as? Int).flatMap(UInt16.init(exactly:))
+                status = .ready
+                refreshPeers()
             } catch {
-                guard self.listener === listener else { return }
+                guard started == generation else { return }
                 failed(error.localizedDescription)
-            }
-        }
-        let browser = PeerBrowser(type: configuration.serviceType, onChange: { [weak self] found in
-            Task { @MainActor in self?.found(found, own: deviceID) }
-        }, onFailure: { [weak self] reason in
-            Task { @MainActor in self?.failed(reason) }
-        })
-        browser.start()
-        self.browser = browser
-        outboxTimer = Task { [weak self] in
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: Self.outboxInterval) } catch { return }
-                self?.flushAll()
             }
         }
     }
@@ -242,81 +189,143 @@ public final class Messenger {
         observer = nil
     }
 
-    private func advert(_ advertised: Advertised) -> PeerAdvert {
-        PeerAdvert(name: advertised.name, deviceID: configuration.identity.deviceID, avatar: advertised.avatar,
-                   level: Self.level, presence: advertised.presence, publicKey: configuration.identity.signer.publicKey,
-                   extras: advertised.extras)
-    }
-
     private func stopNetwork() {
-        outboxTimer?.cancel()
-        outboxTimer = nil
-        listener?.stop()
-        browser?.stop()
-        listener = nil
-        browser = nil
+        generation += 1
+        if let core, status != .off {
+            Task.detached { _ = try? core.call(["op": "stop"]) }
+            // A stopped core cannot start again: the next start opens a new one.
+            self.core = nil
+        }
         port = nil
-        ownEndpoint = nil
         peers = []
-        advertisedKeys.update([])
-        capabilityCache = [:]
     }
 
-    private func found(_ endpoints: [PeerEndpoint], own deviceID: String) {
-        guard browser != nil else { return }
-        let others = endpoints.filter { $0.deviceID != deviceID }
-        // A colleague who left may come back on another version.
-        let present = Set(others.map(\.deviceID))
-        capabilityCache = capabilityCache.filter { present.contains($0.key) }
-        peers = others
-        advertisedKeys.update(others)
-        flushAll()
-        ownEndpoint = endpoints.first { $0.deviceID == deviceID }?.endpoint
-        // Browsing waits while the network is down, as just after login; results again
-        // mean it is back.
-        if case .failed = status, port != nil, !endpoints.isEmpty { status = .ready }
+    /// The core for this messenger, opened the first time it is needed: before `start`,
+    /// it already sends into the outbox.
+    private func openCore() throws -> CoreNode {
+        if let core { return core }
+        let identity = configuration.identity
+        let root = configuration.outbox ?? FileManager.default.temporaryDirectory
+            .appendingPathComponent("peer-core-\(identity.deviceID)", isDirectory: true)
+        let config: [String: Any] = [
+            "root": root.path,
+            "blobs": configuration.attachments.path,
+            "deviceId": identity.deviceID,
+            "maxAttachment": configuration.maxAttachment,
+            "outboxLifetime": Double(configuration.outboxLifetime.components.seconds),
+            "kinds": registry.keys.map(\.rawValue).sorted(),
+            "profile": profile(Advertised(enabled: true, name: identity.displayName, avatar: identity.avatar,
+                                          presence: nil, extras: [:])),
+            "limits": ["messagesPerDay": configuration.limits.messagesPerDay,
+                       "bytesPerDay": configuration.limits.bytesPerDay],
+        ]
+        let core = try CoreNode(config: config, bridge: bridge)
+        self.core = core
+        return core
+    }
+
+    private func profile(_ advertised: Advertised) -> [String: Any] {
+        var extras = advertised.extras.filter { !Self.reservedKeys.contains($0.key) }
+        extras[Self.presenceKey] = advertised.presence?.rawValue
+        return ["name": advertised.name, "avatar": advertised.avatar, "extras": extras]
     }
 
     private func failed(_ reason: String) {
-        guard applied?.enabled == true else { return }
         log("peer network failed: \(reason)")
         status = .failed(reason)
+    }
+
+    // MARK: - What the core reports
+
+    private func handle(_ event: [String: Any]) {
+        switch event["event"] as? String {
+        case "peers":
+            guard port != nil else { return }
+            peers = (event["peers"] as? [[String: Any]] ?? []).compactMap(Self.endpoint)
+                .filter { $0.deviceID != identity.deviceID }
+        case "settled":
+            guard let id = event["id"] as? String, let kind = event["kind"] as? String else { return }
+            settle(id: id, kind: PeerKindName(rawValue: kind), error: event["error"] as? String)
+        case "problem":
+            log("peer core: \(event["message"] as? String ?? "")")
+        default:
+            break
+        }
+    }
+
+    /// Tells the kind how a waiting message ended, once: the core reports it as an event,
+    /// and `flushAll` as its answer.
+    private func settle(id: String, kind: PeerKindName, error: String?) {
+        guard isQueued(id) else { return }
+        queued.removeAll { $0.id == id }
+        if let error { log("a waiting \(kind) was given up: \(error)") }
+        settled[kind]?(id, error.map { PeerError.refused($0) })
+    }
+
+    private func refreshPeers() {
+        guard let core, let list = (try? core.call(["op": "peers"])) as? [[String: Any]] else { return }
+        peers = list.compactMap(Self.endpoint).filter { $0.deviceID != identity.deviceID }
+    }
+
+    private func refreshQueued() {
+        guard let list = (try? openCore().call(["op": "queued"])) as? [[String: Any]] else { return }
+        queued = list.compactMap { item in
+            guard let id = item["id"] as? String, let to = item["to"] as? String, let kind = item["kind"] as? String
+            else { return nil }
+            let attachments = (item["attachments"] as? [[String: Any]] ?? []).compactMap(CoreBridge.attachment)
+            let queuedAt = (item["queuedAt"] as? String).flatMap(ISO8601DateFormatter().date(from:)) ?? Date()
+            return PeerQueued(id: id, deviceID: to, kind: PeerKindName(rawValue: kind), attachments: attachments,
+                              queuedAt: queuedAt)
+        }
+    }
+
+    static func endpoint(_ fields: [String: Any]) -> PeerEndpoint? {
+        guard let id = fields["id"] as? String, let name = fields["name"] as? String else { return nil }
+        var extras = fields["properties"] as? [String: String] ?? [:]
+        let presence = extras.removeValue(forKey: presenceKey).flatMap(PeerPresence.init(rawValue:))
+        // The core connects by device id; the endpoint only says where it was seen.
+        let address = (fields["addresses"] as? [String])?.first.flatMap(hostPort)
+            ?? .hostPort(host: "127.0.0.1", port: 9)
+        return PeerEndpoint(name: name, deviceID: id, avatar: (fields["avatar"] as? String).flatMap(PeerProfile.avatar),
+                            level: level, presence: presence, extras: extras, endpoint: address)
+    }
+
+    /// `host:port`, for the core to try when it has not seen the device itself.
+    static func address(of peer: PeerEndpoint) -> String? {
+        guard case .hostPort(let host, let port) = peer.endpoint else { return nil }
+        return "\(host):\(port.rawValue)"
+    }
+
+    private static func hostPort(_ text: String) -> NWEndpoint? {
+        guard let colon = text.lastIndex(of: ":"),
+              let port = NWEndpoint.Port(String(text[text.index(after: colon)...]))
+        else { return nil }
+        return .hostPort(host: NWEndpoint.Host(String(text[..<colon])), port: port)
     }
 
     // MARK: - Finding
 
     public func peer(_ deviceID: String) -> PeerEndpoint? { peers.first { $0.deviceID == deviceID } }
 
-    /// The device now advertises a key other than the one kept for it: its messages are
+    /// The device last showed another key than the one kept for it: its messages are
     /// turned down until the user trusts it again. Someone else took its id first, or the
-    /// colleague set their Mac up again.
+    /// colleague set their computer up again.
     public func keyChanged(_ deviceID: String) -> Bool {
-        guard let kept = identity.knownKey(of: deviceID), case .key(let advertised) = peer(deviceID)?.advertisedKey
-        else { return false }
-        return advertised != kept
+        (try? core?.call(["op": "keyChanged", "id": deviceID])) as? Bool ?? false
     }
 
-    /// Forgets the kept key, so the device's next message, signed with the key it
-    /// advertises, is taken.
+    /// Forgets the kept key, so the device's next key is taken.
     public func trustAgain(_ deviceID: String) {
-        identity.forgetKey(of: deviceID)
+        _ = try? openCore().call(["op": "trustAgain", "id": deviceID])
         log("trusting \(deviceID) again: its kept key is forgotten")
     }
 
-    /// This copy, for a message to itself: through Bonjour once it lists itself, which
-    /// also shows it can be found, else straight to its port.
+    /// This copy, for a message to itself, once it takes messages.
     public var me: PeerEndpoint? {
-        let endpoint: NWEndpoint
-        if let ownEndpoint {
-            endpoint = ownEndpoint
-        } else if let port, let local = NWEndpoint.Port(rawValue: port) {
-            endpoint = .hostPort(host: "127.0.0.1", port: local)
-        } else {
-            return nil
-        }
+        guard let port, let local = NWEndpoint.Port(rawValue: port) else { return nil }
         let identity = configuration.identity
         return PeerEndpoint(name: identity.displayName, deviceID: identity.deviceID, avatar: identity.avatar,
-                            level: Self.level, endpoint: endpoint)
+                            level: Self.level, endpoint: .hostPort(host: "127.0.0.1", port: local))
     }
 
     // MARK: - Sending
@@ -329,35 +338,42 @@ public final class Messenger {
                                      id: String = UUID().uuidString, sentAt: Date = Date(),
                                      progress: (@Sendable (_ sent: Int64, _ total: Int64) -> Void)? = nil)
         async throws -> PeerHeader {
-        try await check(P.kind, level: P.level, attachments: attachments, for: peer)
-        let envelope = try envelope(payload, to: peer.deviceID, attachments: attachments, id: id, sentAt: sentAt)
-        let delays = P.delivery == .retry ? Self.retryDelays : []
-        _ = try await Self.deliver(envelope, files: files(for: attachments), to: peer.endpoint, delays: delays,
-                                   progress: progress)
-        return envelope.header
+        guard P.level <= peer.level else { throw PeerError.outdatedReceiver }
+        _ = try files(for: attachments)
+        var request = try sendRequest(payload, to: peer.deviceID, attachments: attachments, id: id,
+                                      delivery: P.delivery == .once ? "once" : "retry")
+        request["address"] = Self.address(of: peer)
+        _ = try await sending(request, id: id, attachments: attachments, progress: progress)
+        return header(P.kind, to: peer.deviceID, attachments: attachments, id: id, sentAt: sentAt)
     }
 
-    /// Signed by this device.
-    private func envelope<P: PeerPayload>(_ payload: P, to deviceID: String, attachments: [PeerAttachment], id: String,
-                                          sentAt: Date) throws -> PeerEnvelope {
-        let identity = configuration.identity
-        let signer = identity.signer
-        let header = PeerHeader(kind: P.kind, sender: identity.displayName, avatar: identity.avatar,
-                                senderID: identity.deviceID, key: signer.publicKey, to: deviceID, id: id, sentAt: sentAt,
-                                attachments: attachments)
-        return try PeerEnvelope.make(payload, header: header, compatibility: configuration.compatibility, signer: signer)
+    private func sendRequest<P: PeerPayload>(_ payload: P, to deviceID: String, attachments: [PeerAttachment],
+                                             id: String, delivery: String) throws -> [String: Any] {
+        guard let body = try JSONSerialization.jsonObject(with: PeerJSON.encoder.encode(payload)) as? [String: Any]
+        else { throw PeerError.invalid }
+        return ["op": "send", "to": deviceID, "id": id, "kind": P.kind.rawValue, "body": body,
+                "attachments": attachments.map(CoreBridge.fields), "delivery": delivery]
     }
 
-    /// Throws, before anything goes, when `peer` does not take the kind or an attachment.
-    private func check(_ kind: PeerKindName, level: Int, attachments: [PeerAttachment],
-                       for peer: PeerEndpoint) async throws {
-        guard level <= peer.level else { throw PeerError.outdatedReceiver }
-        guard peer.level >= 2, let taken = try? await capabilities(of: peer) else { return }
-        guard taken.kinds.contains(kind) else { throw PeerError.outdatedReceiver }
-        if let large = attachments.first(where: { $0.size > taken.maxAttachment }) {
-            throw PeerError.refused("附件 \(Intake.megabytes(large.size)) 太大，对方最多收 \(Intake.megabytes(taken.maxAttachment))",
-                                    code: .tooLarge)
+    /// Hands the request to the core, telling `progress` how far the attachments got:
+    /// nothing sent yet, then as the core reports.
+    private func sending(_ request: [String: Any], id: String, attachments: [PeerAttachment],
+                         progress: (@Sendable (Int64, Int64) -> Void)?) async throws -> Any? {
+        let core = try openCore()
+        if let progress {
+            progress(0, Int64(attachments.reduce(0) { $0 + $1.size }))
+            bridge.watch(id, progress)
         }
+        defer { bridge.unwatch(id) }
+        return try await core.send(CoreNode.text(request))
+    }
+
+    /// The header as the receiver reads it.
+    private func header(_ kind: PeerKindName, to deviceID: String, attachments: [PeerAttachment], id: String,
+                        sentAt: Date) -> PeerHeader {
+        let identity = configuration.identity
+        return PeerHeader(kind: kind, sender: identity.displayName, avatar: identity.avatar,
+                          senderID: identity.deviceID, to: deviceID, id: id, sentAt: sentAt, attachments: attachments)
     }
 
     private func files(for attachments: [PeerAttachment]) throws -> [String: URL] {
@@ -379,18 +395,13 @@ public final class Messenger {
                                      id: String = UUID().uuidString,
                                      progress: (@Sendable (_ sent: Int64, _ total: Int64) -> Void)? = nil)
         async throws -> PeerPostOutcome {
-        guard let outbox else { preconditionFailure("post needs Configuration.outbox") }
         guard PeerHeader.isDeviceID(deviceID) else { throw PeerError.invalid }
         _ = try files(for: attachments)
-        let envelope = try envelope(payload, to: deviceID, attachments: attachments, id: id, sentAt: Date())
-        let waiting = PeerQueued(id: id, deviceID: deviceID, kind: P.kind, level: P.level, attachments: attachments,
-                                 queuedAt: Date(), envelope: envelope.data)
-        // Kept before it is tried: a crash on the way still sends it later, and the
-        // receiver keeps a message once by its id.
-        try outbox.save(waiting)
-        queued = queued.filter { $0.id != id } + [waiting]
-        guard let peer = peer(deviceID) else { return .queued }
-        return try await attempt(waiting, to: peer, delays: Self.retryDelays, progress: progress)
+        var request = try sendRequest(payload, to: deviceID, attachments: attachments, id: id, delivery: "queue")
+        request["address"] = peer(deviceID).flatMap(Self.address)
+        let answer = try await sending(request, id: id, attachments: attachments, progress: progress) as? [String: Any]
+        refreshQueued()
+        return answer?["sent"] as? String == "delivered" ? .delivered : .queued
     }
 
     /// Hears how a waiting message of `kind` ended: nil once the receiver kept it, else
@@ -402,110 +413,38 @@ public final class Messenger {
     public func isQueued(_ id: String) -> Bool { queued.contains { $0.id == id } }
 
     /// Being tried right now, so it may already have reached the receiver.
-    public func isSending(_ id: String) -> Bool { inFlight.contains(id) }
+    public func isSending(_ id: String) -> Bool {
+        (try? core?.call(["op": "isSending", "id": id])) as? Bool ?? false
+    }
 
     /// Stops waiting to send it, such as when the user deleted it.
     public func cancelQueued(_ id: String) {
-        dequeue(id)
+        _ = try? openCore().call(["op": "cancel", "id": id])
+        refreshQueued()
     }
 
     /// The attachments waiting messages still need, so tidying leaves them.
     public var queuedAttachments: Set<String> { Set(queued.flatMap { $0.attachments.map(\.sha256) }) }
 
-    /// One try: kept, waiting still, or turned down (thrown, and no longer waiting).
-    private func attempt(_ waiting: PeerQueued, to peer: PeerEndpoint, delays: [Duration],
-                         progress: (@Sendable (Int64, Int64) -> Void)?) async throws -> PeerPostOutcome {
-        inFlight.insert(waiting.id)
-        defer { inFlight.remove(waiting.id) }
-        do {
-            try await check(waiting.kind, level: waiting.level, attachments: waiting.attachments, for: peer)
-            _ = try await Self.deliver(PeerEnvelope.read(waiting.envelope) { _ in true },
-                                       files: files(for: waiting.attachments), to: peer.endpoint, delays: delays,
-                                       progress: progress)
-            dequeue(waiting.id)
-            return .delivered
-        } catch let failure as PeerError where failure.isTransient {
-            return .queued
-        } catch {
-            dequeue(waiting.id)
-            throw error
-        }
-    }
-
-    /// Gives up what waited too long, then works through each listed device's messages.
+    /// Gives up what waited too long, then tries what waits for whoever is online. The
+    /// core does this every minute and when a colleague appears; this is for now.
     func flushAll() {
-        let now = Date()
-        let lifetime = configuration.outboxLifetime
-        for waiting in queued where now.timeIntervalSince(waiting.queuedAt) > Double(lifetime.components.seconds) {
-            dequeue(waiting.id)
-            settled[waiting.kind]?(waiting.id, PeerError.unreachable("对方很久都没有上线，已不再等待"))
+        guard let list = (try? openCore().call(["op": "flush"])) as? [[String: Any]] else { return }
+        for item in list {
+            guard let id = item["id"] as? String, let kind = item["kind"] as? String else { continue }
+            settle(id: id, kind: PeerKindName(rawValue: kind), error: item["error"] as? String)
         }
-        for peer in peers where queued.contains(where: { $0.deviceID == peer.deviceID }) {
-            flush(peer)
-        }
+        refreshQueued()
     }
 
-    /// In the order they were written; stops at the first that still cannot get through.
-    private func flush(_ peer: PeerEndpoint) {
-        guard !flushing.contains(peer.deviceID) else { return }
-        flushing.insert(peer.deviceID)
-        Task {
-            defer { flushing.remove(peer.deviceID) }
-            for waiting in queued where waiting.deviceID == peer.deviceID {
-                guard isQueued(waiting.id), !inFlight.contains(waiting.id) else { continue }
-                do {
-                    guard try await attempt(waiting, to: peer, delays: [], progress: nil) == .delivered else { return }
-                    settled[waiting.kind]?(waiting.id, nil)
-                } catch {
-                    log("a waiting \(waiting.kind) was turned down: \(error.localizedDescription)")
-                    settled[waiting.kind]?(waiting.id, error)
-                }
-            }
-        }
-    }
-
-    private func dequeue(_ id: String) {
-        guard isQueued(id) else { return }
-        outbox?.remove(id)
-        queued.removeAll { $0.id == id }
-    }
-
-    /// What `peer` takes: from its record for an older copy, else by asking it once
-    /// while it stays on the network.
+    /// What `peer` takes, from its card.
     public func capabilities(of peer: PeerEndpoint) async throws -> PeerCapabilities {
         guard peer.level >= 2 else { return .legacy }
-        if let known = capabilityCache[peer.deviceID] { return known }
-        struct Hello: PeerPayload {
-            static let kind = PeerKindName.hello
-            static let level = 2
-        }
-        let identity = configuration.identity
-        let header = PeerHeader(kind: .hello, sender: identity.displayName, avatar: identity.avatar,
-                                senderID: identity.deviceID)
-        let reply = try await Self.deliver(PeerEnvelope.make(Hello(), header: header), files: [:], to: peer.endpoint,
-                                           delays: [], progress: nil)
-        let taken = reply.capabilities ?? .legacy
-        capabilityCache[peer.deviceID] = taken
-        return taken
-    }
-
-    private nonisolated static func deliver(_ envelope: PeerEnvelope, files: [String: URL], to endpoint: NWEndpoint,
-                                            delays: [Duration],
-                                            progress: (@Sendable (Int64, Int64) -> Void)?) async throws -> PeerReply {
-        var waits = delays[...]
-        while true {
-            let connection = PeerConnection(to: endpoint)
-            do {
-                let reply = try await PeerDialogue.send(envelope, files: files, over: connection, progress: progress)
-                connection.cancel()
-                return reply
-            } catch let failure as PeerError where failure.isTransient && !waits.isEmpty {
-                connection.cancel()
-                try await Task.sleep(for: waits.removeFirst())
-            } catch {
-                connection.cancel()
-                throw error
-            }
-        }
+        var fields: [String: Any] = ["op": "capabilities", "id": peer.deviceID]
+        fields["address"] = Self.address(of: peer)
+        let request = CoreNode.text(fields)
+        let answer = try await openCore().send(request) as? [String: Any]
+        let kinds = (answer?["kinds"] as? [String] ?? []).map(PeerKindName.init(rawValue:))
+        return PeerCapabilities(level: Self.level, kinds: kinds, maxAttachment: answer?["maxAttachment"] as? Int ?? 0)
     }
 }

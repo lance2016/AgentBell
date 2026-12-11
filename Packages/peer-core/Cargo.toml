@@ -1,0 +1,33 @@
+[workspace]
+resolver = "2"
+members = ["crates/peer-wire", "crates/peer-transport", "crates/peer-runtime", "crates/peer-ffi"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.23"
+sha2 = "0.11"
+hkdf = "0.13"
+chacha20poly1305 = "0.11"
+ed25519-dalek = "3"
+x25519-dalek = { version = "3", features = ["static_secrets"] }
+getrandom = "0.4"
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
+mdns-sd = "0.22"
+dirs = "7"
+peer-wire = { path = "crates/peer-wire" }
+peer-transport = { path = "crates/peer-transport" }
+peer-runtime = { path = "crates/peer-runtime" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }

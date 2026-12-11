@@ -79,11 +79,11 @@ final class PeerExchange {
 
     init() {
         messenger = Messenger(.init(
-            serviceType: PeerBonjour.type, identity: Self.identity,
+            identity: Self.identity,
             attachments: BellPaths.supportDirectory.appendingPathComponent("Messages/Attachments", isDirectory: true),
-            compatibility: PeerMessage.compatibility, maxAttachment: max(ChatImages.maxImageBytes, ChatFiles.maxBytes),
-            outbox: BellPaths.supportDirectory.appendingPathComponent("Messages/Outbox", isDirectory: true),
-            seen: BellPaths.supportDirectory.appendingPathComponent("Messages/Seen.json")))
+            maxAttachment: max(ChatImages.maxImageBytes, ChatFiles.maxBytes),
+            // The Rust core's folder: keys, trust, what it kept and what waits to go.
+            outbox: BellPaths.supportDirectory.appendingPathComponent("Messages/Core", isDirectory: true)))
         // Only digests of the GitLab usernames go out.
         messenger.extras = {
             let usernames = UserDefaults.standard.stringArray(forKey: Key.gitlabUsernames) ?? []

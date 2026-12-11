@@ -59,7 +59,7 @@ if [ -n "$LOCAL_LINKS" ] || [ -n "$LOCAL_COMMANDS" ] || [ -n "$LOCAL_TOOLBOX" ];
   APP="$ROOT/build/local/$APP_BASENAME"
 fi
 BUNDLE_ID="com.lumo.Lumo"
-VERSION="2.60.0"
+VERSION="2.61.0"
 
 cd "$ROOT"
 
@@ -81,6 +81,11 @@ swift_build() {
   swift build --disable-sandbox --manifest-cache none --sdk "$SWIFT_SDK_PATH" \
     -debug-info-format none "$@"
 }
+
+echo "==> Rust messaging core (Packages/peer-core)"
+"$ROOT/Packages/peer-core/scripts/build-xcframework.sh" >/dev/null
+# SwiftPM does not relink when only the core's library changed.
+rm -f "$(swift_build -c release --show-bin-path)/Lumo"
 
 echo "==> swift build -c release"
 swift_build -c release --product Lumo
@@ -132,7 +137,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>NSLocalNetworkUsageDescription</key>
     <string>Product</string>
     <key>NSBonjourServices</key>
-    <array><string>_lumo._tcp</string></array>
+    <array><string>_dazi._tcp</string></array>
 </dict>
 </plist>
 PLIST

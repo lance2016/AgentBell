@@ -20,7 +20,10 @@ let package = Package(
     targets: [
         .target(name: "PeerWire"),
         .target(name: "PeerTransport", dependencies: ["PeerWire"]),
-        .target(name: "PeerRuntime", dependencies: ["PeerWire", "PeerTransport"]),
+        // The Rust messaging core in ../peer-core, built by its scripts/build-xcframework.sh:
+        // discovery, sealed exchanges, trust and the outbox. `Messenger` drives it.
+        .binaryTarget(name: "PeerCore", path: "PeerCore.xcframework"),
+        .target(name: "PeerRuntime", dependencies: ["PeerWire", "PeerTransport", "PeerCore"]),
         .target(name: "PeerChat", dependencies: ["PeerRuntime"]),
         .testTarget(name: "PeerWireTests", dependencies: ["PeerWire"]),
         .testTarget(name: "PeerTransportTests", dependencies: ["PeerTransport"]),
