@@ -20,14 +20,11 @@ public final class Messenger {
         case failed(String)
     }
 
+    /// The core advertises itself as `_dazi._tcp`: the app lists it in `NSBonjourServices`.
     public struct Configuration: Sendable {
-        /// Kept for the app's settings; the core always advertises `_dazi._tcp`.
-        public var serviceType: String
         public var identity: PeerIdentity
         /// Where attachments are kept.
         public var attachments: URL
-        /// Fields every message carried for older copies; the core has no older copies.
-        public var compatibility: [String: String]
         /// The largest attachment taken; 0 takes none.
         public var maxAttachment: Int
         /// What one sender may send in a day, counted by the core.
@@ -37,30 +34,21 @@ public final class Messenger {
         public var outbox: URL?
         /// How long a message waits before it is given up.
         public var outboxLifetime: Duration
-        /// Unused: the core remembers what it kept in its own folder.
-        public var seen: URL?
 
-        public init(serviceType: String, identity: PeerIdentity, attachments: URL, compatibility: [String: String] = [:],
-                    maxAttachment: Int = 20 << 20, limits: PeerLimits = PeerLimits(), outbox: URL? = nil,
-                    outboxLifetime: Duration = .seconds(7 * 86_400), seen: URL? = nil) {
-            self.serviceType = serviceType
+        public init(identity: PeerIdentity, attachments: URL, maxAttachment: Int = 20 << 20,
+                    limits: PeerLimits = PeerLimits(), outbox: URL? = nil,
+                    outboxLifetime: Duration = .seconds(7 * 86_400)) {
             self.identity = identity
             self.attachments = attachments
-            self.compatibility = compatibility
             self.maxAttachment = maxAttachment
             self.limits = limits
             self.outbox = outbox
             self.outboxLifetime = outboxLifetime
-            self.seen = seen
         }
     }
 
     /// The protocol level every copy on the core speaks: `hello` and attachments.
     public static let level = 2
-    /// Connections served at once.
-    static let inboundLimit = 8
-    /// Of those, from one host.
-    static let inboundPerHost = 4
     /// The TXT key for what the person is doing.
     static let presenceKey = PeerAdvert.presenceKey
     /// TXT keys the core writes itself, or this messenger does.
@@ -286,8 +274,8 @@ public final class Messenger {
             else { return nil }
             let attachments = (item["attachments"] as? [[String: Any]] ?? []).compactMap(CoreBridge.attachment)
             let queuedAt = (item["queuedAt"] as? String).flatMap(ISO8601DateFormatter().date(from:)) ?? Date()
-            return PeerQueued(id: id, deviceID: to, kind: PeerKindName(rawValue: kind), level: Self.level,
-                              attachments: attachments, queuedAt: queuedAt, envelope: Data())
+            return PeerQueued(id: id, deviceID: to, kind: PeerKindName(rawValue: kind), attachments: attachments,
+                              queuedAt: queuedAt)
         }
     }
 
@@ -329,7 +317,6 @@ public final class Messenger {
     /// Forgets the kept key, so the device's next key is taken.
     public func trustAgain(_ deviceID: String) {
         _ = try? openCore().call(["op": "trustAgain", "id": deviceID])
-        identity.forgetKey(of: deviceID)
         log("trusting \(deviceID) again: its kept key is forgotten")
     }
 
@@ -356,7 +343,7 @@ public final class Messenger {
         var request = try sendRequest(payload, to: peer.deviceID, attachments: attachments, id: id,
                                       delivery: P.delivery == .once ? "once" : "retry")
         request["address"] = Self.address(of: peer)
-        try await sending(request, id: id, attachments: attachments, progress: progress)
+        _ = try await sending(request, id: id, attachments: attachments, progress: progress)
         return header(P.kind, to: peer.deviceID, attachments: attachments, id: id, sentAt: sentAt)
     }
 

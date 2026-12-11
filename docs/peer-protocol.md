@@ -1,4 +1,6 @@
-# 同事互传协议
+# 同事互传协议（已停用）
+
+> 2026-12-11 起，LUMO 的消息改由 Rust 核心收发，线上格式见 `Packages/peer-core/docs/protocol.md`，和 dazi 互通。这份文档写的是之前的 Swift 协议，LUMO 已经不再用它收发；`PeerEnvelope` 和这里的样例只剩测试在用，等清理时一起删掉。
 
 同事互传在局域网里点对点传消息。读写这个格式的代码在 `Packages/peer-message-kit`，设计见那里的 `docs/design.md`。这份文档写的是线上格式：任何语言的实现，只要按这里读写，就能和 LUMO 互通。`docs/peer-protocol/examples/` 里是样例，`Tests/BellCoreTests/PeerWireTests.swift` 检查 LUMO 读写它们的结果和样例一致。改格式时，代码、样例和这份文档一起改。
 

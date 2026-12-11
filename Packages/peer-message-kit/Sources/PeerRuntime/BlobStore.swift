@@ -1,9 +1,10 @@
+import CryptoKit
 import Foundation
 import PeerWire
 
 /// Attachments, one file each, named by their SHA-256 under a folder of its first two
 /// characters. Only a digest names a file, so nothing from the network reaches outside.
-public struct PeerBlobStore: PeerBlobStoring {
+public struct PeerBlobStore: Sendable {
     public let root: URL
 
     public init(root: URL) {
@@ -41,7 +42,7 @@ public struct PeerBlobStore: PeerBlobStoring {
     public func put(_ data: Data) throws -> String {
         let scratch = try scratchFile()
         try data.write(to: scratch, options: .atomic)
-        let sha256 = try PeerDialogue.sha256(of: scratch)
+        let sha256 = try Self.sha256(of: scratch)
         try adopt(scratch, as: sha256)
         return sha256
     }
@@ -55,9 +56,20 @@ public struct PeerBlobStore: PeerBlobStoring {
         // A copy keeps the original's date: made new, so tidying leaves it while it is
         // hashed and until a message names it.
         try FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: scratch.path)
-        let sha256 = try PeerDialogue.sha256(of: scratch)
+        let sha256 = try Self.sha256(of: scratch)
         try adopt(scratch, as: sha256)
         return sha256
+    }
+
+    /// The SHA-256 of a file, read in pieces, as hex.
+    static func sha256(of file: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while let chunk = try handle.read(upToCount: 256 << 10), !chunk.isEmpty {
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     public func remove(_ sha256: String) {

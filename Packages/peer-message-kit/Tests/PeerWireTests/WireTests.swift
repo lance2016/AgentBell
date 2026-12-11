@@ -17,25 +17,6 @@ struct Picture: PeerPayload, Equatable {
     let caption: String?
 }
 
-struct FrameTests {
-    @Test func framesCarryTheirLength() throws {
-        let body = Data("hello".utf8)
-        let frame = try PeerFrame.encode(body)
-        #expect(frame.count == PeerFrame.headerSize + body.count)
-        #expect(PeerFrame.bodyLength(frame.prefix(PeerFrame.headerSize)) == body.count)
-        #expect(frame.dropFirst(PeerFrame.headerSize) == body)
-    }
-
-    @Test func framesRefuseEmptyAndOversizedBodies() {
-        #expect(throws: PeerError.tooLarge) { try PeerFrame.encode(Data()) }
-        #expect(throws: PeerError.tooLarge) { try PeerFrame.encode(Data(count: PeerFrame.maxBody + 1)) }
-        #expect(PeerFrame.bodyLength(Data([0, 0, 0, 0])) == nil)
-        #expect(PeerFrame.bodyLength(Data([0xFF, 0xFF, 0xFF, 0xFF])) == nil)
-        #expect(PeerFrame.bodyLength(Data([0, 1])) == nil)
-        #expect(PeerFrame.chunkSize < PeerFrame.maxBody)
-    }
-}
-
 struct EnvelopeTests {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 

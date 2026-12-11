@@ -13,7 +13,7 @@ func folder(_ name: String) -> URL {
 @MainActor
 func messenger() -> Messenger {
     let identity = PeerIdentity(prefix: "chat", defaults: UserDefaults(suiteName: "peerchat-\(UUID().uuidString)")!)
-    return Messenger(.init(serviceType: "_peerkit-test._tcp", identity: identity, attachments: folder("attachments"),
+    return Messenger(.init(identity: identity, attachments: folder("attachments"),
                            outbox: folder("outbox")))
 }
 
