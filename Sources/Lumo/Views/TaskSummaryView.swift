@@ -68,8 +68,8 @@ struct TaskSummaryView: View {
             Button("删除小结", role: .destructive) { setSummary("") }
             Button("取消", role: .cancel) {}
         } message: {
-            Text(task.spansRepositories ? "summary.md 里 \(repository) 这一节会删掉，其他仓库的小结不受影响。"
-                 : "summary.md 会移到废纸篓。")
+            Text(task.spansRepositories ? "小结里 \(repository) 这一节会删掉，其他仓库的小结不受影响。"
+                 : "小结文件会移到废纸篓。")
         }
     }
 

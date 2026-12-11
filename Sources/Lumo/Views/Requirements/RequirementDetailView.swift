@@ -37,11 +37,11 @@ struct RequirementDetailView: View {
     @State var splitTitle = ""
     @State var rejecting = false
     @State var rejectReason = ""
+    /// Several tasks about to be made, waiting for 建 N 个任务 to be confirmed.
+    @State var pendingTasks: PendingTasks?
     /// The project a plan is written again in, asked for what to change first.
     @State var redoProject: String??
     @State var feedback = ""
-
-    private static let columnWidth: CGFloat = 720
 
     var body: some View {
         ScrollView {
@@ -60,9 +60,8 @@ struct RequirementDetailView: View {
                 case .record: recordTab
                 }
             }
-            .frame(maxWidth: Self.columnWidth, alignment: .leading)
-            .padding(BellLayout.inset + 4)
-            .frame(maxWidth: .infinity)
+            // As a task's detail: from the divider, kept to a reading width.
+            .workspaceColumn(maxWidth: BellLayout.readingWidth, top: 12)
         }
         .confirmationDialog("删除 \(requirement.code)？", isPresented: $confirmingDelete) {
             Button("移到废纸篓", role: .destructive) {
@@ -99,10 +98,26 @@ struct RequirementDetailView: View {
         }
         .alert("不做 \(requirement.code)", isPresented: $rejecting) {
             TextField("原因", text: $rejectReason)
-            Button("不做") { requirements.setStatus(.rejected, of: requirement.id, reason: rejectReason) }
+            Button("不做", role: .destructive) {
+                requirements.setStatus(.rejected, of: requirement.id,
+                                       reason: rejectReason.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+            .disabled(rejectReason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             Button("取消", role: .cancel) {}
         } message: {
-            Text(fromFeishu ? "原因会一起私聊发给提出人，比如：重复、以后再说" : "比如：重复、不合理、以后再说")
+            Text(fromFeishu ? "写上原因，会一起私聊发给提出人，比如：重复、以后再说" : "写上原因，比如：重复、不合理、以后再说")
+        }
+        .confirmationDialog("建 \(pendingTasks?.titles.count ?? 0) 个开发任务？",
+                            isPresented: Binding(get: { pendingTasks != nil }, set: { if !$0 { pendingTasks = nil } }),
+                            presenting: pendingTasks) { pending in
+            Button("建 \(pending.titles.count) 个任务") {
+                if pending.approving { requirements.decidePlan(.approved, of: requirement.id) }
+                makeTasks(pending.titles)
+            }
+            Button("取消", role: .cancel) {}
+        } message: { pending in
+            Text(pending.titles.map { "· \($0)" }.joined(separator: "\n")
+                 + "\n\n每个任务都关联到 \(requirement.code)。建好后在「需求」页的「开发任务」里，要删得一个个删")
         }
         .alert(requirement.kind == .bug ? "重新排查" : "重写方案",
                isPresented: Binding(get: { redoProject != nil }, set: { if !$0 { redoProject = nil } }),
@@ -111,8 +126,14 @@ struct RequirementDetailView: View {
             Button("开始") { actions.analyze(requirement.id, project, feedback) }
             Button("取消", role: .cancel) {}
         } message: { _ in
-            Text("开一个新会话，带上现在的 plan.md 和你的意见重写。旧会话还在，也可以回到那里直接说")
+            Text("开一个新会话，带上现在的\(isBug ? "结论" : "方案")和你的意见重写。旧会话还在，也可以回到那里直接说")
         }
+    }
+
+    /// Titles of the tasks 建 N 个任务 would make, and whether it also approves the plan.
+    struct PendingTasks {
+        let titles: [String]
+        let approving: Bool
     }
 
     func change(_ edit: @escaping (inout Requirement) -> Void) {
@@ -159,11 +180,12 @@ struct RequirementDetailView: View {
         }
     }
 
-    /// Tasks made from it: one per title, or one named after it when there are none.
+    /// Tasks made from it: one per title, or one named after it when there are none. One
+    /// opens; several are listed under 开发任务 on the 需求 tab.
     func makeTasks(_ titles: [String]) {
         let made = RequirementWork.makeTasks(titles.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty },
                                              for: requirement.id, requirements: requirements, tasks: tasks)
-        if made.count == 1, let task = made.first { openTask(task.id) }
+        if made.count == 1, let task = made.first { openTask(task.id) } else if made.count > 1 { tab = .words }
     }
 
     // MARK: Header
@@ -197,7 +219,13 @@ struct RequirementDetailView: View {
                 MoreMenu(label: "更多") {
                     if requirement.status != .draft {
                         Picker("状态", selection: Binding(get: { requirement.status }, set: { status in
-                            requirements.setStatus(status, of: requirement.id, reason: requirement.rejectReason)
+                            // 不做 always asks why: the reporter in Feishu is told.
+                            if status == .rejected && requirement.status != .rejected {
+                                rejectReason = ""
+                                rejecting = true
+                            } else {
+                                requirements.setStatus(status, of: requirement.id, reason: requirement.rejectReason)
+                            }
                         })) {
                             ForEach(settableStatuses, id: \.self) { Text($0.title).tag($0) }
                         }
@@ -428,7 +456,7 @@ struct RequirementDetailView: View {
                         Button { openTask(task.id) } label: {
                             HStack(spacing: 8) {
                                 Text(task.title).lineLimit(1)
-                                Text(task.status.title).font(.rowMeta).foregroundStyle(.secondary)
+                                TaskStatusTag(status: task.status, stage: task.stage)
                                 Spacer(minLength: 0)
                             }
                             .contentShape(Rectangle())
