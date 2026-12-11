@@ -107,6 +107,8 @@ final class SettingsWindowController {
     private let navigation = SettingsNavigation()
     private lazy var window: NSWindow = makeWindow()
     private let store: SessionStore
+    /// Settings › 权限 › 打开设置引导….
+    var openSetup: (() -> Void)?
 
     init(store: SessionStore) {
         self.store = store
@@ -209,6 +211,7 @@ final class SettingsWindowController {
             openAppearance: { [weak self] in self?.showAppearance() },
             openNotifications: { [weak self] in self?.showNotificationSettings() },
             openPermissions: { [weak self] in self?.present(tab: .permissions) },
+            openSetup: { [weak self] in self?.openSetup?() },
             retitle: { [weak self] title in self?.window.title = title }
         ))
         sidebar.sizingOptions = []
@@ -351,6 +354,7 @@ private struct SettingsDetail: View {
     let openAppearance: () -> Void
     let openNotifications: () -> Void
     let openPermissions: () -> Void
+    let openSetup: () -> Void
     /// For the Window menu and VoiceOver; the title itself is hidden.
     let retitle: (String) -> Void
 
@@ -358,7 +362,7 @@ private struct SettingsDetail: View {
         let tab = navigation.tab ?? .general
         SettingsPage(tab: tab, model: model, store: store, workflowNavigation: workflowNavigation,
                      openAppearance: openAppearance,
-                     openNotifications: openNotifications, openPermissions: openPermissions)
+                     openNotifications: openNotifications, openPermissions: openPermissions, openSetup: openSetup)
             .onChange(of: tab) { _, tab in retitle(tab.title) }
     }
 }
@@ -372,6 +376,7 @@ private struct SettingsPage: View {
     let openAppearance: () -> Void
     let openNotifications: () -> Void
     let openPermissions: () -> Void
+    let openSetup: () -> Void
 
     var body: some View {
         styledPane
@@ -398,7 +403,7 @@ private struct SettingsPage: View {
             case .notifications: NotificationSettings(store: store, openAppearance: openAppearance)
             case .reminders: ReminderSettings(holidays: store.holidays, notifier: store.notifier)
             case .appearance: DesktopSettings()
-            case .permissions: PermissionSettings(model: model, store: store)
+            case .permissions: PermissionSettings(model: model, store: store, openSetup: openSetup)
             case .workflows: WorkflowSettings(store: store, navigation: workflowNavigation)
             case .tools: ToolSettings()
             case .channels: ChannelSettings(feishu: store.feishu)
@@ -1010,6 +1015,7 @@ struct NotificationSettings: View {
 struct PermissionSettings: View {
     let model: SettingsModel
     let store: SessionStore
+    let openSetup: () -> Void
 
     var body: some View {
         Form {
@@ -1049,6 +1055,14 @@ struct PermissionSettings: View {
                     Text("跳回会话所在的标签页，在这里打开新会话")
                 }
             }
+            Section {
+                LabeledContent {
+                    Button("打开设置引导…", action: openSetup)
+                } label: {
+                    Text("设置引导")
+                    Text("第一次打开时的那一页，没开的项可以在这里一次开完")
+                }
+            }
         }
     }
 
@@ -1078,13 +1092,10 @@ struct PermissionSettings: View {
             Button(SettingsAction.openSystemSettings) {
                 // Asking adds the app to the list; the pane is where the switch is.
                 TerminalHighlight.askPermission()
-                NSWorkspace.shared.open(Self.accessibilitySettingsURL)
+                NSWorkspace.shared.open(SetupModel.accessibilitySettingsURL)
             }
         }
     }
-
-    private static let accessibilitySettingsURL =
-        URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
 
     @ViewBuilder private var notificationStatus: some View {
         switch store.notifier.permission {

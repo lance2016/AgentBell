@@ -13,9 +13,20 @@ enum AutomationPermission: Equatable {
     case targetNotRunning
 
     static func of(_ app: TerminalApp) -> AutomationPermission {
-        let target = NSAppleEventDescriptor(bundleIdentifier: app.bundleID)
+        determine(app.bundleID, ask: false)
+    }
+
+    /// Brings up the system prompt when the user was never asked. It waits for the
+    /// answer, so it runs off the main thread. The terminal must be running.
+    static func request(_ app: TerminalApp) async -> AutomationPermission {
+        let bundleID = app.bundleID
+        return await Task.detached { determine(bundleID, ask: true) }.value
+    }
+
+    private static func determine(_ bundleID: String, ask: Bool) -> AutomationPermission {
+        let target = NSAppleEventDescriptor(bundleIdentifier: bundleID)
         guard let desc = target.aeDesc else { return .targetNotRunning }
-        switch AEDeterminePermissionToAutomateTarget(desc, typeWildCard, typeWildCard, false) {
+        switch AEDeterminePermissionToAutomateTarget(desc, typeWildCard, typeWildCard, ask) {
         case noErr: return .allowed
         case OSStatus(errAEEventNotPermitted): return .denied
         case OSStatus(errAEEventWouldRequireUserConsent): return .notAsked

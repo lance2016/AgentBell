@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: StatusItemController?
     private var desktop: DesktopIconController?
     private var settings: SettingsWindowController?
+    private var setup: SetupWindowController?
     private var reviews: ReviewStore?
     private var remoteReviews: RemoteReviews?
     private var remoteRequirements: RemoteRequirements?
@@ -35,6 +36,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         UserDefaults.standard.set(true, forKey: Self.runningKey)
         installMainMenu()
         let settings = SettingsWindowController(store: store)
+        let setup = SetupWindowController(store: store)
+        settings.openSetup = { setup.show() }
         let reviews = ReviewStore(sessions: store)
         let review = ReviewWindowController(store: store, reviews: reviews, openSettings: { settings.showWorkflows(.review) })
         let weekly = WeeklyStore(sessions: store)
@@ -82,6 +85,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 break
             case .update:
                 self?.installUpdate()
+            case .setup:
+                setup.show()
             }
         }
         // In the Dock and the app switcher while the window is open, as a regular app.
@@ -129,6 +134,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         self.settings = settings
+        self.setup = setup
         self.reviews = reviews
         self.weekly = weekly
         self.panel = panel
@@ -147,6 +153,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         store.start()
+        setup.checkAtLaunch()
+        // A jump without the ring says why, once a run: the user saw nothing happen.
+        var toldNoRing = false
+        TerminalHighlight.onSkipped = { [weak store] in
+            guard !toldNoRing, let store else { return }
+            toldNoRing = true
+            store.notifier.postBackground(.setup, id: SetupStep.accessibility.rawValue,
+                                          title: "跳过去了，但没标出是哪个分屏",
+                                          body: "打开辅助功能后，跳回时会用一圈边框标出来。点一下去打开",
+                                          kind: .lightReminder)
+        }
         store.feishu.start()
         store.peers.onReceive = { [weak store] item in
             let message = item.message
@@ -618,6 +635,9 @@ LegacyMigration.runIfNeeded()
 
 MainActor.assumeIsolated {
     let app = NSApplication.shared
+    // Before the delegate's store creates the support folder.
+    SetupWindowController.ranBefore = FileManager.default.fileExists(atPath: BellPaths.supportDirectory.path)
+        || UserDefaults.standard.object(forKey: AppRegistration.key) != nil
     let delegate = AppDelegate()
     app.delegate = delegate
     // Menu bar only until the session window opens: no Dock icon even when run outside
