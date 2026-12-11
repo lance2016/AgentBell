@@ -17,15 +17,15 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "text.bubble",
-             title: "让 Claude 整理需求",
-             detail: "需求页「新建 › 让 Claude 整理…」：写几句话、贴飞书文档链接，选一个项目。麦麦开一个 Claude 会话，用 lark-cli 读文档，整理成需求，再和你讨论方案，你说可以了才写进「方案」。"),
-        Item(symbol: "doc.badge.plus",
-             title: "对话转成需求",
-             detail: "会话详情「任务和需求」菜单里可以把这次对话转成需求或 Bug，也可以加入已有需求。麦麦复制好一句话，粘贴回会话，它就把需求和方案写进来。"),
-        Item(symbol: "link",
-             title: "来源记得清楚",
-             detail: "你说的话、会话、飞书文档都记在「来源和记录」里，文档原文也存下来，以后文档改了也查得到。"),
+        Item(symbol: "paperplane",
+             title: "在飞书里发起开发",
+             detail: "管理员私聊机器人「开发 要做的事」，先回一张确认卡片：可以改需求、选项目、分支、模型和开始方式，点「开始开发」后麦麦新建 worktree，在后台跑 Claude Code。"),
+        Item(symbol: "bubble.left.and.bubble.right",
+             title: "卡片里回答 Claude",
+             detail: "Claude 要确认权限、有问题问你、出了方案或做完一轮，都私聊发卡片。点按钮回答，回复卡片就是接着说，也可以「回电脑接着做」。"),
+        Item(symbol: "gearshape",
+             title: "设置里打开",
+             detail: "「设置 › 飞书机器人 › 飞书里开发」默认关闭，打开后可以选默认模型、开始方式和同时在跑的数量。项目用「问项目」里的列表。"),
     ]
 }
 
