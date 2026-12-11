@@ -184,17 +184,17 @@ struct MemberEditor: View {
             if gone {
                 Section { InlineError("这个申请已经在飞书里处理过了，结果见申请记录") }
             }
-            if !isApproving, let granted = feishu.documentGrants.grantedAt[openID] {
+            if !isApproving, let granted = feishu.userGrants.grantedAt[openID] {
                 Section {
-                    LabeledContent("读文档授权") {
+                    LabeledContent("个人授权") {
                         HStack {
                             Text(granted.formatted(date: .abbreviated, time: .shortened) + " 授权")
                                 .foregroundStyle(.secondary)
-                            Button("撤销") { feishu.documentGrants.remove(openID) }
+                            Button("撤销") { feishu.userGrants.remove(openID) }
                         }
                     }
                 } footer: {
-                    SheetNote("机器人读不了的文档，用他自己的身份读，只在他本人提问时用")
+                    SheetNote("用他自己的身份读机器人读不了的文档、看他的日程，只在他本人提问或收早报时用")
                 }
             }
         } buttons: {

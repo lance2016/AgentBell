@@ -117,21 +117,29 @@ actor FeishuClient {
         return (FeishuDocument.Info(id: id, title: title.isEmpty ? "未命名文档" : title, url: url, revision: meta.revision), text)
     }
 
-    /// A link for one person to let the app read documents as them.
-    func deviceAuthorization() async throws -> FeishuUserAuth.DeviceCode {
-        let (data, status) = try await load(FeishuUserAuth.deviceAuthorizationRequest(appID: appID, appSecret: appSecret))
+    /// A link for one person to let the app act as them, within `scope`.
+    func deviceAuthorization(scope: String) async throws -> FeishuUserAuth.DeviceCode {
+        let (data, status) = try await load(FeishuUserAuth.deviceAuthorizationRequest(appID: appID, appSecret: appSecret, scope: scope))
         return try FeishuUserAuth.parseDeviceAuthorization(data, status: status)
     }
 
-    /// Whether that person has agreed yet.
-    func pollDeviceToken(_ code: String) async throws -> FeishuUserAuth.TokenReply {
+    /// Whether that person has agreed yet to what was `asked`.
+    func pollDeviceToken(_ code: String, asked: String) async throws -> FeishuUserAuth.TokenReply {
         let (data, status) = try await load(FeishuUserAuth.deviceTokenRequest(appID: appID, appSecret: appSecret, deviceCode: code))
-        return FeishuUserAuth.parseToken(data, status: status)
+        return FeishuUserAuth.parseToken(data, status: status, asked: asked)
     }
 
     func refreshUserToken(_ refreshToken: String) async throws -> FeishuUserAuth.TokenReply {
         let (data, status) = try await load(FeishuUserAuth.refreshRequest(appID: appID, appSecret: appSecret, refreshToken: refreshToken))
         return FeishuUserAuth.parseToken(data, status: status)
+    }
+
+    /// The meetings in a person's own primary calendar, read with their token.
+    func meetings(in range: FeishuCalendar.Range, userToken: String) async throws -> [FeishuCalendar.Meeting] {
+        let (primary, status) = try await load(FeishuCalendar.primaryRequest(token: userToken))
+        let calendarID = try FeishuCalendar.parsePrimaryID(primary, status: status)
+        let (data, listed) = try await load(FeishuCalendar.instancesRequest(calendarID: calendarID, range: range, token: userToken))
+        return try FeishuCalendar.parseMeetings(data, status: listed)
     }
 
     /// The open_id a user token belongs to.

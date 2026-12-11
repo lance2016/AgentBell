@@ -14,6 +14,8 @@ public enum RemoteCapability: String, CaseIterable, Codable, Sendable, Comparabl
     case chatHistory
     /// Small talk may read a Feishu document someone links to, when it is shared with the bot.
     case documents
+    /// The person's own meetings, read from their Feishu calendar with their own grant.
+    case calendar
     /// A question about a configured project's code, answered by Claude reading it on this
     /// Mac; an admin sees the answer first and decides whether it goes out.
     case projectQuestions
@@ -27,6 +29,7 @@ public enum RemoteCapability: String, CaseIterable, Codable, Sendable, Comparabl
         case .chat: "闲聊"
         case .chatHistory: "读聊天记录"
         case .documents: "读飞书文档"
+        case .calendar: "查日程"
         case .projectQuestions: "问项目"
         case .requirements: "提需求"
         }
@@ -40,6 +43,7 @@ public enum RemoteCapability: String, CaseIterable, Codable, Sendable, Comparabl
         case .chat: "普通的话交给闲聊模型回答"
         case .chatHistory: "闲聊时模型按问题读这个群或私聊的消息再回答，比如总结今天的讨论；要先有闲聊"
         case .documents: "闲聊时发飞书文档链接，模型读了再回答，或从中整理需求；机器人没权限的文档用本人授权读，要先有闲聊"
+        case .calendar: "发「今天的会」或闲聊时问，看自己飞书日历上的会；第一次要本人授权，只查得到自己的日程"
         case .projectQuestions: "问配置好的项目里代码相关的事，Claude 在这台 Mac 上读代码分析，管理员确认后才回复；闲聊时问要先有闲聊"
         case .requirements: "发「提需求 …」、用表单，或闲聊时直接说，整理成需求草稿，提交后进 LUMO"
         }

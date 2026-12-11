@@ -87,6 +87,13 @@ final class AssignedReviewStore {
         }
     }
 
+    /// Asks GitLab now and returns the MRs that wait on the user, for 早报.
+    func fetchWaiting() async throws -> [AssignedMergeRequest] {
+        let (found, _) = try await AssignedReviews.fetch()
+        apply(found)
+        return found.filter { AssignedReviews.waits($0, standing: standing(of: $0)) }
+    }
+
     func refreshIfStale() {
         if let checkedAt, Date().timeIntervalSince(checkedAt) < Self.staleAfter { return }
         refresh()

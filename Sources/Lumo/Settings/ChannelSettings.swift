@@ -12,6 +12,7 @@ struct ChannelSettings: View {
 
     @AppStorage(FeishuChannel.Key.push) private var push = FeishuChannel.PushMode.away
     @AppStorage(FeishuChannel.Key.showContent) private var showContent = false
+    @AppStorage(MorningBriefs.Key.auto) private var autoBrief = true
     @AppStorage(FeishuChat.Key.enabled) private var chatEnabled = false
     @State private var addingBot = false
     @State private var openBot: String?
@@ -110,6 +111,10 @@ struct ChannelSettings: View {
             Toggle(isOn: $showContent) {
                 Text("卡片里显示具体内容")
                 Text("关着时只写项目、分支和状态")
+            }
+            Toggle(isOn: $autoBrief) {
+                Text("工作日早上发早报")
+                Text("按定时提醒里的上班时间私聊每位管理员：今天的会、待审的 MR、会话和需求。随时发「早报」也能看")
             }
         }
     }

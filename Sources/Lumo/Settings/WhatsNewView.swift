@@ -17,15 +17,15 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "bell.badge",
-             title: "在飞书里催审查",
-             detail: "私聊机器人发「催审查」，或在群里 @ 它说「帮我催一下」：列出你提的 MR 里还没审的人，确认后私聊每人一张卡片。只有管理员能用。"),
-        Item(symbol: "envelope",
-             title: "没装 LUMO 也能收到",
-             detail: "审查人按「GitLab 用户名@公司邮箱后缀」找，在「设置 › 飞书机器人 › 催审查」里填后缀。飞书应用的可用范围要包含他们。"),
-        Item(symbol: "checkmark.circle",
-             title: "审过的不催",
-             detail: "在 GitLab 上批准了、发回了最新提交的报告，或在卡片上点过「已看过」的人不再列出；同一个 MR 对同一个人半小时只催一次。"),
+        Item(symbol: "calendar",
+             title: "在飞书里查自己的会",
+             detail: "私聊机器人发「今天的会」「明天的会」，或在闲聊里直接问。每人只查得到自己的日历，第一次用时私聊授权一次。管理员要在成员里勾上「查日程」。"),
+        Item(symbol: "sun.max",
+             title: "工作日早报",
+             detail: "管理员每个工作日到上班时间收到一张卡片：今天的会、待你审查的 MR、你的 MR 在等谁、会话、新需求和进行中的任务。随时发「早报」也能看。"),
+        Item(symbol: "checklist",
+             title: "设置引导",
+             detail: "第一次安装或更新后少了权限，会弹出一页清单告诉你还差哪一步，在系统设置里打开后那一行马上变绿。「设置 › 权限」里也能打开。"),
     ]
 }
 
