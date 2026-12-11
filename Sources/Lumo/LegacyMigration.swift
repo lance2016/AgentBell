@@ -9,6 +9,7 @@ enum LegacyMigration {
     private static let oldBundleID = "com.agentbell.AgentBell"
     private static let oldFolder = "AgentBell"
     private static let oldHook = "agent-bell-hook"
+    private static let oldName = "麦麦"
 
     private static var home: URL { FileManager.default.homeDirectoryForCurrentUser }
     private static var oldSupport: URL { home.appendingPathComponent("Library/Application Support/\(oldFolder)") }
@@ -57,7 +58,9 @@ enum LegacyMigration {
     }
 
     /// Every preference, except the ones tied to the old run: its registration stamp, its
-    /// running flag (it was just quit) and window frames saved under old names.
+    /// running flag (it was just quit) and window frames saved under old names. Rewritten
+    /// bot prompts take the new names: the persona is the pet, LUMI; elsewhere the old name
+    /// meant the app.
     private static func copyDefaults() {
         let domain = oldBundleID as CFString
         guard let keys = CFPreferencesCopyKeyList(domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost) as? [String],
@@ -66,7 +69,12 @@ enum LegacyMigration {
         let defaults = UserDefaults.standard
         for (key, value) in values where !["registeredBundle", "app.running", "entry.desktopRole"].contains(key)
             && !key.hasPrefix("NSWindow Frame") && !key.hasPrefix("NSSplitView") {
-            defaults.set(value, forKey: key)
+            if let text = value as? String, key == "feishu.chat.persona" || key.hasPrefix("feishu.chat.prompt.") {
+                let name = key == "feishu.chat.persona" ? DesktopMascot.name : "LUMO"
+                defaults.set(text.replacingOccurrences(of: oldName, with: name), forKey: key)
+            } else {
+                defaults.set(value, forKey: key)
+            }
         }
     }
 
