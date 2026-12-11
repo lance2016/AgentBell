@@ -32,7 +32,7 @@ struct RequirementListState {
 
 /// 需求: what people asked for, each with where it came from. The list beside the open
 /// requirement, split as the tasks page is; narrow, one at a time. New ones are handed to
-/// Claude from the bar under the list, or typed in, pasted, imported from files, or come
+/// Claude from the header's 整理成需求, or typed in, pasted, imported from files, or come
 /// from Feishu.
 struct RequirementsPage: View {
     let requirements: RequirementStore
@@ -285,16 +285,6 @@ struct RequirementsPage: View {
                 }
             } else {
                 rows(sections)
-            }
-            AskComposer(verb: "整理成需求", prompt: "几句话加飞书链接",
-                        help: "Claude 读你写的话和飞书文档，整理成一条需求") { words in
-                guard let id = actions.tidy(words) else { return false }
-                if !state.requirementList.scope.includes(.new) { state.requirementList.scope = .open }
-                selection = id
-                return true
-            } footer: { words in
-                let documents = FeishuDocument.documentURLs(in: words).count
-                Text(documents > 0 ? "飞书文档 \(documents) 篇，用 lark-cli 以你的身份读" : "整理好的需求是待评估，你看过再接受")
             }
         }
     }
@@ -574,5 +564,27 @@ struct RequirementStageTag: View {
         .foregroundStyle(.secondary)
         .fixedSize()
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// 整理成需求's popover: the words, the Feishu documents they name read with lark-cli,
+/// and Claude writes the requirement up in the background.
+struct RequirementAskPanel: View {
+    let intakes: RequirementIntakes
+    /// Takes the words; false keeps them in the field, when nothing was started.
+    let send: (String) -> Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("整理成需求").font(.rowTitle)
+            AskComposer(label: "整理成需求", prompt: "几句话加飞书链接",
+                        help: "Claude 读你写的话和飞书文档，整理成一条需求",
+                        text: Bindable(intakes).draft, send: send) { words in
+                let documents = FeishuDocument.documentURLs(in: words).count
+                Text(documents > 0 ? "飞书文档 \(documents) 篇，用 lark-cli 以你的身份读" : "整理好的需求是待评估，你看过再接受")
+            }
+        }
+        .padding(16)
+        .frame(width: 440)
     }
 }

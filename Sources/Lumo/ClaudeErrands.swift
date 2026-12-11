@@ -3,7 +3,7 @@ import BellSupport
 import Foundation
 import Observation
 
-/// 问 <项目>: questions typed at the bottom of a project's page, answered by Claude reading
+/// 问 <项目>: questions typed in the popover of a project's header, answered by Claude reading
 /// the code on this Mac. Kept only while LUMO runs: an answer worth keeping goes on in a
 /// terminal or becomes a requirement.
 @MainActor
@@ -21,11 +21,26 @@ final class ProjectAsks {
         let project: String
         let question: String
         var state: State
+        /// Answered or failed while nobody looked: the header's bubble shows a dot.
+        var unseen = false
+
+        var isRunning: Bool {
+            if case .running = state { return true }
+            return false
+        }
     }
 
     private(set) var asks: [Ask] = []
+    /// What is typed but not sent, by project, kept while the popover is closed.
+    var drafts: [String: String] = [:]
     /// What still reads, stopped when its question is closed.
     @ObservationIgnored private var runs: [UUID: Task<Void, Never>] = [:]
+    /// Where Claude runs, one folder each.
+    @ObservationIgnored private let root: URL
+
+    init(root: URL = ProjectQuestion.checkoutsRoot) {
+        self.root = root
+    }
 
     /// The project's questions, oldest first.
     func asks(in project: String) -> [Ask] {
@@ -39,7 +54,7 @@ final class ProjectAsks {
             let state: Ask.State
             do {
                 let answer = try await ProjectQuestion.answerLocally(question, project: URL(fileURLWithPath: project, isDirectory: true),
-                                                                     claude: claude)
+                                                                     claude: claude, root: root)
                 state = .answered(answer)
             } catch {
                 state = .failed(error.localizedDescription)
@@ -47,6 +62,27 @@ final class ProjectAsks {
             runs[ask.id] = nil
             guard !Task.isCancelled, let index = asks.firstIndex(where: { $0.id == ask.id }) else { return }
             asks[index].state = state
+            asks[index].unseen = true
+        }
+    }
+
+    /// Whether Claude is still reading for one of the project's questions.
+    func isRunning(in project: String) -> Bool {
+        asks.contains { $0.project == project && $0.isRunning }
+    }
+
+    func hasUnseen(in project: String) -> Bool {
+        asks.contains { $0.project == project && $0.unseen }
+    }
+
+    /// The project's answers were looked at. Writes only when something changes, as it is
+    /// called whenever the shown answers do.
+    func markSeen(in project: String) {
+        guard hasUnseen(in: project) else { return }
+        asks = asks.map { ask in
+            var seen = ask
+            if seen.project == project { seen.unseen = false }
+            return seen
         }
     }
 
@@ -57,7 +93,7 @@ final class ProjectAsks {
     }
 }
 
-/// 整理成需求: words typed at the bottom of the 需求 page become a requirement at once,
+/// 整理成需求: words typed in the 需求 page's header popover become a requirement at once,
 /// kept as they were, then LUMO reads the Feishu documents they name and Claude writes the
 /// requirement up in the background. What is running or failed is known only while LUMO
 /// runs; after a restart the requirement still has its words and 用模型整理.
@@ -85,6 +121,8 @@ final class RequirementIntakes {
     }
 
     private(set) var phases: [UUID: Phase] = [:]
+    /// What is typed but not sent, kept while the popover is closed.
+    var draft = ""
     @ObservationIgnored private var words: [UUID: String] = [:]
     /// The part of the words whose Feishu links are read; all of them unless said.
     @ObservationIgnored private var linkText: [UUID: String] = [:]

@@ -271,7 +271,7 @@ struct RequirementDetailView: View {
         if requirement.kind != .supplement || !linkedTasks.isEmpty { tasksCard }
     }
 
-    /// Claude writing it up from the words typed under the list, or why it could not.
+    /// Claude writing it up from the words typed in 整理成需求, or why it could not.
     private func intakeBanner(_ phase: RequirementIntakes.Phase) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             if case .failed(let reason) = phase {
