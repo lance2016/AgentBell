@@ -8,11 +8,11 @@ import SwiftUI
 /// to encode, since a short ID carries its own.
 struct IDConverterCard: View {
     @AppStorage("idConverter.prefix") private var prefix = "scope"
-    @State private var input = ""
+    @Bindable private var inputs = ToolboxInputs.shared
     @State private var copyTime: Date?
 
-    private var conversion: Base62ID.Conversion? { Base62ID.convert(input, prefix: prefix) }
-    private var isEmpty: Bool { input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var conversion: Base62ID.Conversion? { Base62ID.convert(inputs.id, prefix: prefix) }
+    private var isEmpty: Bool { inputs.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     private var output: String? {
         switch conversion {
@@ -33,12 +33,12 @@ struct IDConverterCard: View {
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 10) {
                 GridRow {
                     fieldLabel("输入")
-                    TextField("输入", text: $input, prompt: Text("粘贴 UUID 或 robot 短 ID"))
+                    TextField("输入", text: $inputs.id, prompt: Text("粘贴 UUID 或 robot 短 ID"))
                         .labelsHidden()
                         .font(.toolCode)
                         .textFieldStyle(.roundedBorder)
                         .onSubmit(copy)
-                        .onChange(of: input) { copyTime = nil }
+                        .onChange(of: inputs.id) { copyTime = nil }
                 }
                 if encoding {
                     GridRow {

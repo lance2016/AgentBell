@@ -7,6 +7,20 @@ import PeerWire
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// What was written in a conversation and not sent yet: the words, the pictures and files
+/// waiting above the field, the message answered, and why the last send failed. Kept on
+/// the panel's state by conversation, so changing conversation, Esc or leaving the page
+/// loses none of it.
+struct ChatDraft {
+    var text = ""
+    var pictures: [PendingPicture] = []
+    var files: [URL] = []
+    /// Send the pictures as they are, not made smaller; starts as Settings › 消息 says.
+    var original = ChatPrefs.sendsOriginalByDefault
+    var replying: ChatMessage?
+    var failure: String?
+}
+
 /// One conversation: who it is with and whether they can be reached, what was said, and
 /// a field to write in. ↩ sends and ⇧↩ starts a new line, or the other way round with
 /// ⌘↩ as Settings › 消息 says. Pictures come from the button,
@@ -17,7 +31,7 @@ struct ConversationView: View {
     let conversation: Conversation
     /// The colleague while they are on the network; nil, nothing can go.
     let peer: PeerEndpoint?
-    @Binding var draft: String
+    @Binding var draft: ChatDraft
     /// Back to the list, when the two take turns.
     let back: (() -> Void)?
     let delete: () -> Void
@@ -27,17 +41,14 @@ struct ConversationView: View {
     @FocusState private var writing: Bool
     /// Key while its window is in front: only then is a new message seen.
     @Environment(\.controlActiveState) private var activeState
-    /// Pictures picked and not sent yet.
-    @State private var pending: [PendingPicture] = []
-    /// Other files picked and not sent yet.
-    @State private var pendingFiles: [URL] = []
-    /// Send them as they are, not made smaller; starts as Settings › 消息 says.
-    @State private var original = ChatPrefs.sendsOriginalByDefault
     @AppStorage(ChatPrefs.sendKey) private var sendKey = ChatSendKey.default
-    @State private var failure: String?
     @State private var choosingSticker = false
-    /// The message the next text answers.
-    @State private var replying: ChatMessage?
+    /// A message to delete from this Mac, asked first.
+    @State private var deletingMessage: ChatMessage?
+    /// The end of the thread is on screen: a new message scrolls to it only then.
+    @State private var atBottom = true
+    /// Messages come while the user reads further up.
+    @State private var unseen = 0
     @Environment(\.presentOpenPanel) private var presentOpenPanel
 
     /// How many of the latest messages show at first, and how many more each time.
@@ -46,17 +57,22 @@ struct ConversationView: View {
 
     /// Messages further apart than this get a line with the time between them.
     static let gap: TimeInterval = 5 * 60
+    /// The thread and the field keep to this, from the pane's leading edge.
+    static let columnWidth: CGFloat = 720
+    /// Where the field starts, after its three buttons: what waits above it starts there too.
+    static let fieldIndent: CGFloat = 3 * 32 + 3 * 8
+    private static let bottomID = "thread-end"
     /// Past this many characters the count shows, before the limit stops the send.
     static let countFrom = ChatText.maxText - 200
 
-    private var trimmed: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var tooLong: Bool { draft.count > ChatText.maxText }
+    private var trimmed: String { draft.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var tooLong: Bool { draft.text.count > ChatText.maxText }
     /// To a colleague away, it waits for them; only a conversation from before device ids
     /// needs them on the network.
     private var reachable: Bool { chat.canSend(in: conversation) }
     private var keyChanged: Bool { conversation.deviceID.map(chat.messenger.keyChanged) ?? false }
     private var canSend: Bool {
-        reachable && (!trimmed.isEmpty || !pending.isEmpty || !pendingFiles.isEmpty) && !tooLong
+        reachable && (!trimmed.isEmpty || !draft.pictures.isEmpty || !draft.files.isEmpty) && !tooLong
     }
 
     var body: some View {
@@ -82,6 +98,17 @@ struct ConversationView: View {
             return !urls.isEmpty
         }
         .webLinksOnly()
+        .alert("删除这条消息？", isPresented: Binding(
+            get: { deletingMessage != nil }, set: { if !$0 { deletingMessage = nil } }
+        ), presenting: deletingMessage) { message in
+            Button("删除", role: .destructive) {
+                if draft.replying?.id == message.id { draft.replying = nil }
+                chat.deleteMessage(message.id, in: conversation.id)
+            }
+            Button("取消", role: .cancel) {}
+        } message: { _ in
+            Text("只删除这台 Mac 上的记录，对方那里的不受影响。")
+        }
     }
 
     /// A message arriving while the window is away stays unread, as its notification says.
@@ -109,7 +136,8 @@ struct ConversationView: View {
                     .lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
                 Text(keyChanged ? "对方的设备身份变了，收不到对方的消息"
-                     : peer.map { PresenceAvatar.label($0.presence) } ?? "不在线，消息会等对方上线后送达")
+                     : peer.map { PresenceAvatar.label($0.presence) }
+                     ?? (reachable ? "不在线，消息会等对方上线后送达" : "不在线，对方上线后才能发"))
                     .font(.rowMeta)
                     .foregroundStyle(keyChanged ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
             }
@@ -136,8 +164,8 @@ struct ConversationView: View {
                 .help("更多")
             }
         }
-        .padding(.horizontal, BellLayout.inset)
         .frame(height: 52)
+        .pageColumn(maxWidth: Self.columnWidth)
     }
 
     // MARK: - Thread
@@ -153,10 +181,15 @@ struct ConversationView: View {
                             .padding(.top, 40)
                     }
                     if conversation.messages.count > shown {
-                        Button("显示更早的消息（还有 \(conversation.messages.count - shown) 条）") { shown += Self.page }
-                            .buttonStyle(.link)
-                            .font(.rowDetail)
-                            .padding(.bottom, 8)
+                        Button("显示更早的消息（还有 \(conversation.messages.count - shown) 条）") {
+                            // Stay on the message that was first, the earlier ones above it.
+                            let first = conversation.messages.suffix(shown).first?.id
+                            shown += Self.page
+                            if let first { DispatchQueue.main.async { proxy.scrollTo(first, anchor: .top) } }
+                        }
+                        .buttonStyle(.link)
+                        .font(.rowDetail)
+                        .padding(.bottom, 8)
                     }
                     ForEach(Array(conversation.messages.enumerated().suffix(shown)), id: \.element.id) { index, message in
                         if let divider = divider(before: index) {
@@ -173,7 +206,7 @@ struct ConversationView: View {
                                       retry: { chat.retry(message.id, in: conversation.id) },
                                       reply: reachable ? { reply(to: message) } : nil,
                                       revoke: { revoke(message) },
-                                      delete: { chat.deleteMessage(message.id, in: conversation.id) })
+                                      delete: { deletingMessage = message })
                             .id(message.id)
                         if message.id == lastSeen {
                             Text("已读")
@@ -182,14 +215,48 @@ struct ConversationView: View {
                                 .frame(maxWidth: .infinity, alignment: .trailing)
                         }
                     }
+                    // Seen only while the end of the thread is on screen.
+                    Color.clear
+                        .frame(height: 1)
+                        .id(Self.bottomID)
+                        .onAppear {
+                            atBottom = true
+                            unseen = 0
+                        }
+                        .onDisappear { atBottom = false }
                 }
-                .padding(.horizontal, BellLayout.inset)
                 .padding(.vertical, 12)
+                .pageColumn(maxWidth: Self.columnWidth)
             }
             .defaultScrollAnchor(.bottom)
-            .onChange(of: conversation.messages.last?.id) { _, last in
-                guard let last else { return }
-                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(last, anchor: .bottom) }
+            // A new message pulls the thread down only when the user is at its end or sent
+            // it; reading further up, it is counted on a button instead. Only arrivals count:
+            // deleting or revoking the last message changes it without anything new.
+            .onChange(of: conversation.messages.count) { old, new in
+                guard new > old, let last = conversation.messages.last else { return }
+                if atBottom || last.direction == .outgoing {
+                    withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+                } else {
+                    unseen += new - old
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if unseen > 0 {
+                    Button {
+                        unseen = 0
+                        withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+                    } label: {
+                        Label("\(unseen) 条新消息", systemImage: "arrow.down")
+                            .font(.rowDetail)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(BellLayout.cardFill, in: Capsule())
+                            .overlay(Capsule().strokeBorder(BellLayout.hairline, lineWidth: 0.5))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.bottom, 10)
+                    .help("回到最新的消息")
+                }
             }
         }
     }
@@ -213,9 +280,9 @@ struct ConversationView: View {
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let replying { replyStrip(replying) }
-            if !pending.isEmpty { tray }
-            if !pendingFiles.isEmpty { fileTray }
+            if let replying = draft.replying { replyStrip(replying) }
+            if !draft.pictures.isEmpty { tray }
+            if !draft.files.isEmpty { fileTray }
             HStack(alignment: .bottom, spacing: 8) {
                 Button(action: pickPictures) {
                     Image(systemName: "photo")
@@ -224,7 +291,7 @@ struct ConversationView: View {
                         .frame(width: 32, height: 32)
                 }
                 .buttonStyle(BellButtonStyle(radius: 16))
-                .disabled(pending.count >= ChatPaste.maxAtOnce)
+                .disabled(draft.pictures.count >= ChatPaste.maxAtOnce)
                 .accessibilityLabel("添加图片")
                 .help("添加图片，也可以直接拖进来或按 ⌘V 粘贴")
                 Button(action: pickFiles) {
@@ -234,7 +301,7 @@ struct ConversationView: View {
                         .frame(width: 32, height: 32)
                 }
                 .buttonStyle(BellButtonStyle(radius: 16))
-                .disabled(pendingFiles.count >= ChatPaste.maxAtOnce)
+                .disabled(draft.files.count >= ChatPaste.maxAtOnce)
                 .accessibilityLabel("添加文件")
                 .help("发送文件，也可以直接拖进来；单个最多 \(ByteCountFormatter.string(fromByteCount: Int64(ChatFiles.maxBytes), countStyle: .file))")
                 Button { choosingSticker = true } label: {
@@ -247,18 +314,18 @@ struct ConversationView: View {
                 .accessibilityLabel("表情")
                 .help("表情")
                 .popover(isPresented: $choosingSticker, arrowEdge: .top) {
-                    ExpressionPicker(shelf: stickers, chat: chat, insert: { draft += $0 }) { sticker in
+                    ExpressionPicker(shelf: stickers, chat: chat, insert: { draft.text += $0 }) { sticker in
                         choosingSticker = false
                         guard reachable else {
-                            failure = "\(conversation.name) 现在不在局域网里，上线后才能发"
+                            draft.failure = "\(conversation.name) 现在不在局域网里，上线后才能发"
                             return
                         }
-                        failure = nil
+                        draft.failure = nil
                         chat.send(sticker: sticker, in: conversation)
                     }
                 }
                 TextField(!reachable ? "对方上线后才能发" : peer == nil ? "发给 \(conversation.name)，对方上线后送达"
-                              : "发给 \(conversation.name)", text: $draft, axis: .vertical)
+                              : "发给 \(conversation.name)", text: $draft.text, axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(.body)
                     .lineLimit(1...6)
@@ -282,16 +349,16 @@ struct ConversationView: View {
                 .accessibilityLabel("发送")
                 .help(reachable ? sendKey.sendHelp : "\(conversation.name) 现在不在局域网里")
             }
-            if let failure {
-                InlineError(failure).padding(.leading, 72)
-            } else if draft.count > Self.countFrom {
-                Text("\(draft.count) / \(ChatText.maxText)")
+            if let failure = draft.failure {
+                InlineError(failure).padding(.leading, Self.fieldIndent)
+            } else if draft.text.count > Self.countFrom {
+                Text("\(draft.text.count) / \(ChatText.maxText)")
                     .font(.rowTime)
                     .foregroundStyle(tooLong ? Color.bellRed : .secondary)
-                    .padding(.leading, 84)
+                    .padding(.leading, Self.fieldIndent)
             }
         }
-        .padding(.horizontal, BellLayout.inset)
+        .pageColumn(maxWidth: Self.columnWidth)
         .padding(.top, 8)
         .padding(.bottom, 12)
         .overlay(alignment: .top) { CardDivider() }
@@ -303,14 +370,14 @@ struct ConversationView: View {
         HStack(alignment: .center, spacing: 8) {
             ScrollView(.horizontal) {
                 HStack(spacing: 8) {
-                    ForEach(pending) { picture in
+                    ForEach(draft.pictures) { picture in
                         Image(nsImage: picture.preview)
                             .resizable()
                             .aspectRatio(contentMode: .fill)
                             .frame(width: 56, height: 56)
                             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                             .overlay(alignment: .topTrailing) {
-                                Button { pending.removeAll { $0.id == picture.id } } label: {
+                                Button { draft.pictures.removeAll { $0.id == picture.id } } label: {
                                     Image(systemName: "xmark.circle.fill")
                                         .symbolRenderingMode(.palette)
                                         .foregroundStyle(.white, .black.opacity(0.55))
@@ -326,20 +393,20 @@ struct ConversationView: View {
                 .padding(.trailing, 4)
             }
             .scrollIndicators(.never)
-            Toggle("原图", isOn: $original)
+            Toggle("原图", isOn: $draft.original)
                 .toggleStyle(.checkbox)
                 .font(.rowDetail)
                 .fixedSize()
                 .help("勾选后按原样发，不缩小；位置等信息照样去掉")
         }
-        .padding(.leading, 72)
+        .padding(.leading, Self.fieldIndent)
     }
 
     /// The files waiting to go, by name, each with a way to take it back.
     private var fileTray: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
-                ForEach(pendingFiles, id: \.self) { url in
+                ForEach(draft.files, id: \.self) { url in
                     HStack(spacing: 6) {
                         Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
                             .resizable()
@@ -350,7 +417,7 @@ struct ConversationView: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .frame(maxWidth: 180, alignment: .leading)
-                        Button { pendingFiles.removeAll { $0 == url } } label: {
+                        Button { draft.files.removeAll { $0 == url } } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .foregroundStyle(.secondary)
                         }
@@ -364,7 +431,7 @@ struct ConversationView: View {
             }
         }
         .scrollIndicators(.never)
-        .padding(.leading, 72)
+        .padding(.leading, Self.fieldIndent)
     }
 
     /// Which message the next text answers, with a way to drop it.
@@ -383,7 +450,7 @@ struct ConversationView: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
-            Button { replying = nil } label: {
+            Button { draft.replying = nil } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
@@ -393,34 +460,34 @@ struct ConversationView: View {
             .accessibilityLabel("不回复这条")
             .help("不回复这条")
         }
-        .padding(.leading, 72)
+        .padding(.leading, Self.fieldIndent)
     }
 
     private func reply(to message: ChatMessage) {
-        replying = message
+        draft.replying = message
         writing = true
     }
 
     private func poke() {
-        failure = nil
+        draft.failure = nil
         Task {
             do {
                 try await chat.interact(ChatInteraction.poke, fallback: "戳了戳你", in: conversation)
             } catch {
-                failure = "没能戳到：\(error.localizedDescription)"
+                draft.failure = "没能戳到：\(error.localizedDescription)"
             }
         }
     }
 
     /// Takes it back; why it could not be shows under the field.
     private func revoke(_ message: ChatMessage) {
-        failure = nil
-        if replying?.id == message.id { replying = nil }
+        draft.failure = nil
+        if draft.replying?.id == message.id { draft.replying = nil }
         Task {
             do {
                 try await chat.revoke(message.id, in: conversation.id)
             } catch {
-                failure = "没能撤回：\(error.localizedDescription)"
+                draft.failure = "没能撤回：\(error.localizedDescription)"
             }
         }
     }
@@ -443,21 +510,29 @@ struct ConversationView: View {
         presentOpenPanel(picker) { urls in addFiles(urls) }
     }
 
+    /// A file that cannot go, such as one too large, is said now and never waits in the tray.
     private func addFiles(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
-        failure = nil
-        let room = ChatPaste.maxAtOnce - pendingFiles.count
-        pendingFiles += urls.filter { !pendingFiles.contains($0) }.prefix(max(room, 0))
-        if urls.count > room { failure = "一次最多发 \(ChatPaste.maxAtOnce) 个文件" }
+        var refused: [String] = []
+        let fit = urls.filter { url in
+            guard let problem = ChatPaste.problem(with: url) else { return true }
+            refused.append("\(url.lastPathComponent)：\(problem.localizedDescription)")
+            return false
+        }
+        let new = fit.filter { !draft.files.contains($0) }
+        let room = ChatPaste.maxAtOnce - draft.files.count
+        draft.files += new.prefix(max(room, 0))
+        if new.count > room { refused.append("一次最多发 \(ChatPaste.maxAtOnce) 个文件") }
+        draft.failure = refused.isEmpty ? nil : refused.joined(separator: "\n")
         writing = true
     }
 
     private func add(_ pictures: [Data]) {
         guard !pictures.isEmpty else { return }
-        failure = nil
-        let room = ChatPaste.maxAtOnce - pending.count
-        pending += pictures.prefix(max(room, 0)).compactMap(PendingPicture.init)
-        if pictures.count > room { failure = "一次最多发 \(ChatPaste.maxAtOnce) 张" }
+        draft.failure = nil
+        let room = ChatPaste.maxAtOnce - draft.pictures.count
+        draft.pictures += pictures.prefix(max(room, 0)).compactMap(PendingPicture.init)
+        if pictures.count > room { draft.failure = "一次最多发 \(ChatPaste.maxAtOnce) 张" }
         writing = true
     }
 
@@ -477,33 +552,42 @@ struct ConversationView: View {
     private func send() {
         guard canSend else { return }
         let conversation = conversation
-        failure = nil
-        let pictures = pending
-        let files = pendingFiles
-        let keepOriginal = original
-        pending = []
-        pendingFiles = []
-        original = ChatPrefs.sendsOriginalByDefault
+        draft.failure = nil
+        let pictures = draft.pictures
+        let files = draft.files
+        let keepOriginal = draft.original
+        draft.pictures = []
+        draft.files = []
+        draft.original = ChatPrefs.sendsOriginalByDefault
         if !trimmed.isEmpty {
-            chat.send(text: draft, in: conversation, replyingTo: replying)
-            draft = ""
+            chat.send(text: draft.text, in: conversation, replyingTo: draft.replying)
+            draft.text = ""
         }
-        replying = nil
+        draft.replying = nil
         guard !pictures.isEmpty || !files.isEmpty else { return }
+        // What did not go returns to the tray, every reason said, to fix and send again.
+        let unsent = $draft
         Task {
+            var failed: [String] = []
             for picture in pictures {
                 do {
                     try await chat.send(image: picture.data, original: keepOriginal, in: conversation)
                 } catch {
-                    failure = "有图片没发出去：\(error.localizedDescription)"
+                    failed.append("图片：\(error.localizedDescription)")
+                    unsent.wrappedValue.pictures.append(picture)
+                    unsent.wrappedValue.original = keepOriginal
                 }
             }
             for file in files {
                 do {
                     try await chat.send(file: file, in: conversation)
                 } catch {
-                    failure = "\(file.lastPathComponent) 没发出去：\(error.localizedDescription)"
+                    failed.append("\(file.lastPathComponent)：\(error.localizedDescription)")
+                    unsent.wrappedValue.files.append(file)
                 }
+            }
+            if !failed.isEmpty {
+                unsent.wrappedValue.failure = "没发出去，留在了待发区：\n" + failed.joined(separator: "\n")
             }
         }
     }
@@ -603,9 +687,9 @@ struct MessageBubble: View {
                     Button("拷贝图片") { ChatPictureFile.copyToPasteboard(attachment, at: chat.file(for: attachment)) }
                     Button("存储为…") { save(attachment) }
                     if stickers.contains(attachment.sha256) {
-                        Button("已在表情里") {}.disabled(true)
+                        Button("已在收藏里") {}.disabled(true)
                     } else {
-                        Button("添加到表情") { addSticker(attachment) }
+                        Button("添加到收藏") { addSticker(attachment) }
                     }
                 }
             } else {
@@ -672,7 +756,7 @@ struct MessageBubble: View {
                 try await stickers.add(attachment)
             } catch {
                 let alert = NSAlert()
-                alert.messageText = "没能添加到表情"
+                alert.messageText = "没能添加到收藏"
                 alert.informativeText = error.localizedDescription
                 alert.runModal()
             }
@@ -702,9 +786,27 @@ struct MessageBubble: View {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "图片." + ChatImages.fileExtension(attachment.mime)
         presentSavePanel(panel) { url in
-            try? FileManager.default.removeItem(at: url)
-            try? FileManager.default.copyItem(at: file, to: url)
+            do {
+                try Self.copy(file, to: url)
+            } catch {
+                let alert = NSAlert()
+                alert.messageText = "没能存储图片"
+                alert.informativeText = error.localizedDescription
+                alert.runModal()
+            }
         }
+    }
+
+    /// Over a file already there only once the copy is made, so a failed copy leaves it.
+    private static func copy(_ file: URL, to destination: URL) throws {
+        let files = FileManager.default
+        guard files.fileExists(atPath: destination.path) else { return try files.copyItem(at: file, to: destination) }
+        let scratch = try files.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                    appropriateFor: destination, create: true)
+        defer { try? files.removeItem(at: scratch) }
+        let copy = scratch.appendingPathComponent(destination.lastPathComponent)
+        try files.copyItem(at: file, to: copy)
+        _ = try files.replaceItemAt(destination, withItemAt: copy)
     }
 
     @ViewBuilder private var status: some View {

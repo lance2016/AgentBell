@@ -30,8 +30,7 @@ struct QuestionProjectsSection: View {
         } header: {
             Text("问项目")
         } footer: {
-            Text("闲聊模型认出是项目问题，或有人发「问项目 …」时，\(ProjectQuestion.modelTitle) 在这台 Mac 上读代码分析，"
-                + "每次先从 origin 拉这个分支的最新提交，不碰你自己的工作目录。答案先私聊发给这个机器人的管理员，确认后才回复对方。模型固定，不能改")
+            Text("有人问到项目时，\(ProjectQuestion.modelTitle) 在这台 Mac 上读 origin 最新的代码，不碰你的工作目录。答案先发给管理员确认，再回复对方")
         }
         .sheet(item: $editing) { QuestionProjectEditor(questions: questions, mode: $0) }
     }
@@ -62,6 +61,7 @@ struct QuestionProjectEditor: View {
     @State private var path: String
     @State private var branch: String
     @State private var note: String
+    @State private var confirmingDelete = false
 
     init(questions: ProjectQuestions, mode: Mode) {
         self.questions = questions
@@ -102,11 +102,8 @@ struct QuestionProjectEditor: View {
                 Section { InlineError(problem) }
             }
         } buttons: {
-            if let project = mode.project {
-                Button("删除", role: .destructive) {
-                    questions.save(questions.projects.filter { $0.name != project.name })
-                    dismiss()
-                }
+            if mode.project != nil {
+                Button("删除…", role: .destructive) { confirmingDelete = true }
             }
             Spacer()
             Button("取消", role: .cancel) { dismiss() }
@@ -124,6 +121,17 @@ struct QuestionProjectEditor: View {
             .buttonStyle(.borderedProminent)
             .keyboardShortcut(.defaultAction)
             .disabled(problem != nil)
+        }
+        .confirmationDialog("删除「\(mode.project?.name ?? "")」？", isPresented: $confirmingDelete) {
+            Button("删除", role: .destructive) {
+                if let project = mode.project {
+                    questions.save(questions.projects.filter { $0.name != project.name })
+                }
+                dismiss()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("删除后没人能再问这个项目，本地仓库不受影响")
         }
     }
 

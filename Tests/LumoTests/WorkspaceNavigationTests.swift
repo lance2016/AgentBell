@@ -358,6 +358,35 @@ struct WorkspaceNavigationTests {
         #expect(nav.sessionTabCycle - start == -1)
     }
 
+    @Test func aReportLeftOpenShowsAgainOnComingBack() {
+        let nav = PanelState()
+        nav.openReportRecord("review-1", on: .reviews)
+        nav.showTasks(true)
+        nav.showReportPage(.reviews)
+        #expect(nav.reportRecordID == "review-1")
+
+        // The page asked for again while in view goes back to its list.
+        nav.showReportPage(.reviews)
+        #expect(nav.reportRecordID == nil)
+        #expect(!nav.showsReportDetail)
+    }
+
+    @Test func eachReportPageKeepsItsOwnForm() {
+        let nav = PanelState()
+        nav.composeReport(on: .weekly)
+        nav.openReportRecord("review-1", on: .reviews)
+        #expect(!nav.reportComposing)
+
+        nav.closeReportDetail()
+        nav.showReportPage(.weekly)
+        #expect(nav.reportComposing)
+
+        // Opening a report replaces the form on its page.
+        nav.openReportRecord("weekly-1", on: .weekly)
+        #expect(!nav.reportComposing)
+        #expect(nav.reportRecordID == "weekly-1")
+    }
+
     private func session(_ id: String, root: String) -> Session {
         let cwd = root + "/worktree/review"
         return Session(id: id, pid: 0, cwd: cwd, project: ProjectInfo(root: root, branch: "main", worktree: cwd),

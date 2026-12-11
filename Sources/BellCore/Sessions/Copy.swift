@@ -10,7 +10,7 @@ public enum Copy {
         // Finished and not yet looked at.
         let done = sessions.count { $0.state == .completed }
         var parts: [String] = []
-        if waiting > 0 { parts.append("\(waiting) 个待确认") }
+        if waiting > 0 { parts.append("\(waiting) 个等你") }
         if failed > 0 { parts.append("\(failed) 个出错") }
         if done > 0 { parts.append("\(done) 个做完") }
         if working > 0 { parts.append("\(working) 个在工作") }

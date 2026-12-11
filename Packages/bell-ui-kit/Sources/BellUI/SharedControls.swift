@@ -87,7 +87,8 @@ public struct MoreMenu<Items: View>: View {
 }
 
 /// The page's one main action in the header, filled with the accent the user picked:
-/// tinted glass in the floating header, a filled control elsewhere. Its parts are
+/// a solid capsule in the floating glass header, a filled control elsewhere. Tinted glass
+/// let the light pane through and read as a disabled grey under white text. Its parts are
 /// buttons or menus in `PrimarySegmentStyle`, so a split button stays one shape.
 public struct PrimaryActionSurface: ViewModifier {
     let glass: Bool
@@ -100,15 +101,11 @@ public struct PrimaryActionSurface: ViewModifier {
         let shape = glass
             ? AnyShape(Capsule())
             : AnyShape(RoundedRectangle(cornerRadius: BellLayout.controlRadius, style: .continuous))
-        let filled = content
+        content
             .foregroundStyle(.white)
             .clipShape(shape)
             .fixedSize()
-        if glass, #available(macOS 26, *) {
-            filled.glassEffect(.regular.tint(.accentColor).interactive(), in: shape)
-        } else {
-            filled.background(Color.accentColor, in: shape)
-        }
+            .background(Color.accentColor, in: shape)
     }
 }
 

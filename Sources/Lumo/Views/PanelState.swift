@@ -37,6 +37,8 @@ final class PanelState {
     /// ⌘F on a feature page with its own search field.
     private(set) var pageSearchFocusRequest = 0
     private(set) var reportSearchFocusRequest = 0
+    /// ⌘N on the requirements page: its 新建需求 opens.
+    private(set) var requirementComposerRequest = 0
     private(set) var sessionListFocusRequest = 0
     /// ⌃Tab and ⌃⇧Tab add +1 or -1; the open session detail moves its tab by the change.
     private(set) var sessionTabCycle = 0
@@ -119,6 +121,10 @@ final class PanelState {
         addingTask = true
     }
 
+    func requestRequirementComposer() {
+        requirementComposerRequest &+= 1
+    }
+
     func closeTaskCreator(saved: Bool = false, discard: Bool = false) {
         if saved || discard { newTaskTitle = "" }
         addingTask = false
@@ -181,7 +187,9 @@ final class PanelState {
     var draftToFocus: TaskDraftKey?
     /// The 代码审查 or 周报 page, shown instead of sessions.
     private(set) var reportPage: ReportPage?
-    private(set) var reportComposing = false
+    /// The pages showing their new-report form; each page keeps its own while away.
+    private var composingPages: Set<ReportPage> = []
+    var reportComposing: Bool { reportPage.map(composingPages.contains) ?? false }
     let reviewWorkspace = ReviewWindowState()
     /// Which list the 审查 page shows; kept while other pages are open.
     var reviewsSource = ReviewsSource.own
@@ -199,6 +207,7 @@ final class PanelState {
 
     func openReportRecord(_ id: String, on page: ReportPage) {
         showReportPage(page)
+        closeReportDetail()
         switch page {
         case .reviews: reviewWorkspace.selection = [id]
         case .weekly: weeklyWorkspace.selection = [id]
@@ -207,8 +216,9 @@ final class PanelState {
 
     func composeReport(on page: ReportPage, repository: String? = nil) {
         showReportPage(page)
+        closeReportDetail()
         if page == .reviews, let repository { reviewWorkspace.repository = repository }
-        reportComposing = true
+        composingPages.insert(page)
     }
 
     /// An MR to ready a review of, held while the form has another one not started.
@@ -218,7 +228,10 @@ final class PanelState {
     /// for another review is replaced only with `replacing`; otherwise it is asked first.
     func reviewAssigned(_ url: String?, replacing: Bool = false) {
         reviewsSource = .assigned
-        guard let url else { return showReportPage(.reviews) }
+        guard let url else {
+            showReportPage(.reviews)
+            return closeReportDetail()
+        }
         let form = reviewWorkspace
         let message = form.message.trimmingCharacters(in: .whitespacesAndNewlines)
         if message != url {
@@ -236,10 +249,14 @@ final class PanelState {
         composeReport(on: .reviews)
     }
 
+    /// Back to the list of the page in view; the other page keeps what it shows.
     func closeReportDetail() {
-        reportComposing = false
-        reviewWorkspace.selection = []
-        weeklyWorkspace.selection = []
+        guard let reportPage else { return }
+        composingPages.remove(reportPage)
+        switch reportPage {
+        case .reviews: reviewWorkspace.selection = []
+        case .weekly: weeklyWorkspace.selection = []
+        }
     }
 
     private(set) var toolPage: ToolPage?
@@ -368,6 +385,35 @@ final class PanelState {
         searchOrigin = nil
     }
 
+    /// Claude Code is found but its sessions not read yet: until then the restored ones
+    /// all look closed, so the page waits rather than show a wrong list or empty state.
+    func awaitsFirstPoll(_ store: SessionStore) -> Bool {
+        guard case .ready = store.claude else { return false }
+        return !store.tracker.hasPolled && !store.listFailed
+    }
+
+    /// The closed sessions global search finds: the ones LUMO saw close and, once something
+    /// is typed, the ones only Claude Code's files hold, as far as they have been read.
+    func closedResults(_ store: SessionStore) -> [Session] {
+        let seen = PanelLayout.listed(store.tracker.recent).filter { matches($0) }
+        guard isFiltering else { return seen }
+        let known = Set(store.tracker.recent.map(\.id)).union(store.tracker.live.keys)
+        let saved = searchableHistory(store).compactMap { entry -> Session? in
+            guard !known.contains(entry.file.id), var session = store.history.session(entry) else { return nil }
+            session.alias = store.tracker.titles[entry.file.id]
+            return matches(session) ? session : nil
+        }
+        return (seen + saved).sorted { ($0.endedAt ?? .distantPast) > ($1.endedAt ?? .distantPast) }
+    }
+
+    /// Claude Code's saved sessions that global search reads: the projects the sidebar
+    /// would list, as for 更早的项目.
+    func searchableHistory(_ store: SessionStore) -> [SessionHistory.Entry] {
+        store.history.projects.values
+            .filter { PanelLayout.isAutomaticProject($0.id) || store.pinnedProjects.contains($0.id) }
+            .flatMap(\.entries)
+    }
+
     func canBrowse(_ store: SessionStore) -> Bool {
         guard case .ready = store.claude else { return false }
         return !store.liveSessions.isEmpty || !store.tracker.recent.isEmpty || !store.history.projects.isEmpty
@@ -405,7 +451,7 @@ final class PanelState {
         return PanelLayout.attentionOrder(sessions)
     }
 
-    /// 待处理 narrowed to 待确认 or 出错; nil for both.
+    /// 待处理 narrowed to 等你 or 出错; nil for both.
     var attentionFilter: RoundState?
 
     /// What 待处理 shows. The filter only counts while both kinds are there: with one
@@ -451,13 +497,13 @@ final class PanelState {
     /// With `review`, it takes a review report instead and always starts a session on it.
     func captureIssue(project: String?, startsSession: Bool = false, review: Bool = false) {
         showTasks(true)
-        taskQuery = ""
         issueCapture = IssueCapture(project: project, startsSession: startsSession || review, review: review)
     }
 
-    /// Opens 代码审查 or 周报, or with nil goes back to the sessions.
+    /// Opens 代码审查 or 周报, or with nil goes back to the sessions. Back on a page, the
+    /// report left open there shows again; asked for the page already in view, its list.
     func showReportPage(_ page: ReportPage?) {
-        closeReportDetail()
+        if page == reportPage { closeReportDetail() }
         detailID = nil
         closeSearch()
         needsAttentionOnly = false
@@ -477,11 +523,19 @@ final class PanelState {
 
     /// The conversation open on the 消息 page, by its id; nil shows the list alone.
     var conversationID: String?
+    /// What each conversation holds unsent, by its id: kept while the page is away.
+    var chatDrafts: [String: ChatDraft] = [:]
     /// Bumped when ⌘V on the 消息 page holds a picture, which the conversation takes.
     var chatPasteRequest = 0
 
     /// The requirement open on the 需求 page; nil shows the list alone.
     var requirementID: UUID?
+    /// The 需求 list's scope, grouping and search, kept while other pages are open.
+    var requirementList = RequirementListState()
+    /// What was typed in the 新建需求 sheets and not added yet.
+    var requirementDrafts = RequirementDrafts()
+    /// The 需求 page is too narrow for the list and a requirement side by side.
+    var requirementsNarrow = false
 
     func openRequirement(_ id: UUID, _ store: SessionStore) {
         showToolPage(.requirements, store)
@@ -619,7 +673,7 @@ final class PanelState {
         if toolPage != nil || tasksVisible || reportPage != nil { return [] }
         if showsResults {
             return PanelLayout.groups(store.liveSessions.filter { matches($0) }, pinned: store.pinnedProjects).flatMap(\.sessions)
-                + PanelLayout.listed(store.tracker.recent).filter { matches($0) }
+                + closedResults(store)
         }
         if needsAttentionOnly { return shownAttentionSessions(store).filter { matches($0) } }
         switch PanelStyle.current {

@@ -15,9 +15,9 @@ public enum TaskStage: Sendable, Equatable, CaseIterable {
         switch self {
         case .notStarted: "待开始"
         case .developing: "开发中"
-        case .delivering: "交付"
+        case .delivering: "待提交"
         case .awaitingMerge: "等待合并"
-        case .handlingReview: "处理评审"
+        case .handlingReview: "处理审查"
         case .merged: "MR 已合并"
         case .done: "已完成"
         }
@@ -97,7 +97,7 @@ extension DevTask {
             return spansRepositories ? "写 \(delivery.repository) 的小结" : "写小结"
         }
         let rounds = reviews.filter { $0.sessionIDs.contains(id) }.map(\.number)
-        if !rounds.isEmpty { return "处理第 " + rounds.map(String.init).joined(separator: "、") + " 轮评审" }
+        if !rounds.isEmpty { return "处理第 " + rounds.map(String.init).joined(separator: "、") + " 轮审查" }
         let numbers = issues.filter { $0.sessionIDs.contains(id) }.map(\.number)
         if !numbers.isEmpty { return "处理问题 " + numbers.map { "#\($0)" }.joined(separator: " ") }
         return nil

@@ -185,6 +185,10 @@ struct PanelView: View {
                 pageBar("开发任务") { state.showTasks(false) }
             } else if let page = state.reportPage {
                 pageBar(page.title) { state.showReportPage(nil) }
+            } else if state.toolPage == .messages && state.conversationID != nil && paneWidth < MessagesPage.splitWidth {
+                // The conversation in place of the list: one way back at a time, to the
+                // colleagues, then from there to the sessions.
+                pageBar(back: { state.conversationID = nil }, backTo: "消息") { EmptyView() }
             } else if let page = state.toolPage, !page.isTool {
                 pageBar(page.title) { state.showToolPage(nil, store) }
             } else if state.toolPage != nil {
@@ -201,37 +205,34 @@ struct PanelView: View {
             }
             if detail != nil { QuickLinksButton(project: state.currentProject(store)) }
             // As beside the sidebar: a narrow header gives the open field the new session's room.
-            if detail == nil && state.toolPage == nil
+            if detail == nil && (state.toolPage == nil || state.toolPage == .requirements)
                 && !(state.searchVisible && paneWidth < BellLayout.headerSearchWidth) {
                 headerAction
             }
         }
-        .padding(.leading, columnInset(paneWidth: paneWidth))
-        .padding(.trailing, columnInset(paneWidth: paneWidth))
+        .padding(.leading, BellLayout.inset)
+        .padding(.trailing, trailingInset(paneWidth: paneWidth))
         .modifier(PanelHeaderSurface(inWindow: inWindow))
         .background(BellLayout.contentFill)
     }
 
-    /// The width of the page's centred column, so the header's title and actions sit over
-    /// its edges; nil when the page fills the pane, as the task list beside its detail does.
+    /// The width of the page's column, so the header's actions sit over its trailing edge;
+    /// nil when the page fills the pane, as the task list beside its detail does. Every
+    /// page starts at the same leading inset, so only this edge can differ.
     private var pageColumnWidth: CGFloat? {
+        // A session's rounds read as running text: the header keeps to them.
         if state.detailSession(store) != nil { return BellLayout.readingWidth }
         if let toolPage = state.toolPage {
-            // The list beside its detail fills the pane, as the tasks page does.
-            if toolPage == .requirements { return nil }
-            if case let .feature(id) = toolPage { return Features.page(id)?.maxWidth ?? BellLayout.toolboxWidth }
-            return BellLayout.toolboxWidth
+            // A list beside its detail fills the pane, as the tasks page does.
+            if toolPage == .requirements || toolPage == .messages { return nil }
+            return BellLayout.workspaceWidth
         }
         if state.tasksVisible { return nil }
-        if state.reportPage != nil {
-            return state.showsReportDetail ? BellLayout.reportWidth : BellLayout.readingWidth
-        }
-        // Sessions read as lines of text, as their detail does: the same column.
-        return BellLayout.readingWidth
+        return BellLayout.workspaceWidth
     }
 
-    private func columnInset(paneWidth: CGFloat) -> CGFloat {
-        pageColumnWidth.map { BellLayout.columnInset(paneWidth: paneWidth, maxWidth: $0) } ?? BellLayout.inset
+    private func trailingInset(paneWidth: CGFloat) -> CGFloat {
+        pageColumnWidth.map { BellLayout.trailingInset(paneWidth: paneWidth, maxWidth: $0) } ?? BellLayout.inset
     }
 
     /// The pane beside the sidebar, its header on top. With glass the header floats and
@@ -279,6 +280,9 @@ struct PanelView: View {
                         .layoutPriority(-1)
                 }
                 Spacer(minLength: 0)
+            } else {
+                // No project yet: search and 新建会话 still keep to the trailing edge.
+                Spacer(minLength: 0)
             }
             if detail == nil {
                 if !sessionPage || state.showsResults || state.needsAttentionOnly {
@@ -296,14 +300,15 @@ struct PanelView: View {
             }
             if detail != nil { QuickLinksButton(project: state.currentProject(store)) }
             // A narrow header gives the open field the new session's room.
-            if detail == nil && state.toolPage == nil && (roomy || !(sessionPage && state.searchVisible)) {
+            if detail == nil && (state.toolPage == nil || state.toolPage == .requirements)
+                && (roomy || !(sessionPage && state.searchVisible)) {
                 headerAction
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .glassGroup(glass)
-        .padding(.leading, columnInset(paneWidth: width))
-        .padding(.trailing, columnInset(paneWidth: width))
+        .padding(.leading, BellLayout.inset)
+        .padding(.trailing, trailingInset(paneWidth: width))
         // Over the list, the system's soft edge parts it from the header, not a rule.
         .modifier(PanelHeaderSurface(inWindow: inWindow, divided: !glass))
     }
@@ -318,13 +323,13 @@ struct PanelView: View {
     }
 
     private func pageBar<Title: View>(
-        back: @escaping () -> Void, iconOnly: Bool = false, @ViewBuilder title: () -> Title
+        back: @escaping () -> Void, backTo: String = "会话", iconOnly: Bool = false, @ViewBuilder title: () -> Title
     ) -> some View {
         Group {
             Button(action: back) {
                 HStack(spacing: 4) {
                     Image(systemName: "chevron.left").font(.system(size: 13, weight: .medium))
-                    if !iconOnly { Text("会话") }
+                    if !iconOnly { Text(backTo) }
                 }
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.secondary)
@@ -333,8 +338,8 @@ struct PanelView: View {
                 .frame(height: BellLayout.controlHeight)
             }
             .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
-            .accessibilityLabel("返回会话")
-            .help("返回会话（Esc）")
+            .accessibilityLabel("返回\(backTo)")
+            .help("返回\(backTo)（Esc）")
             title()
             Spacer(minLength: 0)
         }
@@ -356,15 +361,18 @@ struct PanelView: View {
     /// The header's way to make something: a session, or on its own page a task (or an
     /// issue that becomes one), a review or a weekly report.
     @ViewBuilder private var headerAction: some View {
+        // Wider apart than the header's glass group blends, so the pair stays two shapes.
         if state.tasksVisible {
-            HStack(spacing: 4) {
+            HStack(spacing: 10) {
                 newIssueButton
                 newTaskButton
             }
+        } else if state.toolPage == .requirements {
+            newRequirementButton
         } else if let page = state.reportPage {
             newReportButton(page)
         } else {
-            HStack(spacing: 4) {
+            HStack(spacing: 10) {
                 newSessionMenu
                 moreMenu
             }
@@ -404,6 +412,16 @@ struct PanelView: View {
         .buttonStyle(PrimarySegmentStyle())
         .modifier(PrimaryActionSurface(glass: glass))
         .help("记一条任务，只填标题也行（⌘N）")
+    }
+
+    private var newRequirementButton: some View {
+        Button { state.requestRequirementComposer() } label: {
+            Label("新建需求", systemImage: "plus")
+                .padding(.horizontal, 10)
+        }
+        .buttonStyle(PrimarySegmentStyle())
+        .modifier(PrimaryActionSurface(glass: glass))
+        .help("手动填写一条需求（⌘N）；让 Claude 整理、粘贴文字和导入文件在列表上方的「新建」里")
     }
 
     private func tasksButton(compact: Bool) -> some View {
@@ -535,12 +553,14 @@ struct PanelView: View {
 
     @ViewBuilder private var launchPlaces: some View {
         let pinned = store.pinnedProjects
-        let recent = state.projects(store).map(\.id).filter { !pinned.contains($0) }
+        // A folder since deleted or moved cannot start a session.
+        let recent = Array(state.projects(store).lazy.map(\.id)
+            .filter { !pinned.contains($0) && FileManager.default.fileExists(atPath: $0) }.prefix(8))
         if !pinned.isEmpty {
             Section("置顶项目") { launchProjectButtons(pinned) }
         }
         if !recent.isEmpty {
-            Section("最近项目") { launchProjectButtons(Array(recent.prefix(8))) }
+            Section("最近项目") { launchProjectButtons(recent) }
         }
         Button("选择文件夹…", systemImage: "folder", action: actions.launchInFolder)
     }
@@ -551,7 +571,7 @@ struct PanelView: View {
             Button("带着一段文字开会话…", systemImage: "text.bubble") {
                 state.captureIssue(project: nil, startsSession: true)
             }
-            Button("处理评审意见…", systemImage: "text.badge.checkmark") {
+            Button("处理审查意见…", systemImage: "text.badge.checkmark") {
                 state.captureIssue(project: nil, review: true)
             }
             Divider()
@@ -580,9 +600,10 @@ struct PanelView: View {
     }
 
     /// "‹ 项目名": the way back says where it goes, as in a navigation bar. Opened from a
-    /// task's workspace, it goes back to the tasks.
+    /// task's workspace, search results or 待处理, it goes back there.
     private func detailBar(_ detail: Session) -> some View {
-        let back = state.tasksVisible ? "开发任务" : detail.project.name
+        let back = state.tasksVisible ? "开发任务" : state.showsResults ? "全局搜索"
+            : state.needsAttentionOnly ? "待处理" : detail.project.name
         return Group {
             Button { state.detailID = nil } label: {
                 HStack(spacing: 4) {
@@ -624,7 +645,7 @@ struct PanelView: View {
         }
         .buttonStyle(BellButtonStyle(radius: BellLayout.controlRadius))
         .accessibilityAddTraits(state.needsAttentionOnly ? .isSelected : [])
-        .help("跨项目查看待确认和失败的会话")
+        .help("跨项目查看等你和出错的会话")
     }
 
     /// What a feature page is told: the tools' project, the projects to offer for it, and
@@ -654,7 +675,7 @@ struct PanelView: View {
                         }
                     case .requirements:
                         RequirementsPage(requirements: store.requirements, tasks: store.tasks, chat: store.feishu.chat,
-                                         selection: Bindable(state).requirementID,
+                                         state: state, selection: Bindable(state).requirementID,
                                          openTask: { state.openTask($0) },
                                          actions: actions.requirements, projects: state.projects(store),
                                          isLive: { store.tracker.live[$0] != nil })
@@ -662,7 +683,9 @@ struct PanelView: View {
                         StatsPage(stats: store.stats, tasks: store.tasks, reviews: reviews)
                     case .messages:
                         MessagesPage(chat: store.chat, stickers: store.stickers, conversationID: Bindable(state).conversationID,
-                                     openSettings: store.peers.openSettings, pasteRequest: state.chatPasteRequest)
+                                     drafts: Bindable(state).chatDrafts,
+                                     openSettings: store.peers.openSettings, pasteRequest: state.chatPasteRequest,
+                                     backInHeader: !showsSidebar)
                     }
                 }
             } else if state.tasksVisible || state.canBrowse(store) || session != nil {
@@ -719,12 +742,14 @@ struct PanelView: View {
                 Spacer(minLength: 4)
                 attentionButton
             }
-            .centeredColumn(maxWidth: BellLayout.readingWidth)
+            .pageColumn()
             .padding(.top, 8)
         }
         sessionScroll {
             TimelineView(.periodic(from: .now, by: 15)) { context in
-                if state.needsAttentionOnly && !state.showsResults {
+                if state.awaitsFirstPoll(store) {
+                    ProgressView().controlSize(.small).fillsPane()
+                } else if state.needsAttentionOnly && !state.showsResults {
                     attentionPage(now: context.date)
                 } else if showsSidebar && !state.showsResults {
                     if let picked = state.pickedEntry(store) {
@@ -738,7 +763,7 @@ struct PanelView: View {
             }
             // The rows' own width, inside the column's insets, decides how much a row says.
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { listWidth = $0 }
-            .workspaceColumn(maxWidth: BellLayout.readingWidth)
+            .workspaceColumn()
         }
         .id(browserID)
     }
@@ -763,12 +788,12 @@ struct PanelView: View {
         .frame(maxWidth: .infinity)
     }
 
-    /// 全部, 待确认 and 出错 with their counts, only while both kinds are waiting.
+    /// 全部, 等你 and 出错 with their counts, only while both kinds are waiting.
     private func attentionFilters(_ all: [Session]) -> some View {
         let filter = state.attentionFilter
         return HStack(spacing: 4) {
             FilterPill(title: "全部", count: all.count, picked: filter == nil) { state.attentionFilter = nil }
-            FilterPill(title: "待确认", count: all.count { $0.state == .waiting }, picked: filter == .waiting) {
+            FilterPill(title: "等你", count: all.count { $0.state == .waiting }, picked: filter == .waiting) {
                 state.attentionFilter = .waiting
             }
             FilterPill(title: "出错", count: all.count { $0.state == .failed }, picked: filter == .failed) {
@@ -839,7 +864,7 @@ struct PanelView: View {
         let working = sessions.count { $0.state == .working || $0.state == .background }
         let failed = sessions.count { $0.state == .failed }
         return HStack(spacing: 14) {
-            if waiting > 0 { status("\(waiting) 个待确认", kind: .waiting) }
+            if waiting > 0 { status("\(waiting) 个等你", kind: .waiting) }
             if working > 0 { status("\(working) 个在工作", kind: .working) }
             if failed > 0 { status("\(failed) 个出错", kind: .failed) }
             if waiting == 0 && working == 0 && failed == 0 {
@@ -868,7 +893,7 @@ struct PanelView: View {
             let stale = connection == .stale
             noticeRow(
                 store.hooks.problem ?? store.hooks.listenerProblem
-                    ?? (stale ? "Claude Code 连接已失效" : "连接 Claude Code 以接收会话提醒"),
+                    ?? (stale ? "Claude Code 连接已失效" : "连接 Claude Code 以接收会话通知"),
                 actionTitle: connection == .notConnected ? "连接" : "重试",
                 action: actions.connectHooks
             )
@@ -893,7 +918,7 @@ struct PanelView: View {
                 }
             }
         } else if store.notifier.permission == .notAsked {
-            noticeRow("允许通知后可接收待确认和完成通知", actionTitle: "允许通知") {
+            noticeRow("允许通知后，会话等你或做完时会提醒你", actionTitle: "允许通知") {
                 Task { await store.notifier.requestPermission() }
             }
         } else if let release = store.updates.available {
@@ -919,7 +944,7 @@ struct PanelView: View {
         }
         .padding(10)
         .modifier(SessionGroupSurface())
-        .centeredColumn(maxWidth: BellLayout.readingWidth)
+        .pageColumn()
         .padding(.top, BellLayout.inset)
     }
 
@@ -989,11 +1014,16 @@ struct PanelView: View {
 
     private func listContent(now: Date) -> some View {
         let groups = PanelLayout.groups(store.liveSessions.filter { state.matches($0) }, pinned: store.pinnedProjects)
-        let recent = PanelLayout.listed(store.tracker.recent).filter { state.matches($0) }
+        let recent = state.showsResults ? state.closedResults(store)
+            : PanelLayout.listed(store.tracker.recent).filter { state.matches($0) }
+        // Global search reads Claude Code's own saved sessions too, each file once.
+        let saved = state.showsResults && state.isFiltering ? state.searchableHistory(store) : []
         let asksRecords = state.isGlobalSearch && state.highlightTerm != nil && hasRecords
         return VStack(spacing: BellLayout.cardGap) {
             if groups.isEmpty && recent.isEmpty {
-                if asksRecords {
+                if store.history.isLoading(saved) {
+                    ProgressView().controlSize(.small).workspaceEmptyState()
+                } else if asksRecords {
                     // Not the full pane: the way to ask Claude below has to stay in sight.
                     ContentUnavailableView("没有匹配的会话", systemImage: "magnifyingglass")
                         .workspaceEmptyState()
@@ -1043,6 +1073,7 @@ struct PanelView: View {
             }
         }
         .frame(maxWidth: .infinity)
+        .task(id: saved.count) { store.history.load(saved) }
     }
 
     /// Below the results, found or not: the same words asked of Claude over the task,
@@ -1140,7 +1171,8 @@ struct PanelView: View {
             }
             if expanded {
                 CardDivider()
-                sessionRows(sessions, now: now, compact: true)
+                // Search mixes every project's closed sessions: each says whose it is.
+                sessionRows(sessions, now: now, compact: true, showProject: state.searchVisible)
             }
         }
     }
@@ -1259,7 +1291,9 @@ struct PanelView: View {
                 Button("选择文件…", action: actions.chooseClaude).buttonStyle(.bordered)
             }
         case .ready:
-            if store.listFailed {
+            if state.awaitsFirstPoll(store) {
+                ProgressView("正在读取会话…").controlSize(.small)
+            } else if store.listFailed {
                 setupMessage("无法读取会话", symbol: "exclamationmark.circle",
                              description: "请确认 Claude Code 支持 claude agents --json。") {
                     Button("重试", action: actions.refreshSessions).buttonStyle(.bordered)
@@ -1307,7 +1341,8 @@ struct PanelView: View {
         .font(.rowDetail)
         .foregroundStyle(.secondary)
         // On the page's column, as the header is; the buttons' own padding makes up the 8.
-        .padding(.horizontal, columnInset(paneWidth: paneWidth) - 8)
+        .padding(.leading, BellLayout.inset - 8)
+        .padding(.trailing, trailingInset(paneWidth: paneWidth) - 8)
         .frame(height: 40)
     }
 

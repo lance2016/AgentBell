@@ -8,9 +8,6 @@ public enum Palette {
     public static let greenLamp = dynamic(light: 0x237844, dark: 0x64D69A)
     public static let red = dynamic(light: 0xAD373D, dark: 0xFF9092)
     public static let graphite = rgb(0x3A3A3C)
-    /// The detail's main button in dark mode: light enough to stand above the plain
-    /// buttons, dark enough for its white title, drawn at full or half strength.
-    public static let graphiteRaised = rgb(0x737378)
     /// Branch names: a hue no lamp uses, so a branch never reads as a state. Both
     /// shades stay above 4.5:1 on the card.
     public static let branchText = dynamic(light: 0x5856D6, dark: 0xA09EF5)
@@ -65,12 +62,6 @@ extension Color {
     /// colour; white in dark mode, under a dark title.
     public static func mainButton(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? .white : Color(nsColor: Palette.graphite)
-    }
-
-    /// The tint of the detail's prominent main button. AppKit draws its title white
-    /// whatever the tint, so dark mode takes a mid grey rather than white.
-    public static func mainButtonTint(_ scheme: ColorScheme) -> Color {
-        Color(nsColor: scheme == .dark ? Palette.graphiteRaised : Palette.graphite)
     }
 }
 
@@ -128,20 +119,23 @@ public enum BellLayout {
     public static let height: CGFloat = 520
     public static func headerHeight(inWindow: Bool) -> CGFloat { inWindow ? 54 : 60 }
     public static let inset: CGFloat = 16
-    public static let workspaceWidth: CGFloat = 1264
+    /// Every page's column: lists, tool grids, toolbars and the header's trailing edge.
+    public static let workspaceWidth: CGFloat = 1200
+    /// Running text inside the page column: a session's rounds, a task's notes.
     public static let readingWidth: CGFloat = 960
-    /// One width fewer to jump between: the reading column's.
-    public static let toolboxWidth: CGFloat = readingWidth
+    public static let toolboxWidth: CGFloat = workspaceWidth
+    /// A report's or weekly report's body inside the page column.
     public static let reportWidth: CGFloat = 820
     public static let sectionGap: CGFloat = 12
     public static let splitToolWidth: CGFloat = 800
     /// The narrowest a card on the tool pages gets: their grids add a column whenever
     /// another one this wide fits, instead of each page keeping its own breakpoints.
     public static let toolCardMinWidth: CGFloat = 360
-    /// Where a centred column of `maxWidth` starts in a pane this wide: the header uses
-    /// it on both sides so its title and actions line up with the page below.
-    public static func columnInset(paneWidth: CGFloat, maxWidth: CGFloat) -> CGFloat {
-        max(inset, (paneWidth - maxWidth) / 2 + inset)
+    /// Where a column of `maxWidth` ends, from the pane's trailing edge: pages start at
+    /// `inset` and keep a wide pane's extra room on the trailing side, so the header puts
+    /// its actions over the column's trailing edge with this.
+    public static func trailingInset(paneWidth: CGFloat, maxWidth: CGFloat) -> CGFloat {
+        max(inset, paneWidth - maxWidth + inset)
     }
     public static func sidebarWidth(for width: CGFloat) -> CGFloat {
         min(232, max(176, width * 0.29))

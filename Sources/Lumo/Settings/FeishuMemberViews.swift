@@ -118,6 +118,9 @@ struct MemberEditor: View {
     @State private var capabilities: Set<RemoteCapability>
     @State private var isAdmin: Bool
     @State private var gone = false
+    /// 撤销 is marked here and done by 保存, so 取消 still takes it back.
+    @State private var revokingGrant = false
+    @State private var confirmingRemoval = false
 
     init(feishu: FeishuChannel, mode: Mode) {
         self.feishu = feishu
@@ -161,7 +164,8 @@ struct MemberEditor: View {
         SettingsSheet(title: isApproving ? "同意开通" : "编辑成员") {
             Section {
                 TextField("名字", text: $name, prompt: Text("飞书里的名字"))
-                LabeledContent("open_id") { OpenIDText(id: openID) }
+                LabeledContent("用户 ID") { OpenIDText(id: openID) }
+                    .help("飞书的 open_id")
                 if feishu.bots.count > 1, let bot = feishu.bot(botID) {
                     LabeledContent("机器人", value: bot.title)
                 }
@@ -179,7 +183,7 @@ struct MemberEditor: View {
             Section {
                 Toggle(isOn: $isAdmin) {
                     Text("管理员")
-                    Text("在私聊里看会话和任务状态、收会话提醒，并审批别人的申请")
+                    Text("在私聊里看会话和任务状态、收会话通知，并审批别人的申请")
                 }
             }
             Section {
@@ -202,9 +206,14 @@ struct MemberEditor: View {
                 Section {
                     LabeledContent("个人授权") {
                         HStack {
-                            Text(granted.formatted(date: .abbreviated, time: .shortened) + " 授权")
-                                .foregroundStyle(.secondary)
-                            Button("撤销") { feishu.userGrants.remove(openID) }
+                            if revokingGrant {
+                                Text("保存后撤销").foregroundStyle(.secondary)
+                                Button("恢复") { revokingGrant = false }
+                            } else {
+                                Text(granted.formatted(date: .abbreviated, time: .shortened) + " 授权")
+                                    .foregroundStyle(.secondary)
+                                Button("撤销") { revokingGrant = true }
+                            }
                         }
                     }
                 } footer: {
@@ -213,11 +222,7 @@ struct MemberEditor: View {
             }
         } buttons: {
             if !isApproving {
-                // No confirmation: they can apply again.
-                Button("移除成员", role: .destructive) {
-                    feishu.remove(openID)
-                    dismiss()
-                }
+                Button("移除成员…", role: .destructive) { confirmingRemoval = true }
             }
             Spacer()
             Button("取消", role: .cancel) { dismiss() }
@@ -228,12 +233,22 @@ struct MemberEditor: View {
                 .disabled((capabilities.isEmpty && !isAdmin) || gone)
                 .help(capabilities.isEmpty && !isAdmin ? "至少勾选一项功能，或设为管理员" : "")
         }
+        .confirmationDialog("移除「\(name.isEmpty ? openID : name)」？", isPresented: $confirmingRemoval) {
+            Button("移除", role: .destructive) {
+                feishu.remove(openID)
+                dismiss()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("马上生效，对方再用要重新申请")
+        }
     }
 
     private func save() {
         switch mode {
         case .edit:
             feishu.allow(openID, bot: botID, name: name, capabilities: capabilities, isAdmin: isAdmin)
+            if revokingGrant { feishu.userGrants.remove(openID) }
         case .approve(let request):
             guard feishu.access.decide(request.id, granted: capabilities, name: name, isAdmin: isAdmin,
                                        by: AppBrand.displayName) else {
@@ -264,6 +279,7 @@ struct AccessHistorySheet: View {
     let bot: String
 
     @Environment(\.dismiss) private var dismiss
+    @State private var confirmingClear = false
 
     var body: some View {
         let history = access.history.filter { $0.request.bot == bot }
@@ -289,13 +305,19 @@ struct AccessHistorySheet: View {
                 SheetNote("最多留最近 \(RemoteAccess.historyLimit) 条，只存在这台 Mac 上")
             }
         } buttons: {
-            Button("清空记录", role: .destructive) { access.clearHistory(bot: bot) }
+            Button("清空记录…", role: .destructive) { confirmingClear = true }
                 .disabled(history.isEmpty)
             Spacer()
             Button("完成") { dismiss() }
                 .keyboardShortcut(.defaultAction)
         }
         .frame(height: 480)
+        .confirmationDialog("清空 \(history.count) 条申请记录？", isPresented: $confirmingClear) {
+            Button("清空", role: .destructive) { access.clearHistory(bot: bot) }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("清空后找不回来，已开通的成员不受影响")
+        }
     }
 
     static func detail(_ record: AccessRecord) -> String {

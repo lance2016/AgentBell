@@ -7,6 +7,8 @@ struct QuickLinkEditor: View {
     let store: QuickLinkStore
     let existing: QuickLink?
     let project: String?
+    /// Told the scope the link was saved to.
+    let saved: (String?) -> Void
     let close: () -> Void
 
     @State private var draft: QuickLink
@@ -24,10 +26,12 @@ struct QuickLinkEditor: View {
         ("point.3.connected.trianglepath.dotted", "节点"),
     ]
 
-    init(store: QuickLinkStore, existing: QuickLink?, project: String?, close: @escaping () -> Void) {
+    init(store: QuickLinkStore, existing: QuickLink?, project: String?,
+         saved: @escaping (String?) -> Void = { _ in }, close: @escaping () -> Void) {
         self.store = store
         self.existing = existing
         self.project = project
+        self.saved = saved
         self.close = close
         _draft = State(initialValue: existing ?? QuickLink(project: project))
     }
@@ -182,6 +186,7 @@ struct QuickLinkEditor: View {
         if link.icon == .website, link.iconData == nil {
             store.fetchWebsiteIcon(for: link)
         }
+        saved(link.project)
         close()
     }
 }

@@ -28,7 +28,7 @@ public struct TaskReview: Sendable, Equatable, Identifiable {
     public init(report: String, repository: String? = nil, createdAt: Date) {
         let header = ReviewHeader(report)
         let text = report.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.init(number: 0, title: header.map { "评审 \($0.range)" } ?? Self.firstLine(text),
+        self.init(number: 0, title: header.map { "审查 \($0.range)" } ?? Self.firstLine(text),
                   report: text, branch: header?.sourceBranch, head: header?.head,
                   mergeRequest: header?.mergeRequest, disposition: "", sessionIDs: [],
                   createdAt: createdAt, handledAt: nil, repository: repository)
@@ -77,7 +77,7 @@ public struct TaskReview: Sendable, Equatable, Identifiable {
     static func firstLine(_ text: String) -> String {
         let line = text.split(separator: "\n").first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
             .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "# ").union(.whitespaces)) } ?? ""
-        let title = line.isEmpty ? "评审意见" : line
+        let title = line.isEmpty ? "审查意见" : line
         return title.count > 60 ? String(title.prefix(59)) + "…" : title
     }
 }
@@ -156,7 +156,7 @@ extension TaskIssue {
 ///     sessions: [6c1e…]
 ///     handled: 2026-11-30T09:00:00Z
 ///     ---
-///     # 评审 feat/share → main
+///     # 审查 feat/share → main
 ///
 ///     （报告原文）
 ///
@@ -250,7 +250,7 @@ extension DevTask {
     }
 }
 
-/// Reviews live in the task's `reviews/` folder as `01 评审 feat-share → main.md`; the
+/// Reviews live in the task's `reviews/` folder as `01 审查 feat-share → main.md`; the
 /// number in front is the identity.
 extension TaskArchive {
     static let reviewsFolderName = "reviews"
@@ -302,7 +302,7 @@ extension TaskArchive {
     }
 
     private func freeReviewName(_ review: TaskReview, in directory: URL) throws -> String {
-        let base = "\(Self.paddedNumber(review.number)) \(Self.safeName(review.title, empty: "评审意见"))"
+        let base = "\(Self.paddedNumber(review.number)) \(Self.safeName(review.title, empty: "审查意见"))"
         for name in Self.candidates(base, ext: ".md")
         where !FileManager.default.fileExists(atPath: directory.appendingPathComponent(name).path) {
             return name
@@ -321,12 +321,12 @@ public enum ReviewBrief {
 
     public static func render(task: DevTask, review: TaskReview, taskFolder: URL,
                               directory: String, branch: String?) -> String {
-        var lines = ["# 处理评审意见：\(task.title)", ""]
+        var lines = ["# 处理审查意见：\(task.title)", ""]
         lines.append("这份说明是自动生成的。任务的记录在 `\(taskFolder.path)`，可以直接读。")
         lines += ["", "## 任务", ""]
         lines.append("- 工作目录：`\(directory)`" + (branch.map { "，分支 `\($0)`" } ?? ""))
         if let head = review.head {
-            lines.append("- 评审基于提交 `\(head)`。之后又有提交时，先看 `git log \(head)..HEAD`，已经改过的意见不用重复改。")
+            lines.append("- 审查基于提交 `\(head)`。之后又有提交时，先看 `git log \(head)..HEAD`，已经改过的意见不用重复改。")
         }
         if let mr = review.mergeRequest { lines.append("- MR：\(mr)") }
         if !task.nextStep.isEmpty { lines.append("- 下一步：\(task.nextStep)") }
@@ -342,7 +342,7 @@ public enum ReviewBrief {
                 lines += ["### \(round.title)", "", round.disposition, ""]
             }
         }
-        lines += ["", "## 评审报告", "", TaskIssue.demotingHeadings(review.report), ""]
+        lines += ["", "## 审查报告", "", TaskIssue.demotingHeadings(review.report), ""]
         lines += [
             "## 怎么做",
             "",
@@ -372,7 +372,7 @@ extension TaskArchive {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        let base = "\(formatter.string(from: date)) 处理评审 \(Self.paddedNumber(number))"
+        let base = "\(formatter.string(from: date)) 处理审查 \(Self.paddedNumber(number))"
         for name in Self.candidates(base, ext: ".md") {
             let url = directory.appendingPathComponent(name)
             do {

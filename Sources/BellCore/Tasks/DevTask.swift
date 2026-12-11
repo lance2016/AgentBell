@@ -114,7 +114,7 @@ public struct DevTask: Sendable, Equatable, Identifiable {
         if new.sessions.count < old.sessions.count { return "移除了会话" }
         if new.issues.count > old.issues.count { return "记了问题" }
         if old.issues != new.issues { return "更新了问题" }
-        if old.reviews != new.reviews { return "更新了评审" }
+        if old.reviews != new.reviews { return "更新了审查" }
         if old.summaries != new.summaries { return "更新了小结" }
         if old.mergeRequests != new.mergeRequests {
             return new.mergeRequests.count < old.mergeRequests.count ? "解除了 MR 关联" : "提交了 MR"

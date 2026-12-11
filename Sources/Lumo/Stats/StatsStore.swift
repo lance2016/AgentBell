@@ -21,6 +21,8 @@ final class StatsStore {
     private(set) var updating = false
     /// Set while the ledger has never been filled: the page says so instead of zeros.
     private(set) var firstRead = false
+    /// Why the counts read last could not be kept: the next read starts over.
+    private(set) var saveFailure: String?
 
     @ObservationIgnored private var ledger: StatsLedger?
     @ObservationIgnored private var updatedAt: Date?
@@ -54,6 +56,13 @@ final class StatsStore {
         }
     }
 
+    /// 刷新: reads what changed now, however recently it last did.
+    func refresh() {
+        guard !updating else { return }
+        updatedAt = nil
+        update()
+    }
+
     /// Reads the files changed since the last time; shows the saved figures meanwhile.
     func update() {
         guard !updating else { return }
@@ -80,6 +89,7 @@ final class StatsStore {
                 }
             }.value
             if let failure { log.error("ledger not saved: \(failure)") }
+            saveFailure = failure
             log.info("ledger updated: \(updated.entries.count) session files")
             ledger = updated
             updatedAt = Date()

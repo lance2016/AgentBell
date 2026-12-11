@@ -19,7 +19,7 @@ public enum CommandsPage {
         VStack(spacing: 0) {
             ProjectScopeBar(project: context.project, projects: context.projects, select: context.selectProject)
             CommandTemplatesPage(project: context.project, searchFocusRequest: context.searchFocusRequest,
-                                 importFromFile: context.openTransferSettings)
+                                 importFromFile: context.openTransferSettings, selectProject: context.selectProject)
         }
     }
 }
@@ -30,6 +30,8 @@ struct CommandTemplatesPage: View {
     var searchFocusRequest = 0
     /// Settings › 导入与导出, offered while the page is empty.
     var importFromFile: (() -> Void)?
+    /// Moves the page to the scope a template was saved to, so it never vanishes on saving.
+    var selectProject: ((String?) -> Void)?
     var store = CommandTemplateStore.shared
 
     @State private var draft: CommandTemplate?
@@ -48,53 +50,55 @@ struct CommandTemplatesPage: View {
     }
 
     var body: some View {
-        WorkspacePage { _ in
-            VStack(alignment: .leading, spacing: 0) {
-                WorkspaceToolbar(horizontalInset: 0) {
-                    EmptyView()
-                } trailing: {
-                    Button(action: newTemplate) {
-                        Label("新建模板…", systemImage: "plus")
-                    }
-                    .buttonStyle(.borderedProminent)
+        VStack(alignment: .leading, spacing: 0) {
+            // The search leads the bar, as on 密钥 and 快捷链接, rather than a row of its own.
+            WorkspaceToolbar(columnWidth: BellLayout.workspaceWidth) {
+                if !scoped.isEmpty { searchField }
+            } trailing: {
+                Button(action: newTemplate) {
+                    Label("新建模板…", systemImage: "plus")
                 }
-                if !scoped.isEmpty {
-                    searchField
-                }
-                if sections.isEmpty && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    ContentUnavailableView("没有匹配的命令", systemImage: "magnifyingglass")
-                        .workspaceEmptyState()
-                } else if sections.isEmpty && store.error == nil {
-                    ContentUnavailableView {
-                        Label(project == nil ? "还没有通用命令" : "该项目还没有常用命令", systemImage: "terminal")
-                    } description: {
-                        Text(project == nil
-                             ? "用 {{name}} 标出变量，填入值后就能复制命令或查询。"
-                             : "新建模板会保存到这个项目。也可以在上方切回「通用」。")
-                    } actions: {
-                        if let importFromFile {
-                            Button("从文件导入…", action: importFromFile)
-                        }
-                    }
+                .buttonStyle(.borderedProminent)
+            }
+            if sections.isEmpty && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                ContentUnavailableView("没有匹配的命令", systemImage: "magnifyingglass")
                     .workspaceEmptyState()
-                } else {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: BellLayout.sectionGap) {
-                            if let error = store.error {
-                                StoreProblemRow(message: error, file: store.file, unreadable: store.unreadable,
-                                                reset: store.backUpAndReset)
-                            }
-                            ForEach(sections.indices, id: \.self) { index in
-                                section(index)
-                            }
-                        }
-                        .padding(.vertical, BellLayout.inset)
+                    .pageColumn()
+            } else if sections.isEmpty && store.error == nil {
+                ContentUnavailableView {
+                    Label(project == nil ? "还没有通用命令" : "该项目还没有常用命令", systemImage: "terminal")
+                } description: {
+                    Text(project == nil
+                         ? "用 {{name}} 标出变量，填入值后就能复制命令或查询。"
+                         : "新建模板会保存到这个项目。也可以在上方切回「通用」。")
+                } actions: {
+                    if let importFromFile {
+                        Button("从文件导入…", action: importFromFile)
                     }
+                }
+                .workspaceEmptyState()
+                .pageColumn()
+            } else {
+                // Fills the pane, so the room beside a wide window scrolls too.
+                ScrollView {
+                    VStack(alignment: .leading, spacing: BellLayout.sectionGap) {
+                        if let error = store.error {
+                            StoreProblemRow(message: error, file: store.file, unreadable: store.unreadable,
+                                            reset: store.backUpAndReset)
+                        }
+                        ForEach(sections.indices, id: \.self) { index in
+                            section(index)
+                        }
+                    }
+                    .workspaceColumn()
                 }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .sheet(item: $draft) { template in
-            CommandTemplateEditor(store: store, template: template, project: project) {
+            CommandTemplateEditor(store: store, template: template, project: project, saved: { saved in
+                if saved != project { selectProject?(saved) }
+            }) {
                 draft = nil
             }
         }
@@ -117,19 +121,16 @@ struct CommandTemplatesPage: View {
         }
         .padding(7)
         .background(BellLayout.controlFill, in: RoundedRectangle(cornerRadius: BellLayout.controlRadius))
-        .frame(maxWidth: 460)
-        .padding(.top, 10)
+        .frame(maxWidth: 320)
         .onChange(of: searchFocusRequest) { _, _ in searchFocused = true }
     }
 
     private func section(_ index: Int) -> some View {
         let section = sections[index]
-        let columns = [GridItem(.adaptive(minimum: BellLayout.toolCardMinWidth), spacing: BellLayout.sectionGap,
-                                alignment: .top)]
         return VStack(alignment: .leading, spacing: 8) {
-            LazyVGrid(columns: columns, alignment: .leading, spacing: BellLayout.sectionGap) {
+            CardColumns {
                 ForEach(section.templates) { template in
-                    CommandTemplateRow(template: template) { draft = template }
+                    CommandTemplateRow(template: template, store: store) { draft = template }
                 }
             }
         }
@@ -144,6 +145,7 @@ struct CommandTemplatesPage: View {
 
 private struct CommandTemplateRow: View {
     let template: CommandTemplate
+    let store: CommandTemplateStore
     let edit: () -> Void
 
     @State private var values: [String: String] = [:]
@@ -206,6 +208,9 @@ private struct CommandTemplateRow: View {
         }
         .toolCard()
         .contextMenu { Button("编辑模板…", action: edit) }
+        // What was filled in comes back after a visit to another page.
+        .onAppear { values = store.typedValues[template.id] ?? [:] }
+        .onChange(of: values) { _, values in store.typedValues[template.id] = values }
         .onChange(of: template) {
             values = [:]
             copyTime = nil

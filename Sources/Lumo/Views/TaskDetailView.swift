@@ -237,7 +237,7 @@ struct TaskDetailView: View {
             .labelsHidden()
         } label: {
             HStack(spacing: 4) {
-                TaskStatusTag(status: task.status)
+                TaskStatusTag(status: task.status, stage: task.stage)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8, weight: .semibold))
                     .accessibilityHidden(true)
@@ -250,7 +250,7 @@ struct TaskDetailView: View {
         .buttonStyle(.plain)
         .fixedSize()
         .help("修改状态")
-        .accessibilityLabel("状态：\(task.status.title)")
+        .accessibilityLabel("状态：\(task.status == .inProgress && task.stage != .notStarted ? task.stage.title : task.status.title)")
         .accessibilityHint("修改状态")
     }
 

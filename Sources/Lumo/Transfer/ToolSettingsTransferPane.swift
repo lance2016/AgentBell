@@ -33,6 +33,8 @@ struct ToolSettingsTransferPane: View {
     @State private var includeCommands = true
     @State private var includeToolbox = true
     @State private var importScope: String?
+    /// The scope a tool page asked to import into, offered even while it holds nothing.
+    @State private var requestedScope: String?
     @State private var message: String?
     @State private var pendingImport: ImportRequest?
 
@@ -61,10 +63,11 @@ struct ToolSettingsTransferPane: View {
     private let team = QuickLinksWindow.shared.catalogStore
     private let commands = CommandTemplateStore.shared
     private let toolbox = ToolboxConfigStore.shared
+    private let request = TransferImportRequest.shared
 
     /// The projects that hold links or commands, by folder name.
     private var projects: [String] {
-        Set(links.links.compactMap(\.project) + commands.templates.compactMap(\.project))
+        Set(links.links.compactMap(\.project) + commands.templates.compactMap(\.project) + [requestedScope].compactMap { $0 })
             .sorted { scopeName($0).localizedStandardCompare(scopeName($1)) == .orderedAscending }
     }
 
@@ -113,7 +116,7 @@ struct ToolSettingsTransferPane: View {
             Section {
                 scopePicker("导入到", selection: $importScope)
                 LabeledContent {
-                    Button("选择文件…", action: chooseImport)
+                    Button("选择文件…") { chooseImport(into: importScope) }
                 } label: {
                     Text("从文件导入")
                     Text("链接和命令合并到所选范围，重复的会跳过。会话日志配置总是用于通用")
@@ -149,7 +152,13 @@ struct ToolSettingsTransferPane: View {
                 .foregroundStyle(.secondary)
             }
         }
-        .formStyle(.grouped)
+        // A tool page's 从文件导入…, whether the pane was open already or opens for it.
+        .task(id: request.pending?.id) {
+            guard let pending = request.take() else { return }
+            requestedScope = pending.scope
+            importScope = pending.scope
+            chooseImport(into: pending.scope)
+        }
         .onChange(of: projects) { _, projects in
             if let scope = exportScope, !projects.contains(scope) { exportScope = nil }
             if let scope = importScope, !projects.contains(scope) { importScope = nil }
@@ -199,13 +208,12 @@ struct ToolSettingsTransferPane: View {
 
     // MARK: - Import
 
-    private func chooseImport() {
+    private func chooseImport(into scope: String?) {
         let picker = NSOpenPanel()
         picker.allowedContentTypes = [.json]
         picker.canChooseDirectories = false
         picker.allowsMultipleSelection = false
         picker.prompt = "导入"
-        let scope = importScope
         openPanel(picker) { urls in
             if let url = urls.first { load(url, project: scope) }
         }

@@ -15,7 +15,7 @@ public struct TaskIssue: Sendable, Equatable, Identifiable {
     }
 
     /// Reasons offered for 不处理.
-    public static let dropReasons = ["不复现", "需求取消", "评审误报"]
+    public static let dropReasons = ["不复现", "需求取消", "审查误报"]
     static let maxTitleLength = 80
 
     /// Unique within the task, and the start of the file's name.

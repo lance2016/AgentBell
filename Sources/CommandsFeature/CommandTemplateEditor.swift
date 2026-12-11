@@ -5,15 +5,19 @@ import SwiftUI
 struct CommandTemplateEditor: View {
     let store: CommandTemplateStore
     let project: String?
+    /// Told the scope the template was saved to.
+    let saved: (String?) -> Void
     let close: () -> Void
 
     @State private var draft: CommandTemplate
     @State private var confirmingDelete = false
     @FocusState private var nameFocused: Bool
 
-    init(store: CommandTemplateStore, template: CommandTemplate, project: String?, close: @escaping () -> Void) {
+    init(store: CommandTemplateStore, template: CommandTemplate, project: String?,
+         saved: @escaping (String?) -> Void = { _ in }, close: @escaping () -> Void) {
         self.store = store
         self.project = project
+        self.saved = saved
         self.close = close
         _draft = State(initialValue: template)
     }
@@ -87,7 +91,11 @@ struct CommandTemplateEditor: View {
                 Spacer()
                 Button("取消", role: .cancel, action: close).keyboardShortcut(.cancelAction)
                 // ⌘↩, not ↩: the template's body is several lines.
-                Button("保存") { if store.save(draft) { close() } }
+                Button("保存") {
+                    guard store.save(draft) else { return }
+                    saved(draft.project)
+                    close()
+                }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.return, modifiers: .command)
                     // The button says what it waits for, as the link editor's does.

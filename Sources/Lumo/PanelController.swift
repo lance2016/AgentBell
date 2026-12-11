@@ -149,6 +149,7 @@ final class PanelController {
 
     /// The name ⌘N's menu item takes on this page.
     var newItemTitle: String {
+        if onToolPage { return state.toolPage == .requirements ? "新建需求" : "新建" }
         switch state.reportPage {
         case .reviews: return "新建代码审查"
         case .weekly: return "生成周报"
@@ -156,13 +157,26 @@ final class PanelController {
         }
     }
 
-    var canCreateOnCurrentPage: Bool {
-        state.reportPage != nil || (state.tasksVisible && state.detailID == nil) || state.currentProject(store) != nil
+    /// A tool page that is not a session's detail: its header has no 新建会话, so ⌘N
+    /// must not open a terminal in a project the page does not show.
+    private var onToolPage: Bool {
+        state.toolPage != nil && state.detailSession(store) == nil
     }
 
-    /// ⌘N: a report on its page, a task on the tasks page, else a session in the current project.
+    var canCreateOnCurrentPage: Bool {
+        if onToolPage { return state.toolPage == .requirements }
+        return state.reportPage != nil || (state.tasksVisible && state.detailID == nil) || state.currentProject(store) != nil
+    }
+
+    /// ⌘N: a report on its page, a task on the tasks page, a requirement on its page,
+    /// nothing on the other tool pages, else a session in the current project.
     @discardableResult
     func newOnCurrentPage() -> Bool {
+        if onToolPage {
+            guard state.toolPage == .requirements else { return false }
+            state.requestRequirementComposer()
+            return true
+        }
         if let page = state.reportPage {
             state.composeReport(on: page)
             return true
@@ -1269,7 +1283,7 @@ final class PanelController {
         let title = store.tasks.task(id).map { $0.title.isEmpty ? "未命名任务" : $0.title } ?? ""
         let alert = NSAlert()
         alert.messageText = "从「\(title)」中移除这个会话？"
-        alert.informativeText = "这个会话不再挂在任务下，问题和评审里也不再记它。同一目录的其他会话留着；终端里的会话不受影响。"
+        alert.informativeText = "这个会话不再挂在任务下，问题和审查里也不再记它。同一目录的其他会话留着；终端里的会话不受影响。"
         alert.addButton(withTitle: "移除会话")
         alert.addButton(withTitle: "取消")
         alert.buttons.first?.hasDestructiveAction = true
@@ -1841,11 +1855,13 @@ final class PanelController {
         case (53, _, _) where state.reportPage != nil && editingText: panel.makeFirstResponder(nil)
         case (53, _, _) where state.showsReportDetail: state.closeReportDetail()
         case (53, _, _) where state.reportPage != nil: state.showReportPage(nil)
+        // In a field, Esc first ends the typing, so it never closes the conversation under it.
+        case (53, _, _) where state.toolPage != nil && editingText: panel.makeFirstResponder(nil)
         // From a conversation, Esc goes back to the colleagues; what was typed waits there.
         case (53, _, _) where state.toolPage == .messages && state.conversationID != nil: state.conversationID = nil
-        case (53, _, _) where state.toolPage != nil && editingText: panel.makeFirstResponder(nil)
-        // From a requirement, Esc goes back to the list.
-        case (53, _, _) where state.toolPage == .requirements && state.requirementID != nil: state.requirementID = nil
+        // From a requirement, Esc goes back to the list; beside the list it leaves the page.
+        case (53, _, _) where state.toolPage == .requirements && state.requirementsNarrow && state.requirementID != nil:
+            state.requirementID = nil
         case (53, _, _) where state.toolPage != nil: state.showToolPage(nil, store)
         case (53, _, _) where state.searchVisible: state.closeSearch(restorePage: true)
         case (53, _, _) where state.needsAttentionOnly: state.showAttention(false, store)
