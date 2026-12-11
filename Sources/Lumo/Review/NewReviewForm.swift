@@ -94,7 +94,7 @@ struct NewReviewForm: View {
                     .disabled(!canStart)
             }
             .padding(.vertical, 16)
-            .centeredColumn(maxWidth: BellLayout.reportWidth)
+            .pageColumn(maxWidth: BellLayout.reportWidth)
         }
         .navigationTitle("新建审查")
         .onAppear { messageFocused = true }

@@ -28,11 +28,11 @@ struct AssignedList: View {
             if !assigned.requests.isEmpty {
                 ReportSearchField(prompt: "搜索 MR 标题或提交人", text: $query, focusRequest: searchFocusRequest)
                     .padding(.top, BellLayout.inset)
-                    .centeredColumn(maxWidth: BellLayout.readingWidth)
+                    .pageColumn(maxWidth: BellLayout.readingWidth)
             }
             statusBar
                 .padding(.top, assigned.requests.isEmpty ? BellLayout.inset : 6)
-                .centeredColumn(maxWidth: BellLayout.readingWidth)
+                .pageColumn(maxWidth: BellLayout.readingWidth)
             ScrollView {
                 VStack(spacing: BellLayout.sectionGap) {
                     if assigned.requests.isEmpty {

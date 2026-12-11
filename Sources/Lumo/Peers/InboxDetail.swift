@@ -116,7 +116,7 @@ struct InboxList: View {
                 }
             }
             .padding(.top, BellLayout.inset)
-            .centeredColumn(maxWidth: BellLayout.readingWidth)
+            .pageColumn(maxWidth: BellLayout.readingWidth)
             ScrollView {
                 VStack(spacing: BellLayout.sectionGap) {
                     if let deleted = peers.recentlyDeleted { undoBar(deleted) }

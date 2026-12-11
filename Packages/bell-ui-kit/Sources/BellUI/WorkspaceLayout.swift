@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Fits a page to the available pane, including when the sidebar is folded or resized.
-/// Wider than the page's cap, the column stays in the middle of the pane.
+/// Wider than the page's cap, the column keeps to the sidebar's side and the rest stays empty.
 public struct WorkspacePage<Content: View>: View {
     var maxWidth: CGFloat
     @ViewBuilder let content: (CGFloat) -> Content
@@ -18,22 +18,23 @@ public struct WorkspacePage<Content: View>: View {
             content(contentWidth)
                 .frame(width: contentWidth)
                 .padding(.horizontal, BellLayout.inset)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 }
 
 extension View {
-    /// A capped column in the middle of the pane, inset from its edges. The header finds
-    /// the same edges with `BellLayout.columnInset`.
-    public func centeredColumn(maxWidth: CGFloat = BellLayout.workspaceWidth) -> some View {
+    /// A capped column that starts at the pane's leading inset on every page, so its edge
+    /// never moves when the page changes; a wide pane leaves its room on the trailing side.
+    /// The header finds the same trailing edge with `BellLayout.trailingInset`.
+    public func pageColumn(maxWidth: CGFloat = BellLayout.workspaceWidth) -> some View {
         frame(maxWidth: maxWidth - 2 * BellLayout.inset, alignment: .leading)
             .padding(.horizontal, BellLayout.inset)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     public func workspaceColumn(maxWidth: CGFloat = BellLayout.workspaceWidth, top: CGFloat = BellLayout.inset) -> some View {
-        centeredColumn(maxWidth: maxWidth)
+        pageColumn(maxWidth: maxWidth)
             .padding(.top, top)
             .padding(.bottom, BellLayout.inset)
     }
@@ -52,11 +53,11 @@ extension View {
             .padding(.top, 36)
     }
 
-    /// A grouped form kept to a readable width in the middle of a wide pane.
+    /// A grouped form kept to a readable width on the leading side of a wide pane.
     public func formColumn() -> some View {
         scrollContentBackground(.hidden)
             .frame(maxWidth: BellLayout.reportWidth)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -142,7 +143,7 @@ private struct ToolbarColumn: ViewModifier {
 
     public func body(content: Content) -> some View {
         if let columnWidth {
-            content.centeredColumn(maxWidth: columnWidth)
+            content.pageColumn(maxWidth: columnWidth)
         } else {
             content
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -163,7 +164,7 @@ public struct WorkspaceColumnScope<Content: View>: View {
         VStack(spacing: 0) {
             content()
                 .frame(minHeight: 34)
-                .centeredColumn()
+                .pageColumn()
             CardDivider()
         }
     }

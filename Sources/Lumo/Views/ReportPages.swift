@@ -160,7 +160,7 @@ struct ReviewsPage: View {
         .fixedSize()
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, BellLayout.inset)
-        .centeredColumn(maxWidth: BellLayout.readingWidth)
+        .pageColumn(maxWidth: BellLayout.readingWidth)
     }
 
     private var ownReviews: some View {
@@ -436,7 +436,7 @@ private struct ReportCards<Row: View, Actions: View, Empty: View>: View {
                 ReportSearchField(prompt: searchPrompt, text: $query, focusRequest: searchFocusRequest,
                                   moveDown: ids.isEmpty ? nil : { listFocused = true })
                     .padding(.top, BellLayout.inset)
-                    .centeredColumn(maxWidth: BellLayout.readingWidth)
+                    .pageColumn(maxWidth: BellLayout.readingWidth)
             }
             ScrollViewReader { proxy in
                 ScrollView {

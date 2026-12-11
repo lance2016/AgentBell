@@ -72,7 +72,7 @@ private struct TaskSummaryWindowView: View {
                             .font(.toolCode)
                             .scrollContentBackground(.hidden)
                             .padding(.vertical, 12)
-                            .centeredColumn(maxWidth: BellLayout.reportWidth)
+                            .pageColumn(maxWidth: BellLayout.reportWidth)
                             .accessibilityLabel("小结原文")
                             .onExitCommand { editing = false }
                     } else {

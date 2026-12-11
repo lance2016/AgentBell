@@ -37,6 +37,8 @@ final class PanelState {
     /// ⌘F on a feature page with its own search field.
     private(set) var pageSearchFocusRequest = 0
     private(set) var reportSearchFocusRequest = 0
+    /// ⌘N on the requirements page: its 新建需求 opens.
+    private(set) var requirementComposerRequest = 0
     private(set) var sessionListFocusRequest = 0
     /// ⌃Tab and ⌃⇧Tab add +1 or -1; the open session detail moves its tab by the change.
     private(set) var sessionTabCycle = 0
@@ -117,6 +119,10 @@ final class PanelState {
     func openTaskCreator() {
         if tasksNarrow { showsNarrowTaskDetail = false }
         addingTask = true
+    }
+
+    func requestRequirementComposer() {
+        requirementComposerRequest &+= 1
     }
 
     func closeTaskCreator(saved: Bool = false, discard: Bool = false) {

@@ -177,7 +177,7 @@ struct ReportDetail: View {
                         .font(.system(.body, design: .monospaced))
                         .scrollContentBackground(.hidden)
                         .padding(.vertical, 16)
-                        .centeredColumn(maxWidth: BellLayout.reportWidth)
+                        .pageColumn(maxWidth: BellLayout.reportWidth)
                         .accessibilityLabel("审查报告内容")
                 }
             } else {

@@ -206,32 +206,29 @@ struct PanelView: View {
                 headerAction
             }
         }
-        .padding(.leading, columnInset(paneWidth: paneWidth))
-        .padding(.trailing, columnInset(paneWidth: paneWidth))
+        .padding(.leading, BellLayout.inset)
+        .padding(.trailing, trailingInset(paneWidth: paneWidth))
         .modifier(PanelHeaderSurface(inWindow: inWindow))
         .background(BellLayout.contentFill)
     }
 
-    /// The width of the page's centred column, so the header's title and actions sit over
-    /// its edges; nil when the page fills the pane, as the task list beside its detail does.
+    /// The width of the page's column, so the header's actions sit over its trailing edge;
+    /// nil when the page fills the pane, as the task list beside its detail does. Every
+    /// page starts at the same leading inset, so only this edge can differ.
     private var pageColumnWidth: CGFloat? {
+        // A session's rounds read as running text: the header keeps to them.
         if state.detailSession(store) != nil { return BellLayout.readingWidth }
         if let toolPage = state.toolPage {
-            // The list beside its detail fills the pane, as the tasks page does.
-            if toolPage == .requirements { return nil }
-            if case let .feature(id) = toolPage { return Features.page(id)?.maxWidth ?? BellLayout.toolboxWidth }
-            return BellLayout.toolboxWidth
+            // A list beside its detail fills the pane, as the tasks page does.
+            if toolPage == .requirements || toolPage == .messages { return nil }
+            return BellLayout.workspaceWidth
         }
         if state.tasksVisible { return nil }
-        if state.reportPage != nil {
-            return state.showsReportDetail ? BellLayout.reportWidth : BellLayout.readingWidth
-        }
-        // Sessions read as lines of text, as their detail does: the same column.
-        return BellLayout.readingWidth
+        return BellLayout.workspaceWidth
     }
 
-    private func columnInset(paneWidth: CGFloat) -> CGFloat {
-        pageColumnWidth.map { BellLayout.columnInset(paneWidth: paneWidth, maxWidth: $0) } ?? BellLayout.inset
+    private func trailingInset(paneWidth: CGFloat) -> CGFloat {
+        pageColumnWidth.map { BellLayout.trailingInset(paneWidth: paneWidth, maxWidth: $0) } ?? BellLayout.inset
     }
 
     /// The pane beside the sidebar, its header on top. With glass the header floats and
@@ -302,8 +299,8 @@ struct PanelView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .glassGroup(glass)
-        .padding(.leading, columnInset(paneWidth: width))
-        .padding(.trailing, columnInset(paneWidth: width))
+        .padding(.leading, BellLayout.inset)
+        .padding(.trailing, trailingInset(paneWidth: width))
         // Over the list, the system's soft edge parts it from the header, not a rule.
         .modifier(PanelHeaderSurface(inWindow: inWindow, divided: !glass))
     }
@@ -356,15 +353,16 @@ struct PanelView: View {
     /// The header's way to make something: a session, or on its own page a task (or an
     /// issue that becomes one), a review or a weekly report.
     @ViewBuilder private var headerAction: some View {
+        // Wider apart than the header's glass group blends, so the pair stays two shapes.
         if state.tasksVisible {
-            HStack(spacing: 4) {
+            HStack(spacing: 10) {
                 newIssueButton
                 newTaskButton
             }
         } else if let page = state.reportPage {
             newReportButton(page)
         } else {
-            HStack(spacing: 4) {
+            HStack(spacing: 10) {
                 newSessionMenu
                 moreMenu
             }
@@ -719,7 +717,7 @@ struct PanelView: View {
                 Spacer(minLength: 4)
                 attentionButton
             }
-            .centeredColumn(maxWidth: BellLayout.readingWidth)
+            .pageColumn()
             .padding(.top, 8)
         }
         sessionScroll {
@@ -738,7 +736,7 @@ struct PanelView: View {
             }
             // The rows' own width, inside the column's insets, decides how much a row says.
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { listWidth = $0 }
-            .workspaceColumn(maxWidth: BellLayout.readingWidth)
+            .workspaceColumn()
         }
         .id(browserID)
     }
@@ -919,7 +917,7 @@ struct PanelView: View {
         }
         .padding(10)
         .modifier(SessionGroupSurface())
-        .centeredColumn(maxWidth: BellLayout.readingWidth)
+        .pageColumn()
         .padding(.top, BellLayout.inset)
     }
 
@@ -1307,7 +1305,8 @@ struct PanelView: View {
         .font(.rowDetail)
         .foregroundStyle(.secondary)
         // On the page's column, as the header is; the buttons' own padding makes up the 8.
-        .padding(.horizontal, columnInset(paneWidth: paneWidth) - 8)
+        .padding(.leading, BellLayout.inset - 8)
+        .padding(.trailing, trailingInset(paneWidth: paneWidth) - 8)
         .frame(height: 40)
     }
 

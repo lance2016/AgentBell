@@ -149,6 +149,7 @@ final class PanelController {
 
     /// The name ⌘N's menu item takes on this page.
     var newItemTitle: String {
+        if onToolPage { return state.toolPage == .requirements ? "新建需求" : "新建" }
         switch state.reportPage {
         case .reviews: return "新建代码审查"
         case .weekly: return "生成周报"
@@ -156,13 +157,26 @@ final class PanelController {
         }
     }
 
-    var canCreateOnCurrentPage: Bool {
-        state.reportPage != nil || (state.tasksVisible && state.detailID == nil) || state.currentProject(store) != nil
+    /// A tool page that is not a session's detail: its header has no 新建会话, so ⌘N
+    /// must not open a terminal in a project the page does not show.
+    private var onToolPage: Bool {
+        state.toolPage != nil && state.detailSession(store) == nil
     }
 
-    /// ⌘N: a report on its page, a task on the tasks page, else a session in the current project.
+    var canCreateOnCurrentPage: Bool {
+        if onToolPage { return state.toolPage == .requirements }
+        return state.reportPage != nil || (state.tasksVisible && state.detailID == nil) || state.currentProject(store) != nil
+    }
+
+    /// ⌘N: a report on its page, a task on the tasks page, a requirement on its page,
+    /// nothing on the other tool pages, else a session in the current project.
     @discardableResult
     func newOnCurrentPage() -> Bool {
+        if onToolPage {
+            guard state.toolPage == .requirements else { return false }
+            state.requestRequirementComposer()
+            return true
+        }
         if let page = state.reportPage {
             state.composeReport(on: page)
             return true

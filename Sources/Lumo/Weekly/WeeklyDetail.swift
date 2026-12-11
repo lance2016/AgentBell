@@ -148,7 +148,7 @@ struct NewWeeklyForm: View {
                     .disabled(!canStart)
             }
             .padding(.vertical, 16)
-            .centeredColumn(maxWidth: BellLayout.reportWidth)
+            .pageColumn(maxWidth: BellLayout.reportWidth)
         }
         .navigationTitle("生成\(state.period.kind)")
         .task(id: state.period) {
@@ -359,7 +359,7 @@ struct WeeklyReportDetail: View {
                     .font(.system(.body, design: .monospaced))
                     .scrollContentBackground(.hidden)
                     .padding(.vertical, 16)
-                    .centeredColumn(maxWidth: BellLayout.reportWidth)
+                    .pageColumn(maxWidth: BellLayout.reportWidth)
                     .accessibilityLabel("周报内容")
             } else {
                 ScrollView {
