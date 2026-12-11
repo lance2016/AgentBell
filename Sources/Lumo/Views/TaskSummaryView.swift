@@ -121,7 +121,7 @@ struct TaskSummaryView: View {
             .disabled(mergeRequestDirectory == nil)
             .help(mergeRequestDirectory == nil
                   ? "任务没有关联的工作区，不知道提交哪个分支"
-                  : "检查分支后，用小结作描述提交 GitLab MR，可以指定指派人和评审人")
+                  : "检查分支后，用小结作描述提交 GitLab MR，可以指定指派人和审查人")
             moreMenu
         }
     }

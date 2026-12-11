@@ -158,11 +158,11 @@ private struct MergeRequestForm: View {
         if title.trimmingCharacters(in: .whitespaces).isEmpty { return "填写 MR 标题" }
         if target.trimmingCharacters(in: .whitespaces).isEmpty { return "填写要合并到的分支" }
         // Sent as is it would be dropped: said instead, so nobody is left off unseen.
-        for (field, query) in [("指派给", assigneeQuery), ("评审人", reviewerQuery)] {
+        for (field, query) in [("指派给", assigneeQuery), ("审查人", reviewerQuery)] {
             let typed = query.trimmingCharacters(in: .whitespaces)
             if !typed.isEmpty { return "「\(field)」里的「\(typed)」还没添加，按回车添加或清空" }
         }
-        if !checksPassed { return "提交前检查都通过后才能提交" }
+        if !checksPassed { return "分支和推送前检查都通过后才能提交" }
         return nil
     }
 
@@ -249,9 +249,9 @@ private struct MergeRequestForm: View {
                         PeoplePicker(selection: $assignees, query: $assigneeQuery, members: check.members,
                                      label: "指派给", prompt: "搜索成员")
                     }
-                    peopleRow("评审人") {
+                    peopleRow("审查人") {
                         PeoplePicker(
-                            selection: $reviewers, query: $reviewerQuery, members: check.members, label: "评审人",
+                            selection: $reviewers, query: $reviewerQuery, members: check.members, label: "审查人",
                             prompt: "搜索成员，姓名或用户名", excluded: [check.username],
                             suggestions: TaskMergeRequests.recentReviewers(for: check.project)
                         )

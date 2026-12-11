@@ -13,7 +13,7 @@ struct TaskStageTests {
     }
 
     private func review(_ number: Int, handled: Bool, sessions: [String] = []) -> TaskReview {
-        TaskReview(number: number, title: "评审", report: "- 意见", branch: nil, head: nil, mergeRequest: nil,
+        TaskReview(number: number, title: "审查", report: "- 意见", branch: nil, head: nil, mergeRequest: nil,
                    disposition: handled ? "已处理" : "", sessionIDs: sessions, createdAt: now,
                    handledAt: handled ? now : nil)
     }
@@ -40,6 +40,11 @@ struct TaskStageTests {
     @Test func linkedSessionMeansDeveloping() {
         let task = DevTask(title: "重试", status: .inProgress, sessions: [workspace("s1")], createdAt: now)
         #expect(task.stage == .developing)
+    }
+
+    @Test func stageTitlesUseTheAgreedTerms() {
+        #expect(TaskStage.delivering.title == "待提交")
+        #expect(TaskStage.handlingReview.title == "处理审查")
     }
 
     @Test func summaryWithoutMergeRequestMeansDelivering() {
@@ -135,7 +140,7 @@ struct TaskStageTests {
                                                                             model: .opus, at: now))],
                            createdAt: now)
         #expect(task.purpose(ofSession: "s1") == "处理问题 #3 #5")
-        #expect(task.purpose(ofSession: "s2") == "处理第 2 轮评审")
+        #expect(task.purpose(ofSession: "s2") == "处理第 2 轮审查")
         #expect(task.purpose(ofSession: "s3") == "写小结")
         #expect(task.purpose(ofSession: "s4") == nil)
     }

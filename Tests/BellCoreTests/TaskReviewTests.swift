@@ -23,7 +23,7 @@ struct TaskReviewTests {
         #expect(header.head == "3f2a9c1")
         #expect(header.mergeRequest == "https://gitlab.example.org/team/robot/-/merge_requests/718")
         let review = TaskReview(report: report, createdAt: now)
-        #expect(review.title == "评审 feat/share → main")
+        #expect(review.title == "审查 feat/share → main")
         #expect(review.branch == "feat/share" && review.head == "3f2a9c1")
     }
 
@@ -103,7 +103,7 @@ struct TaskReviewTests {
         #expect(task.reviews.map(\.number) == [1, 2])
         let stored = try archive.save(task, over: nil)
         let files = try FileManager.default.contentsOfDirectory(atPath: stored.folder.appendingPathComponent("reviews").path)
-        #expect(files.sorted() == ["01 评审 feat-share → main.md", "02 第二轮.md"])
+        #expect(files.sorted() == ["01 审查 feat-share → main.md", "02 第二轮.md"])
         #expect(archive.load().tasks.first?.task.reviews == task.reviews)
 
         task = task.removingReview(1)
@@ -119,7 +119,7 @@ struct TaskReviewTests {
             .addingReview(TaskReview(report: report, createdAt: now))
         let brief = ReviewBrief.render(task: task, review: task.reviews[1], taskFolder: URL(fileURLWithPath: "/t"),
                                        directory: "/work/robot", branch: "feat/share")
-        #expect(brief.contains("评审基于提交 `3f2a9c1`"))
+        #expect(brief.contains("审查基于提交 `3f2a9c1`"))
         #expect(brief.contains("### 改了什么\n分片上传"))
         #expect(brief.contains("## 之前几轮的处置"))
         #expect(brief.contains("- 命名：不改，沿用接口文档"))

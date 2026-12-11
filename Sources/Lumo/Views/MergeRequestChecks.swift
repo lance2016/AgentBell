@@ -2,7 +2,7 @@ import BellCore
 import BellUI
 import SwiftUI
 
-/// 提交前检查 in the MR form, run as soon as it opens: whether the branch holds the
+/// 分支和推送前检查 in the MR form, run as soon as it opens: whether the branch holds the
 /// latest of the target (else 变基 rebases it here, then a branch already pushed is force
 /// pushed once confirmed), and the repository's 推送前检查, the format or lint step its
 /// pipeline starts with. Set per repository and optional: with none it is skipped.
@@ -67,9 +67,9 @@ struct MergeRequestChecks: View {
             baseRow
             formatRow
         } header: {
-            Text("提交前检查")
+            Text("分支和推送前检查")
         } footer: {
-            Text("两项都通过才能提交。格式检查用的是这个仓库的推送前检查，按仓库设置，不设置就跳过。")
+            Text("两项都通过才能提交。推送前检查按仓库设置，不设置就跳过。")
         }
         .onChange(of: allPassed, initial: true) { _, now in passed = now }
         .task(id: "\(trimmedTarget)\n\(baseRun)") { await checkBase() }
@@ -90,10 +90,10 @@ struct MergeRequestChecks: View {
                     Text("正在拉取 origin/\(trimmedTarget)…").foregroundStyle(.secondary)
                 case .done(.upToDate):
                     mark(passed: true)
-                    Text("已包含 origin/\(trimmedTarget) 的最新提交，不需要 rebase")
+                    Text("已包含 origin/\(trimmedTarget) 的最新提交，不需要变基")
                 case .done(.behind(let count)):
                     mark(passed: false)
-                    Text("\(branch) 落后 origin/\(trimmedTarget) \(count) 个提交，先 rebase 再提交")
+                    Text("\(branch) 落后 origin/\(trimmedTarget) \(count) 个提交，先变基再提交")
                 case .failed(let message):
                     mark(passed: false)
                     Text(message).foregroundStyle(Color.bellRed)
@@ -159,19 +159,19 @@ struct MergeRequestChecks: View {
                 switch format {
                 case .loading:
                     ProgressView().controlSize(.mini)
-                    Text("正在读取格式检查设置…").foregroundStyle(.secondary)
+                    Text("正在读取推送前检查设置…").foregroundStyle(.secondary)
                 case .none:
                     Image(systemName: "minus.circle").foregroundStyle(.secondary)
-                    Text("格式检查：这个仓库没有设置，跳过").foregroundStyle(.secondary)
+                    Text("推送前检查：这个仓库没有设置，跳过").foregroundStyle(.secondary)
                 case .running:
                     ProgressView().controlSize(.mini)
-                    Text("正在运行格式检查…").foregroundStyle(.secondary)
+                    Text("正在运行推送前检查…").foregroundStyle(.secondary)
                 case .passed:
                     mark(passed: true)
-                    Text("格式检查通过")
+                    Text("推送前检查通过")
                 case .failed:
                     mark(passed: false)
-                    Text("格式检查没通过").foregroundStyle(Color.bellRed)
+                    Text("推送前检查没通过").foregroundStyle(Color.bellRed)
                 }
                 Spacer(minLength: 8)
                 formatButtons

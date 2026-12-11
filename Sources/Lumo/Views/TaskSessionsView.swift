@@ -92,7 +92,7 @@ struct TaskSessionsView: View {
             }
             Button("取消", role: .cancel) {}
         } message: { _ in
-            Text("这个会话不再挂在任务下，问题和评审里也不再记它。同一目录的其他会话留着；终端里的会话不受影响。")
+            Text("这个会话不再挂在任务下，问题和审查里也不再记它。同一目录的其他会话留着；终端里的会话不受影响。")
         }
         .sheet(isPresented: Binding(get: { settingCheck != nil }, set: { if !$0 { settingCheck = nil } })) {
             if let settingCheck {

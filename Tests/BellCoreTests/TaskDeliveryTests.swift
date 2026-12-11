@@ -218,7 +218,7 @@ struct TaskDeliveryTests {
     }
 
     @Test func aReviewOnATaskWithNoRepositoryStillNeedsHandling() {
-        let task = DevTask(title: "评审", createdAt: now).addingReview(TaskReview(report: "- 意见", createdAt: now))
+        let task = DevTask(title: "审查", createdAt: now).addingReview(TaskReview(report: "- 意见", createdAt: now))
         #expect(task.repositories.isEmpty)
         #expect(task.stage == .handlingReview)
         #expect(task.stage(of: "") == .handlingReview)

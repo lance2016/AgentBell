@@ -279,7 +279,7 @@ extension TaskIssue.Source {
         switch self {
         case .bug: "测试缺陷"
         case .jira: "Jira"
-        case .review: "评审意见"
+        case .review: "审查意见"
         case .request: "需求补充"
         case .followUp: "待跟进"
         case .other: "其他"

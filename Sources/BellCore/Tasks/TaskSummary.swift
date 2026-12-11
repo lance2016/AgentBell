@@ -11,7 +11,7 @@ public enum TaskSummary {
     static let problemsHeading = "## 开发中遇到的问题"
 
     public static let defaultTemplate = """
-    根据下面这个开发任务的记录和会话摘录，用简体中文写一份任务小结，给之后的自己、评审人和 MR 描述用。
+    根据下面这个开发任务的记录和会话摘录，用简体中文写一份任务小结，给之后的自己、审查人和 MR 描述用。
     严格按下面的格式输出 Markdown，不要加标题、开场白或其他小节：
 
     ## 改了什么
