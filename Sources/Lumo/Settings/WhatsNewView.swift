@@ -17,15 +17,15 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "text.magnifyingglass",
-             title: "直接问项目",
-             detail: "侧栏选中项目，在会话列表下面的「问 项目名」里提问，Claude 只读本机代码回答，不用开终端。"),
-        Item(symbol: "doc.badge.plus",
-             title: "几句话变成需求",
-             detail: "需求页列表下面写几句话、贴飞书链接，Claude 读完文档整理成一条待评估的需求。"),
-        Item(symbol: "exclamationmark.bubble",
-             title: "记问题马上开会话",
-             detail: "「记问题」上勾选「记下后马上开会话」，记下就在所选目录开会话处理。"),
+        Item(symbol: "questionmark.bubble",
+             title: "问项目收进头部",
+             detail: "项目页「新建会话」左边的气泡按钮（⌘L）弹出提问框和回答，会话列表不再被底部输入栏挤占。"),
+        Item(symbol: "ellipsis.bubble",
+             title: "看图标就知道答完没",
+             detail: "Claude 读代码时气泡显示省略号，回答出来还没看会有小蓝点，打开就消失。"),
+        Item(symbol: "text.bubble",
+             title: "整理成需求也一样",
+             detail: "需求页「新建需求」左边的气泡按钮弹出整理框；没发出去的字，关掉再打开还在。"),
     ]
 }
 
