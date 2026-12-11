@@ -74,7 +74,9 @@ struct ChannelSettings: View {
         let many = feishu.bots.count > 1
         return Section {
             ForEach(requests.prefix(showAllRequests ? requests.count : Self.foldedRequests)) { request in
-                AccessRequestRow(request: request, via: many ? feishu.bot(request.bot)?.title : nil) {
+                AccessRequestRow(request: request,
+                                 isMember: feishu.people.contains { $0.id == request.openID && $0.bot == request.bot },
+                                 via: many ? feishu.bot(request.bot)?.title : nil) {
                     feishu.access.decide(request.id, granted: nil, by: AppBrand.displayName)
                 } approve: {
                     member = .approve(request)

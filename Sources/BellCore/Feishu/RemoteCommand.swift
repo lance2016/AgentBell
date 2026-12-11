@@ -257,10 +257,17 @@ public struct RemoteReport: Sendable {
                           })
     }
 
-    /// A person asked for something they have no permission for.
+    /// A person asked for something they have no permission for. What can be granted is
+    /// asked for with one click; sessions belong to admins and cannot be.
     public static func deniedCard(_ capability: RemoteCapability) -> FeishuCard {
-        FeishuCard(title: "没有权限", tone: .grey,
-                   blocks: ["你还没有「\(capability.title)」的权限，找机器人的管理员在 LUMO 里开通。", "发 `/agent help` 看你能用什么。"])
+        guard RemoteCapability.grantable.contains(capability) else {
+            return FeishuCard(title: "没有权限", tone: .grey,
+                              blocks: ["「\(capability.title)」只有机器人的管理员能用。", "发 `/agent help` 看你能用什么。"])
+        }
+        return FeishuCard(title: "没有权限", tone: .grey,
+                          blocks: ["你还没有「\(capability.title)」的权限。点下面的按钮，管理员同意后就能用。",
+                                   "发 `/agent help` 看你能用什么。"],
+                          buttons: [.init("申请开通", style: .primary, value: AccessAction.want(capability).value)])
     }
 
     public func answer(_ command: RemoteCommand, about replied: String? = nil) -> FeishuCard {

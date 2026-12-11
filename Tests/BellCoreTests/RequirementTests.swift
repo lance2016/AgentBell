@@ -287,6 +287,21 @@ struct RemoteCapabilityTests {
         #expect(RemoteReport.deniedCard(.review).blocks.joined().contains("审查代码"))
     }
 
+    /// One click asks the admins for exactly what was refused.
+    @Test func deniedCardAsksWithOneClick() {
+        let card = RemoteReport.deniedCard(.calendar)
+        #expect(card.buttons.map { AccessAction.parse($0.value) } == [.want(.calendar)])
+        #expect(!card.blocks.joined().contains("找机器人的管理员"))
+    }
+
+    /// Sessions are never granted on their own: no button, and no promise of one.
+    @Test func deniedSessionsOffersNothingToAskFor() {
+        let card = RemoteReport.deniedCard(.sessions)
+        #expect(card.buttons.isEmpty)
+        #expect(card.blocks.joined().contains("管理员能用"))
+        #expect(!card.blocks.joined().contains("开通"))
+    }
+
     @Test func capabilitiesReadInASteadyOrder() {
         #expect(RemoteCapability.legacy == [.review, .chat])
         #expect(RemoteCapability.summary([.requirements, .sessions]) == "查看会话 · 提需求")
