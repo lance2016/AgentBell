@@ -17,15 +17,15 @@ enum ReleaseNotes {
     }
 
     static let items = [
-        Item(symbol: "paperplane",
-             title: "在飞书里发起开发",
-             detail: "管理员私聊机器人「开发 要做的事」，先回一张确认卡片：可以改需求、选项目、分支、模型和开始方式，点「开始开发」后麦麦新建 worktree，在后台跑 Claude Code。"),
-        Item(symbol: "bubble.left.and.bubble.right",
-             title: "卡片里回答 Claude",
-             detail: "Claude 要确认权限、有问题问你、出了方案或做完一轮，都私聊发卡片。点按钮回答，回复卡片就是接着说，也可以「回电脑接着做」。"),
-        Item(symbol: "gearshape",
-             title: "设置里打开",
-             detail: "「设置 › 飞书机器人 › 飞书里开发」默认关闭，打开后可以选默认模型、开始方式和同时在跑的数量。项目用「问项目」里的列表。"),
+        Item(symbol: "arrow.triangle.branch",
+             title: "认得出 worktree",
+             detail: "会话用 cd 进 worktree 干活，任务卡片也会显示那个 worktree 和它的分支。路径旁「在终端打开」直接进去；认错了可以在 ··· 里「指定工作目录…」。"),
+        Item(symbol: "arrow.down",
+             title: "拉取和变基在麦麦里做",
+             detail: "origin 有新提交点「拉取」；origin 上有别人的提交，推送面板给「变基」；提 MR 时落后 main，点「变基到 origin/main」，推过的分支再确认一次强制推送。"),
+        Item(symbol: "text.bubble",
+             title: "冲突交给 Claude",
+             detail: "变基停在冲突上时列出冲突文件，可以交给 Claude 解决、自己解决后继续，或放弃变基回到原样。关掉面板也不会丢。"),
     ]
 }
 
