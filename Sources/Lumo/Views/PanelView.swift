@@ -185,8 +185,9 @@ struct PanelView: View {
                 pageBar("开发任务") { state.showTasks(false) }
             } else if let page = state.reportPage {
                 pageBar(page.title) { state.showReportPage(nil) }
-            } else if state.toolPage == .messages && state.conversationID != nil {
-                // One way back at a time: to the colleagues, then from there to the sessions.
+            } else if state.toolPage == .messages && state.conversationID != nil && paneWidth < MessagesPage.splitWidth {
+                // The conversation in place of the list: one way back at a time, to the
+                // colleagues, then from there to the sessions.
                 pageBar(back: { state.conversationID = nil }, backTo: "消息") { EmptyView() }
             } else if let page = state.toolPage, !page.isTool {
                 pageBar(page.title) { state.showToolPage(nil, store) }
